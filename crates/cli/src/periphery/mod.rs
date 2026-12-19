@@ -210,6 +210,24 @@ impl Admin for AdminHandle {
             ("POST", ["periphery", "voice", "transcribe"]) => {
                 voice::handle_transcribe(&self.data_dir, &request.body)
             }
+            ("POST", ["periphery", "voice", "tts"]) => {
+                voice::handle_tts(&self.data_dir, &request.body)
+            }
+            ("PUT", ["periphery", "voice", "preferences"]) => {
+                voice::handle_save_preferences(&self.data_dir, &request.body)
+            }
+            ("POST", ["periphery", "voice", "stt", "prepare"]) => {
+                voice::handle_prepare(&self.data_dir, &request.body)
+            }
+            ("POST", ["periphery", "voice", "stt", "cancel"]) => {
+                voice::handle_cancel_prepare(&self.data_dir, &request.body)
+            }
+            ("PUT", ["periphery", "voice", "providers", scope, id]) => {
+                voice::handle_upsert_provider(&self.data_dir, scope, id, &request.body)
+            }
+            ("DELETE", ["periphery", "voice", "providers", scope, id]) => {
+                voice::handle_delete_provider(&self.data_dir, scope, id)
+            }
             ("GET", ["periphery", "forge", "bindings"]) => forge::handle_list(&self.data_dir),
             ("POST", ["periphery", "forge", "bindings"]) => {
                 forge::handle_bind(&self.data_dir, &request.body)
@@ -251,6 +269,11 @@ impl Admin for AdminHandle {
                         | ["periphery", "shares", _]
                         | ["periphery", "voice"]
                         | ["periphery", "voice", "transcribe"]
+                        | ["periphery", "voice", "tts"]
+                        | ["periphery", "voice", "preferences"]
+                        | ["periphery", "voice", "stt", "prepare"]
+                        | ["periphery", "voice", "stt", "cancel"]
+                        | ["periphery", "voice", "providers", _, _]
                         | ["periphery", "forge", "bindings"]
                         | ["periphery", "forge", "refresh"]
                         | ["periphery", "forge", "bindings", _, "refresh"]

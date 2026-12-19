@@ -110,7 +110,9 @@ agent <command> [flags]
 | `h-agent connector <command>` | — | stdout 上已安装连接器、检查结果或连接器自身输出；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent share <command>` | — | stdout 上的分享链接（view 或 chat）、分享列表或撤销结果；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent forge <command>` | `--json`（list/refresh） | stdout 上的 PR/MR 绑定行、绑定/刷新结果或解绑结果；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `h-agent voice <file>` | `--json` | stdout 上的转写文本（`--json` 时为 JSON）；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent voice <file>` | `--json`、`--provider <id>`、`--language <hint>` | stdout 上的转写文本（`--json` 时为 JSON）；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent voice --status` | `--json` | 当前选择与可用的 STT/TTS Provider、偏好与准备状态 | `0` |
+| `h-agent voice --speak <text>` | `--out <wav>`、`--provider <id>`、`--voice <id>`、`--json` | 把单声道 PCM16 WAV 写入 `--out`；加 `--json` 输出 JSON 摘要 | `0`、`1` 或 `2` |
 | `h-agent sdk [flags]` | `--workspace`、`--data-dir`、`--model`、`--mode` | stdout 每行一个 JSON-RPC 2.0 帧，不输出其他内容；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
@@ -184,7 +186,7 @@ usage:
   h-agent connector <command>    install, inspect or run third-party CLI connectors
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
-  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message

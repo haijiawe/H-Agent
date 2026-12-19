@@ -17,6 +17,8 @@ const MODULE_MOCK_TESTS = [
   'src/components/ide/EditorPane*.test.tsx',
   'src/components/share/SharePage.test.tsx',
   'src/components/session/VoiceButton.test.tsx',
+  'src/components/settings/VoicePanel.test.tsx',
+  'src/components/transcript/ReadAloudButton.test.tsx',
 ];
 
 export default defineConfig({
@@ -49,8 +51,8 @@ export default defineConfig({
     pool: 'threads',
     fileParallelism: false,
     // A fresh worker per file cost ~1.5s of jsdom startup each, 71% of a 283s
-    // run. Only the EditorPane files replace modules with `vi.mock` (Monaco);
-    // those keep their own worker, every other file shares one environment.
+    // run. Only the files above replace modules with `vi.mock`; those keep
+    // their own worker, every other file shares one environment.
     projects: [
       {
         extends: true,

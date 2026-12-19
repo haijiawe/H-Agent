@@ -90,7 +90,12 @@ impl MockHttp {
                     _ => "Status",
                 };
                 let response = format!(
-                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                    if path == "/speech/v1/audio/speech" {
+                        "audio/pcm"
+                    } else {
+                        "application/json"
+                    },
                     response_body.len()
                 );
                 let _ = stream.write_all(response.as_bytes());
@@ -264,6 +269,20 @@ fn periphery_end_to_end_over_a_real_web_process() {
         if method == "POST" && path == "/im/reply" {
             return (200, "{\"ok\":true}".to_string());
         }
+        if method == "POST" && path == "/speech/v1/audio/transcriptions" {
+            return (
+                200,
+                serde_json::json!({"text": "cloud transcript", "duration": 0.25}).to_string(),
+            );
+        }
+        if method == "POST" && path == "/speech/v1/audio/speech" {
+            // Four headerless PCM16 bytes; kept ASCII so the mock transport can
+            // carry them through its string-based response body.
+            return (
+                200,
+                String::from_utf8(vec![0u8, 1, 0, 2]).expect("ascii pcm"),
+            );
+        }
         (404, "{\"error\":\"not found\"}".to_string())
     });
 
@@ -311,6 +330,249 @@ fn periphery_end_to_end_over_a_real_web_process() {
         "{body}"
     );
     assert_eq!(voice["wroteSessionEvent"], false);
+
+    // ---- voice: configurable cloud providers, preferences, transcription and TTS ----
+    let canonical_wave = {
+        // 0.25 s of silence as a canonical 16 kHz mono PCM16 WAV.
+        let data_len = 8_000u32;
+        let mut wave = Vec::with_capacity(44 + data_len as usize);
+        wave.extend_from_slice(b"RIFF");
+        wave.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wave.extend_from_slice(b"WAVEfmt ");
+        wave.extend_from_slice(&16u32.to_le_bytes());
+        wave.extend_from_slice(&1u16.to_le_bytes());
+        wave.extend_from_slice(&1u16.to_le_bytes());
+        wave.extend_from_slice(&16_000u32.to_le_bytes());
+        wave.extend_from_slice(&32_000u32.to_le_bytes());
+        wave.extend_from_slice(&2u16.to_le_bytes());
+        wave.extend_from_slice(&16u16.to_le_bytes());
+        wave.extend_from_slice(b"data");
+        wave.extend_from_slice(&data_len.to_le_bytes());
+        wave.resize(44 + data_len as usize, 0);
+        h_agent_core::codec::base64_encode_padded(&wave)
+    };
+    let (status, body) = web_request(port, "GET", "/api/periphery/voice", &token, "", "");
+    assert_eq!(status, 200, "{body}");
+    let status_json = json_of(&body);
+    assert!(
+        status_json["stt"]["providers"]
+            .as_array()
+            .is_some_and(|list| list.len() >= 3),
+        "{body}"
+    );
+    assert!(
+        status_json["tts"]["providers"]
+            .as_array()
+            .is_some_and(|list| list.len() >= 2),
+        "{body}"
+    );
+    assert!(body.contains("sensevoice-local"), "{body}");
+
+    let custom_stt = serde_json::json!({
+        "kind": "openai-transcription",
+        "name": "Mock ASR",
+        "enabled": true,
+        "baseUrl": format!("{}/speech", external.base),
+        "model": "whisper-1",
+        "apiKey": "sk-voice-secret",
+        "languages": ["auto", "en"],
+        "maxBytes": 8_388_608,
+        "maxDurationSeconds": 120,
+        "timeoutMs": 5_000
+    });
+    let (status, body) = web_request(
+        port,
+        "PUT",
+        "/api/periphery/voice/providers/stt/custom-asr",
+        &token,
+        "",
+        &custom_stt.to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("custom-asr"), "{body}");
+    assert!(
+        !body.contains("sk-voice-secret"),
+        "API key must stay redacted: {body}"
+    );
+
+    let custom_tts = serde_json::json!({
+        "kind": "openai-tts",
+        "name": "Mock TTS",
+        "enabled": true,
+        "baseUrl": format!("{}/speech", external.base),
+        "model": "tts-1",
+        "apiKey": "sk-voice-secret",
+        "voices": ["v1", "v2"],
+        "maxCharacters": 100,
+        "timeoutMs": 5_000
+    });
+    let (status, body) = web_request(
+        port,
+        "PUT",
+        "/api/periphery/voice/providers/tts/mock-tts",
+        &token,
+        "",
+        &custom_tts.to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("mock-tts"), "{body}");
+    assert!(
+        !body.contains("sk-voice-secret"),
+        "API key must stay redacted: {body}"
+    );
+
+    let preferences = serde_json::json!({
+        "stt": {"providerId": "custom-asr", "language": "en"},
+        "tts": {"providerId": "mock-tts", "voice": "v2"}
+    });
+    let (status, body) = web_request(
+        port,
+        "PUT",
+        "/api/periphery/voice/preferences",
+        &token,
+        "",
+        &preferences.to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = web_request(port, "GET", "/api/periphery/voice", &token, "", "");
+    assert_eq!(status, 200, "{body}");
+    let refreshed = json_of(&body);
+    assert_eq!(refreshed["stt"]["preference"], "custom-asr", "{body}");
+    assert_eq!(refreshed["stt"]["language"], "en", "{body}");
+    assert_eq!(refreshed["tts"]["preference"], "mock-tts", "{body}");
+    assert_eq!(refreshed["tts"]["voice"], "v2", "{body}");
+    assert_eq!(refreshed["tts"]["selected"], "mock-tts", "{body}");
+    assert!(
+        !body.contains("sk-voice-secret"),
+        "status must not leak API keys: {body}"
+    );
+
+    let transcribe_body = serde_json::json!({
+        "audioBase64": canonical_wave,
+        "mimeType": "audio/wav",
+        "providerId": "custom-asr",
+        "language": "en"
+    })
+    .to_string();
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/periphery/voice/transcribe",
+        &token,
+        "",
+        &transcribe_body,
+    );
+    assert_eq!(status, 200, "{body}");
+    let transcribed = json_of(&body);
+    assert_eq!(transcribed["text"], "cloud transcript", "{body}");
+    assert_eq!(transcribed["providerId"], "custom-asr", "{body}");
+    assert_eq!(transcribed["wroteSessionEvent"], false, "{body}");
+    let requests = external.requests();
+    assert!(
+        requests.iter().any(|request| {
+            request.method == "POST"
+                && request.path == "/speech/v1/audio/transcriptions"
+                && request
+                    .headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer sk-voice-secret")
+                && request.body.contains("whisper-1")
+        }),
+        "expected cloud transcription request, saw {requests:?}"
+    );
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/periphery/voice/transcribe",
+        &token,
+        "",
+        r#"{"audioBase64":"aGVsbG8=","mimeType":"audio/wav","providerId":"custom-asr"}"#,
+    );
+    assert_eq!(status, 422, "{body}");
+    let failed = json_of(&body);
+    assert_eq!(failed["error"]["code"], "transcription_failed", "{body}");
+    assert_eq!(
+        failed["error"]["details"]["code"], "invalid-audio",
+        "{body}"
+    );
+    assert_eq!(
+        failed["error"]["details"]["providerId"], "custom-asr",
+        "{body}"
+    );
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/periphery/voice/transcribe",
+        &token,
+        "",
+        r#"{"audioBase64":"aGVsbG8=","mimeType":"audio/wav","providerId":"missing-asr"}"#,
+    );
+    assert_eq!(status, 404, "{body}");
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/periphery/voice/tts",
+        &token,
+        "",
+        r#"{"text":"hello **world**","voice":"v2"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let tts = json_of(&body);
+    assert_eq!(tts["providerId"], "mock-tts", "{body}");
+    assert_eq!(tts["voice"], "v2", "{body}");
+    assert_eq!(tts["sampleRate"], 24_000, "{body}");
+    assert_eq!(tts["bytes"], 4, "{body}");
+    assert_eq!(tts["wroteSessionEvent"], false, "{body}");
+    let pcm = h_agent_core::codec::base64_decode(tts["audioBase64"].as_str().unwrap_or(""))
+        .expect("tts audio base64");
+    assert_eq!(pcm, vec![0u8, 1, 0, 2]);
+    let requests = external.requests();
+    assert!(
+        requests.iter().any(|request| {
+            request.method == "POST"
+                && request.path == "/speech/v1/audio/speech"
+                && request.body.contains("hello **world**")
+                && request.body.contains("\"voice\":\"v2\"")
+        }),
+        "expected cloud TTS request, saw {requests:?}"
+    );
+
+    let (status, body) = web_request(
+        port,
+        "POST",
+        "/api/periphery/voice/tts",
+        &token,
+        "",
+        r#"{"text":"   "}"#,
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(json_of(&body)["error"]["code"], "bad_request", "{body}");
+
+    let (status, body) = web_request(
+        port,
+        "DELETE",
+        "/api/periphery/voice/providers/stt/custom-asr",
+        &token,
+        "",
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = web_request(
+        port,
+        "DELETE",
+        "/api/periphery/voice/providers/tts/mock-tts",
+        &token,
+        "",
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = web_request(port, "GET", "/api/periphery/voice", &token, "", "");
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains("custom-asr"), "{body}");
+    assert!(!body.contains("mock-tts"), "{body}");
 
     // ---- connector install / report / remove over HTTP ----
     let (status, body) = web_request(
@@ -653,4 +915,27 @@ fn periphery_end_to_end_over_a_real_web_process() {
     );
     assert_eq!(status, 200, "{body}");
     assert_eq!(json_of(&body)["removed"], true, "{body}");
+}
+
+#[test]
+fn voice_cli_status_and_argument_errors() {
+    let dir = TempDir::new("voice-cli");
+    let home = dir.path.to_string_lossy().to_string();
+    let _env = EnvVars::set(&[
+        ("H_AGENT_HOME", Some(home.as_str())),
+        ("H_AGENT_ASR_CMD", None),
+    ]);
+    let (code, out, err) = run_cli(&["voice", "--status", "--json"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let status = json_of(&out);
+    assert!(status["stt"]["providers"].is_array(), "{out}");
+    assert!(status["tts"]["providers"].is_array(), "{out}");
+
+    let (code, _out, err) = run_cli(&["voice", "--speak", "hello"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--out"), "{err}");
+
+    let (code, _out, err) = run_cli(&["voice", "--bogus"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--bogus"), "{err}");
 }

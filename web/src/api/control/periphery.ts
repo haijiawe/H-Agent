@@ -541,24 +541,272 @@ export function sharePageUrl(token: string): string {
 
 // ---- voice ----------------------------------------------------------------
 
+export interface VoiceAvailability {
+  phase: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface VoiceDownloadFailure {
+  resource: string;
+  source: string;
+  reason: string;
+  code?: number;
+  status?: number;
+}
+
+export interface VoicePreparation {
+  phase: string;
+  reason?: string;
+  message?: string;
+  resource?: string;
+  completedBytes: number;
+  totalBytes: number;
+  step?: string;
+  steps: string[];
+  download?: VoiceDownloadFailure;
+}
+
+export interface VoiceSttProvider {
+  id: string;
+  name: string;
+  kind: string;
+  location: 'cloud' | 'host-local';
+  enabled: boolean;
+  languages: string[];
+  availability: VoiceAvailability;
+  preparation: VoicePreparation;
+  capabilities: {
+    maxBytes: number;
+    maxDurationSeconds: number;
+    timeoutMs: number;
+    streaming: boolean;
+    sendsCanonicalWave: boolean;
+  };
+  config: Record<string, unknown>;
+  downloadSources: string[];
+  setupEstimate?: {
+    recommendedDiskBytes: number;
+    expectedMemoryBytes: number;
+    minimumMinutes: number;
+    maximumMinutes: number;
+  };
+}
+
+export interface VoiceTtsProvider {
+  id: string;
+  name: string;
+  kind: string;
+  location: 'cloud' | 'host-local';
+  enabled: boolean;
+  availability: VoiceAvailability;
+  audio: { encoding: string; sampleRate: number };
+  maxCharacters: number;
+  voices: string[];
+  voice: string;
+  config: Record<string, unknown>;
+}
+
+export interface VoiceSttSelection {
+  mode: 'auto' | 'explicit' | string;
+  providerId: string;
+  language: string;
+  effectiveLanguage: string;
+  ready: boolean;
+  reason?: string;
+  message?: string;
+}
+
+export interface VoiceSttStatus {
+  providers: VoiceSttProvider[];
+  selection: VoiceSttSelection;
+  preference: string;
+  language: string;
+  autoOrder: string[];
+}
+
+export interface VoiceTtsStatus {
+  providers: VoiceTtsProvider[];
+  preference: string;
+  selected: string;
+  mode: string;
+  ready: boolean;
+  reason?: string;
+  message?: string;
+  voice: string;
+  autoOrder: string[];
+}
+
 export interface VoiceStatus {
   configured: boolean;
   hint?: string;
   maxBytes: number;
   accepts: string[];
   tempDir: string;
+  stt?: VoiceSttStatus;
+  tts?: VoiceTtsStatus;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? (value as unknown[]).filter((item): item is string => typeof item === 'string')
+    : [];
+}
+
+function parseVoiceAvailability(value: unknown): VoiceAvailability {
+  const row = asRecord(value);
+  const phase = text(row?.phase) || 'unavailable';
+  return {
+    phase,
+    ...(optionalText(row?.reason) ? { reason: optionalText(row?.reason) } : {}),
+    ...(optionalText(row?.message) ? { message: optionalText(row?.message) } : {}),
+  };
+}
+
+function parseVoicePreparation(value: unknown): VoicePreparation {
+  const row = asRecord(value);
+  const downloadRow = asRecord(row?.download);
+  const download = downloadRow
+    ? {
+        resource: text(downloadRow.resource),
+        source: text(downloadRow.source),
+        reason: text(downloadRow.reason),
+        ...(typeof downloadRow.code === 'number' ? { code: downloadRow.code } : {}),
+        ...(typeof downloadRow.status === 'number' ? { status: downloadRow.status } : {}),
+      }
+    : undefined;
+  return {
+    phase: text(row?.phase) || 'unprepared',
+    ...(optionalText(row?.reason) ? { reason: optionalText(row?.reason) } : {}),
+    ...(optionalText(row?.message) ? { message: optionalText(row?.message) } : {}),
+    ...(optionalText(row?.resource) ? { resource: optionalText(row?.resource) } : {}),
+    completedBytes: count(row?.completedBytes),
+    totalBytes: count(row?.totalBytes),
+    ...(optionalText(row?.step) ? { step: optionalText(row?.step) } : {}),
+    steps: stringList(row?.steps),
+    ...(download ? { download } : {}),
+  };
+}
+
+function parseRecordMap(value: unknown): Record<string, unknown> {
+  return asRecord(value) ?? {};
+}
+
+function parseVoiceSttProvider(value: Record<string, unknown>): VoiceSttProvider {
+  const capabilities = asRecord(value.capabilities);
+  const estimate = asRecord(value.setupEstimate);
+  return {
+    id: text(value.id),
+    name: text(value.name),
+    kind: text(value.kind),
+    location: text(value.location) === 'host-local' ? 'host-local' : 'cloud',
+    enabled: flag(value.enabled, true),
+    languages: stringList(value.languages),
+    availability: parseVoiceAvailability(value.availability),
+    preparation: parseVoicePreparation(value.preparation),
+    capabilities: {
+      maxBytes: count(capabilities?.maxBytes),
+      maxDurationSeconds: count(capabilities?.maxDurationSeconds),
+      timeoutMs: count(capabilities?.timeoutMs),
+      streaming: flag(capabilities?.streaming),
+      sendsCanonicalWave: flag(capabilities?.sendsCanonicalWave, true),
+    },
+    config: parseRecordMap(value.config),
+    downloadSources: stringList(value.downloadSources),
+    ...(estimate
+      ? {
+          setupEstimate: {
+            recommendedDiskBytes: count(estimate.recommendedDiskBytes),
+            expectedMemoryBytes: count(estimate.expectedMemoryBytes),
+            minimumMinutes: count(estimate.minimumMinutes),
+            maximumMinutes: count(estimate.maximumMinutes),
+          },
+        }
+      : {}),
+  };
+}
+
+function parseVoiceTtsProvider(value: Record<string, unknown>): VoiceTtsProvider {
+  const audio = asRecord(value.audio);
+  return {
+    id: text(value.id),
+    name: text(value.name),
+    kind: text(value.kind),
+    location: text(value.location) === 'host-local' ? 'host-local' : 'cloud',
+    enabled: flag(value.enabled, true),
+    availability: parseVoiceAvailability(value.availability),
+    audio: {
+      encoding: text(audio?.encoding) || 'pcm-s16le',
+      sampleRate: count(audio?.sampleRate) || 24_000,
+    },
+    maxCharacters: count(value.maxCharacters),
+    voices: stringList(value.voices),
+    voice: text(value.voice),
+    config: parseRecordMap(value.config),
+  };
+}
+
+function parseVoiceSttStatus(value: unknown): VoiceSttStatus | undefined {
+  const row = asRecord(value);
+  if (row === null) return undefined;
+  const selectionRow = asRecord(row.selection);
+  const providers = Array.isArray(row.providers)
+    ? row.providers
+        .map(asRecord)
+        .filter((item): item is Record<string, unknown> => item !== null)
+        .map(parseVoiceSttProvider)
+    : [];
+  return {
+    providers,
+    selection: {
+      mode: text(selectionRow?.mode) || 'auto',
+      providerId: text(selectionRow?.providerId),
+      language: text(selectionRow?.language) || 'auto',
+      effectiveLanguage: text(selectionRow?.effectiveLanguage) || 'auto',
+      ready: flag(selectionRow?.ready),
+      ...(optionalText(selectionRow?.reason) ? { reason: optionalText(selectionRow?.reason) } : {}),
+      ...(optionalText(selectionRow?.message) ? { message: optionalText(selectionRow?.message) } : {}),
+    },
+    preference: text(row.preference) || 'auto',
+    language: text(row.language) || 'auto',
+    autoOrder: stringList(row.autoOrder),
+  };
+}
+
+function parseVoiceTtsStatus(value: unknown): VoiceTtsStatus | undefined {
+  const row = asRecord(value);
+  if (row === null) return undefined;
+  const providers = Array.isArray(row.providers)
+    ? row.providers
+        .map(asRecord)
+        .filter((item): item is Record<string, unknown> => item !== null)
+        .map(parseVoiceTtsProvider)
+    : [];
+  return {
+    providers,
+    preference: text(row.preference) || 'auto',
+    selected: text(row.selected),
+    mode: text(row.mode) || 'auto',
+    ready: flag(row.ready),
+    ...(optionalText(row.reason) ? { reason: optionalText(row.reason) } : {}),
+    ...(optionalText(row.message) ? { message: optionalText(row.message) } : {}),
+    voice: text(row.voice),
+    autoOrder: stringList(row.autoOrder),
+  };
 }
 
 export function parseVoiceStatus(value: unknown): VoiceStatus {
   const row = asRecord(value);
+  const stt = parseVoiceSttStatus(row?.stt);
+  const tts = parseVoiceTtsStatus(row?.tts);
   return {
     configured: flag(row?.configured),
     ...(optionalText(row?.hint) ? { hint: optionalText(row?.hint) } : {}),
     maxBytes: count(row?.maxBytes),
-    accepts: Array.isArray(row?.accepts)
-      ? (row.accepts as unknown[]).filter((item): item is string => typeof item === 'string')
-      : [],
+    accepts: stringList(row?.accepts),
     tempDir: text(row?.tempDir),
+    ...(stt !== undefined ? { stt } : {}),
+    ...(tts !== undefined ? { tts } : {}),
   };
 }
 
@@ -566,16 +814,131 @@ export async function getVoiceStatus(client?: AgentClient): Promise<VoiceStatus>
   return parseVoiceStatus(await http(client).getJson<unknown>('/api/periphery/voice'));
 }
 
+export interface VoiceTranscribeOptions {
+  providerId?: string;
+  language?: string;
+}
+
+function looksLikeClient(value: unknown): value is AgentClient {
+  return typeof value === 'object' && value !== null && typeof (value as AgentClient).postJson === 'function';
+}
+
 export async function transcribeVoice(
   audioBase64: string,
   mimeType: string,
+  optionsOrClient?: VoiceTranscribeOptions | AgentClient,
   client?: AgentClient,
 ): Promise<string> {
-  const answer = await http(client).postJson<unknown>('/api/periphery/voice/transcribe', {
-    audioBase64,
-    mimeType,
-  });
+  const options: VoiceTranscribeOptions =
+    optionsOrClient !== undefined && !looksLikeClient(optionsOrClient) ? optionsOrClient : {};
+  const actualClient = looksLikeClient(optionsOrClient) ? optionsOrClient : client;
+  const body: Record<string, unknown> = { audioBase64, mimeType };
+  if (options.providerId !== undefined && options.providerId !== '' && options.providerId !== 'auto') {
+    body.providerId = options.providerId;
+  }
+  if (options.language !== undefined && options.language !== '' && options.language !== 'auto') {
+    body.language = options.language;
+  }
+  const answer = await http(actualClient).postJson<unknown>('/api/periphery/voice/transcribe', body);
   return text(asRecord(answer)?.text);
+}
+
+export interface VoicePreferencesInput {
+  stt?: { providerId?: string; language?: string };
+  tts?: { providerId?: string; voice?: string };
+}
+
+export async function saveVoicePreferences(
+  input: VoicePreferencesInput,
+  client?: AgentClient,
+): Promise<VoiceStatus> {
+  return parseVoiceStatus(await http(client).putJson<unknown>('/api/periphery/voice/preferences', input));
+}
+
+export type VoiceScope = 'stt' | 'tts';
+
+export async function upsertVoiceProvider(
+  scope: VoiceScope,
+  id: string,
+  provider: Record<string, unknown>,
+  client?: AgentClient,
+): Promise<VoiceStatus> {
+  return parseVoiceStatus(
+    await http(client).putJson<unknown>(
+      `/api/periphery/voice/providers/${scope}/${encodeURIComponent(id)}`,
+      provider,
+    ),
+  );
+}
+
+export async function deleteVoiceProvider(
+  scope: VoiceScope,
+  id: string,
+  client?: AgentClient,
+): Promise<VoiceStatus> {
+  return parseVoiceStatus(
+    await http(client).deleteJson<unknown>(
+      `/api/periphery/voice/providers/${scope}/${encodeURIComponent(id)}`,
+    ),
+  );
+}
+
+export async function prepareVoiceProvider(
+  providerId: string,
+  downloadSource?: string,
+  client?: AgentClient,
+): Promise<VoicePreparation> {
+  const body: Record<string, unknown> = { providerId };
+  if (downloadSource !== undefined && downloadSource !== '') body.downloadSource = downloadSource;
+  const answer = await http(client).postJson<unknown>('/api/periphery/voice/stt/prepare', body);
+  return parseVoicePreparation(asRecord(answer)?.preparation);
+}
+
+export async function cancelVoicePrepare(
+  providerId: string,
+  client?: AgentClient,
+): Promise<VoicePreparation> {
+  const answer = await http(client).postJson<unknown>('/api/periphery/voice/stt/cancel', { providerId });
+  return parseVoicePreparation(asRecord(answer)?.preparation);
+}
+
+export interface VoiceSynthesisRequest {
+  text: string;
+  providerId?: string;
+  voice?: string;
+}
+
+export interface VoiceSynthesisResult {
+  audioBase64: string;
+  sampleRate: number;
+  providerId: string;
+  voice: string;
+  bytes: number;
+  characters: number;
+}
+
+export function parseVoiceSynthesis(value: unknown): VoiceSynthesisResult {
+  const row = asRecord(value);
+  return {
+    audioBase64: text(row?.audioBase64),
+    sampleRate: count(row?.sampleRate) || 24_000,
+    providerId: text(row?.providerId),
+    voice: text(row?.voice),
+    bytes: count(row?.bytes),
+    characters: count(row?.characters),
+  };
+}
+
+export async function synthesizeVoice(
+  request: VoiceSynthesisRequest,
+  client?: AgentClient,
+): Promise<VoiceSynthesisResult> {
+  const body: Record<string, unknown> = { text: request.text };
+  if (request.providerId !== undefined && request.providerId !== '' && request.providerId !== 'auto') {
+    body.providerId = request.providerId;
+  }
+  if (request.voice !== undefined && request.voice !== '') body.voice = request.voice;
+  return parseVoiceSynthesis(await http(client).postJson<unknown>('/api/periphery/voice/tts', body));
 }
 
 // ---- forge bindings -------------------------------------------------------

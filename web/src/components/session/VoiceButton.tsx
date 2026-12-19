@@ -1,7 +1,10 @@
-// 输入框语音按钮：录音 -> base64 -> /api/periphery/voice/transcribe -> 追加草稿。
+// 输入框语音按钮：录音 → 规范 WAV（16 kHz 单声道 PCM16）→
+// /api/periphery/voice/transcribe → 追加草稿。
 //
-// 能力状态先查 /api/periphery/voice；未配置 H_AGENT_ASR_CMD 或浏览器不支持
-// MediaRecorder 时按钮禁用并给出提示，不假装可用。
+// 能力状态先查 /api/periphery/voice（包含 Provider 列表与当前选择）；没有就绪
+// Provider 或浏览器不支持 MediaRecorder 时按钮禁用并给出提示，不假装可用。
+// 迟到结果（切会话/组件卸载/取消）不会写回草稿；插入被拒绝时转写文本仍留在
+// 本组件的错误提示旁，供用户手动复制或重试。
 import { useEffect, useRef, useState } from 'react';
 import { t as ui } from '../../i18n';
 import {
@@ -9,6 +12,8 @@ import {
   transcribeVoice,
   type VoiceStatus,
 } from '../../api/control/periphery';
+import { blobToCanonicalWav, bytesToBase64, CANONICAL_SAMPLE_RATE } from '../../audio/wav';
+import { voiceErrorText } from '../../audio/voiceErrors';
 
 type VoiceState = 'idle' | 'recording' | 'transcribing';
 
@@ -51,10 +56,11 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
   const [state, setState] = useState<VoiceState>('idle');
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [rejectedText, setRejectedText] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const cancelledRef = useRef(false);
+  const generationRef = useRef(0);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
 
@@ -70,12 +76,13 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
     );
     return () => {
       cancelled = true;
+      generationRef.current += 1;
       const recorder = recorderRef.current;
       if (recorder !== null && recorder.state !== 'inactive') {
-        cancelledRef.current = true;
         recorder.stop();
       }
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     };
   }, []);
 
@@ -90,8 +97,79 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
     streamRef.current = null;
   };
 
+  const selectedProvider = status?.stt?.providers.find(
+    (provider) => provider.id === status.stt?.selection.providerId,
+  );
+  const byteLimit = (() => {
+    const statusLimit = status?.maxBytes ?? 0;
+    const providerLimit = selectedProvider?.capabilities.maxBytes ?? 0;
+    if (statusLimit > 0 && providerLimit > 0) return Math.min(statusLimit, providerLimit);
+    return statusLimit || providerLimit;
+  })();
+  const durationLimit = selectedProvider?.capabilities.maxDurationSeconds ?? 0;
+
+  const submitClip = (blob: Blob, generation: number) => {
+    setState('transcribing');
+    setRejectedText(null);
+    const finish = (text: string) => {
+      if (generation !== generationRef.current) return;
+      setState('idle');
+      const trimmed = text.trim();
+      if (trimmed === '') return;
+      try {
+        onTextRef.current(trimmed);
+      } catch {
+        setRejectedText(trimmed);
+      }
+    };
+    const fail = (err: unknown) => {
+      if (generation !== generationRef.current) return;
+      setState('idle');
+      setError(voiceErrorText(err, 'settings.voice.failed'));
+    };
+    void (async () => {
+      let encoded = '';
+      let mimeType = blob.type || 'audio/webm';
+      try {
+        const wav = await blobToCanonicalWav(blob);
+        if (generation !== generationRef.current) return;
+        if (wav !== null) {
+          const durationSeconds =
+            Math.max(0, wav.length - 44) / (CANONICAL_SAMPLE_RATE * 2);
+          if (durationLimit > 0 && durationSeconds > durationLimit) {
+            setState('idle');
+            setError(ui('settings.voice.tooLong', { v1: String(Math.round(durationLimit)) }));
+            return;
+          }
+          if (byteLimit > 0 && wav.length > byteLimit) {
+            setState('idle');
+            setError(ui('settings.voice.tooLarge', { v1: String(byteLimit) }));
+            return;
+          }
+          encoded = bytesToBase64(wav);
+          mimeType = 'audio/wav';
+        } else {
+          if (byteLimit > 0 && blob.size > byteLimit) {
+            setState('idle');
+            setError(ui('settings.voice.tooLarge', { v1: String(byteLimit) }));
+            return;
+          }
+          encoded = await blobToBase64(blob);
+        }
+      } catch {
+        if (generation !== generationRef.current) return;
+        setState('idle');
+        setError(ui('settings.voice.failed'));
+        return;
+      }
+      if (generation !== generationRef.current) return;
+      transcribeVoice(encoded, mimeType).then(finish, fail);
+    })();
+  };
+
   const start = async () => {
     setError(null);
+    setRejectedText(null);
     if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
       setError(ui('settings.voice.unsupported'));
       return;
@@ -102,49 +180,26 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
       chunksRef.current = [];
-      cancelledRef.current = false;
+      const generation = generationRef.current;
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunksRef.current.push(event.data);
       };
       recorder.onerror = () => {
         stopStream();
+        if (generation !== generationRef.current) return;
         setState('idle');
         setError(ui('settings.voice.failed'));
       };
       recorder.onstop = () => {
         stopStream();
-        if (cancelledRef.current) {
-          cancelledRef.current = false;
+        if (generation !== generationRef.current) {
           setState('idle');
           return;
         }
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mimeType });
         chunksRef.current = [];
-        const limit = status?.maxBytes ?? 0;
-        if (limit > 0 && blob.size > limit) {
-          setState('idle');
-          setError(ui('settings.voice.tooLarge', { v1: String(limit) }));
-          return;
-        }
-        setState('transcribing');
-        blobToBase64(blob).then(
-          (encoded) =>
-            transcribeVoice(encoded, mimeType).then(
-              (text) => {
-                setState('idle');
-                if (text.trim() !== '') onTextRef.current(text.trim());
-              },
-              (err: unknown) => {
-                setState('idle');
-                setError(err instanceof Error ? err.message : String(err));
-              },
-            ),
-          () => {
-            setState('idle');
-            setError(ui('settings.voice.failed'));
-          },
-        );
+        submitClip(blob, generation);
       };
       setState('recording');
       setSeconds(0);
@@ -163,8 +218,8 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
   };
 
   const cancel = () => {
+    generationRef.current += 1;
     const recorder = recorderRef.current;
-    cancelledRef.current = true;
     if (recorder !== null && recorder.state !== 'inactive') {
       recorder.stop();
     } else {
@@ -211,6 +266,11 @@ export function VoiceButton({ onText, disabled = false, className }: VoiceButton
       ) : null}
       {error !== null ? (
         <span className="voice-button-error" role="alert">{error}</span>
+      ) : null}
+      {rejectedText !== null ? (
+        <span className="voice-button-error" role="alert" data-testid="voice-button-rejected">
+          {ui('settings.voice.insertRejected', { v1: rejectedText })}
+        </span>
       ) : null}
     </span>
   );

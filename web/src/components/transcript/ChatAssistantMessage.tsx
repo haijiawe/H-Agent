@@ -12,6 +12,7 @@ import type {
 } from '../../vendor/chat/contract/slots';
 import { AssistantNodeView } from '../../vendor/chat/chat/AssistantNodeView';
 import { t as ui } from '../../i18n';
+import { ReadAloudButton } from './ReadAloudButton';
 import {
   loadImage, renderFactorySlot, renderSlot as slotRenderSlot, t, useDisclosure,
   useGroupAction, usePresentation,
@@ -91,6 +92,11 @@ export const ChatAssistantMessage = memo(function ChatAssistantMessage({ row }: 
   return (
     <>
       <AssistantNodeView {...props} />
+      {!row.streaming && row.text.trim() !== '' && (
+        <div className="assistant-read-aloud" data-testid="assistant-read-aloud">
+          <ReadAloudButton text={row.text} />
+        </div>
+      )}
       {row.stopReason === 'max_tokens' && (
         <div className="assistant-max-tokens-notice" role="status" data-testid="max-tokens-notice">
           {ui('已达到本次回复的 token 上限，回答可能被截断。')}

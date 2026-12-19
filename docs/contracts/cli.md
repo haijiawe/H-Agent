@@ -117,7 +117,9 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent connector <command>` | — | installed connectors, a check result, or the connector's own output on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent share <command>` | — | a share link (view or chat), the share list, or a revoke result on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent forge <command>` | `--json` (list/refresh) | bound PR/MR rows, a bind/refresh result, or a remove result on stdout; diagnostics on stderr | `0`, `1` or `2` |
-| `h-agent voice <file>` | `--json` | the transcript on stdout (or JSON with `--json`); diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent voice <file>` | `--json`, `--provider <id>`, `--language <hint>` | the transcript on stdout (or JSON with `--json`); diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent voice --status` | `--json` | selected and available STT/TTS providers, preferences, and preparation state | `0` |
+| `h-agent voice --speak <text>` | `--out <wav>`, `--provider <id>`, `--voice <id>`, `--json` | writes a mono PCM16 WAV to `--out`; JSON summary with `--json` | `0`, `1` or `2` |
 | `h-agent sdk [flags]` | `--workspace`, `--data-dir`, `--model`, `--mode` | one JSON-RPC 2.0 frame per line on stdout and nothing else; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
@@ -194,7 +196,7 @@ usage:
   h-agent connector <command>    install, inspect or run third-party CLI connectors
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
-  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message

@@ -105,4 +105,56 @@ describe('VoiceButton', () => {
     expect(api.transcribeVoice).not.toHaveBeenCalled();
     expect(onText).not.toHaveBeenCalled();
   });
+
+  it('converts a recording to a canonical 16 kHz WAV before uploading', async () => {
+    api.getVoiceStatus.mockResolvedValue({ configured: true, maxBytes: 1024, accepts: ['audio/wav'], tempDir: '' });
+    api.transcribeVoice.mockResolvedValue('canonical');
+    vi.stubGlobal('MediaRecorder', FakeRecorder);
+    class FakeAudioContext {
+      async decodeAudioData() {
+        return {
+          numberOfChannels: 1,
+          length: 2,
+          sampleRate: 32000,
+          getChannelData: () => new Float32Array([0, 0.5]),
+        };
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+    class FakeOfflineAudioContext {
+      destination = {};
+      constructor(_channels: number, _length: number, _rate: number) {}
+      createBuffer(_channels: number, length: number) {
+        return { copyToChannel: () => undefined, data: new Float32Array(length) };
+      }
+      createBufferSource() {
+        return { buffer: null, connect: () => undefined, start: () => undefined };
+      }
+      async startRendering() {
+        return { getChannelData: () => new Float32Array([0, 0.5]) };
+      }
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('OfflineAudioContext', FakeOfflineAudioContext);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) },
+    });
+    const onText = vi.fn();
+    live = mount(<VoiceButton onText={onText} />);
+    await waitFor(() => {
+      const button = live!.container.querySelector<HTMLButtonElement>('[data-testid="voice-button"]');
+      return button !== null && !button.disabled;
+    }, 10000);
+    interact(() => live?.container.querySelector<HTMLButtonElement>('[data-testid="voice-button"]')?.click());
+    await waitFor(() => live!.container.querySelector('[data-testid="voice-button-cancel"]') !== null, 10000);
+    interact(() => live?.container.querySelector<HTMLButtonElement>('[data-testid="voice-button"]')?.click());
+    await waitFor(() => onText.mock.calls.length > 0, 10000);
+    expect(onText).toHaveBeenCalledWith('canonical');
+    expect(api.transcribeVoice).toHaveBeenCalledWith(expect.any(String), 'audio/wav');
+    const encoded = api.transcribeVoice.mock.calls[0]?.[0] as string;
+    expect(atob(encoded).slice(0, 4)).toBe('RIFF');
+  });
 });

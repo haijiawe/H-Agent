@@ -17,7 +17,6 @@ import {
   getForge,
   getIm,
   getShares,
-  getVoiceStatus,
   getWebhooks,
   installConnector,
   pollIm,
@@ -44,10 +43,10 @@ import {
   type ImReport,
   type ShareCreated,
   type ShareRow,
-  type VoiceStatus,
   type WebhookReport,
   type WebhookSourceRow,
 } from '../../api/control/periphery';
+import { VoicePanel } from './VoicePanel';
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -1553,41 +1552,6 @@ function ComputerPanel() {
           ) : null}
         </ul>
       </div>
-    </Card>
-  );
-}
-
-// ---- voice status ---------------------------------------------------------
-
-function VoicePanel() {
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    getVoiceStatus().then(setStatus, (err: unknown) => setError(errorText(err)));
-  }, []);
-
-  return (
-    <Card
-      titleKey="settings.periphery.voice.title"
-      leadKey="settings.periphery.voice.lead"
-      testId="periphery-voice"
-    >
-      {error !== null ? <p className="settings-note settings-provider-error" role="alert">{error}</p> : null}
-      {status !== null ? (
-        <div data-testid="periphery-voice-status">
-          <p className="settings-note">
-            {status.configured ? ui('settings.periphery.voice.ready') : ui('settings.periphery.voice.notConfigured')}
-          </p>
-          {status.hint !== undefined ? <code className="settings-pack-code">{status.hint}</code> : null}
-          <p className="settings-note">
-            {ui('settings.periphery.voice.meta', {
-              v1: String(status.maxBytes),
-              v2: status.accepts.join(', '),
-            })}
-          </p>
-        </div>
-      ) : null}
     </Card>
   );
 }

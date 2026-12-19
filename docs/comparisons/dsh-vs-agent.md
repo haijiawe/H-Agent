@@ -213,7 +213,7 @@ context/compressed, …
 | 持久终端 | `packages/terminal/*`、`tool-terminal` | `pty` 工具：按 agent 所有权隔离、单活跃发送（`pty_send_active`）、等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`stdin_read`/`accepted`（Linux procfs 推断输入等待）、kill 等待退出回收 |
 | 电脑控制治理 | `packages/computer-use` | `computer` 工具：观察/控制授权分离（`authorizedApps` + `authorizedWindows` 窗口级持久授权）、系统输入默认关闭（`allowSystemInput`）、写前观察（`computer_observe_first`）、输入台账与取消释放（`action=release`） |
 | Workflow / PTC | `packages/workflow/*`（Node PTC 进程） | `run_script` 进程内 rquickjs：`phase`/`log` 进度（各 128 条 + `droppedProgress`）、`stopReason`、结构化 `value`、宿主取消/超时中断、`workflow/agent` + `workflow/run` 摘要 |
-| Webhook / 分享 / 语音 | DSH 的 webhook、liveshare、voice-input | 已实现通用 Webhook、Liveshare（view/chat）、`H_AGENT_ASR_CMD` 语音转写 |
+| Webhook / 分享 / 语音 | DSH 的 webhook、liveshare、voice-input/voice-output | 已实现通用 Webhook、Liveshare（view/chat）、多 Provider 语音输入与朗读：云端 STT（DeepSeek ASR / OpenAI-compatible Whisper，可自定义增删）、云端 TTS（DeepSeek TTS / OpenAI-compatible）、本地 `H_AGENT_ASR_CMD` / `command-tts` 与受管 SenseVoice 模型下载准备（推理调本机 `sherpa-onnx-offline`，不内嵌 ONNX）；浏览器录音转 16 kHz WAV，助手消息分句朗读/停止，设置页可管理 Provider/选择/试听/准备 |
 | 文档办公 | `packages/document/*`、`office-kit` | 原生 DOCX/XLSX/PPTX 读写 + `office_render`（LibreOffice 渲染 pdf/png 到临时目录）、`office_recalculate`（临时 profile 重算 xlsx 公式），不改输入文件 |
 | 嵌入接口 | ACP / SDK profile | `h-agent sdk`：stdio 换行分帧 JSON-RPC 2.0，会话新建/恢复/关闭、异步 prompt、delta/事件通知、取消、排队 |
 | 桌面壳 | Electron 应用 + Desktop Host | 无，只有 CLI + 本地 Web |

@@ -421,7 +421,7 @@ usage:
   h-agent connector <command>    install, inspect or run third-party CLI connectors
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
-  h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
