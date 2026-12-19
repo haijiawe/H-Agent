@@ -2,5 +2,6 @@
 
 这里放文档引用的截图和独立设计稿。
 
-- `h-agent-session.png`、`h-agent-details.png`：首页与右栏截图。
+- `h-agent-session.png`：构建台主会话截图（左侧历史会话与最近活动，中间会话与工具，右侧子代理团队、任务计划、上下文账和本轮改动）。
+- `h-agent-details.png`：子代理对话截图（中间子代理对话与回执，右侧信息栏保持可见）。
 - `subagent-flow.html`：子代理流程的独立 HTML 设计稿。

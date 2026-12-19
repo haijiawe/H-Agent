@@ -13,15 +13,15 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [为什么是 H-Agent](#为什么是-h-agent) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
+[快速开始](#快速开始) · [核心能力](#核心能力) · [接入其他项目](#接入其他项目) · [为什么是 H-Agent](#为什么是-h-agent) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
 
 </div>
 
-![H-Agent 会话界面](docs/assets/h-agent-session.png)
+![H-Agent 构建台会话界面](docs/assets/h-agent-session.png)
 
-<p align="center"><sub>真实两轮会话：会话日志、上下文占用、缓存命中与每轮成本都在同一页可见。</sub></p>
+<p align="center"><sub>真实两轮会话：左侧历史会话与最近活动，中间是会话、工具与计划，右侧是子代理团队、任务计划、上下文账和本轮改动。</sub></p>
 
-> **H-Agent 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **0.2.1**，旧品牌兼容层已经移除。
+> **H-Agent 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **0.2.1**。其他项目可以按需接入：Rust 项目同进程嵌入 `h-agent-kernel`，任意语言用 `h-agent web` 做 sidecar，并通过功能模块清单勾选自己要的能力。
 
 ## 30 秒认识
 
@@ -38,19 +38,21 @@
 
 | 能力 | 它解决什么 |
 | --- | --- |
-| **单二进制** | CLI、HTTP/WebSocket 服务、Web UI 和静态资源一起发布；默认只监听本机回环地址 |
-| **只追加日志** | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`；恢复、分叉、压缩和审计共用同一份真相 |
+| **单二进制** | CLI、HTTP/WebSocket 服务、构建台 Web UI 和静态资源一起发布；默认只监听本机回环地址 |
+| **只追加日志** | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`；恢复、分叉、压缩、检查点、定时提问和审计共用同一份真相 |
 | **沙箱与审批** | Windows 默认 AppContainer（package SID 管文件、`internetClient` 管网络、Job Object 管进程树与资源），无 AppContainer 时回退写受限令牌；Linux bwrap 优先 / 严格网络 allowlist / Landlock 回退；macOS `sandbox-exec`；一个约束都装不上就拒绝启动 |
-| **会话生命周期** | 中断恢复、继续、分叉、压缩、导入、SQLite FTS5 检索 |
-| **多模型线路** | OpenAI-compatible、Anthropic、Gemini、Responses；共用 SSE、取消和用量记录 |
-| **工具与扩展** | 内置工具、MCP、Skills、工作台、专家名册、本地插件协议 |
-| **子代理与团队** | 子代理目录、并行 worker、共享任务板；长任务可以拆开跑 |
-| **Web 控制台** | 三列会话外壳与可展开右栏：工具、子代理、交付、成本、团队在同一上下文里 |
+| **会话生命周期** | 中断恢复、继续、分叉、压缩、检查点恢复、定时提问、标题刷新、导入、SQLite FTS5 检索 |
+| **多模型与语音** | OpenAI-compatible、Anthropic、Gemini、Responses；共用 SSE、取消和用量记录；语音输入与朗读可接多 Provider STT/TTS |
+| **工具与扩展** | 内置工具、PTC `run_script`（结构化结果 / 后台作业 / 取消）、MCP（含 `h-agent mcp import` 跨工具导入）、Skills、工作台、专家名册、动态 UI 插件、Office 页面渲染与公式重算 |
+| **子代理与团队** | 子代理目录、一次性 / fork / 进程后端、实时信箱与取消、结构化回执、并行 worker、共享任务板（租约与 CAS）；长任务可以拆开跑 |
+| **自动化与外围** | 生命周期 Hook（含外部 Hook 可视化）、连接器账号、Webhook/IM 回复桥、GitHub/GitLab forge、分享 / LiveShare、电脑操作治理 |
+| **Web 构建台** | 历史会话 / 最近活动、会话与子代理对话、右栏团队 / 任务计划 / 上下文账 / 本轮改动；可停靠文件工作台、运行、计划、手稿、轨迹、后台任务、改动、浏览器预览、桌面投屏和终端（行式终端 + `full-access` 下的持久交互 PTY） |
+| **按需接入** | Rust 项目同进程依赖 `h-agent-kernel`；任意语言用 `h-agent web` sidecar 走 HTTP/WebSocket；安装向导按 `scripts/integrate/features/` 的功能模块让用户逐项勾选 |
 | **自我进化** | 发现摩擦、隔离修复、全量门禁、复测、代际标签、只读审核 |
 
-右栏把工具调用、子代理、交付检查、成本和团队放在同一个会话上下文里：
+子代理在独立中栏里展开对话与回执，右侧信息栏继续显示子代理团队、任务计划、上下文账和本轮改动：
 
-![H-Agent 右栏详情](docs/assets/h-agent-details.png)
+![H-Agent 子代理对话与右侧信息栏](docs/assets/h-agent-details.png)
 
 ## 为什么是 H-Agent
 
@@ -116,6 +118,14 @@ pwsh -File check.ps1
 `tests/browser/check.mjs` 启动本机 Chrome/Edge，覆盖会话页、审批、详情面板、窄屏和手机宽度；
 本机用 `node tests/browser/check.mjs --browser <path>` 显式指定浏览器。`make check` 只在装了
 GNU make 的机器上可用；没有 make 时直接跑 `check.ps1`，不要声称 `make check` 通过。
+
+## 接入其他项目
+
+- **Rust 同进程**：依赖 `h-agent-kernel` 门面，按需装配回合循环、工具、沙箱、审批、Hooks、多代理等模块。
+- **任意语言 sidecar**：拉起 `h-agent web`，通过 HTTP/WebSocket 协议 1 使用完整产品面。
+- **让 agent 帮你选装**：目标项目加载 [`skills/h-agent-install/SKILL.md`](skills/h-agent-install/SKILL.md)，或运行 `node scripts/integrate/install-agent.mjs --list` 查看功能目录并让用户勾选。
+
+功能目录按模块分文件夹放在 [`scripts/integrate/features/`](scripts/integrate/features/)（`basic`、`llm`、`tools`、`sandbox`、`workbench`、`approval`、`hooks`、`store`、`multi-agent`、`periphery`、`sidecar-ui`）。详见 [接入内核](docs/guides/33-integrating-kernel.md) 与 [内核基础](docs/guides/32-kernel-basics.md)。
 
 ## 自我进化
 
@@ -184,6 +194,8 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 | [架构与安全](docs/manual/architecture.md) | 事件日志、执行流程、crate 分层 |
 | [参考与运维](docs/manual/reference.md) | CLI、HTTP/WS、构建、发布、边界 |
 | [验证记录与限制](docs/manual/verification.md) | 本机实测证据与明确不声称的能力 |
+| [接入内核](docs/guides/33-integrating-kernel.md) | 把 H-Agent 按需接入其他项目：接入形态、功能模块、安装向导 |
+| [内核基础](docs/guides/32-kernel-basics.md) | 同进程嵌入与最小装配 |
 | [自我进化的代际](docs/records/28-self-evolution-generations.md) | 两代记录、审核输出与门禁语义 |
 | [AGENTS.md](AGENTS.md) | 写代码之前必须遵守的规则 |
 | [docs/contracts/README.md](docs/contracts/README.md) | 冻结的事件、CLI、HTTP/WS 与 crate 表面 |
@@ -193,7 +205,7 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 - 项目仍在早期开发，版本与接口会变；以 `docs/contracts/` 的冻结契约为准。
 - Windows 是主开发平台；Linux 与 macOS 由 CI 覆盖，但本机未逐一验证。
 - **Windows 沙箱默认 AppContainer，回退时只限制写。** AppContainer 路径用 package SID 管读写、`internetClient` 管网络、Job Object 管进程树与资源；主机没有 AppContainer，或配置了 `net_allowlist` 时，回退到 ACL 受限令牌，此时只限制写、网络仍开放，`enforcement=partial` 会如实报出。Windows 没有按主机名的 allowlist；需要严格 per-host 网络隔离时，用 Linux 的 bwrap 严格路径、容器或远端执行器。
-- Web 终端是“一次一条命令”的行式通路，不提供交互式 ConPTY；独立 `pty` 工具只在 Windows + `full-access` 注册。
+- Web 控制台同时提供行式命令终端与持久交互终端（xterm）：行式终端用于沙箱会话与远端主机，持久 PTY 只对 `full-access` 宿主开放，支持原始输入与窗口缩放；独立 `pty` 工具也只在 Windows + `full-access` 注册。
 - 交叉目标 release 构建只做编译检查，不链接；真正的原生产物由对应 CI runner 产出。
 - `https://` 与自定义 CA 路径已对着脚本化服务器验证；四种 provider 的真实回合走过 loopback 网关，但没有对每家厂商的 TLS 端点逐一验证。
 
