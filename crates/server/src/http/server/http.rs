@@ -78,8 +78,13 @@ impl Response {
         head.push_str("Content-Length: ");
         head.push_str(&self.body.len().to_string());
         head.push_str("\r\nConnection: close\r\n\r\n");
-        stream.write_all(head.as_bytes())?;
-        stream.write_all(&self.body)?;
+        // One write keeps the head and body in the same TCP segment. Writing
+        // them separately lets Nagle wait for a delayed ACK on Windows, which
+        // adds tens of milliseconds to every JSON response.
+        let mut response = Vec::with_capacity(head.len() + self.body.len());
+        response.extend_from_slice(head.as_bytes());
+        response.extend_from_slice(&self.body);
+        stream.write_all(&response)?;
         stream.flush()
     }
 }
