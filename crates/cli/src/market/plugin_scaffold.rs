@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 const NODE_TEMPLATE: &str = include_str!("../../templates/plugin/node.js.tmpl");
 const PYTHON_TEMPLATE: &str = include_str!("../../templates/plugin/python.py.tmpl");
 const README_TEMPLATE: &str = include_str!("../../templates/plugin/README.md.tmpl");
+const UI_TEMPLATE: &str = include_str!("../../templates/plugin/ui.html.tmpl");
 
 /// Which runtime the entry file and template come from.
 pub struct Kind {
@@ -93,6 +94,20 @@ pub fn generate(
     description: &str,
     force: bool,
 ) -> Result<Outcome, Reject> {
+    generate_with_ui(root, name, kind, description, force, false)
+}
+
+/// Same as [`generate`], and when `with_ui` is set also writes a sandboxed
+/// iframe panel (`ui/index.html`) declared through `contributes.ui` in the same
+/// `plugin.json`, so one package carries both its tools and its interface.
+pub fn generate_with_ui(
+    root: &Path,
+    name: &str,
+    kind: &Kind,
+    description: &str,
+    force: bool,
+    with_ui: bool,
+) -> Result<Outcome, Reject> {
     if !h_agent_plugin::is_valid_name(name) {
         return Err(Reject::Usage(format!(
             "{name:?} is not a legal plugin name; the name becomes a directory and a tool \
@@ -119,13 +134,21 @@ pub fn generate(
     } else {
         crate::one_line(description.trim())
     };
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "name": name,
         "version": "0.1.0",
         "description": description,
         "runtime": kind.runtime,
         "entry": kind.entry,
     });
+    if with_ui {
+        manifest["contributes"] = serde_json::json!({
+            "ui": {
+                "entry": "index.html",
+                "title": name,
+            }
+        });
+    }
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|err| Reject::Failed(format!("cannot build the manifest: {err}")))?;
 
@@ -136,18 +159,32 @@ pub fn generate(
         ("__RUNTIME__", kind.runtime),
         ("__ENTRY__", kind.entry),
     ];
-    let files = [
-        ("plugin.json", manifest),
-        (kind.entry, fill(kind.body, &substitutions)),
-        ("README.md", fill(README_TEMPLATE, &substitutions)),
+    let mut files: Vec<(String, String)> = vec![
+        ("plugin.json".to_string(), manifest),
+        (kind.entry.to_string(), fill(kind.body, &substitutions)),
+        (
+            "README.md".to_string(),
+            fill(README_TEMPLATE, &substitutions),
+        ),
     ];
+    if with_ui {
+        files.push((
+            "ui/index.html".to_string(),
+            fill(UI_TEMPLATE, &substitutions),
+        ));
+    }
     for (file_name, body) in &files {
         let path = directory.join(file_name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                Reject::Failed(format!("cannot create {}: {err}", parent.display()))
+            })?;
+        }
         std::fs::write(&path, body)
             .map_err(|err| Reject::Failed(format!("cannot write {}: {err}", path.display())))?;
     }
 
-    let mut names: Vec<String> = files.iter().map(|(name, _)| (*name).to_string()).collect();
+    let mut names: Vec<String> = files.into_iter().map(|(name, _)| name).collect();
     names.sort();
     Ok(Outcome {
         directory,
@@ -330,6 +367,26 @@ mod tests {
         let manifest = std::fs::read_to_string(root.join("plain/plugin.json")).expect("manifest");
         let parsed: serde_json::Value = serde_json::from_str(&manifest).expect("json");
         assert_eq!(parsed["description"], "a plain plugin");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ui_scaffold_writes_a_sandboxed_panel_and_declares_it_in_the_manifest() {
+        let root = scratch("ui");
+        let outcome = generate_with_ui(&root, "panel", &node(), "shows a panel", false, true)
+            .expect("generate ui");
+        assert!(outcome.files.contains(&"ui/index.html".to_string()));
+        let manifest = std::fs::read_to_string(root.join("panel/plugin.json")).expect("manifest");
+        let parsed: serde_json::Value = serde_json::from_str(&manifest).expect("json");
+        assert_eq!(parsed["contributes"]["ui"]["entry"], "index.html");
+        assert_eq!(parsed["contributes"]["ui"]["title"], "panel");
+        let panel = std::fs::read_to_string(root.join("panel/ui/index.html")).expect("panel");
+        assert!(panel.contains("panel 面板"), "{panel}");
+        assert!(!panel.contains("__NAME__") && !panel.contains("__TITLE__"));
+        let host = h_agent_plugin::Host::start(&root);
+        let (found, broken) = host.discover();
+        assert!(broken.is_empty(), "{broken:?}");
+        assert_eq!(found.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

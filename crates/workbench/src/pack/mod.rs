@@ -161,7 +161,8 @@ pub struct Workbench {
     pub experts: Vec<String>,
     /// A model override, when the pack names one.
     pub model: Option<String>,
-    /// Built-in preset plugin ids composed by this pack, in declaration order.
+    /// Built-in preset plugin ids composed by this pack, plus installed-plugin
+    /// names it references, in declaration order.
     pub plugins: Vec<String>,
     /// The body after the fence, byte for byte. This is the system prompt.
     pub prompt: String,
@@ -177,14 +178,33 @@ impl Workbench {
         self.tools.iter().any(|name| name == "*")
     }
 
-    /// The preset plugin descriptors this pack composes, in declaration order.
-    /// A pack produced by parsing has validated ids; an unknown id cannot be
-    /// present here, and a silently edited struct still yields only known ones.
+    /// The built-in plugin descriptors this pack composes, in declaration order.
+    /// External plugin names are not descriptors here; the host resolves them
+    /// against installed plugins, and a silently edited struct still yields only
+    /// known built-ins.
     pub fn plugin_descriptors(&self) -> Vec<&'static crate::plugins::PresetPlugin> {
         self.plugins
             .iter()
             .filter_map(|id| crate::plugins::find(id))
             .collect()
+    }
+
+    /// Installed external plugin names this mode composes, in declaration order.
+    ///
+    /// Each name is a legal plugin name validated at parse time. Whether the
+    /// plugin is actually installed is resolved by the host at turn build time;
+    /// a missing one is a refusal there, not a silent omission.
+    pub fn external_plugins(&self) -> Vec<&str> {
+        self.plugins
+            .iter()
+            .map(String::as_str)
+            .filter(|id| crate::plugins::find(id).is_none())
+            .collect()
+    }
+
+    /// True when `id` names a built-in plugin in this pack.
+    pub fn is_builtin_plugin(&self, id: &str) -> bool {
+        crate::plugins::find(id).is_some()
     }
 
     /// The persona body plus every composed plugin's prompt section.
@@ -430,6 +450,7 @@ pub fn builtin() -> Result<Set> {
     const CODING: &str = include_str!("../../../../workbenches/coding/WORKBENCH.md");
     const WRITING: &str = include_str!("../../../../workbenches/writing/WORKBENCH.md");
     const PTC: &str = include_str!("../../../../workbenches/ptc/WORKBENCH.md");
+    const CREATOR: &str = include_str!("../../../../workbenches/creator/WORKBENCH.md");
     let mut items = Vec::new();
     for (slug, text) in [
         ("general", GENERAL),
@@ -437,6 +458,7 @@ pub fn builtin() -> Result<Set> {
         ("coding", CODING),
         ("writing", WRITING),
         ("ptc", PTC),
+        ("creator", CREATOR),
     ] {
         let source = format!("workbenches/{slug}/{PACK_FILE}");
         items.push(parse_pack(text.as_bytes(), &source, Some(slug), true)?);
@@ -477,7 +499,15 @@ pub fn missing_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
 ///
 /// Deny wins over allow, so a pack cannot re-grant what it subtracted. The order
 /// is the caller's, which keeps a registry's sorted listing sorted.
-pub fn effective_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
+/// Tool names contributed by the external plugins this mode composes that
+/// actually loaded for this turn. The host computes `loaded` from the plugin
+/// handshakes (empty when a mode composes only built-ins, or when an external
+/// plugin failed to load).
+pub fn effective_tools_with_external(
+    pack: &Workbench,
+    available: &[String],
+    external_tools: &[String],
+) -> Vec<String> {
     let plugin_tools = pack.plugin_tools();
     available
         .iter()
@@ -485,10 +515,15 @@ pub fn effective_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
             pack.unrestricted()
                 || pack.tools.iter().any(|want| want == *name)
                 || plugin_tools.iter().any(|want| want == name)
+                || external_tools.iter().any(|want| want == *name)
         })
         .filter(|name| !pack.deny.iter().any(|blocked| blocked == *name))
         .cloned()
         .collect()
+}
+
+pub fn effective_tools(pack: &Workbench, available: &[String]) -> Vec<String> {
+    effective_tools_with_external(pack, available, &[])
 }
 
 /// `^[a-z0-9][a-z0-9-]{0,63}$`.

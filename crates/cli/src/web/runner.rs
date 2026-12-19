@@ -30,6 +30,105 @@ pub(super) struct TurnEnv {
     pub(super) selected: String,
 }
 
+/// One file's identity for the capability fingerprint: path, size, mtime.
+type FingerprintFile = (String, u64, u128);
+
+/// Walk `root` up to `depth` directory levels, collecting files (all files, or
+/// only those named `only`). Symlinks are skipped so a link back to an ancestor
+/// cannot make the walk loop.
+fn collect_capability_files(
+    root: &std::path::Path,
+    depth: usize,
+    only: Option<&str>,
+    out: &mut Vec<FingerprintFile>,
+) {
+    if depth == 0 || out.len() >= 20_000 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= 20_000 {
+            return;
+        }
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            collect_capability_files(&path, depth - 1, only, out);
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        if let Some(name) = only {
+            if entry.file_name().to_string_lossy() != name {
+                continue;
+            }
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        out.push((
+            path.to_string_lossy().into_owned(),
+            metadata.len(),
+            modified,
+        ));
+    }
+}
+
+/// A cheap identity for every file that decides what the next host build can do:
+/// mode definitions (`WORKBENCH.md`), plugin manifests and bundles, UI plugin
+/// panels, and skill files. `host_for` compares this on every turn, so a tool
+/// or mode the creator wrote with ordinary file tools takes effect on the next
+/// turn without the user clicking reload or restarting the process.
+fn capability_fingerprint(env: &TurnEnv) -> String {
+    let mut roots: Vec<(PathBuf, usize, Option<&'static str>)> = Vec::new();
+    for root in env.cfg.workbench_roots() {
+        roots.push((PathBuf::from(root), 3, Some("WORKBENCH.md")));
+    }
+    roots.push((PathBuf::from(env.cfg.plugin_root()), 3, None));
+    roots.push((env.data_dir.join("plugins"), 3, None));
+    roots.push((env.data_dir.join("ui-plugins"), 3, None));
+    roots.push((env.data_dir.join("market").join("bundles"), 3, None));
+    for root in env.cfg.skill_roots() {
+        roots.push((PathBuf::from(root), 8, Some("SKILL.md")));
+    }
+    let mut seen_roots: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut files: Vec<FingerprintFile> = Vec::new();
+    for (root, depth, only) in roots {
+        if root.as_os_str().is_empty() {
+            continue;
+        }
+        if !seen_roots.insert(root.to_string_lossy().into_owned()) {
+            continue;
+        }
+        collect_capability_files(&root, depth, only, &mut files);
+    }
+    files.sort();
+    let mut out = String::new();
+    for (path, len, modified) in files {
+        out.push_str(&path);
+        out.push('|');
+        out.push_str(&len.to_string());
+        out.push('|');
+        out.push_str(&modified.to_string());
+        out.push('\n');
+    }
+    out
+}
+
 /// One `WebRunner` per session, in least-recently-used order. The server asks
 /// for a runner on every message; this cache is what keeps the resident host
 /// (and its frozen system prompt) alive across turn boundaries.
@@ -426,6 +525,10 @@ pub(super) struct ResidentHost {
     /// process counter, and the next turn drops this host rather than answering
     /// with a tool registry the operator has already changed.
     pub(super) capability_epoch: u64,
+    /// Fingerprint of the mode/plugin/skill files this host was built from.
+    /// Compared alongside `capability_epoch`; a file the creator wrote directly
+    /// changes it and retires this host on the next turn.
+    pub(super) capability_fingerprint: String,
     /// The post-turn extractor, built with the same provider and model as the
     /// turn. `None` means the operator turned automatic extraction off.
     pub(super) memory_extract: Option<crate::memory_extract::MemoryExtractor>,
@@ -769,6 +872,11 @@ impl WebRunner {
         // the resident host was built before it. Read before taking the hosts
         // lock, because this opens the log and the lock is held across a build.
         let slug = crate::workbenches::slug_in_force(&log_path, &self.env.selected)?;
+        // A mode or plugin written by the creator with ordinary file tools, or
+        // saved from the settings page, must be visible without a restart. A
+        // fixed test set treats reload as a no-op; a failed scan keeps the last
+        // good set.
+        let _ = self.env.workbenches.reload();
         let approve = self.approve_for(&log_path, session_id)?;
         let sandbox = self.sandbox_for(&log_path, session_id)?;
         let exec_sandbox = if self.exec_sandboxes.is_empty() {
@@ -809,6 +917,7 @@ impl WebRunner {
             .unwrap_or_else(|| self.current_model());
         let model_epoch = self.model_epoch.load(Ordering::SeqCst);
         let capability_epoch = crate::capabilities_epoch::current();
+        let fingerprint = capability_fingerprint(&self.env);
         let mut hosts = self.hosts.lock().expect("web: hosts lock poisoned");
         let now = Instant::now();
         let max = self.env.cfg.web.max_resident_sessions as usize;
@@ -828,6 +937,7 @@ impl WebRunner {
                 && host.model == model
                 && host.model_epoch == model_epoch
                 && host.capability_epoch == capability_epoch
+                && host.capability_fingerprint == fingerprint
             {
                 host.in_flight.fetch_add(1, Ordering::SeqCst);
                 *self
@@ -1117,6 +1227,10 @@ impl WebRunner {
                 ptc_root: runtime.ptc_root(),
             },
         );
+        if !runtime.plugin_prompt().trim().is_empty() {
+            opts.system.push_str("\n\n");
+            opts.system.push_str(runtime.plugin_prompt());
+        }
         opts.workbench = slug.clone();
         // External hooks were loaded before wiring so children inherited them;
         // Host::from_runtime appends this set after plugin hooks.
@@ -1143,6 +1257,7 @@ impl WebRunner {
             model: model.clone(),
             model_epoch,
             capability_epoch,
+            capability_fingerprint: fingerprint,
             memory_extract: crate::memory_extract::MemoryExtractor::from_config(
                 Arc::clone(&self.provider),
                 model.clone(),

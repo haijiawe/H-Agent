@@ -260,6 +260,9 @@ pub struct WiredTools {
     /// the final registry are both in scope, and a host should not have to
     /// name the `Workbench` type to get its own prompt.
     workbench_prompt: Option<String>,
+    /// Prompt sections contributed by loaded external plugins (only plugins
+    /// that declare the `prompts` capability and hold `read_prompt`).
+    plugin_prompt: String,
     /// Whether the model-visible tool surface is the PTC root mode: only
     /// `run_script` advertised, every other allowed tool reachable from inside
     /// a script. Computed once at build from `ptc.enabled && ptc.root`.
@@ -442,6 +445,12 @@ impl WiredTools {
     /// to ask a plugin something out of band — the tools hold their own `Arc`.
     pub fn plugins(&self) -> Option<&Arc<h_agent_plugin::Host>> {
         self.plugins.as_ref()
+    }
+
+    /// Prompt sections contributed by loaded external plugins. Empty when no
+    /// loaded plugin declares prompts (or none holds `read_prompt`).
+    pub fn plugin_prompt(&self) -> &str {
+        &self.plugin_prompt
     }
 
     /// The hook seams a loaded plugin contributed. Empty means the loop runs
@@ -825,22 +834,59 @@ fn register_unique_with_rule(
     true
 }
 
-/// Loads enabled plugins and registers their tools.
+/// Loads enabled plugins (global `plugins.enabled` plus the external plugins
+/// the active mode composes) and registers their tools.
+///
+/// A plugin enabled globally that fails to load stays a note, as before. A
+/// plugin the active mode names in `plugins:` is a requirement: failing to load
+/// it refuses the turn instead of silently dropping a capability the mode
+/// promised.
 fn register_plugins(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
     bridge_rules: &mut Vec<h_agent_tool::Rule>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
-) -> (Option<Arc<h_agent_plugin::Host>>, h_agent_agent::Hooks) {
+) -> h_agent_core::Result<(
+    Option<Arc<h_agent_plugin::Host>>,
+    h_agent_agent::Hooks,
+    Vec<String>,
+    String,
+)> {
     // --- Plugins -----------------------------------------------------------
-    // A plugin is a child process the operator named in `plugins.enabled`. The
-    // host is started here but spawns nothing until a plugin is loaded, and a
-    // plugin that fails to load is a note rather than a failed turn: one broken
+    // A plugin is a child process the operator named in `plugins.enabled` or
+    // the active mode named in its `plugins:` list. The host is started here but
+    // spawns nothing until a plugin is loaded, and a globally enabled plugin
+    // that fails to load is a note rather than a failed turn: one broken
     // third-party process must not cost the operator their session.
     let mut plugin_host: Option<Arc<h_agent_plugin::Host>> = None;
     let mut plugin_hooks = h_agent_agent::Hooks::none();
-    if !options.cfg.plugins.enabled.is_empty() {
+    let mut mode_tools: Vec<String> = Vec::new();
+    let mut plugin_prompt = String::new();
+    let mode_external: Vec<&str> = options
+        .workbench
+        .map(|pack| pack.external_plugins())
+        .unwrap_or_default();
+    let mode_slug = options
+        .workbench
+        .map(|pack| pack.slug.as_str())
+        .unwrap_or("");
+    let mut active: Vec<(String, bool)> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for name in &options.cfg.plugins.enabled {
+        let name = name.trim();
+        if !name.is_empty() && seen.insert(name.to_string()) {
+            active.push((name.to_string(), false));
+        }
+    }
+    for name in &mode_external {
+        if seen.insert((*name).to_string()) {
+            active.push(((*name).to_string(), true));
+        } else if let Some(entry) = active.iter_mut().find(|(seen_name, _)| seen_name == name) {
+            entry.1 = true;
+        }
+    }
+    if !active.is_empty() {
         let mut host = h_agent_plugin::Host::start(options.cfg.plugin_root());
         // Read market-installed bundles too, so a plugin enabled by name is found
         // whether it was hand-installed under plugins/ or installed by the market.
@@ -850,11 +896,9 @@ fn register_plugins(
                 .join("bundles"),
         );
         let host = Arc::new(host);
-        for name in &options.cfg.plugins.enabled {
-            let name = name.trim();
-            if name.is_empty() {
-                continue;
-            }
+        let mut prompt_sections: Vec<String> = Vec::new();
+        for (name, required_by_mode) in &active {
+            let name = name.as_str();
             match host.load(name) {
                 Ok(loaded) => {
                     let version = &loaded.handshake.version;
@@ -906,9 +950,51 @@ fn register_plugins(
                         }
                         plugin_hooks.push(bridges::plugin_hook(Arc::clone(&host), name));
                     }
+                    // Prompt contribution is opt-in twice: the plugin must claim
+                    // the `prompts` capability and hold `read_prompt`.
+                    if capabilities.prompts && loaded.manifest.allows("read_prompt") {
+                        match host.prompts(name) {
+                            Ok(prompts) => {
+                                for prompt in prompts {
+                                    match host.prompt_text(name, &prompt.name) {
+                                        Ok(text) if !text.trim().is_empty() => {
+                                            prompt_sections.push(format!(
+                                                "### Plugin `{name}`: `{}`\n\n{}",
+                                                prompt.name,
+                                                text.trim_end()
+                                            ));
+                                        }
+                                        Ok(_) => {}
+                                        Err(err) => notes.push(format!(
+                                            "plugin {name} prompt {} skipped: {err}",
+                                            prompt.name
+                                        )),
+                                    }
+                                }
+                            }
+                            Err(err) => notes.push(format!("plugin {name} prompts skipped: {err}")),
+                        }
+                    } else if capabilities.prompts {
+                        notes.push(format!(
+                            "plugin {name} declares prompts without read_prompt permission; skipped"
+                        ));
+                    }
                 }
-                Err(err) => notes.push(format!("plugin {name} skipped: {err}")),
+                Err(err) => {
+                    if *required_by_mode {
+                        return Err(h_agent_core::Error::new(
+                            h_agent_core::ErrorKind::Invalid,
+                            format!(
+                                "workbench {mode_slug:?} requires plugin {name:?}, which failed to load: {err}"
+                            ),
+                        ));
+                    }
+                    notes.push(format!("plugin {name} skipped: {err}"));
+                }
             }
+        }
+        if !prompt_sections.is_empty() {
+            plugin_prompt = prompt_sections.join("\n\n");
         }
         for (plugin, spec) in host.all_tools() {
             let remote = spec.name.clone();
@@ -917,6 +1003,9 @@ fn register_plugins(
                 // Two plugins cannot share a tool name once namespaced, so a
                 // duplicate here means the same plugin was listed twice.
                 continue;
+            }
+            if mode_external.iter().any(|wanted| *wanted == plugin) {
+                mode_tools.push(name.clone());
             }
             // `h_agent_plugin::ToolSpec` is the plugin's own copy of the shape (the
             // plugin crate does not depend on the LLM crate), so the host's answer
@@ -945,7 +1034,7 @@ fn register_plugins(
         plugin_host = Some(host);
     }
 
-    (plugin_host, plugin_hooks)
+    Ok((plugin_host, plugin_hooks, mode_tools, plugin_prompt))
 }
 
 /// Builds the full tool set for one command.
@@ -1915,13 +2004,13 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         &shared_bridge_rules,
         &logger,
     );
-    let (plugin_host, plugin_hooks) = register_plugins(
+    let (plugin_host, plugin_hooks, mode_plugin_tools, plugin_prompt) = register_plugins(
         &options,
         &registry,
         &mut bridge_rules,
         &mut contributed,
         &mut notes,
-    );
+    )?;
     // --- Experts -----------------------------------------------------------
     let expert_set = surfaces::find_experts(&options, &mut notes);
     surfaces::register_expert_tool(&options, &registry, &mut bridge_rules, &expert_set);
@@ -1953,8 +2042,13 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // Applied *before* the team and subagent bridges, because both hand a copy
     // of this registry to a child. Filtering afterwards would leave a delegated
     // turn holding tools the pack denied — the one thing a deny list must not do.
-    let (registry, allowed) =
-        surfaces::apply_workbench(&options, registry, team_wanted, &mut notes)?;
+    let (registry, allowed) = surfaces::apply_workbench(
+        &options,
+        registry,
+        &mode_plugin_tools,
+        team_wanted,
+        &mut notes,
+    )?;
     let ptc_root = pack_ptc_root || (options.cfg.ptc.enabled && options.cfg.ptc.root);
     if ptc_root && registry.lookup(h_agent_tool::ptc::SCRIPT_TOOL).is_none() {
         return Err(h_agent_core::Error::new(
@@ -2055,6 +2149,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         auto_verify,
         search_core,
         workbench_prompt,
+        plugin_prompt,
         ptc_root,
         spill_bytes: options.cfg.tools.spill_bytes,
         spill_preview_bytes: options.cfg.tools.spill_preview_bytes,

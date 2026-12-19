@@ -744,7 +744,17 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/periphery/ui",
-        purpose: "动态 UI 插件清单（<dataDir>/ui-plugins，静态资源，不执行宿主代码）",
+        purpose: "动态 UI 插件清单（<dataDir>/plugins 的 contributes.ui 与旧 <dataDir>/ui-plugins，静态资源，不执行宿主代码）",
+    },
+    Route {
+        method: "GET",
+        path: "/api/plugins",
+        purpose: "本进程可见的插件目录：内置预设模块、已安装进程插件、市集包与界面插件；不启动插件进程",
+    },
+    Route {
+        method: "POST",
+        path: "/api/plugins/reload",
+        purpose: "重新扫描模式与插件并推进能力纪元；下一轮对话重建工具面，无需重启进程",
     },
     Route {
         method: "GET",

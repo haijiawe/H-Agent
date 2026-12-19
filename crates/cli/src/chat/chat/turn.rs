@@ -797,7 +797,7 @@ fn build_agent(
     } else {
         runtime.catalog()
     };
-    let system = crate::memory_prompt::system_with_memory_query_and_tools_with(
+    let mut system = crate::memory_prompt::system_with_memory_query_and_tools_with(
         Some(pack),
         &inputs.opts.system,
         &setup.data_dir,
@@ -810,6 +810,10 @@ fn build_agent(
             ptc_root: runtime.ptc_root(),
         },
     );
+    if !runtime.plugin_prompt().trim().is_empty() {
+        system.push_str("\n\n");
+        system.push_str(runtime.plugin_prompt());
+    }
     let tools: Option<Arc<dyn h_agent_agent::ToolRunner>> = if tool_less {
         None
     } else {

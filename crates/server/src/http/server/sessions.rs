@@ -249,6 +249,7 @@ impl Server {
             Some("schedules") => self.handle_schedules(request, segments),
             Some("permissions") if segments.len() == 1 => self.handle_permissions(request),
             Some("workbenches") => self.dispatch_workbenches(request, segments),
+            Some("plugins") => self.dispatch_plugins(request, segments),
             Some("presents") if segments.len() == 1 => self.handle_presents(request),
             Some("memory") => self.handle_memory(request, segments),
             Some("search") if segments.len() == 1 => self.handle_search(request),
@@ -764,6 +765,35 @@ impl Server {
         let admin = self.workbench_admin()?;
         let reply = admin.delete_workbench(slug).map_err(control_failure)?;
         Ok(Response::json(200, &reply))
+    }
+
+    fn dispatch_plugins(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        match (segments.len(), request.method.as_str()) {
+            (1, "GET") => {
+                let admin = self.plugin_admin()?;
+                let catalog = admin.plugins().map_err(control_failure)?;
+                Ok(Response::json(200, &catalog))
+            }
+            (2, "POST") if segments[1] == "reload" => {
+                self.prepare_post(request)?;
+                let admin = self.plugin_admin()?;
+                let catalog = admin.reload_plugins().map_err(control_failure)?;
+                Ok(Response::json(200, &catalog))
+            }
+            (1, _) => Err(method_not_allowed("GET")),
+            (2, _) => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        }
+    }
+
+    fn plugin_admin(&self) -> ApiResult<&Arc<dyn crate::control_route::Admin>> {
+        self.shared.options.control_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "the plugin catalog is not available in this process",
+            )
+        })
     }
 
     fn handle_presents(&self, request: &Request) -> ApiResult<Response> {

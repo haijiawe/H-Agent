@@ -242,6 +242,8 @@ the Rust signatures live in the crates' README.md files.
 | 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket：一条常驻交互 shell（仅完全访问宿主） | `101` |
 | 112 | `GET` | `/api/sessions/{id}/guard` | 只读的自动审查、外部 Hook 与终端姿态 | `200` |
 | 113 | `POST` | `/api/sessions/{id}/title` | 按迄今的提示词重新生成会话标题 | `200` |
+| 114 | `GET` | `/api/plugins` | 插件目录：内置预设模块、已安装进程插件、市集包与界面插件 | `200` |
+| 115 | `POST` | `/api/plugins/reload` | 重扫模式与插件并推进能力纪元；下一轮对话自动重建 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1342,8 +1344,18 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 - `POST /api/workbenches` 写 `<root>/<slug>/WORKBENCH.md`，回答 `201` 与同一份详情。`PUT /api/workbenches/{slug}` 替换它；正文 slug 必须为空或等于 URL slug（否则 `422`）。`DELETE /api/workbenches/{slug}` 删除自定义包，回答 `200` 与 `{name, enabled:false, message}`。
 - 正文是 `WorkbenchDraft`：`slug/name/description/emoji/dock/tabs/tools/deny/mcp/search/core/skills/experts/model/prompt`。`tools` 必填且非空；`model` 为 `""` 表示跟随进程；`mcp` 为空/`["*"]` 表示全部服务器，或收窄为名字列表。
 - 保存先解析生成后的文档，通过后才把临时文件改名，所以坏草稿不会破坏旧定义。slug 不可改名；要换身份就克隆。内置包没有文件，不能删除。
-- 保存或删除成功后重扫本进程的包集合，下一次建会话即可选择，不必重启宿主。
+- 保存或删除成功后重扫本进程的包集合并推进能力纪元，下一轮对话（以及下一次建会话）即可生效，不必重启宿主。`WorkbenchDetail.pluginDetails` 会把每个组合插件对照插件目录解析：`source` 为 `builtin`/`process`/`market`/`ui`/`missing`，`status` 为 `ready`/`missing`；外部插件还带 `version`、`permissions` 与 `ui`。
 - 没有接编辑器的进程（库嵌入方）回答 `501`，未知自定义包 `404`，解析器拒绝的草稿 `422`。
+
+### 4.25.2 `/api/plugins` — 插件目录与重扫
+
+一个插件是一份能力包：stdio 工具运行时（`plugin.json`）、可选的沙箱界面面板（通过 `contributes.ui` 声明，资源在 `ui/`）以及可选的提示词段。模式在 `WORKBENCH.md` 的 `plugins:` 里组合它们；内置预设 id 与已安装外部插件名共用同一命名空间。
+
+- `GET /api/plugins` 回答 `PluginCatalog`：`{plugins:[{id,name,source,status,description,version,tools,permissions,ui,path}],errors?,notes?}`。`source` 为 `builtin`/`process`/`market`/`ui`。发现过程不启动插件进程；与内置 id 同名的外部包会记入 `errors`，不覆盖内置插件。目录不携带提示词正文。
+- `POST /api/plugins/reload`（与其他 POST 路由同一 Origin 校验）重扫工作台根、推进能力纪元，并返回带 `notes` 的新目录。下一轮对话会重建运行时宿主、重做插件发现与握手，无需重启进程。
+- Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），所以创造模式直接用文件工具写下的改动下一轮自动生效，无需点击重扫。
+- 模式里点名一个插件即启用它，缺失或加载失败会拒绝构建（`requires plugin "<name>"`）。插件工具以 `<plugin>.<tool>` 注册并并入显式工具白名单，`deny` 仍然最后减。
+- 没有接管理控制的进程回答 `501`。
 
 ### 4.26 `POST /api/sessions/{id}/fork`
 

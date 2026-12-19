@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>__TITLE__</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 20px;
+        background: transparent;
+        color: #1f2328;
+      }
+      @media (prefers-color-scheme: dark) {
+        body { color: #e6e8eb; }
+        .card { background: #1c1f24; border-color: #30363d; }
+        code { background: #262b31; }
+      }
+      .card {
+        border: 1px solid #d8dee4;
+        border-radius: 12px;
+        padding: 18px 20px;
+        background: #ffffff;
+        max-width: 640px;
+      }
+      h1 { margin: 0 0 6px; font-size: 18px; }
+      p { margin: 8px 0; line-height: 1.6; font-size: 14px; }
+      code { padding: 1px 5px; border-radius: 5px; background: #f0f2f5; font-size: 12px; }
+      .hint { opacity: 0.72; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>__TITLE__ 面板</h1>
+      <p>__DESCRIPTION__</p>
+      <p>
+        这是插件 <code>__NAME__</code> 的本地界面，由 <code>ui/index.html</code> 提供。
+        修改这个文件后刷新插件目录或开启新一轮对话即可看到更新。
+      </p>
+      <p class="hint">面板运行在沙箱 iframe 中，不会直接访问宿主页面。</p>
+    </main>
+  </body>
+</html>

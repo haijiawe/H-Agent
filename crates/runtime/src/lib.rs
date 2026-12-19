@@ -155,6 +155,11 @@ impl Runtime {
         self.inner.plugins()
     }
 
+    /// Prompt sections contributed by loaded external plugins.
+    pub fn plugin_prompt(&self) -> &str {
+        self.inner.plugin_prompt()
+    }
+
     /// The hook seams a loaded plugin contributed.
     pub fn hooks(&self) -> &h_agent_agent::Hooks {
         self.inner.hooks()

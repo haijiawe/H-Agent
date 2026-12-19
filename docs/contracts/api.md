@@ -263,6 +263,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket: one persistent interactive shell (full-access hosts only) | `101` |
 | 112 | `GET` | `/api/sessions/{id}/guard` | Read-only auto-review, external hook and terminal posture | `200` |
 | 113 | `POST` | `/api/sessions/{id}/title` | Regenerate a generated session title from the prompts so far | `200` |
+| 114 | `GET` | `/api/plugins` | Plugin catalog: built-in modules, installed packages, market bundles and UI panels | `200` |
+| 115 | `POST` | `/api/plugins/reload` | Rescan modes and plugins, bump the capability epoch; the next turn rebuilds | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1585,10 +1587,39 @@ session chooser needs; these four routes are the editor.
 - A save validates by parsing the generated document before it renames the temp
   file, so a bad draft leaves the old definition intact. Slugs cannot be renamed;
   clone to change identity. Built-in packs have no file and are not deletable.
-- A successful save/delete reloads the process's scan set, so the next session can
-  select the definition without restarting the host.
+- A successful save/delete reloads the process's scan set and bumps the capability
+  epoch, so the next turn (and next session) can select the definition without
+  restarting the host. `WorkbenchDetail.pluginDetails` resolves each composed
+  plugin against the plugin catalog: `source` is `builtin`, `process`, `market`,
+  `ui` or `missing`; `status` is `ready` or `missing`; external entries also
+  carry `version`, `permissions` and `ui`.
 - `501` when the process did not wire an editor (a library embedder), `404` for an
   unknown user pack, `422` for a draft the parser refuses.
+
+### 4.25.2 `/api/plugins` — plugin catalog and reload
+
+A plugin is one capability package: a stdio tool runtime (`plugin.json`),
+an optional sandboxed UI panel declared via `contributes.ui` (`ui/`), and an
+optional prompt section. A mode composes plugins through `plugins:` in its
+`WORKBENCH.md`; built-in preset ids and installed external plugin names share the
+same namespace.
+
+- `GET /api/plugins` answers `PluginCatalog`:
+  `{plugins:[{id,name,source,status,description,version,tools,permissions,ui,path}],errors?,notes?}`.
+  `source` is `builtin`, `process`, `market` or `ui`. Discovery never starts a
+  plugin process; an external package using a built-in id is reported in `errors`
+  and does not shadow the built-in. The catalog never carries prompt bodies.
+- `POST /api/plugins/reload` (same Origin guard as other POST routes) rescans
+  the workbench roots, bumps the capability epoch and answers a fresh catalog
+  with a `notes` entry. The next turn rebuilds its runtime host, re-discovers
+  plugins and re-runs plugin handshakes; no process restart is needed.
+- Web hosts also compare a capability-file fingerprint (mode files, plugin
+  manifests and assets, UI panels, skill files) on every turn, so files written
+  directly by the creator take effect on the next turn without calling reload.
+- Naming a plugin in a mode makes it required for that mode: a missing or broken
+  plugin refuses to build (`requires plugin "<name>"`). Its tools register as
+  `<plugin>.<tool>` and join an explicit tool allow list; `deny` still wins.
+- `501` when the process wired no admin control.
 
 ### 4.26 `POST /api/sessions/{id}/fork`
 

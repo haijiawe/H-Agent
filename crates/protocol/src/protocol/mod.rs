@@ -330,7 +330,7 @@ pub struct WorkbenchDetail {
     pub path: String,
 }
 
-/// One resolved preset plugin, for the configuration view.
+/// One plugin in a mode's configuration view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchPluginDetail {
@@ -342,6 +342,65 @@ pub struct WorkbenchPluginDetail {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// Where the plugin comes from: `builtin` for a compiled-in preset module,
+    /// `process` for an installed stdio plugin, `ui` for a legacy UI-only
+    /// plugin, or `missing` when the mode names a plugin that is not installed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// `ready` or `missing`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<PluginUi>,
+}
+
+/// An iframe panel an installed plugin contributes to the workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginUi {
+    /// Entry page relative to the plugin's `ui/` directory.
+    pub entry: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+/// One entry in `GET /api/plugins`: every capability package this host can
+/// see, whether or not a mode currently composes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInfo {
+    pub id: String,
+    pub name: String,
+    /// `builtin`, `process`, `ui` or `market`.
+    pub source: String,
+    /// `ready`, `missing` or `error`.
+    pub status: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<PluginUi>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+}
+
+/// `GET /api/plugins`: the host's plugin catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginCatalog {
+    pub plugins: Vec<PluginInfo>,
+    /// Manifests that could not be read, as `path: reason`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    /// How many modes or plugin entries reloaded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// The editable fields of one agent definition.

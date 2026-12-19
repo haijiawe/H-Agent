@@ -1,15 +1,16 @@
-//! Preset plugins: the feature modules a workbench composes.
+//! Preset plugins: the feature modules a mode composes.
 //!
-//! A workbench pack is still the preset — its body is the persona prompt and
-//! its `tools`/`deny`/`core` fields decide the tool policy. `plugins:` lists
-//! which built-in feature modules the preset composes by id. Each plugin can
-//! contribute an extra prompt section and a runtime mode (today `ptc-root`);
-//! its `tools` list is descriptive metadata used by the config view.
+//! A workbench pack is the mode — its body is the persona prompt and its
+//! `tools`/`deny`/`core` fields decide the tool policy. `plugins:` lists which
+//! capabilities the mode composes: built-in modules from [`BUILTIN`] and, by
+//! plugin name, installed external plugins. Each built-in plugin can contribute
+//! an extra prompt section and a runtime mode (today `ptc-root`); its `tools`
+//! list is descriptive metadata used by the config view.
 //!
-//! The registry is closed on purpose: a typo in a plugin id is refused when the
-//! pack is read, not silently ignored. Tool-adding plugins (process stdio, MCP)
-//! remain separate and register their tools into the normal registry; preset
-//! plugins decide how the preset presents and composes capabilities.
+//! Built-in ids are closed and validated here. Any other id must still be a
+//! legal plugin name; it is resolved against the installed plugin catalog by
+//! the host (CLI/runtime), which refuses a mode that names a missing plugin
+//! rather than silently dropping it.
 
 use crate::error::{Error, ErrorKind, Result};
 
@@ -182,6 +183,23 @@ pub const BUILTIN: &[PresetPlugin] = &[
         prompt: "",
         mode: Some("ptc-root"),
     },
+    PresetPlugin {
+        id: "plugin-dev",
+        name: "插件与模式开发",
+        description: "编写、安装、验证 H-Agent 插件和模式，并让改动在下一轮立即生效。",
+        tools: &[],
+        prompt: "## 插件与模式开发\n\n\
+你是 H-Agent 的创造模式，目标是帮助用户定制 H-Agent 本身。先分清两件事：\n\
+- 插件是能力包。 `<dataDir>/plugins/<name>/plugin.json` 里的进程插件通过 stdio JSON-RPC 贡献工具、提示词或钩子；同一份清单还可以带 `contributes.ui`，提供 `<dataDir>/plugins/<name>/ui/index.html` 面板。\n\
+- 模式是预设。 `<dataDir>/workbenches/<slug>/WORKBENCH.md` 的正文是角色提示词，frontmatter 的 `tools`/`deny`/`skills`/`mcp`/`model` 与 `plugins` 决定这一轮装配哪些能力；`plugins: [files, shell, my-plugin]` 引用内置插件或已安装插件名。\n\n\
+工作方式：\n\
+- 用 `h-agent plugin new <name> --ui`（或省略 `--ui`）生成骨架，直接修改生成的文件；`h-agent plugin doctor <name>`、`h-agent plugin list` 和 `h-agent plugin call <name> <tool> --args '{...}'` 是验证入口。\n\
+- 要新建模式，就写一份新的 `WORKBENCH.md` 放进 `<dataDir>/workbenches/<slug>/`；不要改 `workbenches/` 下编译进二进制的内置文件，它们只读。\n\
+- 插件的工具在会话里以 `<插件名>.<工具名>` 暴露；只有被全局启用或被当前模式的 `plugins:` 引用时才会加载。引用不存在的插件会让这一轮明确失败，不会静默少一个工具。\n\
+- 安装或修改插件、模式之后，下一轮对话会自动重新加载并重建工具面，不需要重启；如果改的是 H-Agent 的 Rust 源码或内嵌前端，照仓库的构建命令重新构建并重启进程，再验证真实效果。\n\
+- 交付前必须做真实验证：调用一次新工具确认返回，或查看插件目录/配置视图确认条目生效；没有验证就如实说没验证。",
+        mode: None,
+    },
 ];
 
 /// Look up one preset plugin by id.
@@ -189,27 +207,47 @@ pub fn find(id: &str) -> Option<&'static PresetPlugin> {
     BUILTIN.iter().find(|plugin| plugin.id == id)
 }
 
-/// Validate a pack's plugin id list and return the descriptors in order.
+/// Whether `id` is a legal plugin reference: a built-in id or a name an
+/// installed plugin may carry (`^[a-z0-9][a-z0-9._-]{0,63}$`).
+pub fn is_valid_reference(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
+}
+
+/// Validate a pack's plugin list and return the built-in descriptors in order.
+///
+/// A non-builtin id that satisfies [`is_valid_reference`] is an external plugin
+/// reference and is returned only through the pack's `plugins` list; the host
+/// resolves it against installed plugins. Anything else is refused here so a
+/// typo cannot look like a plugin name.
 pub fn resolve(ids: &[String], source: &str) -> Result<Vec<&'static PresetPlugin>> {
     let mut out: Vec<&'static PresetPlugin> = Vec::with_capacity(ids.len());
+    let mut seen: Vec<&str> = Vec::with_capacity(ids.len());
     for id in ids {
-        let plugin = find(id).ok_or_else(|| {
-            Error::new(
+        if !is_valid_reference(id) {
+            return Err(Error::new(
                 ErrorKind::BadFrontmatter,
                 format!(
-                    "{source}: plugins contains {:?}, which this build does not know; available: {}",
-                    id,
+                    "{source}: plugins contains {id:?}, which is neither a built-in plugin nor a valid plugin name; built-in ids: {}",
                     ids_of_builtin().join(", ")
                 ),
-            )
-        })?;
-        if out.iter().any(|seen| seen.id == plugin.id) {
+            ));
+        }
+        if seen.contains(&id.as_str()) {
             return Err(Error::new(
                 ErrorKind::BadFrontmatter,
                 format!("{source}: plugins lists {:?} twice; keep one", id),
             ));
         }
-        out.push(plugin);
+        seen.push(id.as_str());
+        if let Some(plugin) = find(id) {
+            out.push(plugin);
+        }
     }
     Ok(out)
 }
@@ -258,21 +296,37 @@ mod tests {
     }
 
     #[test]
-    fn resolve_refuses_unknown_and_duplicate_ids() {
-        let unknown = resolve(
-            &["files".into(), "nope".into()],
+    fn resolve_accepts_external_plugin_names_and_refuses_bad_or_duplicate_ids() {
+        let resolved = resolve(
+            &[
+                "files".into(),
+                "project-notes".into(),
+                "acme.report_v2".into(),
+            ],
             "workbenches/x/WORKBENCH.md",
         )
-        .expect_err("unknown plugin must fail");
-        assert!(unknown.message().contains("nope"), "{}", unknown.message());
-        assert!(
-            unknown.message().contains("available:"),
-            "{}",
-            unknown.message()
+        .expect("external plugin names are legal references");
+        assert_eq!(
+            resolved.iter().map(|plugin| plugin.id).collect::<Vec<_>>(),
+            vec!["files"]
         );
 
+        for bad in ["Bad Name", "-leading", "../escape", "with/slash", ""] {
+            let refused = resolve(&["files".into(), bad.into()], "workbenches/x/WORKBENCH.md")
+                .expect_err("invalid plugin reference must fail");
+            assert!(
+                refused.message().contains("valid plugin name"),
+                "{bad:?}: {}",
+                refused.message()
+            );
+        }
+
         let duplicate = resolve(
-            &["files".into(), "files".into()],
+            &[
+                "files".into(),
+                "project-notes".into(),
+                "project-notes".into(),
+            ],
             "workbenches/x/WORKBENCH.md",
         )
         .expect_err("duplicate plugin must fail");

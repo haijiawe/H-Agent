@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use h_agent_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use h_agent_protocol::{PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
 
 /// A prompt for an existing continuable child.
 #[derive(Debug, Clone, Deserialize)]
@@ -754,6 +754,22 @@ pub trait Admin: Send + Sync {
     fn delete_workbench(&self, _slug: &str) -> Result<MutationReply, Problem> {
         Err(Problem::Io(
             "agent definition editing is not available in this process".to_string(),
+        ))
+    }
+
+    /// Every plugin this host can see: built-in preset modules, installed stdio
+    /// packages and UI bundles. Discovery is read-only and starts no process.
+    fn plugins(&self) -> Result<PluginCatalog, Problem> {
+        Err(Problem::Io(
+            "the plugin catalog is not available in this process".to_string(),
+        ))
+    }
+
+    /// Rescan the plugin roots, publish a fresh capability epoch so the next
+    /// turn rebuilds its tool surface and reloads plugin processes.
+    fn reload_plugins(&self) -> Result<PluginCatalog, Problem> {
+        Err(Problem::Io(
+            "plugin reloading is not available in this process".to_string(),
         ))
     }
 

@@ -430,14 +430,25 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 一个工作台是一个 Markdown 能力包：一份提示词、一份工具要求、一份界面声明。会话跑在哪个包下
 是**日志里的事实**（`workbench/switch`），重启之后还在。
 
-内置五个：`general`、`chat`、`coding`、`writing`、`ptc`（源文件在 `workbenches/<slug>/WORKBENCH.md`，
+内置六个：`general`、`chat`、`coding`、`writing`、`ptc`、`creator`（源文件在 `workbenches/<slug>/WORKBENCH.md`，
 用 `include_str!` 编进二进制）。`general` 是默认工作台，不预设行业或任务类型；`coding` 只是其中一个
 可切换的 profile，不是产品身份。`chat` 是纯问答包：`tools: []`，也不注入仓库的 `AGENTS.md`，
 所以问一句概念不会被两万 token 的工程上下文拖慢。自定义包放进配置根（默认 `<dataDir>/workbenches/`）。
-`ptc` 是 **PTC 模式**预设：frontmatter 用 `plugins:` 组合预设插件（如 `files`、`shell`、`ptc-root`），
+`ptc` 是 **PTC 模式**预设：frontmatter 用 `plugins:` 组合插件（如 `files`、`shell`、`ptc-root`），
 其中 `ptc-root` 会自动开启脚本引擎并只向模型暴露 `run_script`，其他工具在脚本里经 `tools.<名字>(参数)`
-调用、完整 schema 用 `help(name)` 按需查。插件可贡献工具元数据、提示词追加段和运行模式；`plugins`
-中的未知或重复 id 在读取包时拒绝。设置页的“智能体定义”里可点“查看配置”看角色提示词、插件与工具清单。
+调用、完整 schema 用 `help(name)` 按需查。
+
+**统一插件体系**：插件是一份能力包（工具运行时、界面面板、提示词段、钩子）；模式是「角色提示词 +
+工具策略 + 选择装配的插件」。`plugins:` 既可写内置预设 id，也可写已安装的外部插件名
+（`<dataDir>/plugins/<name>/plugin.json`，界面用 `contributes.ui` + `ui/index.html`，`h-agent plugin new <name> --ui`
+可直接生成含面板的骨架）。模式引用一个插件即激活它；被当前模式引用却缺失或加载失败时，建运行时会直接
+报错而不是静默跳过。插件工具以 `<plugin>.<tool>` 注册并并入显式允许名单，插件提示词段追加到系统提示词尾部。
+未知格式或重复 id 在读取包时拒绝。
+
+`creator` 是**创造模式**：拥有全部工具，并用 `plugin-dev` 插件指导新建/修改插件与模式。它写进
+`<dataDir>/workbenches/` 或 `<dataDir>/plugins/` 的文件，在下一轮对话自动生效——Web 宿主每轮比较能力文件
+指纹并重建常驻宿主；设置页的「插件目录」可一键重新扫描。设置页的“智能体定义”里可点“查看配置”看角色
+提示词、插件清单、来源（内置/进程/市集/界面/缺失）、版本、权限与界面面板。修改 Rust 源码或内嵌前端仍需重建重启。
 
 `general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
 其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`

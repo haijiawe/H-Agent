@@ -60,6 +60,7 @@ import { SectionShell } from './SectionShell';
 import { CapabilityAdmin } from './CapabilityAdmin';
 import { MarketSection } from './MarketSection';
 import { UiPluginsSection } from './UiPluginsSection';
+import { PluginCatalogSection } from './PluginCatalogSection';
 import { PeripherySection } from './PeripherySection';
 import { DeveloperSection } from './DeveloperSection';
 import { AgentPresetsSection } from './AgentPresetsSection';
@@ -1080,6 +1081,7 @@ export function SettingsPage({
               lead={ui('settings.capabilities.lead')}
               active={activeSection === 'plugins'}
             >
+              <PluginCatalogSection />
               <CapabilityLists
                 report={report.report}
                 loading={report.loading}

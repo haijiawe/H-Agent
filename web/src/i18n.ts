@@ -93,6 +93,7 @@ const BUILTIN_WORKBENCHES: Record<string, { name: string; description: string }>
   coding: { name: 'workbench.coding.name', description: 'workbench.coding.description' },
   writing: { name: 'workbench.writing.name', description: 'workbench.writing.description' },
   ptc: { name: 'workbench.ptc.name', description: 'workbench.ptc.description' },
+  creator: { name: 'workbench.creator.name', description: 'workbench.creator.description' },
 };
 
 /** Built-in pack names are part of the interface, not server data; custom packs keep their name. */

@@ -637,6 +637,7 @@ fn fill_server_admins(
         run.model.clone(),
         PathBuf::from(&run.workspace_str),
     )
+    .map(|control| control.with_plugin_root(PathBuf::from(run.cfg.plugin_root())))
     .ok()
     .map(|control| std::sync::Arc::new(control) as h_agent_server::control_route::AdminHandle);
     // The packs this process can run, handed over for the same reason as

@@ -767,6 +767,8 @@ export const EN_BY_ZH_CHROME: Record<string, string> = {
   "交互终端连接已断开；全权限本机会话才提供持久 PTY。": "The interactive terminal disconnected; a persistent PTY is only offered by full-access local sessions.",
 };
 export const EN_EXTRA_CHROME: Record<string, string> = {
+  "workbench.creator.name": "Creator mode",
+  "workbench.creator.description": "Customize H-Agent itself: create plugins and modes, compose tools and UI panels, and see changes take effect on the next turn.",
   "cap.skills.examples.title": "Starter skills",
   "cap.skills.examples.hint": "Pick a template to fill the create form. The bundled self-improvement and self-habit-review skills are self-evolution examples too.",
   "cap.mcp.examples.title": "Example servers",

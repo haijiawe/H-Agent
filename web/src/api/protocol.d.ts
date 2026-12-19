@@ -84,6 +84,11 @@ export interface WorkbenchInfo {
   path: string;
 }
 
+export interface PluginUi {
+  entry: string;
+  title?: string;
+}
+
 export interface WorkbenchPluginDetail {
   id: string;
   name: string;
@@ -91,6 +96,30 @@ export interface WorkbenchPluginDetail {
   tools: string[];
   prompt?: string;
   mode?: string;
+  source?: string;
+  status?: string;
+  version?: string;
+  permissions?: string[];
+  ui?: PluginUi;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  source: string;
+  status: string;
+  description: string;
+  version?: string;
+  tools?: string[];
+  permissions?: string[];
+  ui?: PluginUi;
+  path?: string;
+}
+
+export interface PluginCatalog {
+  plugins: PluginInfo[];
+  errors?: string[];
+  notes?: string[];
 }
 
 export interface WorkbenchDetail {

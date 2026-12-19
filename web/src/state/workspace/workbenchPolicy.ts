@@ -1,5 +1,6 @@
-// The product exposes three built-in starting points: general, coding, and the
-// PTC preset (tools composed inside run_script).
+// The product exposes four built-in starting points: general, coding, the PTC
+// preset (tools composed inside run_script), and creator (build modes, plugins
+// and UI panels; files take effect on the next turn).
 //
 // The server may still carry older built-ins (chat, writing) for sessions that
 // already run under them. They remain valid workbenches; they are simply not
@@ -7,7 +8,7 @@
 // page, the settings catalog, and the preset picker cannot drift apart.
 import type { WorkbenchInfo } from '../../api/core/types';
 
-export const PRIMARY_BUILTIN_WORKBENCHES = ['general', 'coding', 'ptc'] as const;
+export const PRIMARY_BUILTIN_WORKBENCHES = ['general', 'coding', 'ptc', 'creator'] as const;
 
 const PRIMARY_BUILTINS = new Set<string>(PRIMARY_BUILTIN_WORKBENCHES);
 

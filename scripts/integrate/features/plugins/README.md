@@ -9,6 +9,7 @@
 ```bash
 h-agent plugin doctor                 # 看插件根目录和可用运行时
 h-agent plugin new my-tool            # 生成可运行骨架（node / python / exec）
+h-agent plugin new my-panel --ui      # 同时生成 ui/index.html 与 contributes.ui 面板声明
 h-agent plugin new my-tool --runtime python
 h-agent plugin call my-tool greet --args '{"name":"world"}'
 h-agent config set plugins.enabled '["my-tool"]'
@@ -17,8 +18,15 @@ h-agent config set plugins.enabled '["my-tool"]'
 - 最小完整样例：`examples/plugins/hello/`
 - 协议：`crates/plugin/PROTOCOL.md`
 - 注册进模型工具表的名字是 `<plugin>.<tool>`（例如 `my-tool.greet`），不会和内置工具撞名。
-- 插件默认关闭；只有 `Config.plugins.enabled` 里点名的插件才会启动。插件根目录默认 `<dataDir>/plugins`，可用 `plugins.dir` 覆盖。
+- 插件默认关闭；只有 `Config.plugins.enabled` 里点名的插件才会全局启动，**或者**被当前模式的
+  `WORKBENCH.md` 的 `plugins: [..., my-tool]` 引用而在该模式内激活。插件根目录默认
+  `<dataDir>/plugins`，可用 `plugins.dir` 覆盖；`<dataDir>/market/bundles` 作为第二扫描根。
+- 模式引用但缺失/加载失败的插件会拒绝构建；模式级插件配置（API key 等）尚未实现，当前是
+  「列入即启用、不列入即禁用」。
 - 插件也能贡献 prompts 和 before_turn / before_tool / after_tool hooks；没有声明权限时宿主会跳过对应 hook 并留说明。
+- 同一份 `plugin.json` 可声明 `contributes.ui: {entry, title}`，把静态界面放在 `<name>/ui/`，与工具共用
+  一个包；`h-agent` 设置页的「插件目录」统一列出三类来源并支持一键重扫（`POST /api/plugins/reload`）。
+  旧 `<dataDir>/ui-plugins/<name>/plugin.json` 布局继续兼容。
 
 内核模式（Rust）同样通过 `Config` 打开，不需要复制插件宿主：
 

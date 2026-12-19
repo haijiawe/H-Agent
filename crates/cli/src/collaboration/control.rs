@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use h_agent_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use h_agent_protocol::{PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
 use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
@@ -42,6 +42,9 @@ pub struct Control {
     /// The live pack set shared with the web runner. Saving a definition reloads
     /// this set, so the next session can pick it without a process restart.
     packs: Option<Arc<crate::workbenches::Packs>>,
+    /// Root the plugin catalog scans for stdio packages. Defaults to
+    /// `<dataDir>/plugins`; the web host overrides it with `Config::plugin_root`.
+    plugin_root: PathBuf,
     teams: Mutex<HashMap<String, Child>>,
     prompts: Mutex<Vec<Child>>,
 }
@@ -124,15 +127,28 @@ impl Control {
         model: String,
         workspace: PathBuf,
     ) -> std::io::Result<Control> {
+        let plugin_root = data_dir.join("plugins");
         Ok(Control {
             data_dir,
             program: std::env::current_exe()?,
             model,
             workspace,
             packs: Some(packs),
+            plugin_root,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Point the plugin catalog at the configured plugin root instead of the
+    /// default `<dataDir>/plugins`.
+    pub fn with_plugin_root(mut self, plugin_root: PathBuf) -> Control {
+        self.plugin_root = plugin_root;
+        self
+    }
+
+    fn plugin_catalog(&self) -> PluginCatalog {
+        crate::plugin_catalog::catalog(&self.data_dir, &self.plugin_root)
     }
 
     fn log_dir(&self, kind: &str) -> PathBuf {
@@ -511,7 +527,11 @@ impl Admin for Control {
         })?;
         let set = packs.set();
         let pack = set.get(slug).ok_or(Problem::NotFound)?;
-        Ok(crate::workbenches::detail(pack))
+        let catalog = self.plugin_catalog();
+        Ok(crate::plugin_catalog::detail_with_catalog(
+            pack,
+            Some(&catalog),
+        ))
     }
 
     fn save_workbench(&self, draft: &WorkbenchDraft) -> Result<WorkbenchDetail, Problem> {
@@ -538,7 +558,12 @@ impl Admin for Control {
         if let Some(packs) = self.packs.as_ref() {
             packs.reload();
         }
-        Ok(crate::workbenches::detail(&saved))
+        crate::capabilities_epoch::bump();
+        let catalog = self.plugin_catalog();
+        Ok(crate::plugin_catalog::detail_with_catalog(
+            &saved,
+            Some(&catalog),
+        ))
     }
 
     fn delete_workbench(&self, slug: &str) -> Result<MutationReply, Problem> {
@@ -547,11 +572,38 @@ impl Admin for Control {
         if let Some(packs) = self.packs.as_ref() {
             packs.reload();
         }
+        crate::capabilities_epoch::bump();
         Ok(MutationReply {
             name: slug.to_string(),
             enabled: false,
             message: format!("deleted agent definition {slug:?}"),
         })
+    }
+
+    fn plugins(&self) -> Result<PluginCatalog, Problem> {
+        Ok(self.plugin_catalog())
+    }
+
+    fn reload_plugins(&self) -> Result<PluginCatalog, Problem> {
+        let mut notes = Vec::new();
+        if let Some(packs) = self.packs.as_ref() {
+            notes.extend(packs.reload());
+        }
+        // Bumping the capability epoch makes every live web host rebuild on its
+        // next turn, which re-runs manifest discovery and plugin handshakes.
+        crate::capabilities_epoch::bump();
+        let mut catalog = self.plugin_catalog();
+        let builtin = catalog
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.source == "builtin")
+            .count();
+        let external = catalog.plugins.len().saturating_sub(builtin);
+        notes.push(format!(
+            "已重新扫描插件：{builtin} 个内置插件，{external} 个外部/界面插件；下一轮对话自动生效"
+        ));
+        catalog.notes = notes;
+        Ok(catalog)
     }
 
     fn skills(&self) -> Result<SkillsReport, Problem> {
@@ -1055,12 +1107,79 @@ mod tests {
             model: String::new(),
             workspace: PathBuf::new(),
             packs: None,
+            plugin_root: root.join("plugins"),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
         let (path, _file) = control.log_file("teams", "demo").expect("log file");
         assert!(path.ends_with(Path::new("reports").join("teams").join("demo.log")));
         assert!(path.is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reload_plugins_rescans_packs_bumps_the_epoch_and_reports_the_catalog() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-reload-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let plugin_dir = plugin_root.join("panel");
+        fs::create_dir_all(plugin_dir.join("ui")).expect("plugin dir");
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+              "name": "panel",
+              "version": "1.2.0",
+              "description": "a panel",
+              "runtime": "node",
+              "entry": "index.js",
+              "contributes": { "ui": { "entry": "index.html", "title": "面板" } }
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(plugin_dir.join("ui/index.html"), "<h1>panel</h1>").expect("ui");
+
+        let set = h_agent_workbench::builtin().expect("builtin packs");
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: Some(std::sync::Arc::new(crate::workbenches::Packs::fixed(set))),
+            plugin_root,
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        let before = crate::capabilities_epoch::current();
+        let listed = control.plugins().expect("catalog");
+        let panel = crate::plugin_catalog::find(&listed, "panel").expect("external plugin listed");
+        assert_eq!(panel.source, "process");
+        assert_eq!(panel.ui.as_ref().map(|ui| ui.title.as_str()), Some("面板"));
+        assert!(listed.notes.is_empty());
+
+        let creator = control.workbench_detail("creator").expect("creator detail");
+        let dev = creator
+            .plugin_details
+            .iter()
+            .find(|entry| entry.id == "plugin-dev")
+            .expect("plugin-dev detail");
+        assert_eq!(dev.source, "builtin");
+        assert_eq!(dev.status, "ready");
+
+        let reloaded = control.reload_plugins().expect("reload");
+        let after = crate::capabilities_epoch::current();
+        assert!(
+            after > before,
+            "epoch {after} did not advance from {before}"
+        );
+        assert!(reloaded
+            .notes
+            .iter()
+            .any(|note| note.contains("已重新扫描插件") && note.contains("下一轮对话自动生效")));
+        assert!(crate::plugin_catalog::find(&reloaded, "panel").is_some());
         let _ = fs::remove_dir_all(&root);
     }
 }

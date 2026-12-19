@@ -1270,6 +1270,34 @@ fn node_available() -> bool {
         .is_ok()
 }
 
+fn test_pack(
+    slug: &str,
+    tools: &[&str],
+    deny: &[&str],
+    plugins: &[&str],
+) -> h_agent_workbench::Workbench {
+    h_agent_workbench::Workbench {
+        slug: slug.into(),
+        name: slug.into(),
+        description: String::new(),
+        emoji: String::new(),
+        dock: h_agent_workbench::Dock::None,
+        tabs: Vec::new(),
+        tools: tools.iter().map(|name| (*name).to_string()).collect(),
+        deny: deny.iter().map(|name| (*name).to_string()).collect(),
+        mcp: Vec::new(),
+        search: false,
+        core: Vec::new(),
+        skills: Vec::new(),
+        experts: Vec::new(),
+        plugins: plugins.iter().map(|name| (*name).to_string()).collect(),
+        model: None,
+        prompt: "pack body".into(),
+        path: "test".into(),
+        builtin: false,
+    }
+}
+
 /// Copy the expert roster fixture into a scratch base's `experts/`.
 fn roster_root(label: &str) -> PathBuf {
     let root = scratch(label).join("experts");
@@ -1683,6 +1711,85 @@ fn a_plugin_the_operator_did_not_enable_contributes_nothing() {
     );
     assert!(wired.plugins().is_none(), "no host for no enabled plugin");
 
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn a_mode_activates_the_external_plugin_it_lists_and_admits_its_tools() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so no plugin can start");
+        return;
+    }
+    let root = plugin_root("mode-plugin");
+    let data_dir = root.parent().expect("root has a parent").to_path_buf();
+    let mut cfg = Config::defaults();
+    cfg.plugins.dir = root.to_str().expect("utf-8 path").to_string();
+    assert!(
+        cfg.plugins.enabled.is_empty(),
+        "the mode alone activates it"
+    );
+
+    let pack = test_pack(
+        "composer",
+        &["fs_read"],
+        &["reference.fail"],
+        &["files", "reference"],
+    );
+    let mut opts = build_options(&cfg, &data_dir, ".");
+    opts.workbench = Some(&pack);
+    let wired = build(opts).expect("build");
+
+    let names = wired.registry.names();
+    for expected in ["fs_read", "reference.echo", "reference.add"] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "mode plugin tool {expected} missing: {names:?}"
+        );
+    }
+    assert!(
+        !names.iter().any(|name| name == "reference.fail"),
+        "deny must still subtract a plugin tool: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name == "shell"),
+        "the explicit allow list must still filter built-ins: {names:?}"
+    );
+    assert!(
+        wired.plugin_prompt().contains("h reference plugin"),
+        "plugin prompt contribution missing: {}",
+        wired.plugin_prompt()
+    );
+    assert!(
+        wired
+            .notes
+            .iter()
+            .any(|note| note.contains("plugin reference")),
+        "{:?}",
+        wired.notes
+    );
+
+    drop(wired);
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn a_mode_that_names_a_missing_plugin_refuses_to_build() {
+    let root = plugin_root("mode-plugin-missing");
+    let data_dir = root.parent().expect("root has a parent").to_path_buf();
+    let mut cfg = Config::defaults();
+    cfg.plugins.dir = root.to_str().expect("utf-8 path").to_string();
+
+    let pack = test_pack("broken", &["*"], &[], &["no-such-plugin"]);
+    let mut opts = build_options(&cfg, &data_dir, ".");
+    opts.workbench = Some(&pack);
+    let err = build(opts)
+        .err()
+        .expect("a required plugin must not be skipped");
+    assert!(
+        err.message().contains("requires plugin") && err.message().contains("no-such-plugin"),
+        "{}",
+        err.message()
+    );
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 

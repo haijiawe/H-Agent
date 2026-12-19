@@ -33,6 +33,7 @@ import type {
   CreateSessionResponse,
   SessionSummary,
   SwitchWorkbenchResponse,
+  PluginCatalog,
   WorkbenchDetail,
   WorkbenchDraft,
   WorkbenchInfo,
@@ -200,4 +201,22 @@ export async function saveWorkbench(
 /** Delete one user definition; built-in packs are refused server-side. */
 export async function removeWorkbench(slug: string): Promise<MutationReply> {
   return http().deleteWorkbench(slug);
+}
+
+/** The host's plugin catalog: built-in modules, installed packages and UI panels. */
+export async function pluginCatalog(): Promise<PluginCatalog> {
+  const api = http();
+  if (!api.plugins) {
+    throw new Error('plugin catalog is not available in this client');
+  }
+  return api.plugins();
+}
+
+/** Rescan modes and plugins and publish a fresh capability epoch to the next turn. */
+export async function reloadPluginCatalog(): Promise<PluginCatalog> {
+  const api = http();
+  if (!api.reloadPlugins) {
+    throw new Error('plugin reload is not available in this client');
+  }
+  return api.reloadPlugins();
 }

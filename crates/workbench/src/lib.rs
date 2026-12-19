@@ -31,8 +31,8 @@ mod support;
 pub(crate) use support::{error, frontmatter, fsio, util};
 
 pub use pack::{
-    builtin, effective_tools, missing_tools, prompt_for, scan, valid_slug, CatalogEntry, Dock, Set,
-    Tab, Workbench, DOCKS, KEYS, PACK_FILE, TABS,
+    builtin, effective_tools, effective_tools_with_external, missing_tools, prompt_for, scan,
+    valid_slug, CatalogEntry, Dock, Set, Tab, Workbench, DOCKS, KEYS, PACK_FILE, TABS,
 };
 pub mod plugins;
 pub use plugins::PresetPlugin;
@@ -91,9 +91,12 @@ mod tests {
     #[test]
     fn the_builtin_packs_parse_and_declare_their_docks() {
         let set = builtin().expect("the compiled-in packs must parse");
-        assert_eq!(set.len(), 5);
+        assert_eq!(set.len(), 6);
         let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
-        assert_eq!(slugs, ["general", "chat", "coding", "writing", "ptc"]);
+        assert_eq!(
+            slugs,
+            ["general", "chat", "coding", "writing", "ptc", "creator"]
+        );
         assert_eq!(set.get("general").expect("general").dock, Dock::None);
         let general = set.get("general").expect("general");
         assert!(
@@ -130,6 +133,14 @@ mod tests {
             .expect("ptc entry");
         assert!(ptc_entry.ptc_root);
         assert!(ptc_entry.plugins.iter().any(|id| id == "ptc-root"));
+        let creator = set.get("creator").expect("creator");
+        assert_eq!(creator.name, "创造模式");
+        assert!(creator.unrestricted());
+        assert!(creator.plugins.iter().any(|id| id == "plugin-dev"));
+        assert!(
+            creator.full_prompt().contains("插件是能力包"),
+            "plugin-dev must append its authoring guidance"
+        );
         assert_eq!(set.get("coding").expect("coding").dock, Dock::Files);
         let coding = set.get("coding").expect("coding");
         assert!(coding.search, "coding must load long-tail tools on demand");

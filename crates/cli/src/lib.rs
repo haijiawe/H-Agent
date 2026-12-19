@@ -201,6 +201,8 @@ pub mod auth;
 pub use auth::oauth;
 
 // workspace: capability-pack resolution and workbench switches
+#[path = "workspace/plugin_catalog.rs"]
+pub mod plugin_catalog;
 #[path = "workspace/workbenches.rs"]
 pub mod workbenches;
 

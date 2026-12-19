@@ -185,6 +185,7 @@ pub(super) fn add_skills(
 pub(super) fn apply_workbench(
     options: &BuildOptions<'_>,
     registry: Arc<Registry>,
+    external_tools: &[String],
     team_wanted: bool,
     notes: &mut Notes,
 ) -> h_agent_core::Result<(Arc<Registry>, Option<BTreeSet<String>>)> {
@@ -225,7 +226,8 @@ pub(super) fn apply_workbench(
             message,
         ));
     }
-    let mut keep = h_agent_workbench::effective_tools(pack, &available);
+    let mut keep =
+        h_agent_workbench::effective_tools_with_external(pack, &available, external_tools);
     // A pack may narrow MCP to a named set of servers. The connection phase has
     // already registered every configured server, so the filter is applied here,
     // before the registry is handed to team and subagent bridges. Empty means

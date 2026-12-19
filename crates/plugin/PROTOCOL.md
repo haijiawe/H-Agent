@@ -43,6 +43,16 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `description` | 是 | 一行；操作者挑插件时读的就是它 |
 | `runtime` | 是 | 只能是 `node`、`python`、`exec` |
 | `entry` | 是 | 相对插件目录的路径，且不得离开该目录 |
+| `contributes.ui` | 否 | 一个界面贡献：`{ "entry": "index.html", "title": "面板标题" }`；`entry` 相对 `<插件目录>/ui/`，不得逃逸。兼容顶层 `ui` 写法（旧 `ui-plugins/` 布局） |
+
+一个包可以同时是工具插件和界面插件：`runtime`/`entry` 提供 stdio 工具，`contributes.ui`
+声明一个在前端沙箱 `iframe`（`sandbox="allow-scripts"`，无 `allow-same-origin`）里渲染的静态面板。
+`h-agent plugin new <name> --ui` 会同时生成两者，并由 `GET /api/plugins` 统一列出。
+
+模式通过 `WORKBENCH.md` 的 `plugins:` 列表组合插件：列出某个外部插件名即在该模式激活它，
+不列则只有 `config.json` 的 `plugins.enabled` 能全局启用。被模式引用但缺失或加载失败的插件会
+让运行时构建直接失败（`requires plugin "<name>"`），不会静默跳过；插件贡献的提示词需要
+`read_prompt` 权限，工具以 `<plugin>.<tool>` 注册并走动作审批。
 
 命令行是**推导**出来的，从不从清单里读：
 

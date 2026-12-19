@@ -1763,6 +1763,93 @@ mod tests {
         );
     }
 
+    /// A file written by the creator with ordinary file tools (a new plugin
+    /// manifest, a mode, a UI panel) changes no in-process epoch and is not
+    /// visible in the session log, yet the next turn must rebuild its host so
+    /// the new capability is loaded automatically.
+    #[test]
+    fn a_capability_file_change_rebuilds_the_next_host() {
+        let _epoch = epoch_guard();
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-web-capability-files-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let server = Arc::new(
+            h_agent_server::Server::new(ServerOptions {
+                addr: "127.0.0.1:0".to_string(),
+                data_dir: dir.clone(),
+                version: "test".to_string(),
+                token: "test-token".to_string(),
+                ..ServerOptions::default()
+            })
+            .expect("server"),
+        );
+        let session = "web_capability_files";
+        server
+            .append_event(
+                session,
+                &Event::new(session, EventType::SESSION_START, Some(json!({}))),
+            )
+            .expect("session/start");
+
+        let mut cfg = Config::defaults();
+        cfg.web.max_resident_sessions = 4;
+        cfg.web.resident_idle_secs = 3600;
+        let runner = WebRunner::new(
+            Arc::clone(&server),
+            Arc::new(FixedProvider("answer".to_string())),
+            String::new(),
+            "fixed-model".to_string(),
+            dir.to_string_lossy().to_string(),
+            SandboxMode::ReadOnly,
+            WebApproveMode::Never,
+            TurnEnv {
+                cfg: Arc::new(cfg),
+                data_dir: dir.clone(),
+                system: String::new(),
+                workbenches: Arc::new(crate::workbenches::Packs::fixed(
+                    h_agent_workbench::builtin().expect("built-in packs parse"),
+                )),
+                selected: crate::workbenches::DEFAULT_SLUG.to_string(),
+            },
+        );
+
+        drop(runner.host_for(session).expect("first host"));
+        drop(runner.host_for(session).expect("unchanged reuse"));
+        assert_eq!(
+            runner.host_builds.load(Ordering::SeqCst),
+            1,
+            "nothing changed, so the resident host must be reused"
+        );
+
+        let plugin = dir.join("plugins").join("weather");
+        std::fs::create_dir_all(plugin.join("ui")).expect("plugin dir");
+        std::fs::write(
+            plugin.join("plugin.json"),
+            r#"{
+              "name": "weather",
+              "version": "0.1.0",
+              "description": "forecast",
+              "runtime": "node",
+              "entry": "index.js",
+              "contributes": { "ui": { "entry": "index.html", "title": "Weather" } }
+            }"#,
+        )
+        .expect("manifest");
+        std::fs::write(plugin.join("index.js"), "// stub\n").expect("entry");
+        std::fs::write(plugin.join("ui/index.html"), "<h1>weather</h1>").expect("panel");
+
+        drop(runner.host_for(session).expect("rebuilt host"));
+        assert_eq!(
+            runner.host_builds.load(Ordering::SeqCst),
+            2,
+            "a plugin file written outside the process must force a rebuild"
+        );
+    }
+
     /// A bounded cache must evict and rebuild without losing the log.
     ///
     /// The second session pushes the first over `maxResidentSessions`; the

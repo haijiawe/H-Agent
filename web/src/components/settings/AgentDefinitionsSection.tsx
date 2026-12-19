@@ -234,7 +234,7 @@ export function AgentDefinitionsSection({
       const saved = creating
         ? await createWorkbench(body)
         : await saveWorkbench(body.slug, { ...body, slug: draft.slug.trim() });
-      setNotice(t('已保存 {v1}；新会话现在可以选择它。', { v1: saved.slug }));
+      setNotice(t('已保存 {v1}；下一轮对话即生效，新会话也可以选择它。', { v1: saved.slug }));
       setDraft(null);
       setCreating(false);
       onChanged();
@@ -402,7 +402,7 @@ export function AgentDefinitionsSection({
             />
           </label>
           <label className="settings-field">
-            <span className="settings-label">{t('预设插件（逗号分隔，如 files, shell, ptc-root）')}</span>
+            <span className="settings-label">{t('插件（逗号分隔，内置或已安装的外部插件名）')}</span>
             <input
               className="settings-input"
               data-testid="agent-definition-plugins"
@@ -514,7 +514,7 @@ export function AgentDefinitionsSection({
         </p>
         <div className="settings-card-list">
           {plugins.length === 0 ? (
-            <p className="settings-note">{t('没有组合预设插件。')}</p>
+            <p className="settings-note">{t('没有组合插件。')}</p>
           ) : (
             plugins.map((plugin) => (
               <article
@@ -526,13 +526,32 @@ export function AgentDefinitionsSection({
                 <div className="settings-card-title">
                   <span>{plugin.name}</span>
                   <code className="settings-pack-code">{plugin.id}</code>
+                  {plugin.source && (
+                    <span className="settings-badge">{plugin.source}</span>
+                  )}
+                  {plugin.status === 'missing' && (
+                    <span className="settings-badge settings-badge-danger">{t('缺失')}</span>
+                  )}
                   {plugin.mode && (
                     <span className="settings-badge settings-badge-accent">{plugin.mode}</span>
+                  )}
+                  {plugin.version && (
+                    <span className="settings-pack-code">v{plugin.version}</span>
                   )}
                 </div>
                 <p className="settings-card-text">{plugin.description}</p>
                 <p className="settings-pack-facts">
                   <span>{t('提供工具 {v1}', { v1: summary(plugin.tools) })}</span>
+                  {plugin.permissions && plugin.permissions.length > 0 && (
+                    <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
+                  )}
+                  {plugin.ui && (
+                    <span>
+                      {t('界面面板 {v1}', {
+                        v1: plugin.ui.title || plugin.ui.entry,
+                      })}
+                    </span>
+                  )}
                 </p>
                 {plugin.prompt && (
                   <pre className="input settings-admin-textarea is-body">{plugin.prompt}</pre>

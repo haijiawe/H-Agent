@@ -39,7 +39,7 @@ agent 此前只有一种助手：同一份系统提示词、同一套工具，�
 
 ## 3. 包从哪来
 
-- 内置五个（general / chat / coding / writing / ptc）用 include_str! 编进二进制，永远可达，目录里 builtin 为 true。它们是 `workbenches/general/WORKBENCH.md` 这样的真实文件，不是代码里的字符串常量。`ptc` 是 PTC 模式预设，通过下面的预设插件机制组合能力。
+- 内置六个（general / chat / coding / writing / ptc / creator）用 include_str! 编进二进制，永远可达，目录里 builtin 为 true。它们是 `workbenches/general/WORKBENCH.md` 这样的真实文件，不是代码里的字符串常量。`ptc` 是 PTC 模式预设，`creator` 是创造模式，均通过下面的插件机制组合能力。
 - 扫描根来自配置的 workbench.roots，默认是数据目录下的 workbenches/，与技能、专家名册同一套规矩。**第一个扫出非空结果的根**按 slug 覆盖内置包，不是替换整个集合：用户自己写一个 coding，替换的是内置 coding，general、chat 与 writing 还在。
 - 读不出来的根记一条 note，指名路径与拒绝理由，然后继续下一个根。操作者写了包，就该知道它被拒绝了，而不是看着它安静消失。
 - 仓库里的 workbenches/ 是内置包的**源文件**，不是运行时扫描根。二进制装到别的机器上就没有仓库，运行时也没有「仓库根」这个概念；技能与专家名册同样只认配置根。要改内置包，把改好的包放进配置根。
@@ -51,23 +51,34 @@ agent 此前只有一种助手：同一份系统提示词、同一套工具，�
 rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半份文件。删除只允许用户包：
 内置包没有文件，含其他文件的目录也拒绝删除。
 
-保存成功后进程内的扫描结果会重载，下一次建会话就能选中新定义，不需要重启宿主。slug 是身份，
+保存成功后进程内的扫描结果会重载并推进能力纪元，下一次宿主构建（下一轮对话或新会话）就能选中新定义，不需要重启宿主。slug 是身份，
 保存时不能改名；要换身份就克隆一个新包。
 
-### 3.2 预设插件（preset plugins）
+### 3.2 统一插件体系：模式组合插件
 
-工作台可以在 frontmatter 写 `plugins: [files, shell, ptc-root]`，组合内置预设插件
-（`crates/workbench/src/plugins.rs`）。插件是通用贡献单元：可声明它提供的工具（非通配符
-`tools` 策略下并入允许名单，本构建缺失的插件工具忽略，`deny` 最后减；配置查看也会列出）、
-向系统提示词追加一段（`Workbench::full_prompt`）、请求运行模式（今天的模式是 `ptc-root`，对应
-`Workbench::ptc_root()`）。未知或重复 id 在读取包时拒绝；`ptc-root` 还要求 `tools` 允许 `run_script`
-且 `deny` 不拒绝它，否则按 `BadToolList` 拒绝。
+心智只有两层：
 
-运行时在 `build` 中读取当前工作台的 `ptc_root()`：一旦为真，即使全局 `ptc.enabled` 为 false 也会注册
-`run_script` 并切换到根工具面（只广告 `run_script`，其他工具在脚本内经 `tools.<name>(args)` 调用，
-`help(name)` 查完整 schema）。全局 `ptc.enabled + ptc.root` 仍可用于没有 PTC 工作台时的强制根模式。
-设置页“智能体定义”的“查看配置”展示 `WorkbenchDetail` 的 `pluginDetails` 与 `resolvedPrompt`，
-编辑器保留并编辑 `plugins` 字段。
+- **插件 = 能力包**。内置预设模块在 `crates/workbench/src/plugins.rs`（id、说明、工具元数据、提示词追加段、
+  运行模式）；外部插件是 `<dataDir>/plugins/<name>/plugin.json` 或 `<dataDir>/market/bundles/` 下的包，
+  同一个清单里可同时声明 stdio 工具运行时与 `contributes.ui` 界面面板（入口相对 `<name>/ui/`）。旧的
+  `<dataDir>/ui-plugins/<name>/` 扁平布局继续兼容。`h-agent plugin new <name> --ui` 生成带面板的骨架。
+- **模式 = 角色提示词 + 工具策略 + `plugins:` 装配清单**。frontmatter 的 `plugins: [files, shell, ptc-root, my-plugin]`
+  既可写内置 id，也可写合法外部插件名（`^[a-z0-9][a-z0-9._-]{0,63}$`）。
+
+内置插件在读取包时严格校验；未知格式与重复 id 拒绝。`ptc-root` 要求 `tools` 允许 `run_script` 且 `deny`
+不拒绝它，否则按 `BadToolList` 拒绝；运行时会开启脚本引擎并切到根工具面。外部插件由运行时按模式激活：
+活跃集合是全局 `plugins.enabled` 与当前模式 `external_plugins()` 的并集；仅当非空才启动插件宿主。被当前模式
+引用的插件缺失或加载失败立即拒绝构建（`workbench "<slug>" requires plugin "<name>", which failed to load: …`），
+不会静默少工具。插件工具以 `<plugin>.<tool>` 注册并走动作审批；显式 `tools` 白名单会把插件声明的工具并入
+（`effective_tools_with_external`），`deny` 仍然最后减。插件声明的提示词节（需 `read_prompt` 权限）追加在
+系统提示词尾部。模式级插件 `config` 尚未实现，当前语义是「列入即启用、不列入即禁用」。
+
+`GET /api/plugins` 给出统一目录（内置 `builtin`、进程插件 `process`、市集包 `market`、纯界面 `ui`），
+发现不启动进程，与内置同名的外部包不覆盖内置而记入 `errors`；`WorkbenchDetail.pluginDetails` 逐项解析模式
+引用的插件并标注 `source/status/version/permissions/ui`。`POST /api/plugins/reload` 重扫模式根与插件根并推进
+能力纪元；Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），
+因此创造模式直接写文件的改动下一轮对话自动生效，无需重启。设置页“插件目录”提供列出与一键重扫，
+“智能体定义”的“查看配置”展示 `pluginDetails` 与 `resolvedPrompt`，编辑器保留并编辑 `plugins` 字段。
 
 ## 4. 工具怎么被收窄
 
@@ -100,7 +111,7 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 - 字段缺失意味着**没记录**，不是 general。进程默认 general 由进程决定，读者不得发明默认值。
 - 日志存在但读不出来是**拒绝**，不是回落。回落会把不受限的 general 交给这一轮：一个记着 writing（没有 shell）的会话，会因为历史读不出来而拿回 shell。这是唯一绝不能失败的方向。
 - chat 的 flag 校验在任何文件访问之前，因为契约承诺用法错误（退出码 2）不留下会话文件；日志折叠留在打开日志之后，因为记录过的包赢过 flag。
-- web 的常驻 host 按会话**且按 slug** 缓存。slug 变了就丢掉旧 host（连带关掉它的 MCP 与插件子进程）重建，而不是继续端出旧工具集与旧提示词。
+- web 的常驻 host 按会话**且按 slug** 缓存。slug 变了就丢掉旧 host（连带关掉它的 MCP 与插件子进程）重建，而不是继续端出旧工具集与旧提示词。能力纪元（设置页保存/重扫）或能力文件指纹（模式、插件、界面面板、技能文件）变化同样淘汰旧 host，下一轮重建。
 
 ## 7. 界面声明
 
@@ -110,6 +121,8 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 | chat | none | 空 | 空 |
 | coding | files | files, terminal | 核心 + `tool_search` |
 | writing | manuscript | manuscript, files | 全量减 shell、worktree |
+| ptc | files | files, terminal | 全量，根模式只暴露 run_script |
+| creator | files | files, terminal | 全量；创造插件与模式 |
 
 dock 是这个工作台默认打开的右栏页，tabs 是它的停靠面允许展示的集合。两者都是**给前端的声明，不是权限**：一个包声明了 terminal 不等于这个会话能跑命令。
 

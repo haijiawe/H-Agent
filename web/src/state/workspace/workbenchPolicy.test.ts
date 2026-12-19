@@ -24,11 +24,12 @@ function pack(slug: string, builtin: boolean): WorkbenchInfo {
 }
 
 describe('workbenchPolicy', () => {
-  it('keeps only the three primary built-ins and every custom pack', () => {
+  it('keeps only the four primary built-ins and every custom pack', () => {
     const packs = [
       pack('general', true),
       pack('coding', true),
       pack('ptc', true),
+      pack('creator', true),
       pack('chat', true),
       pack('writing', true),
       pack('my-pack', false),
@@ -37,6 +38,7 @@ describe('workbenchPolicy', () => {
       'general',
       'coding',
       'ptc',
+      'creator',
       'my-pack',
     ]);
   });
@@ -48,6 +50,6 @@ describe('workbenchPolicy', () => {
   });
 
   it('publishes the primary slugs as a closed set', () => {
-    expect(PRIMARY_BUILTIN_WORKBENCHES).toEqual(['general', 'coding', 'ptc']);
+    expect(PRIMARY_BUILTIN_WORKBENCHES).toEqual(['general', 'coding', 'ptc', 'creator']);
   });
 });

@@ -44,6 +44,8 @@ commands:
 
 flags:
   --json               machine-readable output, including tool schemas
+  --ui                 let `new` also write a sandboxed sidebar panel
+                       (ui/index.html declared in contributes.ui)
   --data-dir <dir>     data directory to read from (default: the h home's
                        configured dataDir)
   --dir <dir>          plugin root (default: <dataDir>/plugins)
@@ -85,6 +87,7 @@ struct Options {
     runtime: String,
     description: String,
     force: bool,
+    ui: bool,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -131,6 +134,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "runtime" => opt.runtime = parser.value(&flag)?,
             "description" => opt.description = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
+            "ui" if flag.inline.is_none() => opt.ui = true,
             "timeout" => {
                 let raw = parser.value(&flag)?;
                 match raw.parse::<u64>() {
@@ -222,16 +226,20 @@ fn new_plugin(
         Ok(root) => root,
         Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
     };
-    let outcome =
-        match crate::pluginscaffold::generate(&root, &name, &kind, &opt.description, opt.force) {
-            Ok(outcome) => outcome,
-            Err(crate::pluginscaffold::Reject::Usage(message)) => {
-                return usage_error(stderr, &message)
-            }
-            Err(crate::pluginscaffold::Reject::Failed(message)) => {
-                return fail(stderr, &format!("h-agent plugin: {message}"))
-            }
-        };
+    let outcome = match crate::pluginscaffold::generate_with_ui(
+        &root,
+        &name,
+        &kind,
+        &opt.description,
+        opt.force,
+        opt.ui,
+    ) {
+        Ok(outcome) => outcome,
+        Err(crate::pluginscaffold::Reject::Usage(message)) => return usage_error(stderr, &message),
+        Err(crate::pluginscaffold::Reject::Failed(message)) => {
+            return fail(stderr, &format!("h-agent plugin: {message}"))
+        }
+    };
     if opt.json {
         return crate::write_json(
             stdout,
@@ -242,6 +250,7 @@ fn new_plugin(
                 "runtime": outcome.runtime,
                 "directory": outcome.directory.to_string_lossy(),
                 "files": outcome.files,
+                "ui": opt.ui,
             }),
         );
     }
@@ -262,8 +271,14 @@ fn new_plugin(
     );
     let _ = writeln!(
         stdout,
-        "      add {name:?} to plugins.enabled in config.json to let chat use it"
+        "      add {name:?} to plugins.enabled in config.json, or list it under plugins: in a mode's WORKBENCH.md"
     );
+    if opt.ui {
+        let _ = writeln!(
+            stdout,
+            "      panel: copy ui/index.html edits, then reload plugins or start the next turn"
+        );
+    }
     EXIT_OK
 }
 
@@ -927,6 +942,42 @@ mod tests {
         assert_eq!(parsed["name"], "jsonly");
         assert_eq!(parsed["runtime"], "node");
         assert_eq!(parsed["files"][0], "README.md");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_with_ui_writes_a_panel_and_mentions_it_in_usage() {
+        assert!(USAGE.contains("--ui"));
+        assert!(USAGE.contains("contributes.ui"));
+        let root = scratch("ui");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &args(&[
+                "new",
+                "panely",
+                "--ui",
+                "--json",
+                "--dir",
+                &root.to_string_lossy(),
+            ]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&out).expect("new --ui --json must emit JSON");
+        assert_eq!(parsed["ui"], true);
+        let files = parsed["files"].as_array().expect("files");
+        assert!(
+            files.iter().any(|file| file == "ui/index.html"),
+            "{files:?}"
+        );
+        assert!(root.join("panely/ui/index.html").is_file());
+        let manifest = std::fs::read_to_string(root.join("panely/plugin.json")).expect("manifest");
+        assert!(manifest.contains("contributes"), "{manifest}");
+        assert!(manifest.contains("index.html"), "{manifest}");
+        assert!(!manifest.contains("contributes") || manifest.contains("\"ui\""));
         let _ = std::fs::remove_dir_all(&root);
     }
 

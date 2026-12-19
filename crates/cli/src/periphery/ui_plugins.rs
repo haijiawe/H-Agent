@@ -1,8 +1,13 @@
-//! Dynamic UI plugins: operator-installed static bundles under
-//! `<dataDir>/ui-plugins/<name>/`. The server lists manifests and serves files
-//! from inside the plugin directory only; the web client renders each entry in
-//! a sandboxed iframe, so a bundle adds a panel without gaining host access.
+//! Dynamic UI plugins: operator-installed static bundles. A unified plugin
+//! directory under `<dataDir>/plugins/<name>/plugin.json` may declare
+//! `contributes.ui: {entry, title}` (entry relative to `<name>/ui/`) alongside
+//! its tool runtime; the legacy flat layout under `<dataDir>/ui-plugins/<name>/`
+//! keeps working and is read second. The server lists manifests and serves
+//! files from inside the plugin directory only; the web client renders each
+//! entry in a sandboxed iframe, so a bundle adds a panel without gaining host
+//! access.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -25,6 +30,19 @@ pub struct UiPlugin {
     pub entry: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    /// Directory the entry path is resolved against, relative or absolute.
+    /// `None` derives it from the legacy root; listed plugins always carry the
+    /// real directory they were read from so the unified `plugins/` layout and
+    /// the legacy `ui-plugins/` layout can coexist.
+    #[serde(skip)]
+    pub root: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UiContribution {
+    #[serde(default)]
+    pub title: String,
+    pub entry: String,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -67,32 +85,107 @@ fn root(data_dir: &Path) -> PathBuf {
     data_dir.join("ui-plugins")
 }
 
+/// Root of unified plugin packages (`<dataDir>/plugins`). A package here is a
+/// process plugin whose `plugin.json` may also declare `contributes.ui`.
+pub fn plugins_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("plugins")
+}
+
+/// Read one unified package's `contributes.ui` (or top-level `ui`) object.
+/// Returns `None` when the manifest declares no UI contribution.
+pub fn ui_contribution(value: &Value) -> Option<UiContribution> {
+    let raw = value
+        .get("contributes")
+        .and_then(|contributes| contributes.get("ui"))
+        .or_else(|| value.get("ui"))?;
+    serde_json::from_value::<UiContribution>(raw.clone()).ok()
+}
+
 pub fn list(data_dir: &Path) -> Vec<UiPlugin> {
     let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(root(data_dir)) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    // Unified packages first: `<dataDir>/plugins/<name>/plugin.json` with
+    // `contributes.ui.entry` relative to `<name>/ui/`.
+    if let Ok(entries) = fs::read_dir(plugins_root(data_dir)) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(value) = read_json(&dir.join("plugin.json")) else {
+                continue;
+            };
+            let Some(ui) = ui_contribution(&value) else {
+                continue;
+            };
+            let Some(name) = value.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if !valid_name(name) || !safe_relative(&ui.entry) {
+                continue;
+            }
+            if dir.file_name().and_then(|part| part.to_str()) != Some(name) {
+                continue;
+            }
+            let root = dir.join("ui");
+            if !root.is_dir() || !root.join(&ui.entry).is_file() {
+                continue;
+            }
+            let title = if ui.title.trim().is_empty() {
+                name.to_string()
+            } else {
+                ui.title
+            };
+            let description = value
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let version = value
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if seen.insert(name.to_string()) {
+                out.push(UiPlugin {
+                    name: name.to_string(),
+                    title,
+                    description,
+                    entry: ui.entry,
+                    version,
+                    root: Some(root),
+                });
+            }
         }
-        let Some(value) = read_json(&dir.join("plugin.json")) else {
-            continue;
-        };
-        let Ok(mut plugin) = serde_json::from_value::<UiPlugin>(value) else {
-            continue;
-        };
-        if !valid_name(&plugin.name) || !safe_relative(&plugin.entry) {
-            continue;
+    }
+    // Legacy flat layout: `<dataDir>/ui-plugins/<name>/plugin.json`.
+    if let Ok(entries) = fs::read_dir(root(data_dir)) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(value) = read_json(&dir.join("plugin.json")) else {
+                continue;
+            };
+            let Ok(mut plugin) = serde_json::from_value::<UiPlugin>(value) else {
+                continue;
+            };
+            if !valid_name(&plugin.name) || !safe_relative(&plugin.entry) {
+                continue;
+            }
+            if plugin.title.trim().is_empty() {
+                plugin.title = plugin.name.clone();
+            }
+            if !dir.join(&plugin.entry).is_file() {
+                continue;
+            }
+            if !seen.insert(plugin.name.clone()) {
+                continue;
+            }
+            plugin.root = Some(dir);
+            out.push(plugin);
         }
-        if plugin.title.trim().is_empty() {
-            plugin.title = plugin.name.clone();
-        }
-        if !dir.join(&plugin.entry).is_file() {
-            continue;
-        }
-        out.push(plugin);
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -159,7 +252,10 @@ pub fn handle_get(data_dir: &Path, parts: &[&str]) -> Response {
         }
         joined
     };
-    let directory = root(data_dir).join(name);
+    let directory = plugin
+        .root
+        .clone()
+        .unwrap_or_else(|| root(data_dir).join(name));
     let Ok(base) = fs::canonicalize(&directory) else {
         return Response::error(404, "not_found", "plugin directory disappeared");
     };
@@ -246,6 +342,59 @@ mod tests {
         assert_eq!(handle_get(&dir, &["demo", "assets", "app.js"]).status, 200);
         assert_eq!(handle_get(&dir, &["demo", "..", "secret.txt"]).status, 400);
         assert_eq!(handle_get(&dir, &["missing"]).status, 404);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unified_package_panels_are_listed_and_served_from_their_ui_directory() {
+        let dir = temp_dir("unified");
+        let package = dir.join("plugins").join("canvas");
+        fs::create_dir_all(package.join("ui/assets")).expect("package ui dir");
+        fs::write(
+            package.join("plugin.json"),
+            r#"{
+              "name": "canvas",
+              "version": "0.4.0",
+              "description": "draws things",
+              "runtime": "node",
+              "entry": "index.js",
+              "contributes": { "ui": { "entry": "index.html", "title": "画板" } }
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(package.join("ui/index.html"), "<h1>canvas</h1>").expect("entry");
+        fs::write(package.join("ui/assets/app.js"), "console.log(1)").expect("asset");
+        let outside = dir.join("secret.txt");
+        fs::write(&outside, "outside").expect("outside");
+
+        // Legacy directory with the same name loses to the unified package.
+        let shadowed = dir.join("ui-plugins").join("canvas");
+        fs::create_dir_all(&shadowed).expect("legacy dir");
+        fs::write(
+            shadowed.join("plugin.json"),
+            r#"{"name":"canvas","title":"Legacy","entry":"index.html"}"#,
+        )
+        .expect("legacy manifest");
+        fs::write(shadowed.join("index.html"), "<h1>legacy</h1>").expect("legacy entry");
+
+        let listed = list(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "canvas");
+        assert_eq!(listed[0].title, "画板");
+        assert_eq!(listed[0].version, "0.4.0");
+        assert_eq!(listed[0].description, "draws things");
+
+        let entry = handle_get(&dir, &["canvas"]);
+        assert_eq!(entry.status, 200);
+        assert_eq!(String::from_utf8_lossy(&entry.body), "<h1>canvas</h1>");
+        assert_eq!(
+            handle_get(&dir, &["canvas", "assets", "app.js"]).status,
+            200
+        );
+        assert_eq!(
+            handle_get(&dir, &["canvas", "..", "..", "secret.txt"]).status,
+            400
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -294,10 +294,17 @@ fn the_packs_shipped_in_this_tree_validate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workbenches");
     let set = scan(&root).expect("the shipped packs must scan");
     let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
-    assert_eq!(slugs, ["chat", "coding", "general", "ptc", "writing"]);
+    assert_eq!(
+        slugs,
+        ["chat", "coding", "creator", "general", "ptc", "writing"]
+    );
     let ptc = set.get("ptc").expect("ptc");
     assert!(ptc.ptc_root());
     assert!(ptc.unrestricted());
+    let creator = set.get("creator").expect("creator");
+    assert!(creator.unrestricted());
+    assert!(creator.plugins.iter().any(|id| id == "plugin-dev"));
+    assert!(!creator.ptc_root());
     let general = set.get("general").expect("general");
     assert!(
         general.search,
@@ -379,11 +386,12 @@ fn an_overlay_replaces_only_the_slugs_it_defines() {
     let set = h_agent_workbench::builtin().expect("builtin").overlay(user);
     // general, chat and writing survive: a user who writes their own coding
     // must not thereby lose the slug a session falls back to.
-    assert_eq!(set.len(), 5);
+    assert_eq!(set.len(), 6);
     assert!(set.get("general").is_some());
     assert!(set.get("chat").is_some());
     assert!(set.get("writing").is_some());
     assert!(set.get("ptc").is_some());
+    assert!(set.get("creator").is_some());
     let coding = set.get("coding").expect("coding");
     assert_eq!(coding.prompt, "my body\n");
     assert_eq!(coding.tools, ["fs_read".to_string()]);
@@ -410,12 +418,16 @@ fn preset_plugins_are_validated_when_a_pack_is_read() {
     let temp = Temp::new("plugins");
     temp.pack(
         "unknown",
-        "---\nslug: unknown\nname: U\ntools: [\"*\"]\nplugins: [files, nope]\n---\n",
+        "---\nslug: unknown\nname: U\ntools: [\"*\"]\nplugins: [files, Bad Plugin]\n---\n",
     );
     let err = refusal(temp.root());
     assert_eq!(err.kind(), ErrorKind::BadFrontmatter);
-    assert!(err.message().contains("nope"), "{}", err.message());
-    assert!(err.message().contains("available:"), "{}", err.message());
+    assert!(err.message().contains("Bad Plugin"), "{}", err.message());
+    assert!(
+        err.message().contains("valid plugin name"),
+        "{}",
+        err.message()
+    );
 
     let temp = Temp::new("plugins-dup");
     temp.pack(
@@ -424,6 +436,35 @@ fn preset_plugins_are_validated_when_a_pack_is_read() {
     );
     let err = refusal(temp.root());
     assert!(err.message().contains("twice"), "{}", err.message());
+}
+
+#[test]
+fn external_plugin_names_are_composed_and_their_tools_join_an_explicit_allow_list() {
+    let temp = Temp::new("plugins-external");
+    temp.pack(
+        "composer",
+        "---\nslug: composer\nname: C\ntools: [fs_read]\ndeny: [notes.secret]\nplugins: [files, project-notes]\n---\nbody\n",
+    );
+    let set = scan(temp.root()).expect("scan");
+    let pack = set.get("composer").expect("composer");
+    assert_eq!(pack.plugin_descriptors().len(), 1);
+    assert_eq!(pack.external_plugins(), ["project-notes"]);
+    let available = vec![
+        "fs_read".to_string(),
+        "notes.scan".to_string(),
+        "notes.secret".to_string(),
+        "notes.write".to_string(),
+    ];
+    let allowed = h_agent_workbench::effective_tools_with_external(
+        pack,
+        &available,
+        &["notes.scan".to_string(), "notes.secret".to_string()],
+    );
+    assert_eq!(allowed, ["fs_read", "notes.scan"]);
+    assert_eq!(
+        h_agent_workbench::effective_tools(pack, &available),
+        ["fs_read"]
+    );
 }
 
 #[test]

@@ -2307,6 +2307,8 @@ commands:
 
 flags:
   --json               machine-readable output
+  --ui                 let `new` also write a sandboxed sidebar panel
+                       (ui/index.html declared in contributes.ui)
   --data-dir <dir>     data directory to read from
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
@@ -2377,6 +2379,9 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | `index.js` 或 `main.py` | 一个会回答 `initialize`、列出名为 `hello` 的一个工具、并调用它的插件 |
 | `README.md` | 决定一个插件能不能用的三条协议规则 |
 
+带 `--ui` 时，`new` 还会写出 `ui/index.html`，并在 `plugin.json` 里用
+`contributes.ui: {entry: "index.html", title: "<name>"}` 声明，让同一个包同时携带工具与沙箱侧栏面板。
+
 保证，每一条都有测试覆盖：
 
 - 清单是一份 `Host::discover` 不会有任何抱怨地接受的清单——不只是形状正确的 JSON。
@@ -2390,13 +2395,14 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 - `--runtime exec` 是用法错误，而不是生成一个桩：一个 `exec` 插件是作者已经有的程序，而一个
   带 shebang、指向没人安装过的解释器的桩，会写出一份起不来的清单。
 
-生成的插件不需要任何编辑就能用，但在它的名字出现在 `config.json` 的 `plugins.enabled` 里
-之前，它不会为 `chat` 启用。这两件事实都作为后续步骤打印出来，因为从文件里看不出任何一件。
+生成的插件不需要任何编辑就能用：它的名字出现在 `config.json` 的 `plugins.enabled` 里，
+**或者**出现在某个模式的 `WORKBENCH.md` 的 `plugins:` 列表里，就会在对应范围启用。这两件事实
+都作为后续步骤打印出来，因为从文件里看不出任何一件。
 
 ### stdout / stderr
 
 stdout 承载列举、握手、工具输出、doctor 报告，或者 `new` 写了什么。诊断去 stderr。带 `--json`
-时，stdout 是一个 JSON 值；`new` 输出 `{name, runtime, directory, files}`，其中 `files` 已
+时，stdout 是一个 JSON 值；`new` 输出 `{name, runtime, directory, files, ui}`，其中 `files` 已
 排序。
 
 一份坏掉的清单从不会被 `list` 静默跳过：它的路径、消息和码都去 stderr，因为一个停止解析的
@@ -2424,7 +2430,7 @@ created node plugin greeter in <dataDir>/plugins/greeter
   plugin.json
 
 next: h-agent plugin call greeter hello --args '{"name":"world"}'
-      add "greeter" to plugins.enabled in config.json to let chat use it
+      add "greeter" to plugins.enabled in config.json, or list it under plugins: in a mode's WORKBENCH.md
 
 $ h-agent plugin call greeter hello --args '{"name":"world"}'
 hello, world

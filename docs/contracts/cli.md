@@ -2746,6 +2746,8 @@ commands:
 
 flags:
   --json               machine-readable output
+  --ui                 let `new` also write a sandboxed sidebar panel
+                       (ui/index.html declared in contributes.ui)
   --data-dir <dir>     data directory to read from
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
@@ -2826,6 +2828,10 @@ Writes `<root>/<name>/` containing exactly three files:
 | `index.js` or `main.py` | a plugin that answers `initialize`, lists one tool named `hello`, and calls it |
 | `README.md` | the three protocol rules that decide whether a plugin works |
 
+With `--ui`, `new` also writes `ui/index.html` and declares it in `plugin.json`
+as `contributes.ui: {entry: "index.html", title: "<name>"}`, so the same package
+carries both its tools and its sandboxed sidebar panel.
+
 Guarantees, each covered by a test:
 
 - The manifest is one `Host::discover` accepts without a complaint — not merely
@@ -2843,15 +2849,16 @@ Guarantees, each covered by a test:
   program the author already has, and a stub with a shebang for an interpreter
   nobody installed would write a manifest that cannot start.
 
-The generated plugin is usable with no edits, but it is not enabled for `chat`
-until its name appears in `plugins.enabled` in `config.json`. Both facts are
-printed as next steps, because neither is obvious from the files.
+The generated plugin is usable with no edits. It is active for `chat` once its name
+appears in `plugins.enabled` in `config.json` **or** in a mode's `plugins:` list
+in `WORKBENCH.md`. Both facts are printed as next steps, because neither is obvious
+from the files.
 
 ### stdout / stderr
 
 stdout carries the listing, the handshake, the tool output, the doctor report, or
 what `new` wrote. Diagnostics go to stderr. With `--json`, stdout is one JSON
-value; `new` emits `{name, runtime, directory, files}` with `files` sorted.
+value; `new` emits `{name, runtime, directory, files, ui}` with `files` sorted.
 
 A broken manifest is never silently skipped by `list`: its path, message and code
 go to stderr, because a plugin that stopped parsing is the reason its tools are
@@ -2880,7 +2887,7 @@ created node plugin greeter in <dataDir>/plugins/greeter
   plugin.json
 
 next: h-agent plugin call greeter hello --args '{"name":"world"}'
-      add "greeter" to plugins.enabled in config.json to let chat use it
+      add "greeter" to plugins.enabled in config.json, or list it under plugins: in a mode's WORKBENCH.md
 
 $ h-agent plugin call greeter hello --args '{"name":"world"}'
 hello, world

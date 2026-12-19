@@ -112,6 +112,13 @@
 | `apps/` | 图形外壳 | 谁都不许 import 它 |
 | `skills/` | 随树发布的技能 | 技能是数据不是代码 |
 | `workbenches/` | 内置工作台的源文件 | 运行时扫描根在配置里，不是这里 |
+
+**模式与插件**：模式（`WORKBENCH.md`）是角色提示词 + 工具策略 + `plugins:` 装配清单；插件是能力包
+（内置预设模块，或 `<dataDir>/plugins`、`market/bundles` 下的外部包，可同时带 stdio 工具运行时与
+`contributes.ui` 界面面板）。`crates/workbench` 只做纯声明解析与工具名单计算；`crates/runtime` 按模式
+激活外部插件、把插件工具并入白名单并注入其提示词节；`crates/cli` 统一扫描插件目录、提供编辑/目录/
+重扫接口，并在 Web 宿主每轮构建前比较能力文件指纹；`crates/server` 暴露 `GET /api/plugins` 与
+`POST /api/plugins/reload`。创造模式 `creator` 就是这套机制的默认使用者。
 | `examples/` | 能跑的样例（一个插件） | 要么一直能跑，要么删掉 |
 | `scripts/` | `sync.cjs`、安装脚本 | 运行时不许依赖它们 |
 | `bin/` | 发布二进制，手工重建 | 不是 cargo 产物 |

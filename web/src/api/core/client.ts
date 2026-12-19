@@ -185,6 +185,7 @@ import type {
   WorkbenchCatalog,
   WorkbenchDetail,
   WorkbenchDraft,
+  PluginCatalog,
   Activity,
   MemoryEntry,
   MemoryForgetRow,
@@ -733,6 +734,10 @@ export interface AgentApi {
   updateWorkbench(slug: string, draft: WorkbenchDraft): Promise<WorkbenchDetail>;
   /** Delete a user definition. Compiled-in packs are refused. */
   deleteWorkbench(slug: string): Promise<MutationReply>;
+  /** Every plugin this host can see: built-in modules, installed packages and UI panels. */
+  plugins?(): Promise<PluginCatalog>;
+  /** Rescan modes and plugins; the next turn rebuilds its capability surface. */
+  reloadPlugins?(): Promise<PluginCatalog>;
   /**
    * 读一边记忆。`scope` 必须明说，因为服务端缺省是 global：不传 project 的那一份
    * 永远不会出现，而空列表会被读者读成「什么都没记住」。
@@ -1898,6 +1903,17 @@ export class AgentClient implements AgentApi {
         throw new ApiError('bad_workbench_delete', '服务端没有确认智能体定义已删除', 200);
       }
       return reply;
+    });
+  }
+
+  plugins(): Promise<PluginCatalog> {
+    return this.request<PluginCatalog>('/api/plugins');
+  }
+
+  reloadPlugins(): Promise<PluginCatalog> {
+    return this.request<PluginCatalog>('/api/plugins/reload', {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   }
 

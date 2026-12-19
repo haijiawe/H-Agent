@@ -3,7 +3,7 @@
 //! Two questions, answered in one place so `chat`, `web` and the capability
 //! panel cannot disagree about them:
 //!
-//! 1. **Which packs exist?** The five built-ins are compiled into the binary and
+//! 1. **Which packs exist?** The built-ins are compiled into the binary and
 //!    always reachable. The first configured root that scans non-empty overlays
 //!    them by slug, so a user's own `coding` replaces the built-in one without
 //!    removing `general`. A root that cannot be read is a note naming the path and
@@ -262,18 +262,7 @@ pub fn detail(pack: &h_agent_workbench::Workbench) -> h_agent_protocol::Workbenc
         skills: pack.skills.clone(),
         experts: pack.experts.clone(),
         plugins: pack.plugins.clone(),
-        plugin_details: pack
-            .plugin_descriptors()
-            .into_iter()
-            .map(|plugin| h_agent_protocol::WorkbenchPluginDetail {
-                id: plugin.id.to_string(),
-                name: plugin.name.to_string(),
-                description: plugin.description.to_string(),
-                tools: plugin.tools.iter().map(|tool| tool.to_string()).collect(),
-                prompt: plugin.prompt.to_string(),
-                mode: plugin.mode.map(|mode| mode.to_string()),
-            })
-            .collect(),
+        plugin_details: crate::plugin_catalog::mode_plugin_details(pack, None),
         ptc_root: pack.ptc_root(),
         model: pack.model.clone().unwrap_or_default(),
         prompt: pack.prompt.clone(),

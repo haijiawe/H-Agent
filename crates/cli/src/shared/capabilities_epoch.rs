@@ -6,9 +6,12 @@
 //! counter is the out-of-band signal: every successful capability mutation
 //! bumps it, and `host_for` drops a resident host built under an older level.
 //!
-//! It is deliberately process-local. A CLI invocation in another process edits
-//! the files but cannot invalidate a host it does not own; the next `web`
-//! restart is that boundary. The settings page is the path this covers.
+//! It is deliberate that this counter is process-local: a mutation made by
+//! another process (for example the creator writing a plugin or mode file with
+//! its file tools) cannot bump it. That case is covered separately by the
+//! capability-file fingerprint in `web::runner`, which `host_for` compares on
+//! every turn before reusing a resident host. The epoch remains the cheap
+//! in-process signal for settings writes and explicit reloads.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
