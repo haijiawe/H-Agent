@@ -203,6 +203,8 @@ pub use auth::oauth;
 // workspace: capability-pack resolution and workbench switches
 #[path = "workspace/plugin_catalog.rs"]
 pub mod plugin_catalog;
+#[path = "workspace/source_cmd.rs"]
+pub mod sourcecmd;
 #[path = "workspace/workbenches.rs"]
 pub mod workbenches;
 
@@ -415,6 +417,7 @@ usage:
   h-agent job stop [flags]       ask that host to stop and wait for it
   h-agent job prune [flags]      remove terminal or orphaned job records
   h-agent plugin <command>       inspect the installed plugin set
+  h-agent source <command>       stage, verify, promote or roll back source edits
   h-agent expert <command>       list or show the expert roster
   h-agent skill <command>        list or show the skills the model was offered
   h-agent self <command>         repair an eval failure in an isolated worktree
@@ -506,6 +509,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "schedule" => schedulecmd::run(&args[1..], stdout, stderr),
         "job" => jobcmd::run(&args[1..], stdout, stderr),
         "plugin" => plugincmd::run(&args[1..], stdout, stderr),
+        "source" => sourcecmd::run(&args[1..], stdout, stderr),
         "expert" => expertcmd::run(&args[1..], stdout, stderr),
         "skill" => skillcmd::run(&args[1..], stdout, stderr),
         "self" => selfcmd::run(&args[1..], stdout, stderr),

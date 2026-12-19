@@ -101,6 +101,7 @@ agent <command> [flags]
 | `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job prune [flags]` | — | stdout 上的清理结果或 JSON | `0`、`1` 或 `2` |
 | `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
+| `h-agent source <command>` | — | stdout 上暂存/验证/提升的状态或回滚摘要 | `0`、`1` 或 `2` |
 | `h-agent expert <command>` | — | stdout 上的名册表格、一条提示词或 JSON | `0`、`1` 或 `2` |
 | `h-agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
 | `h-agent subagent <command>` | — | 一个会话的子会话、某个会话之下的树、名字解析、耗时、恢复、中断、后端，或者 worker | `0`、`1` 或 `2` |

@@ -17,10 +17,14 @@ const ITEMS: readonly { id: DeveloperSection; label: string; glyph: string }[] =
 export function DeveloperNav({
   active,
   onOpen,
+  hidden = false,
 }: {
   active: DeveloperSection;
   onOpen?: (section: DeveloperSection) => void;
+  /** Embedders that already live inside the capabilities section hide the jump row. */
+  hidden?: boolean;
 }) {
+  if (hidden) return null;
   return (
     <nav className="settings-developer-nav" aria-label={ui('cap.develop.nav')} data-testid="settings-developer-nav">
       <span className="settings-developer-nav-label">{ui('cap.develop.nav')}</span>

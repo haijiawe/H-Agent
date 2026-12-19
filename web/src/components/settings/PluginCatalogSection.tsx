@@ -22,7 +22,12 @@ function summary(values: readonly string[] | undefined): string {
   return values.join(', ');
 }
 
-export function PluginCatalogSection() {
+export function PluginCatalogSection({
+  refreshKey = 0,
+}: {
+  /** Bumped by the surrounding settings page after a market install/remove. */
+  refreshKey?: number;
+} = {}) {
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
@@ -45,7 +50,7 @@ export function PluginCatalogSection() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [refreshKey]);
 
   const reload = async (): Promise<void> => {
     setReloading(true);

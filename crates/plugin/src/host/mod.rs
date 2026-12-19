@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 
 use h_agent_mcp::{Logger, NoopLogger};
 
-use crate::connection::{Connection, Stopped};
+use crate::connection::{Connection, SpawnPolicy, Stopped};
 use crate::error::{Error, Kind, Result};
 use crate::manifest::{self, Manifest};
 use crate::protocol::{
@@ -43,6 +43,76 @@ use crate::protocol::{
 pub struct Loaded {
     pub manifest: Manifest,
     pub handshake: Handshake,
+}
+
+/// Host environment variables a plugin keeps without declaring `read_env`.
+///
+/// Only interpreter and OS essentials: enough for `node`/`python`/`exec` to
+/// start and find their own installation, never API keys or cloud credentials.
+const INTERPRETER_ENV_ALLOWLIST: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "windir",
+    "WINDIR",
+    "ComSpec",
+    "COMSPEC",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "SHELL",
+    "USER",
+    "LOGNAME",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+];
+
+/// One OS-level restriction installed on a plugin child before it runs.
+///
+/// The plugin crate stays independent of the sandbox crate: the runtime adapts
+/// its enforcer to this trait. Returning an error from [`apply`](Self::apply)
+/// or [`after_start`](Self::after_start) refuses/kills the child instead of
+/// running it unconfined.
+pub trait ProcessIsolation: Send + Sync {
+    /// Stable backend name for logs and the initialize handshake.
+    fn name(&self) -> &str;
+    /// "full", "partial" or "none", as the backend reports it.
+    fn enforcement(&self) -> &str;
+    fn apply(&self, command: &mut std::process::Command) -> Result<()>;
+    fn abort_apply(&self) {}
+    fn after_start(&self, _pid: u32) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Per-load inputs from the host: mode configuration, environment policy,
+/// effective permissions and the process isolation adapter.
+#[derive(Clone, Default)]
+pub struct LoadOptions {
+    /// Arbitrary JSON from the mode's `plugins.json`, sent in `initialize`.
+    pub config: Option<Value>,
+    /// The active workbench slug, sent in `initialize`.
+    pub mode: Option<String>,
+    /// Plugin-private writable directory, exposed as `dataDir` and
+    /// `H_AGENT_PLUGIN_DATA`.
+    pub data_dir: Option<PathBuf>,
+    /// Explicit environment overrides from the mode's `plugins.json`.
+    pub extra_env: Vec<(String, String)>,
+    /// Mode-level narrowing of the manifest's permissions. The host intersects
+    /// this with what the manifest declared, so a mode can only take away
+    /// capabilities, never grant more.
+    pub permissions: Option<Vec<String>>,
+    /// OS restriction applied to the child process.
+    pub isolation: Option<Arc<dyn ProcessIsolation>>,
 }
 
 /// The host over one or more plugin roots.
@@ -231,36 +301,106 @@ impl Host {
     /// gave; re-loading one whose child died replaces it, because a plugin that
     /// crashed is a plugin the caller asked to start again.
     pub fn load(&self, name: &str) -> Result<Loaded> {
-        if let Some(connection) = self.lookup(name) {
-            let alive = {
-                let mut guard = connection.lock().map_err(|_| {
-                    Error::new(
-                        Kind::Io,
-                        format!("{name}: the connection lock was poisoned"),
-                    )
-                })?;
-                !guard.has_exited()
-            };
-            if alive {
-                if let Some(handshake) = self.handshake(name) {
-                    return Ok(Loaded {
-                        manifest: self.manifest(name)?,
-                        handshake,
-                    });
+        self.load_inner(name, LoadOptions::default(), true)
+    }
+
+    /// Load a plugin with a mode's configuration and isolation policy.
+    ///
+    /// Unlike [`load`](Self::load), an already-running instance is replaced:
+    /// the caller is describing the exact configuration this turn needs, and
+    /// reusing a process started with different config would make the mode
+    /// config silently stale.
+    pub fn load_with(&self, name: &str, options: LoadOptions) -> Result<Loaded> {
+        self.load_inner(name, options, false)
+    }
+
+    fn load_inner(&self, name: &str, options: LoadOptions, allow_reuse: bool) -> Result<Loaded> {
+        if allow_reuse {
+            if let Some(connection) = self.lookup(name) {
+                let alive = {
+                    let mut guard = connection.lock().map_err(|_| {
+                        Error::new(
+                            Kind::Io,
+                            format!("{name}: the connection lock was poisoned"),
+                        )
+                    })?;
+                    !guard.has_exited()
+                };
+                if alive {
+                    if let Some(handshake) = self.handshake(name) {
+                        return Ok(Loaded {
+                            manifest: self.manifest(name)?,
+                            handshake,
+                        });
+                    }
                 }
+                let _ = self.unload(name);
             }
+        } else if self.lookup(name).is_some() {
             let _ = self.unload(name);
         }
 
-        let manifest = self.manifest(name)?;
-        let mut connection =
-            Connection::spawn_with_limit(&manifest, Arc::clone(&self.logger), self.max_bytes)?;
+        let mut manifest = self.manifest(name)?;
+        if let Some(allowed) = &options.permissions {
+            manifest
+                .permissions
+                .retain(|declared| allowed.iter().any(|granted| granted == declared));
+        }
+        let effective_permissions = manifest.permissions.clone();
+        let data_dir = options.data_dir.clone();
+        if let Some(dir) = &data_dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let mut env: Vec<(String, String)> = Vec::new();
+        let clear_env = !manifest.allows("read_env");
+        if clear_env {
+            for key in INTERPRETER_ENV_ALLOWLIST {
+                if let Some(value) = std::env::var_os(key) {
+                    env.push((key.to_string(), value.to_string_lossy().into_owned()));
+                }
+            }
+        }
+        if let Some(dir) = &data_dir {
+            env.push(("H_AGENT_PLUGIN_DATA".to_string(), dir.display().to_string()));
+        }
+        for (key, value) in &options.extra_env {
+            if let Some(existing) = env.iter_mut().find(|(name, _)| name == key) {
+                existing.1 = value.clone();
+            } else {
+                env.push((key.clone(), value.clone()));
+            }
+        }
+        let spawn_policy = SpawnPolicy {
+            isolation: options.isolation.clone(),
+            clear_env,
+            env,
+        };
+        let mut connection = Connection::spawn_with_policy(
+            &manifest,
+            Arc::clone(&self.logger),
+            self.max_bytes,
+            &spawn_policy,
+        )?;
 
-        let id = self.next_id();
-        let params = json!({
+        let mut params = json!({
             "protocolVersion": self.protocol_version,
             "client": { "name": "h-agent", "version": env!("CARGO_PKG_VERSION") },
+            "config": options.config.clone().unwrap_or_else(|| json!({})),
+            "permissions": effective_permissions,
         });
+        if let Some(mode) = &options.mode {
+            params["mode"] = json!(mode);
+        }
+        if let Some(dir) = &data_dir {
+            params["dataDir"] = json!(dir.display().to_string());
+        }
+        if let Some(isolation) = &options.isolation {
+            params["isolation"] = json!({
+                "name": isolation.name(),
+                "enforcement": isolation.enforcement(),
+            });
+        }
+        let id = self.next_id();
         let reply = connection.call(id, "initialize", Some(params), self.timeout);
         let result = match reply {
             Ok(result) => result,

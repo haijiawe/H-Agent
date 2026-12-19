@@ -59,6 +59,7 @@ mod executor;
 pub mod external_hooks;
 mod mcp;
 mod options;
+mod plugin_support;
 mod ptc_root;
 mod skills;
 mod surfaces;
@@ -873,6 +874,18 @@ fn register_plugins(
         .unwrap_or("");
     let mut active: Vec<(String, bool)> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mode_config = match options.workbench {
+        Some(pack) => match plugin_support::load_mode_config(&options.data_dir, pack) {
+            Ok(config) => config,
+            Err(error) => {
+                return Err(h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Invalid,
+                    format!("workbench {:?}: {}", pack.slug, error),
+                ))
+            }
+        },
+        None => std::collections::BTreeMap::new(),
+    };
     for name in &options.cfg.plugins.enabled {
         let name = name.trim();
         if !name.is_empty() && seen.insert(name.to_string()) {
@@ -896,10 +909,25 @@ fn register_plugins(
                 .join("bundles"),
         );
         let host = Arc::new(host);
+        let discovered: std::collections::BTreeMap<String, h_agent_plugin::Manifest> = host
+            .discover()
+            .0
+            .into_iter()
+            .map(|manifest| (manifest.name.clone(), manifest))
+            .collect();
         let mut prompt_sections: Vec<String> = Vec::new();
         for (name, required_by_mode) in &active {
             let name = name.as_str();
-            match host.load(name) {
+            let plugin_data = options.data_dir.join("plugin-data").join(name);
+            let load_options = plugin_support::load_options_for(
+                mode_config.get(name),
+                mode_slug,
+                &plugin_data,
+                discovered.get(name),
+                options.exec_sandbox.is_some(),
+                notes,
+            );
+            match host.load_with(name, load_options) {
                 Ok(loaded) => {
                     let version = &loaded.handshake.version;
                     let capabilities = &loaded.handshake.capabilities;

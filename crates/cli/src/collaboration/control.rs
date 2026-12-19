@@ -809,6 +809,10 @@ impl Admin for Control {
             args.push("--force".to_string());
         }
         let value = self.market_json(&args)?;
+        // Installing a bundle lands files under market/bundles; a fresh
+        // capability epoch makes the very next turn see the plugin without a
+        // process restart.
+        let _ = self.reload_plugins();
         let name = value
             .get("name")
             .and_then(|value| value.as_str())
@@ -835,6 +839,7 @@ impl Admin for Control {
             return Err(Problem::Invalid("remove needs a bundle name".to_string()));
         }
         let value = self.market_json(&["remove".to_string(), name.to_string()])?;
+        let _ = self.reload_plugins();
         let removed = value
             .get("name")
             .and_then(|value| value.as_str())

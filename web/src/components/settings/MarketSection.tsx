@@ -45,12 +45,15 @@ export function MarketSection({
   onChanged,
   onOpenSection,
   embedded = false,
+  showNav = true,
 }: {
   client: MarketClient;
   onChanged?: () => void;
   onOpenSection?: (section: DeveloperSection) => void;
   /** The settings section already carries the title and lead. */
   embedded?: boolean;
+  /** Embedded copies inside Plugins do not need the developer jump row. */
+  showNav?: boolean;
 }) {
   const [report, setReport] = useState<MarketReport | null>(null);
   const [results, setResults] = useState<MarketSearchReply | null>(null);
@@ -225,7 +228,7 @@ export function MarketSection({
       )}
       {notice === null ? null : <p className="settings-note" role="status">{notice}</p>}
 
-      {embedded ? <DeveloperNav active="market" onOpen={onOpenSection} /> : null}
+      {embedded && showNav ? <DeveloperNav active="market" onOpen={onOpenSection} /> : null}
 
       <div className="settings-admin-toolbar settings-market-toolbar">
         <div className="settings-admin-stats">

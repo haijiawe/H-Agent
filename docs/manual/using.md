@@ -443,12 +443,22 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 （`<dataDir>/plugins/<name>/plugin.json`，界面用 `contributes.ui` + `ui/index.html`，`h-agent plugin new <name> --ui`
 可直接生成含面板的骨架）。模式引用一个插件即激活它；被当前模式引用却缺失或加载失败时，建运行时会直接
 报错而不是静默跳过。插件工具以 `<plugin>.<tool>` 注册并并入显式允许名单，插件提示词段追加到系统提示词尾部。
+模式级配置写在 `<dataDir>/workbenches/<slug>/plugins.json`：每个外部插件条目可带 `config`（任意 JSON，随
+`initialize` 下发）、`env`（显式注入的环境变量）和 `permissions`（只能是清单声明权限的子集，用来收紧）；
+内置插件、未列在 `plugins:` 的键、未知字段和未知权限都会在启动前报错。插件默认不继承宿主完整环境变量
+（除非声明 `read_env`），只保留解释器必需变量；`filesystem` 决定能否写插件目录与私有数据目录
+`<dataDir>/plugin-data/<name>`，否则只读运行；`network` 决定联网许可。宿主有可用 OS 沙箱后端时按这些
+声明隔离插件子进程（AppContainer/Landlock/Seatbelt 等）；后端不可用时只做环境隔离并在运行时备注说明。
 未知格式或重复 id 在读取包时拒绝。
 
 `creator` 是**创造模式**：拥有全部工具，并用 `plugin-dev` 插件指导新建/修改插件与模式。它写进
 `<dataDir>/workbenches/` 或 `<dataDir>/plugins/` 的文件，在下一轮对话自动生效——Web 宿主每轮比较能力文件
-指纹并重建常驻宿主；设置页的「插件目录」可一键重新扫描。设置页的“智能体定义”里可点“查看配置”看角色
-提示词、插件清单、来源（内置/进程/市集/界面/缺失）、版本、权限与界面面板。修改 Rust 源码或内嵌前端仍需重建重启。
+指纹并重建常驻宿主；设置页的「插件目录」可一键重新扫描，并内嵌插件市场可搜索、一键安装/卸载（安装或卸载
+会推进能力纪元）。设置页的“智能体定义”里可点“查看配置”看角色提示词、插件清单、来源（内置/进程/市集/
+界面/缺失）、版本、权限与界面面板。改 Rust 源码或内嵌前端走两槽闭环：`h-agent source stage --source <repo>`
+把副本放到 `<dataDir>/source/next`，在副本里修改并 `h-agent source verify --source <repo> -- <验证命令>`
+记录指纹，再 `h-agent source promote --source <repo>` 应用改动并把旧版存进 `<dataDir>/source/backup`；
+需要时 `h-agent source rollback --source <repo>` 恢复。promote 后仍需照仓库命令重建并重启一次二进制。
 
 `general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
 其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`

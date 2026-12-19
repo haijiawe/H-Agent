@@ -1081,7 +1081,16 @@ export function SettingsPage({
               lead={ui('settings.capabilities.lead')}
               active={activeSection === 'plugins'}
             >
-              <PluginCatalogSection />
+              <PluginCatalogSection refreshKey={catalogSeq} />
+              <MarketSection
+                embedded
+                showNav={false}
+                client={clientFor()}
+                onChanged={() => {
+                  setReportSeq((n) => n + 1);
+                  setCatalogSeq((n) => n + 1);
+                }}
+              />
               <CapabilityLists
                 report={report.report}
                 loading={report.loading}
@@ -1141,6 +1150,7 @@ export function SettingsPage({
                 onOpenSection={(section) => setActiveSection(section)}
                 onChanged={() => {
                   setReportSeq((n) => n + 1);
+                  setCatalogSeq((n) => n + 1);
                 }}
               />
             </SectionShell>

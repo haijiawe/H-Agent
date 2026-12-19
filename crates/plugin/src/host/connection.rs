@@ -29,8 +29,26 @@ use std::time::{Duration, Instant};
 use h_agent_mcp::Logger;
 
 use crate::error::{Error, Kind, Result};
+use crate::host::ProcessIsolation;
 use crate::manifest::Manifest;
 use crate::protocol::{self, code, Message, Request, DEFAULT_MAX_BYTES};
+
+/// How one plugin child is started.
+///
+/// The defaults keep the pre-isolation behavior (`load` after `Host::start`):
+/// inherit the environment and install no extra process restriction. The host
+/// fills this from the caller's isolation options, the manifest's permissions,
+/// and the mode's `plugins.json` entry before any process exists.
+#[derive(Default, Clone)]
+pub struct SpawnPolicy {
+    /// Extra OS confinement installed before the child is resumed.
+    pub isolation: Option<Arc<dyn ProcessIsolation>>,
+    /// When true the child starts from an empty environment and only receives
+    /// `env` (plus the interpreter allowlist the host computed).
+    pub clear_env: bool,
+    /// Explicit environment entries, applied after `clear_env`.
+    pub env: Vec<(String, String)>,
+}
 
 const READ_BUFFER: usize = 32 << 10;
 const STDERR_LINE_CAP: usize = 4 << 10;
@@ -161,26 +179,69 @@ impl Connection {
         logger: Arc<dyn Logger>,
         max_bytes: usize,
     ) -> Result<Connection> {
+        Self::spawn_with_policy(manifest, logger, max_bytes, &SpawnPolicy::default())
+    }
+
+    /// Spawn with an explicit environment and optional isolation hook.
+    ///
+    /// A sandbox `apply` error refuses the spawn before any process exists; a
+    /// post-spawn `after_start` error kills and reaps the child so a partially
+    /// confined plugin never runs.
+    pub fn spawn_with_policy(
+        manifest: &Manifest,
+        logger: Arc<dyn Logger>,
+        max_bytes: usize,
+        policy: &SpawnPolicy,
+    ) -> Result<Connection> {
         let argv = manifest.command_line()?;
         let program = &argv[0];
         let mut command = Command::new(program);
         command
             .args(&argv[1..])
-            .current_dir(manifest.working_directory())
+            .current_dir(manifest.working_directory());
+        if policy.clear_env {
+            command.env_clear();
+        }
+        for (key, value) in &policy.env {
+            command.env(key, value);
+        }
+        if let Some(isolation) = &policy.isolation {
+            if let Err(error) = isolation.apply(&mut command) {
+                isolation.abort_apply();
+                return Err(error);
+            }
+        }
+        // Pipes are set after the isolation hook: a platform enforcer may
+        // replace the Command with a re-exec wrapper, and the replacement
+        // starts with inherited stdio unless the caller re-applies its pipes.
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = spawn_retrying_busy(&mut command).map_err(|error| {
-            Error::new(
-                Kind::SpawnFailed,
-                format!(
-                    "{} ({}) could not run {program}: {error}",
-                    manifest.name,
-                    manifest.working_directory().display()
-                ),
-            )
-        })?;
+        let mut child = match spawn_retrying_busy(&mut command) {
+            Ok(child) => child,
+            Err(error) => {
+                if let Some(isolation) = &policy.isolation {
+                    isolation.abort_apply();
+                }
+                return Err(Error::new(
+                    Kind::SpawnFailed,
+                    format!(
+                        "{} ({}) could not run {program}: {error}",
+                        manifest.name,
+                        manifest.working_directory().display()
+                    ),
+                ));
+            }
+        };
         let pid = child.id();
+        if let Some(isolation) = &policy.isolation {
+            if let Err(error) = isolation.after_start(pid) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
         let stdin = child.stdin.take().ok_or_else(|| {
             Error::new(
                 Kind::SpawnFailed,

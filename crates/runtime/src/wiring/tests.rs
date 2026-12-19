@@ -1442,6 +1442,119 @@ fn a_loaded_plugin_contributes_namespaced_ask_tools() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
+/// A plugin whose `show` tool reports what `initialize` handed it and what
+/// environment it can see, for the mode-config/isolation test.
+const CONFIG_PLUGIN_ENTRY: &str = r#"
+'use strict';
+let init = null;
+function reply(id, result) { process.stdout.write(JSON.stringify({jsonrpc:'2.0', id, result}) + '\n'); }
+function handle(message) {
+  switch (message.method) {
+    case 'initialize':
+      init = message.params || {};
+      return reply(message.id, {protocolVersion: 1, name: 'cfgtest', version: '1.0.0', capabilities: {tools: true, prompts: false, hooks: []}});
+    case 'tools/list':
+      return reply(message.id, {tools: [{name: 'show', description: 'show init', schema: {type: 'object', properties: {}}}]});
+    case 'tools/call':
+      return reply(message.id, {output: JSON.stringify({
+        config: init.config,
+        mode: init.mode,
+        dataDir: init.dataDir,
+        permissions: init.permissions,
+        envKey: process.env.CFG_KEY || null,
+        pathPresent: Boolean(process.env.PATH),
+        cargoManifest: Object.prototype.hasOwnProperty.call(process.env, 'CARGO_MANIFEST_DIR')
+      }), isError: false});
+    case 'initialized': return;
+    case 'shutdown':
+      process.stdout.write(JSON.stringify({jsonrpc:'2.0', id: message.id, result: {}}) + '\n', () => process.exit(0));
+      return;
+    default:
+      if (Object.prototype.hasOwnProperty.call(message, 'id')) {
+        process.stdout.write(JSON.stringify({jsonrpc:'2.0', id: message.id, error: {code:-32601, message:'no'}}) + '\n');
+      }
+  }
+}
+let buffer = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffer += chunk;
+  let index = buffer.indexOf('\n');
+  while (index >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    index = buffer.indexOf('\n');
+    if (line) handle(JSON.parse(line));
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+"#;
+
+#[test]
+fn mode_plugins_json_reaches_initialize_and_narrows_permissions() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so no plugin can start");
+        return;
+    }
+    let root = plugin_root("cfg-plugins");
+    let data_dir = root.parent().expect("root has a parent").to_path_buf();
+    let dir = root.join("cfgtest");
+    std::fs::create_dir_all(&dir).expect("create plugin dir");
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"name":"cfgtest","version":"1.0.0","description":"config probe","runtime":"node","entry":"index.js","permissions":["read_prompt","read_tool","network"]}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(dir.join("index.js"), CONFIG_PLUGIN_ENTRY).expect("write entry");
+
+    let mut cfg = Config::defaults();
+    cfg.plugins.enabled = vec!["cfgtest".to_string()];
+    cfg.plugins.dir = root.to_str().expect("utf-8 path").to_string();
+    let pack = test_pack("cfgmode", &["*"], &[], &["cfgtest"]);
+    let mut options = build_options(&cfg, &data_dir, ".");
+    options.workbench = Some(&pack);
+    let mode_dir = data_dir.join("workbenches").join("cfgmode");
+    std::fs::create_dir_all(&mode_dir).expect("mode dir");
+    std::fs::write(
+        mode_dir.join("plugins.json"),
+        r#"{
+          "cfgtest": {
+            "config": {"greeting": "hi", "n": 3},
+            "env": {"CFG_KEY": "from-mode"},
+            "permissions": ["read_tool"]
+          }
+        }"#,
+    )
+    .expect("write mode plugin config");
+
+    let wired = build(options).expect("build");
+    let out = wired
+        .registry
+        .lookup("cfgtest.show")
+        .expect("registered")
+        .call(Call::new("c1", "cfgtest.show", json!({}), "."));
+    assert!(!out.is_error, "{}; notes: {:?}", out.output, wired.notes);
+    let report: serde_json::Value = serde_json::from_str(&out.output).expect("json report");
+    assert_eq!(report["config"], json!({"greeting": "hi", "n": 3}));
+    assert_eq!(report["mode"], json!("cfgmode"));
+    assert_eq!(report["permissions"], json!(["read_tool"]));
+    assert_eq!(report["envKey"], json!("from-mode"));
+    assert_eq!(report["pathPresent"], json!(true));
+    let expected_data = data_dir.join("plugin-data").join("cfgtest");
+    assert_eq!(
+        report["dataDir"],
+        json!(expected_data.display().to_string())
+    );
+    if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
+        assert_eq!(
+            report["cargoManifest"],
+            json!(false),
+            "a plugin without read_env must not inherit arbitrary host variables"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
 /// A provider that records the last request it was handed, so a test can
 /// see the exact text the loop sent after the hook seam ran.
 struct RecordingProvider {

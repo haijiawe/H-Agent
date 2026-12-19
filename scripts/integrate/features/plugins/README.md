@@ -21,12 +21,21 @@ h-agent config set plugins.enabled '["my-tool"]'
 - 插件默认关闭；只有 `Config.plugins.enabled` 里点名的插件才会全局启动，**或者**被当前模式的
   `WORKBENCH.md` 的 `plugins: [..., my-tool]` 引用而在该模式内激活。插件根目录默认
   `<dataDir>/plugins`，可用 `plugins.dir` 覆盖；`<dataDir>/market/bundles` 作为第二扫描根。
-- 模式引用但缺失/加载失败的插件会拒绝构建；模式级插件配置（API key 等）尚未实现，当前是
-  「列入即启用、不列入即禁用」。
+- 模式引用但缺失/加载失败的插件会拒绝构建。模式级配置写在
+  `<dataDir>/workbenches/<slug>/plugins.json`：`{"my-tool": {"config": {...}, "env": {...},
+  "permissions": [...]}}`；`permissions` 只能缩小清单声明的权限，`config` 随 `initialize`
+  下发，`env` 显式注入。插件私有目录为 `<dataDir>/plugin-data/<name>`（`H_AGENT_PLUGIN_DATA`）。
+- 权限：`read_prompt`/`read_tool` 控制钩子能看到什么；`read_env` 才继承宿主完整环境变量，
+  默认只保留解释器/系统必需变量；`filesystem` 决定可写插件目录与私有数据目录，否则只读；
+  `network` 决定联网许可。宿主有 OS 沙箱后端时会按这些声明隔离插件子进程；`spawn` 目前
+  只是声明展示。
 - 插件也能贡献 prompts 和 before_turn / before_tool / after_tool hooks；没有声明权限时宿主会跳过对应 hook 并留说明。
 - 同一份 `plugin.json` 可声明 `contributes.ui: {entry, title}`，把静态界面放在 `<name>/ui/`，与工具共用
   一个包；`h-agent` 设置页的「插件目录」统一列出三类来源并支持一键重扫（`POST /api/plugins/reload`）。
   旧 `<dataDir>/ui-plugins/<name>/plugin.json` 布局继续兼容。
+- 设置 → 能力 → 插件内嵌了插件市场，可搜索、一键安装/卸载；安装/卸载会推进能力纪元，下一轮
+  自动生效。源码或内嵌前端改动使用 `h-agent source stage|verify|promote|rollback` 两槽闭环，
+  旧源码保留在 `<dataDir>/source/backup`。
 
 内核模式（Rust）同样通过 `Config` 打开，不需要复制插件宿主：
 

@@ -91,11 +91,21 @@ pub struct Manifest {
 /// The only permissions a plugin may declare, in diagnostic order.
 ///
 /// `read_prompt` is the turn's user text; `read_tool` is a tool call and its
-/// result. `network`, `filesystem` and `spawn` are declarations the host cannot
-/// enforce yet, but a settings panel can show them and an operator can decide
-/// whether to load the plugin at all. They are declarations, not grants: the
-/// process already runs with the operator's account.
-pub const PERMISSIONS: [&str; 5] = ["read_prompt", "read_tool", "network", "filesystem", "spawn"];
+/// result; `read_env` inherits the host process environment. The host gates
+/// prompt/tool payloads directly. `network` and `filesystem` are enforced by
+/// the host's process-sandbox enforcer where the OS provides one (otherwise the
+/// operator sees the backend's boundary); `spawn` stays a declaration, since no
+/// portable OS primitive blocks child creation without blocking the interpreter
+/// itself. The default environment is a small interpreter allowlist, so host
+/// secrets do not leak into a plugin that did not ask for them.
+pub const PERMISSIONS: [&str; 6] = [
+    "read_prompt",
+    "read_tool",
+    "read_env",
+    "network",
+    "filesystem",
+    "spawn",
+];
 
 /// The on-disk shape, kept separate so a missing field produces a message that
 /// names the field rather than serde's default text.

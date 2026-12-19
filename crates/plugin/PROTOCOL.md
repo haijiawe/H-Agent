@@ -44,6 +44,7 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `runtime` | 是 | 只能是 `node`、`python`、`exec` |
 | `entry` | 是 | 相对插件目录的路径，且不得离开该目录 |
 | `contributes.ui` | 否 | 一个界面贡献：`{ "entry": "index.html", "title": "面板标题" }`；`entry` 相对 `<插件目录>/ui/`，不得逃逸。兼容顶层 `ui` 写法（旧 `ui-plugins/` 布局） |
+| `permissions` | 否 | 权限声明数组；只接受 `read_prompt`、`read_tool`、`read_env`、`network`、`filesystem`、`spawn`，默认空 |
 
 一个包可以同时是工具插件和界面插件：`runtime`/`entry` 提供 stdio 工具，`contributes.ui`
 声明一个在前端沙箱 `iframe`（`sandbox="allow-scripts"`，无 `allow-same-origin`）里渲染的静态面板。
@@ -53,6 +54,41 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 不列则只有 `config.json` 的 `plugins.enabled` 能全局启用。被模式引用但缺失或加载失败的插件会
 让运行时构建直接失败（`requires plugin "<name>"`），不会静默跳过；插件贡献的提示词需要
 `read_prompt` 权限，工具以 `<plugin>.<tool>` 注册并走动作审批。
+
+### 权限、模式配置与隔离
+
+| 权限 | 效果 |
+| --- | --- |
+| `read_prompt` | 允许 `before_turn` 钩子读到用户原话；不允许时该钩子直接跳过 |
+| `read_tool` | 允许 `before_tool` / `after_tool` 钩子读到工具名、参数和结果；不允许时跳过 |
+| `read_env` | 继承宿主完整环境变量。**不声明时只保留解释器/系统必需变量**（`PATH`、`PATHEXT`、`SystemRoot`、`HOME`/`USERPROFILE`、`TEMP`、`TMP`、`LANG` 等），API key 等宿主密钥不会泄漏给插件 |
+| `network` | 允许子进程联网。宿主有 OS 沙箱后端时，不声明则禁止网络 |
+| `filesystem` | 允许写入插件目录与私有数据目录（及每进程临时目录）。不声明时以只读方式运行，工作目录是插件目录 |
+| `spawn` | 声明需要启动子进程；宿主把它展示给操作者（当前没有可移植的 OS 原语在不拦截解释器自身的前提下禁止创建子进程） |
+
+模式级配置写在 `<dataDir>/workbenches/<slug>/plugins.json`，键必须是该模式 `plugins:` 列出的
+外部插件名；每个条目可包含：
+
+```json
+{
+  "weather": {
+    "config": { "units": "metric" },
+    "env": { "WEATHER_KEY": "secret" },
+    "permissions": ["network"]
+  }
+}
+```
+
+- `config`：任意 JSON，原样放进 `initialize` 的 `params.config`（缺省 `{}`）。
+- `env`：显式注入子进程的环境变量（字符串值），即使未声明 `read_env` 也能收到。
+- `permissions`：模式级许可名单，只能**缩小**清单已声明的权限——宿主取交集，不能借模式配置提权。
+  内置插件、未列在该模式 `plugins:` 中的键、未知字段或未知权限都会在启动任何插件前报错。
+
+宿主为每个插件创建私有数据目录 `<dataDir>/plugin-data/<name>`（`initialize` 的 `params.dataDir`，
+也通过 `H_AGENT_PLUGIN_DATA` 提供）。声明 `filesystem` 时可写这里；未声明时该目录只读挂载。
+宿主有可用 OS 沙箱后端时按上述 `network`/`filesystem` 声明启动子进程（Windows AppContainer /
+Linux Landlock / macOS Seatbelt 等）；后端不可用时会在运行时备注里明确写明只做了环境隔离，
+不会假装已经隔离。
 
 命令行是**推导**出来的，从不从清单里读：
 
@@ -76,8 +112,9 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 
 `plugin.json` 不存在或不是合法 JSON 都是 `bad_manifest`，并点名那个文件。
 
-子进程以插件目录为工作目录运行，并继承宿主的环境，所以它能找到 `node`、`python` 和它
-自己的文件。
+子进程以插件目录为工作目录运行，所以它能找到自己的文件。默认只继承解释器与操作系统必需的
+环境变量（见上表 `read_env`），并收到 `H_AGENT_PLUGIN_DATA` 指向的私有可写目录；模式
+`plugins.json` 的 `env` 用来显式注入插件需要的凭据。不能依赖宿主自己的 API key 等环境变量。
 
 ## 2. 生命周期
 
@@ -106,11 +143,24 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 
 ### `initialize`
 
-参数：
+参数（后五个字段可选，旧插件可以忽略它们）：
 
 ```json
-{ "protocolVersion": 1, "client": { "name": "h-agent", "version": "0.1.0" } }
+{
+  "protocolVersion": 1,
+  "client": { "name": "h-agent", "version": "0.1.0" },
+  "config": { "units": "metric" },
+  "mode": "coding",
+  "dataDir": "/data/plugin-data/example",
+  "permissions": ["read_prompt", "read_tool", "network"],
+  "isolation": { "name": "windows-appcontainer", "enforcement": "full" }
+}
 ```
+
+`config` 来自当前模式的 `plugins.json`（缺省 `{}`），`mode` 是当前模式 slug，`dataDir` 是
+插件私有目录，`permissions` 是实际生效的权限（清单声明与模式许可名单的交集），`isolation`
+是宿主实际安装的操作系统隔离后端（没有安装时该字段缺席）。这些都只是信息；插件应该按
+`config` 调整行为，但不要把敏感默认值硬编码在插件里。
 
 结果：
 

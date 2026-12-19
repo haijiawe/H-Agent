@@ -32,9 +32,9 @@ pub mod protocol;
 pub use host::connection;
 
 pub use error::{Error, Kind, Result};
-pub use host::connection::{Connection, Stopped, CLOSE_GRACE};
-pub use host::{Host, Loaded};
-pub use manifest::{is_valid_name, Manifest, Runtime};
+pub use host::connection::{Connection, SpawnPolicy, Stopped, CLOSE_GRACE};
+pub use host::{Host, LoadOptions, Loaded, ProcessIsolation};
+pub use manifest::{is_valid_name, Manifest, Runtime, PERMISSIONS};
 pub use protocol::{
     is_hook_phase, Capabilities, Handshake, Message, PromptSpec, Request, ToolOutput, ToolSpec,
     DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, HOOK_PHASES, PROTOCOL_VERSION,

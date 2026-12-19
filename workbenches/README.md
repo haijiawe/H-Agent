@@ -35,6 +35,28 @@ frontmatter 声明它是什么，正文就是它交给模型的系统提示词�
 未知格式、重复 id 在读取时拒绝。非通配符的 `tools` 策略会把所组合插件声明的工具并入允许
 名单（本构建没有的工具忽略，`deny` 仍然最后减）。
 
+### 模式级插件配置
+
+`<dataDir>/workbenches/<slug>/plugins.json` 为当前模式引用的外部插件提供配置，键必须是
+`plugins:` 中列出的外部插件名（内置插件没有模式配置）：
+
+```json
+{
+  "weather": {
+    "config": { "units": "metric" },
+    "env": { "WEATHER_KEY": "..." },
+    "permissions": ["network"]
+  }
+}
+```
+
+`config` 任意 JSON，通过插件 `initialize.params.config` 下发；`env` 显式注入子进程环境变量；
+`permissions` 只能收紧插件清单声明的权限（取交集，不能提权）。未知字段、未列出的插件名、
+未知权限或不存在的内置插件配置都会在启动插件前报错。插件默认不继承宿主的环境变量
+（除非声明 `read_env`），私有数据目录为 `<dataDir>/plugin-data/<name>`；声明 `filesystem`
+才能写插件目录与私有目录，声明 `network` 才能联网。宿主有 OS 沙箱后端时按声明隔离插件进程，
+后端不可用时会在运行时备注中如实说明只做了环境隔离。
+
 `coding` 用 `search: true` 和 `core: [...]` 只直接广告常用工具；其余工具由模型调用
 `tool_search` 后，在下一步加入工具列表。`core` 必须是 `tools` 的子集，`search: true`
 时不能为空；`batch` 永远不进入核心或搜索结果。
@@ -69,4 +91,8 @@ frontmatter 声明它是什么，正文就是它交给模型的系统提示词�
 Web 进程每轮构建宿主前会重扫工作台根与插件根，并比较能力文件指纹（`WORKBENCH.md`、
 插件清单与资源、界面面板、技能文件）；文件改动后下一轮对话自动重建工具面，无需重启。
 设置页的「重新扫描插件」调用 `POST /api/plugins/reload` 立即推进能力纪元；创建/保存/删除
-自定义模式也会即时报给下一次宿主构建。修改 Rust 源码或内嵌前端资源仍需重新构建并重启。
+自定义模式也会即时报给下一次宿主构建。修改 Rust 源码或内嵌前端资源不走热重载：用
+`h-agent source stage --source <repo>` 把副本放到 `<dataDir>/source/next`，在副本里修改并
+`h-agent source verify --source <repo> -- <验证命令>`，再 `h-agent source promote --source <repo>`
+把改动应用到活动源码树并把旧版存进 `<dataDir>/source/backup`；`h-agent source rollback --source <repo>`
+可恢复旧版。promote 后仍需照仓库命令重建并重启一次二进制。

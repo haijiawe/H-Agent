@@ -108,6 +108,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job prune [flags]` | — | a prune summary or JSON on stdout | `0`, `1` or `2` |
 | `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
+| `h-agent source <command>` | — | staging/verification/promotion status or a rollback summary on stdout | `0`, `1` or `2` |
 | `h-agent expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
