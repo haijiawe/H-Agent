@@ -98,6 +98,7 @@ pub(crate) fn resolve_spec(mut spec: Spec) -> CoreResult<Spec> {
         extra_read: reads,
         resources: spec.resources.clone(),
         net_allowlist: spec.net_allowlist.clone(),
+        allow_spawn: spec.allow_spawn,
         wrapper: spec.wrapper.clone(),
     })
 }

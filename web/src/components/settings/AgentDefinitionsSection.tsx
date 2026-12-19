@@ -18,6 +18,7 @@ import {
 } from '../../api/workspace/workbenches';
 import { t } from '../../i18n';
 import { packGlyph } from '../ui/PackGlyph';
+import { ModePluginConfigEditor } from './ModePluginConfigEditor';
 
 export interface AgentDefinitionsSectionProps {
   packs: readonly WorkbenchInfo[];
@@ -152,6 +153,7 @@ export function AgentDefinitionsSection({
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [pluginsFor, setPluginsFor] = useState<{ slug: string; name: string } | null>(null);
 
   const close = (): void => {
     if (busy) return;
@@ -259,6 +261,16 @@ export function AgentDefinitionsSection({
       setBusy(false);
     }
   };
+
+  if (pluginsFor !== null) {
+    return (
+      <ModePluginConfigEditor
+        slug={pluginsFor.slug}
+        name={pluginsFor.name}
+        onBack={() => setPluginsFor(null)}
+      />
+    );
+  }
 
   if (draft !== null) {
     return (
@@ -648,6 +660,15 @@ export function AgentDefinitionsSection({
                 <span>{t('模型 {v1}', { v1: pack.model ? pack.model : t('跟随进程') })}</span>
               </p>
               <div className="settings-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-testid={`agent-definition-plugins-${pack.slug}`}
+                  onClick={() => setPluginsFor({ slug: pack.slug, name: pack.name })}
+                  disabled={busy}
+                >
+                  {t('插件配置')}
+                </button>
                 <button
                   type="button"
                   className="button"

@@ -683,8 +683,13 @@ impl Server {
             (2, "GET") => self.handle_workbench_detail(segments[1]),
             (2, "PUT") => self.handle_workbench_update(request, segments[1]),
             (2, "DELETE") => self.handle_workbench_delete(request, segments[1]),
+            (3, "GET") if segments[2] == "plugins" => self.handle_workbench_plugins(segments[1]),
+            (3, "PUT") if segments[2] == "plugins" => {
+                self.handle_workbench_plugins_save(request, segments[1])
+            }
             (1, _) => Err(method_not_allowed("GET, POST")),
             (2, _) => Err(method_not_allowed("GET, PUT, DELETE")),
+            (3, _) if segments[2] == "plugins" => Err(method_not_allowed("GET, PUT")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }
@@ -758,6 +763,25 @@ impl Server {
         let admin = self.workbench_admin()?;
         let detail = admin.save_workbench(&body).map_err(control_failure)?;
         Ok(Response::json(200, &detail))
+    }
+
+    fn handle_workbench_plugins(&self, slug: &str) -> ApiResult<Response> {
+        let admin = self.workbench_admin()?;
+        let config = admin.workbench_plugins(slug).map_err(control_failure)?;
+        Ok(Response::json(200, &config))
+    }
+
+    fn handle_workbench_plugins_save(&self, request: &Request, slug: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: h_agent_protocol::WorkbenchPluginsDraft =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        let admin = self.workbench_admin()?;
+        let config = admin
+            .save_workbench_plugins(slug, &body)
+            .map_err(control_failure)?;
+        Ok(Response::json(200, &config))
     }
 
     fn handle_workbench_delete(&self, request: &Request, slug: &str) -> ApiResult<Response> {

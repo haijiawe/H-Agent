@@ -18,7 +18,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use h_agent_protocol::{PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use h_agent_protocol::{
+    PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo, WorkbenchPluginsConfig,
+    WorkbenchPluginsDraft,
+};
 
 /// A prompt for an existing continuable child.
 #[derive(Debug, Clone, Deserialize)]
@@ -754,6 +757,25 @@ pub trait Admin: Send + Sync {
     fn delete_workbench(&self, _slug: &str) -> Result<MutationReply, Problem> {
         Err(Problem::Io(
             "agent definition editing is not available in this process".to_string(),
+        ))
+    }
+
+    /// One mode's external plugin configuration (`plugins.json`) with every
+    /// plugin listed by the mode, including missing ones.
+    fn workbench_plugins(&self, _slug: &str) -> Result<WorkbenchPluginsConfig, Problem> {
+        Err(Problem::Io(
+            "mode plugin configuration is not available in this process".to_string(),
+        ))
+    }
+
+    /// Validate and atomically replace one mode's `plugins.json`.
+    fn save_workbench_plugins(
+        &self,
+        _slug: &str,
+        _draft: &WorkbenchPluginsDraft,
+    ) -> Result<WorkbenchPluginsConfig, Problem> {
+        Err(Problem::Io(
+            "mode plugin configuration is not available in this process".to_string(),
         ))
     }
 

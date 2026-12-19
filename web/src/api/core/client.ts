@@ -185,6 +185,8 @@ import type {
   WorkbenchCatalog,
   WorkbenchDetail,
   WorkbenchDraft,
+  WorkbenchPluginsConfig,
+  WorkbenchPluginsDraft,
   PluginCatalog,
   Activity,
   MemoryEntry,
@@ -734,6 +736,10 @@ export interface AgentApi {
   updateWorkbench(slug: string, draft: WorkbenchDraft): Promise<WorkbenchDetail>;
   /** Delete a user definition. Compiled-in packs are refused. */
   deleteWorkbench(slug: string): Promise<MutationReply>;
+  /** One mode's external plugin configuration (`plugins.json`). */
+  workbenchPlugins?(slug: string): Promise<WorkbenchPluginsConfig>;
+  /** Replace one mode's external plugin configuration after server validation. */
+  saveWorkbenchPlugins?(slug: string, draft: WorkbenchPluginsDraft): Promise<WorkbenchPluginsConfig>;
   /** Every plugin this host can see: built-in modules, installed packages and UI panels. */
   plugins?(): Promise<PluginCatalog>;
   /** Rescan modes and plugins; the next turn rebuilds its capability surface. */
@@ -1904,6 +1910,19 @@ export class AgentClient implements AgentApi {
       }
       return reply;
     });
+  }
+
+  workbenchPlugins(slug: string): Promise<WorkbenchPluginsConfig> {
+    return this.request<WorkbenchPluginsConfig>(
+      `/api/workbenches/${encodeURIComponent(slug)}/plugins`,
+    );
+  }
+
+  saveWorkbenchPlugins(slug: string, draft: WorkbenchPluginsDraft): Promise<WorkbenchPluginsConfig> {
+    return this.request<WorkbenchPluginsConfig>(
+      `/api/workbenches/${encodeURIComponent(slug)}/plugins`,
+      { method: 'PUT', body: JSON.stringify(draft) },
+    );
   }
 
   plugins(): Promise<PluginCatalog> {

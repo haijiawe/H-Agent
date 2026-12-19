@@ -59,7 +59,7 @@ mod executor;
 pub mod external_hooks;
 mod mcp;
 mod options;
-mod plugin_support;
+pub mod plugin_support;
 mod ptc_root;
 mod skills;
 mod surfaces;

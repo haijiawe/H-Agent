@@ -54,6 +54,8 @@ flags:
   --runtime <name>     runtime for `new`: node (default), python or exec
   --description <text> one-line description for `new`
   --force              let `new` replace a directory that already exists
+  --sandboxed          start/call run the plugin under the OS sandbox according
+                       to its manifest permissions (environment isolation always)
   -h, --help           this message
 
 `new` writes a plugin that answers the handshake and one tool, so this sequence
@@ -88,6 +90,7 @@ struct Options {
     description: String,
     force: bool,
     ui: bool,
+    sandboxed: bool,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -135,6 +138,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "description" => opt.description = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
             "ui" if flag.inline.is_none() => opt.ui = true,
+            "sandboxed" if flag.inline.is_none() => opt.sandboxed = true,
             "timeout" => {
                 let raw = parser.value(&flag)?;
                 match raw.parse::<u64>() {
@@ -194,6 +198,43 @@ fn host_of(opt: &Options) -> h_agent_core::Result<Arc<h_agent_plugin::Host>> {
         host.set_timeout(std::time::Duration::from_millis(opt.timeout));
     }
     Ok(Arc::new(host))
+}
+
+/// Load a plugin for the CLI, optionally with the same OS isolation runtime
+/// applies to mode-selected plugins.
+fn load_plugin(
+    host: &h_agent_plugin::Host,
+    opt: &Options,
+    name: &str,
+    stderr: &mut dyn Write,
+) -> std::result::Result<h_agent_plugin::Loaded, String> {
+    if !opt.sandboxed {
+        return host.load(name).map_err(|error| error.message().to_string());
+    }
+    let (manifests, _) = host.discover();
+    let manifest = manifests
+        .into_iter()
+        .find(|manifest| manifest.name == name)
+        .ok_or_else(|| format!("unknown plugin {name:?}"))?;
+    let plugin_data = data_dir_of(opt)
+        .map_err(|error| error.message().to_string())?
+        .join("plugin-data")
+        .join(name);
+    let mut notes = Vec::new();
+    let support = h_agent_sandbox::available();
+    let options = h_agent_runtime::wiring::plugin_support::load_options_for(
+        None,
+        "cli",
+        &plugin_data,
+        Some(&manifest),
+        support.filesystem,
+        &mut notes,
+    );
+    for note in &notes {
+        let _ = writeln!(stderr, "h-agent plugin: {note}");
+    }
+    host.load_with(name, options)
+        .map_err(|error| error.message().to_string())
 }
 
 /// `new`: write a plugin, then say what to do with it.
@@ -401,7 +442,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
         Ok(host) => host,
         Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
     };
-    match host.load(&name) {
+    match load_plugin(&host, opt, &name, stderr) {
         Ok(loaded) => {
             let specs = host.tools(&loaded.manifest.name).unwrap_or_default();
             let tools: Vec<String> = specs.iter().map(|spec| spec.name.clone()).collect();
@@ -443,12 +484,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
             EXIT_OK
         }
         Err(err) => {
-            let _ = writeln!(
-                stderr,
-                "h-agent plugin: start {name:?}: {} ({})",
-                err.message(),
-                err.code()
-            );
+            let _ = writeln!(stderr, "h-agent plugin: start {name:?}: {}", err);
             EXIT_FAILURE
         }
     }
@@ -526,13 +562,8 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
     // has to load its own plugin. Without this, `call` always failed with
     // "not_initialized" — a command whose only possible outcome is an error is not
     // a command, it is a trap.
-    if let Err(err) = host.load(&plugin) {
-        let _ = writeln!(
-            stderr,
-            "h-agent plugin: load {plugin:?}: {} ({})",
-            err.message(),
-            err.code()
-        );
+    if let Err(err) = load_plugin(&host, opt, &plugin, stderr) {
+        let _ = writeln!(stderr, "h-agent plugin: load {plugin:?}: {err}");
         return EXIT_FAILURE;
     }
     let outcome = match host.call_tool(&plugin, &tool, arguments) {

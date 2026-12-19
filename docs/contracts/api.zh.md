@@ -1344,6 +1344,7 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 - `POST /api/workbenches` 写 `<root>/<slug>/WORKBENCH.md`，回答 `201` 与同一份详情。`PUT /api/workbenches/{slug}` 替换它；正文 slug 必须为空或等于 URL slug（否则 `422`）。`DELETE /api/workbenches/{slug}` 删除自定义包，回答 `200` 与 `{name, enabled:false, message}`。
 - 正文是 `WorkbenchDraft`：`slug/name/description/emoji/dock/tabs/tools/deny/mcp/search/core/skills/experts/model/prompt`。`tools` 必填且非空；`model` 为 `""` 表示跟随进程；`mcp` 为空/`["*"]` 表示全部服务器，或收窄为名字列表。
 - 保存先解析生成后的文档，通过后才把临时文件改名，所以坏草稿不会破坏旧定义。slug 不可改名；要换身份就克隆。内置包没有文件，不能删除。
+- 模式级插件配置走 `GET /api/workbenches/{slug}/plugins` 与 `PUT /api/workbenches/{slug}/plugins`：读取返回 `WorkbenchPluginsConfig{slug,path,plugins}`（每项含 id、安装状态、版本、声明/生效权限、config、env），保存接收 `WorkbenchPluginsDraft{plugins:[{id,config,env,permissions}]}`；空条目会被丢弃，全部为空时删除该模式的 `plugins.json`，保存成功推进能力纪元，下一轮对话生效。
 - 保存或删除成功后重扫本进程的包集合并推进能力纪元，下一轮对话（以及下一次建会话）即可生效，不必重启宿主。`WorkbenchDetail.pluginDetails` 会把每个组合插件对照插件目录解析：`source` 为 `builtin`/`process`/`market`/`ui`/`missing`，`status` 为 `ready`/`missing`；外部插件还带 `version`、`permissions` 与 `ui`。
 - 没有接编辑器的进程（库嵌入方）回答 `501`，未知自定义包 `404`，解析器拒绝的草稿 `422`。
 

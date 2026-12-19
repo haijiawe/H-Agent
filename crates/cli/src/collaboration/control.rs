@@ -7,13 +7,16 @@
 //! can answer before the team does, and so `POST .../stop` has something real
 //! to stop instead of a pid guessed from a directory name.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use h_agent_protocol::{PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
+use h_agent_protocol::{
+    PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo, WorkbenchPluginConfig,
+    WorkbenchPluginConfigDraft, WorkbenchPluginsConfig, WorkbenchPluginsDraft,
+};
 use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
@@ -83,6 +86,30 @@ fn map_capability_error(message: String) -> Problem {
     }
 }
 
+fn map_mode_plugin_error(message: String) -> Problem {
+    if message.starts_with("cannot read ")
+        || message.starts_with("cannot create ")
+        || message.starts_with("cannot write ")
+        || message.starts_with("cannot replace ")
+        || message.starts_with("cannot remove ")
+    {
+        Problem::Io(message)
+    } else {
+        Problem::Invalid(message)
+    }
+}
+
+fn mode_plugin_entry_is_empty(plugin: &WorkbenchPluginConfigDraft) -> bool {
+    let empty_config = plugin.config.is_null()
+        || plugin
+            .config
+            .as_object()
+            .is_some_and(|object| object.is_empty());
+    let empty_env = plugin.env.is_empty();
+    let no_permissions = plugin.permissions.is_none();
+    empty_config && empty_env && no_permissions
+}
+
 fn map_workbench_error(error: h_agent_workbench::Error) -> Problem {
     let message = error.message().to_string();
     if message.contains("no user pack named") {
@@ -149,6 +176,65 @@ impl Control {
 
     fn plugin_catalog(&self) -> PluginCatalog {
         crate::plugin_catalog::catalog(&self.data_dir, &self.plugin_root)
+    }
+
+    fn mode_plugins_view(
+        &self,
+        pack: &h_agent_workbench::Workbench,
+    ) -> Result<WorkbenchPluginsConfig, Problem> {
+        let entries =
+            h_agent_runtime::wiring::plugin_support::load_mode_config(&self.data_dir, pack)
+                .map_err(map_mode_plugin_error)?;
+        let catalog = self.plugin_catalog();
+        let path =
+            h_agent_runtime::wiring::plugin_support::mode_config_path(&self.data_dir, &pack.slug);
+        let mut plugins = Vec::new();
+        let mut seen: Vec<&str> = Vec::new();
+        for id in pack.external_plugins() {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let entry = entries.get(id);
+            let info = catalog.plugins.iter().find(|plugin| plugin.id == id);
+            let (name, description, status, version, declared_permissions) = match info {
+                Some(info) => (
+                    info.name.clone(),
+                    info.description.clone(),
+                    info.status.clone(),
+                    info.version.clone(),
+                    info.permissions.clone(),
+                ),
+                None => (
+                    id.to_string(),
+                    "模式引用了这个插件，但当前插件目录里没有找到它。".to_string(),
+                    "missing".to_string(),
+                    String::new(),
+                    Vec::new(),
+                ),
+            };
+            plugins.push(WorkbenchPluginConfig {
+                id: id.to_string(),
+                name,
+                description,
+                status,
+                version,
+                declared_permissions,
+                permissions: entry.and_then(|entry| entry.permissions.clone()),
+                config: entry
+                    .map(|entry| entry.config.clone())
+                    .filter(|config| !config.is_null())
+                    .unwrap_or_else(|| serde_json::json!({})),
+                env: entry
+                    .map(|entry| entry.env.iter().cloned().collect())
+                    .unwrap_or_default(),
+            });
+        }
+        Ok(WorkbenchPluginsConfig {
+            slug: pack.slug.clone(),
+            path: path.display().to_string(),
+            plugins,
+        })
     }
 
     fn log_dir(&self, kind: &str) -> PathBuf {
@@ -578,6 +664,67 @@ impl Admin for Control {
             enabled: false,
             message: format!("deleted agent definition {slug:?}"),
         })
+    }
+
+    fn workbench_plugins(&self, slug: &str) -> Result<WorkbenchPluginsConfig, Problem> {
+        let packs = self.packs.as_ref().ok_or_else(|| {
+            Problem::Io("mode plugin configuration is not available in this process".to_string())
+        })?;
+        let set = packs.set();
+        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        self.mode_plugins_view(pack)
+    }
+
+    fn save_workbench_plugins(
+        &self,
+        slug: &str,
+        draft: &WorkbenchPluginsDraft,
+    ) -> Result<WorkbenchPluginsConfig, Problem> {
+        let packs = self.packs.as_ref().ok_or_else(|| {
+            Problem::Io("mode plugin configuration is not available in this process".to_string())
+        })?;
+        let set = packs.set();
+        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        let mut entries: BTreeMap<
+            String,
+            h_agent_runtime::wiring::plugin_support::ModePluginEntry,
+        > = BTreeMap::new();
+        for plugin in &draft.plugins {
+            let id = plugin.id.trim();
+            if id.is_empty() {
+                return Err(Problem::Invalid(
+                    "a plugin configuration entry needs a plugin id".to_string(),
+                ));
+            }
+            if entries.contains_key(id) {
+                return Err(Problem::Invalid(format!(
+                    "plugin configuration lists {id:?} more than once"
+                )));
+            }
+            if mode_plugin_entry_is_empty(plugin) {
+                continue;
+            }
+            entries.insert(
+                id.to_string(),
+                h_agent_runtime::wiring::plugin_support::ModePluginEntry {
+                    config: if plugin.config.is_null() {
+                        serde_json::json!({})
+                    } else {
+                        plugin.config.clone()
+                    },
+                    env: plugin
+                        .env
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect(),
+                    permissions: plugin.permissions.clone(),
+                },
+            );
+        }
+        h_agent_runtime::wiring::plugin_support::save_mode_config(&self.data_dir, pack, &entries)
+            .map_err(|message| map_mode_plugin_error(message))?;
+        crate::capabilities_epoch::bump();
+        self.mode_plugins_view(pack)
     }
 
     fn plugins(&self) -> Result<PluginCatalog, Problem> {
@@ -1185,6 +1332,197 @@ mod tests {
             .iter()
             .any(|note| note.contains("已重新扫描插件") && note.contains("下一轮对话自动生效")));
         assert!(crate::plugin_catalog::find(&reloaded, "panel").is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mode_plugin_editor_reads_validates_and_saves_plugins_json() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-mode-plugins-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let plugin_dir = plugin_root.join("panel");
+        fs::create_dir_all(plugin_dir.join("ui")).expect("plugin dir");
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+              "name": "panel",
+              "version": "1.2.0",
+              "description": "a panel",
+              "runtime": "node",
+              "entry": "index.js",
+              "permissions": ["network", "read_env"],
+              "contributes": { "ui": { "entry": "index.html", "title": "面板" } }
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(plugin_dir.join("ui/index.html"), "<h1>panel</h1>").expect("ui");
+
+        let draft = h_agent_workbench::Draft {
+            slug: "plugmode".to_string(),
+            name: "Plug Mode".to_string(),
+            description: "uses a plugin".to_string(),
+            emoji: "P".to_string(),
+            dock: "files".to_string(),
+            tabs: vec!["files".to_string()],
+            tools: vec!["*".to_string()],
+            deny: Vec::new(),
+            mcp: Vec::new(),
+            search: false,
+            core: Vec::new(),
+            skills: Vec::new(),
+            experts: Vec::new(),
+            plugins: vec!["panel".to_string(), "ghost".to_string()],
+            model: String::new(),
+            prompt: "You are a test mode.".to_string(),
+        };
+        let workbench_root = root.join("workbenches");
+        h_agent_workbench::save(&workbench_root, &draft).expect("saved workbench");
+        let overlaid = h_agent_workbench::builtin()
+            .expect("builtin packs")
+            .overlay(h_agent_workbench::scan(&workbench_root).expect("scan user packs"));
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: Some(std::sync::Arc::new(crate::workbenches::Packs::fixed(
+                overlaid,
+            ))),
+            plugin_root,
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        let before = crate::capabilities_epoch::current();
+        let view = control.workbench_plugins("plugmode").expect("plugin view");
+        assert_eq!(view.slug, "plugmode");
+        assert!(
+            view.path.ends_with("plugmode\\plugins.json")
+                || view.path.ends_with("plugmode/plugins.json")
+        );
+        assert_eq!(view.plugins.len(), 2);
+        let panel = view
+            .plugins
+            .iter()
+            .find(|entry| entry.id == "panel")
+            .expect("panel");
+        assert_eq!(panel.status, "ready");
+        assert_eq!(panel.version, "1.2.0");
+        assert_eq!(panel.declared_permissions, vec!["network", "read_env"]);
+        assert_eq!(panel.permissions, None);
+        assert_eq!(panel.config, serde_json::json!({}));
+        assert!(panel.env.is_empty());
+        let ghost = view
+            .plugins
+            .iter()
+            .find(|entry| entry.id == "ghost")
+            .expect("ghost");
+        assert_eq!(ghost.status, "missing");
+        assert!(ghost.declared_permissions.is_empty());
+
+        let saved = control
+            .save_workbench_plugins(
+                "plugmode",
+                &WorkbenchPluginsDraft {
+                    plugins: vec![
+                        WorkbenchPluginConfigDraft {
+                            id: "panel".to_string(),
+                            config: serde_json::json!({ "title": "面板", "days": 3 }),
+                            env: BTreeMap::from([("PANEL_KEY".to_string(), "secret".to_string())]),
+                            permissions: Some(vec!["network".to_string()]),
+                        },
+                        WorkbenchPluginConfigDraft {
+                            id: "ghost".to_string(),
+                            config: serde_json::json!({}),
+                            env: BTreeMap::new(),
+                            permissions: None,
+                        },
+                    ],
+                },
+            )
+            .expect("saved plugin config");
+        let after = crate::capabilities_epoch::current();
+        assert!(after > before, "saving plugins.json must advance the epoch");
+        let panel = saved
+            .plugins
+            .iter()
+            .find(|entry| entry.id == "panel")
+            .expect("panel");
+        assert_eq!(panel.permissions, Some(vec!["network".to_string()]));
+        assert_eq!(
+            panel.config,
+            serde_json::json!({ "title": "面板", "days": 3 })
+        );
+        assert_eq!(
+            panel.env.get("PANEL_KEY").map(String::as_str),
+            Some("secret")
+        );
+
+        let entries = h_agent_runtime::wiring::plugin_support::load_mode_config(
+            &root,
+            control
+                .packs
+                .as_ref()
+                .unwrap()
+                .set()
+                .get("plugmode")
+                .unwrap(),
+        )
+        .expect("saved config reloads");
+        assert!(
+            !entries.contains_key("ghost"),
+            "an empty plugin entry is omitted"
+        );
+        assert_eq!(entries["panel"].config["days"], 3);
+
+        let cleared = control
+            .save_workbench_plugins(
+                "plugmode",
+                &WorkbenchPluginsDraft {
+                    plugins: vec![WorkbenchPluginConfigDraft {
+                        id: "panel".to_string(),
+                        config: serde_json::json!({}),
+                        env: BTreeMap::new(),
+                        permissions: None,
+                    }],
+                },
+            )
+            .expect("cleared plugin config");
+        assert_eq!(
+            cleared
+                .plugins
+                .iter()
+                .find(|entry| entry.id == "panel")
+                .unwrap()
+                .config,
+            serde_json::json!({})
+        );
+        assert!(!root.join("workbenches/plugmode/plugins.json").exists());
+        assert!(matches!(
+            control.save_workbench_plugins(
+                "plugmode",
+                &WorkbenchPluginsDraft {
+                    plugins: vec![
+                        WorkbenchPluginConfigDraft {
+                            id: "panel".to_string(),
+                            config: serde_json::json!({}),
+                            env: BTreeMap::from([("X".to_string(), "1".to_string())]),
+                            permissions: None,
+                        },
+                        WorkbenchPluginConfigDraft {
+                            id: "panel".to_string(),
+                            config: serde_json::json!({}),
+                            env: BTreeMap::from([("Y".to_string(), "2".to_string())]),
+                            permissions: None,
+                        },
+                    ],
+                },
+            ),
+            Err(Problem::Invalid(_))
+        ));
         let _ = fs::remove_dir_all(&root);
     }
 }

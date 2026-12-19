@@ -802,7 +802,10 @@ fn annex_stderr(error: Error, connection: &Connection) -> Error {
         error.kind(),
         Kind::ChildExited | Kind::Timeout | Kind::ProtocolError
     ) {
-        let tail = connection.stderr_tail(12);
+        // Node prints a code frame and stack before the `Error:` header, so a
+        // 12-line tail can cut the diagnosis off entirely. Forty covers a
+        // typical startup failure while staying bounded.
+        let tail = connection.stderr_tail(40);
         let lines: Vec<&str> = tail
             .iter()
             .map(|line| line.trim())

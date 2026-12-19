@@ -183,6 +183,13 @@ pub struct Spec {
     /// proxy. Empty plus `allow_net` means the whole network; empty plus
     /// `!allow_net` means none. Entries are exact hosts or `*.suffix` wildcards.
     pub net_allowlist: Vec<String>,
+    /// Whether the confined process may create further processes. `true` is the
+    /// historical behaviour (shell commands can run subprocesses). A plugin
+    /// manifest without the `spawn` permission sets this to `false`; backends
+    /// that can enforce it (Windows job objects) cap the process tree after the
+    /// wrapper and the plugin itself. Ask [`Enforcer::can_deny_spawn`] before
+    /// promising the caller that process creation is blocked.
+    pub allow_spawn: bool,
     /// The executable that hosts the re-exec wrapper, when that is not this
     /// process. The wrapper must call [`maybe_exec_helper`] as its first
     /// statement; `h-agent` does, and so does the sandbox's own test child. A
@@ -202,6 +209,7 @@ impl Spec {
             extra_read: Vec::new(),
             resources: ResourceLimits::default(),
             net_allowlist: Vec::new(),
+            allow_spawn: true,
             wrapper: None,
         }
     }
@@ -282,6 +290,13 @@ pub trait Enforcer: Send + Sync {
     /// installs a real restriction or refuses; Windows overrides it.
     fn enforcement(&self) -> Enforcement {
         Enforcement::Full
+    }
+
+    /// Whether this installed backend can enforce `allow_spawn == false`.
+    /// Only Windows job objects can cap the tree at wrapper + plugin; Landlock,
+    /// Seatbelt and bwrap policies here do not reliably deny exec/fork.
+    fn can_deny_spawn(&self) -> bool {
+        false
     }
 
     /// Install the restriction on a command that is about to be spawned.

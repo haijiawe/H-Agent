@@ -193,7 +193,20 @@ impl Connection {
         max_bytes: usize,
         policy: &SpawnPolicy,
     ) -> Result<Connection> {
-        let argv = manifest.command_line()?;
+        let mut argv = manifest.command_line()?;
+        // Under the Windows AppContainer, Node's module loader realpaths the
+        // entry (and every require) through its JS `realpathSync`, which lstats
+        // each ancestor up to the volume root. The root's DACL names Users, not
+        // the container SID, so that stat fails EPERM before user code runs.
+        // Preserving symlinks skips the realpath walk; the plugin directory is
+        // the sandbox workspace, so there is nothing to resolve outside it.
+        if cfg!(windows)
+            && manifest.runtime == crate::manifest::Runtime::Node
+            && policy.isolation.is_some()
+        {
+            argv.insert(1, "--preserve-symlinks".to_string());
+            argv.insert(2, "--preserve-symlinks-main".to_string());
+        }
         let program = &argv[0];
         let mut command = Command::new(program);
         command

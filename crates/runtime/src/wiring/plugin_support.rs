@@ -31,14 +31,14 @@ use super::Notes;
 
 /// One plugin entry resolved from a mode's `plugins.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct ModePluginEntry {
+pub struct ModePluginEntry {
     pub config: Value,
     pub env: Vec<(String, String)>,
     pub permissions: Option<Vec<String>>,
 }
 
 /// The path a mode's optional plugin-configuration file lives at.
-pub(super) fn mode_config_path(data_dir: &Path, slug: &str) -> PathBuf {
+pub fn mode_config_path(data_dir: &Path, slug: &str) -> PathBuf {
     data_dir.join("workbenches").join(slug).join("plugins.json")
 }
 
@@ -46,17 +46,24 @@ pub(super) fn mode_config_path(data_dir: &Path, slug: &str) -> PathBuf {
 ///
 /// Missing file means "no config". Every other I/O or JSON failure is an error:
 /// a mistyped config must fail the turn, not silently run a plugin unconfigured.
-pub(super) fn load_mode_config(
+pub fn load_mode_config(
     data_dir: &Path,
     pack: &Workbench,
 ) -> std::result::Result<BTreeMap<String, ModePluginEntry>, String> {
     let path = mode_config_path(data_dir, &pack.slug);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
-    };
-    let root: Value = serde_json::from_slice(&bytes)
+    match std::fs::read(&path) {
+        Ok(bytes) => parse_config_bytes(&bytes, &path, pack),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
+fn parse_config_bytes(
+    bytes: &[u8],
+    path: &Path,
+    pack: &Workbench,
+) -> std::result::Result<BTreeMap<String, ModePluginEntry>, String> {
+    let root: Value = serde_json::from_slice(bytes)
         .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
     let object = root.as_object().ok_or_else(|| {
         format!(
@@ -174,8 +181,84 @@ pub(super) fn load_mode_config(
     Ok(out)
 }
 
+/// Render validated entries back to the on-disk `plugins.json` shape.
+pub fn render_mode_config(
+    entries: &BTreeMap<String, ModePluginEntry>,
+) -> std::result::Result<String, String> {
+    let mut root = serde_json::Map::new();
+    for (name, entry) in entries {
+        let mut object = serde_json::Map::new();
+        if entry.config != Value::Null {
+            object.insert("config".into(), entry.config.clone());
+        }
+        if !entry.env.is_empty() {
+            let mut env = serde_json::Map::new();
+            for (key, value) in &entry.env {
+                env.insert(key.clone(), Value::String(value.clone()));
+            }
+            object.insert("env".into(), Value::Object(env));
+        }
+        if let Some(permissions) = &entry.permissions {
+            object.insert(
+                "permissions".into(),
+                Value::Array(
+                    permissions
+                        .iter()
+                        .map(|value| Value::String(value.clone()))
+                        .collect(),
+                ),
+            );
+        }
+        root.insert(name.clone(), Value::Object(object));
+    }
+    serde_json::to_string_pretty(&Value::Object(root))
+        .map(|mut text| {
+            text.push('\n');
+            text
+        })
+        .map_err(|error| format!("cannot encode plugins.json: {error}"))
+}
+
+/// Validate and atomically replace `<dataDir>/workbenches/<slug>/plugins.json`.
+///
+/// An empty map removes the file: absence and `{}` mean the same thing, and
+/// leaving an empty file behind would hide that a user just cleared the form.
+pub fn save_mode_config(
+    data_dir: &Path,
+    pack: &Workbench,
+    entries: &BTreeMap<String, ModePluginEntry>,
+) -> std::result::Result<BTreeMap<String, ModePluginEntry>, String> {
+    let path = mode_config_path(data_dir, &pack.slug);
+    if entries.is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => return Ok(BTreeMap::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeMap::new())
+            }
+            Err(error) => return Err(format!("cannot remove {}: {error}", path.display())),
+        }
+    }
+    let text = render_mode_config(entries)?;
+    let parsed = parse_config_bytes(text.as_bytes(), &path, pack)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    let tmp = path.with_extension(format!(
+        "json.tmp-{}",
+        h_agent_core::new_id().unwrap_or_else(|_| "save".into())
+    ));
+    std::fs::write(&tmp, text.as_bytes())
+        .map_err(|error| format!("cannot write {}: {error}", tmp.display()))?;
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot replace {}: {error}", path.display()));
+    }
+    Ok(parsed)
+}
+
 /// Bridge one `h-agent-sandbox` enforcer onto the plugin crate's trait.
-pub(super) struct SandboxIsolation {
+pub struct SandboxIsolation {
     enforcer: Arc<dyn Enforcer>,
     enforcement: &'static str,
 }
@@ -229,7 +312,7 @@ impl ProcessIsolation for SandboxIsolation {
 ///
 /// Where this host has no working backend the plugin still gets the curated
 /// environment, and the note says OS confinement was not installed.
-pub(super) fn isolation_for(
+pub fn isolation_for(
     manifest: &h_agent_plugin::Manifest,
     plugin_data: &Path,
     notes: &mut Notes,
@@ -244,6 +327,7 @@ pub(super) fn isolation_for(
     });
     spec.workspace = workspace.display().to_string();
     spec.allow_net = manifest.allows("network");
+    spec.allow_spawn = manifest.allows("spawn");
     if filesystem {
         let data = std::fs::canonicalize(plugin_data).unwrap_or_else(|_| plugin_data.to_path_buf());
         if data.is_absolute() {
@@ -256,10 +340,28 @@ pub(super) fn isolation_for(
     } else if let Ok(data) = std::fs::canonicalize(plugin_data) {
         spec.extra_read.push(data.display().to_string());
     }
+    let runtime_home = private_runtime_root(plugin_data);
+    let mut used_private_runtime = false;
     if let Ok(argv) = manifest.command_line() {
         if let Some(program) = resolve_program(&argv[0]) {
-            if let Some(parent) = program.parent() {
-                spec.extra_read.push(parent.display().to_string());
+            // On Windows an AppContainer may read only paths whose DACL names
+            // its package SID. Interpreter directories installed under Program
+            // Files or a read-only drive cannot be changed by a normal user, so
+            // `load_options_for` stages the interpreter in the user's data dir
+            // and puts that directory on PATH. Grant that staged directory
+            // instead of the unmodifiable original.
+            if let (Some(file_name), Some(root)) = (program.file_name(), runtime_home.as_ref()) {
+                if root.join(file_name).is_file() && !program_parent_writable(&program) {
+                    if let Ok(canonical) = std::fs::canonicalize(root) {
+                        spec.extra_read.push(canonical.display().to_string());
+                        used_private_runtime = true;
+                    }
+                }
+            }
+            if !used_private_runtime {
+                if let Some(parent) = program.parent() {
+                    spec.extra_read.push(parent.display().to_string());
+                }
             }
         }
     }
@@ -270,6 +372,13 @@ pub(super) fn isolation_for(
                 h_agent_sandbox::Enforcement::Partial => "partial",
                 h_agent_sandbox::Enforcement::None => "none",
             };
+            if !manifest.allows("spawn") && !enforcer.can_deny_spawn() {
+                notes.push(format!(
+                    "plugin {}: spawn is not declared, but backend {} cannot deny child processes; process creation stays unconfined",
+                    manifest.name,
+                    enforcer.name()
+                ));
+            }
             Some(Arc::new(SandboxIsolation {
                 enforcer: Arc::from(enforcer),
                 enforcement,
@@ -287,7 +396,7 @@ pub(super) fn isolation_for(
 }
 
 /// Build the `LoadOptions` for one mode-selected plugin.
-pub(super) fn load_options_for(
+pub fn load_options_for(
     entry: Option<&ModePluginEntry>,
     mode: &str,
     plugin_data: &Path,
@@ -296,6 +405,12 @@ pub(super) fn load_options_for(
     notes: &mut Notes,
 ) -> LoadOptions {
     let _ = std::fs::create_dir_all(plugin_data);
+    let mut extra_env = entry.map(|entry| entry.env.clone()).unwrap_or_default();
+    if os_sandbox_available {
+        if let Some(manifest) = manifest {
+            prepare_private_runtime(manifest, plugin_data, &mut extra_env, notes);
+        }
+    }
     let isolation = if os_sandbox_available {
         manifest.and_then(|manifest| isolation_for(manifest, plugin_data, notes))
     } else {
@@ -305,10 +420,155 @@ pub(super) fn load_options_for(
         config: entry.map(|entry| entry.config.clone()),
         mode: Some(mode.to_string()),
         data_dir: Some(plugin_data.to_path_buf()),
-        extra_env: entry.map(|entry| entry.env.clone()).unwrap_or_default(),
+        extra_env,
         permissions: entry.and_then(|entry| entry.permissions.clone()),
         isolation,
     }
+}
+
+/// Where an interpreter copy can live without fighting the ACL of its original
+/// install directory. `plugin_data` is `<dataDir>/plugin-data/<name>`.
+fn private_runtime_root(plugin_data: &Path) -> Option<PathBuf> {
+    Some(plugin_data.parent()?.parent()?.join("plugin-runtime"))
+}
+
+/// Whether the current user can modify the DACL of `program`'s directory.
+///
+/// Creating a probe file is a cheap conservative proxy: read-only install
+/// directories (Program Files, a shared tools drive) refuse it, while user
+/// owned directories accept both the probe and an AppContainer ACE.
+fn program_parent_writable(program: &Path) -> bool {
+    let Some(parent) = program.parent() else {
+        return false;
+    };
+    let probe = parent.join(format!(
+        ".h-agent-acl-probe-{}",
+        h_agent_core::new_id().unwrap_or_else(|_| "probe".into())
+    ));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Stage an interpreter under `<dataDir>/plugin-runtime` when its install
+/// directory cannot receive an AppContainer read grant, and prepend that copy
+/// to PATH so the sandboxed child resolves the interpreter from there.
+fn prepare_private_runtime(
+    manifest: &h_agent_plugin::Manifest,
+    plugin_data: &Path,
+    extra_env: &mut Vec<(String, String)>,
+    notes: &mut Notes,
+) {
+    if manifest.runtime == h_agent_plugin::Runtime::Exec {
+        return;
+    }
+    let Ok(argv) = manifest.command_line() else {
+        return;
+    };
+    let Some(program) = resolve_program(&argv[0]) else {
+        return;
+    };
+    if program_parent_writable(&program) {
+        return;
+    }
+    let Some(root) = private_runtime_root(plugin_data) else {
+        return;
+    };
+    let Some(file_name) = program.file_name() else {
+        return;
+    };
+    let target = root.join(file_name);
+    if let Err(error) = stage_runtime_file(&program, &target, manifest.runtime) {
+        notes.push(format!(
+            "plugin {}: cannot stage a sandbox-readable {} runtime in {} ({error}); the OS sandbox may refuse to start it",
+            manifest.name,
+            manifest.runtime.as_str(),
+            root.display()
+        ));
+        return;
+    }
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let mut path = std::ffi::OsString::from(root.as_os_str());
+    path.push(";");
+    path.push(existing);
+    extra_env.retain(|(key, _)| !key.eq_ignore_ascii_case("PATH"));
+    extra_env.push(("PATH".to_string(), path.to_string_lossy().into_owned()));
+    if manifest.runtime == h_agent_plugin::Runtime::Python {
+        let parent = program.parent();
+        if let Some(parent) = parent {
+            if let Err(error) = stage_runtime_tree(parent, &root) {
+                notes.push(format!(
+                    "plugin {}: python runtime tree was only partially staged ({error})",
+                    manifest.name
+                ));
+            }
+        }
+    }
+}
+
+fn stage_runtime_file(
+    source: &Path,
+    target: &Path,
+    runtime: h_agent_plugin::Runtime,
+) -> std::result::Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    // Node is a single executable; Python needs sibling DLLs and stdlib, which
+    // stage_runtime_tree copies after this check.
+    if runtime == h_agent_plugin::Runtime::Python && target.is_file() {
+        return Ok(());
+    }
+    let fresh = match (std::fs::metadata(source), std::fs::metadata(target)) {
+        (Ok(src), Ok(dst)) => src.len() == dst.len() && src.modified().ok() == dst.modified().ok(),
+        _ => false,
+    };
+    if fresh {
+        return Ok(());
+    }
+    let tmp = target.with_extension(format!(
+        "tmp-{}",
+        h_agent_core::new_id().unwrap_or_else(|_| "runtime".into())
+    ));
+    std::fs::copy(source, &tmp).map_err(|error| format!("copy {}: {error}", source.display()))?;
+    if let Err(error) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("replace {}: {error}", target.display()));
+    }
+    Ok(())
+}
+
+fn stage_runtime_tree(source_dir: &Path, target_dir: &Path) -> std::result::Result<(), String> {
+    let entries = std::fs::read_dir(source_dir)
+        .map_err(|error| format!("read {}: {error}", source_dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        if name.eq_ignore_ascii_case("__pycache__") || name.eq_ignore_ascii_case("site-packages") {
+            continue;
+        }
+        let source = entry.path();
+        let target = target_dir.join(&name);
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_dir() {
+            std::fs::create_dir_all(&target)
+                .map_err(|error| format!("create {}: {error}", target.display()))?;
+            stage_runtime_tree(&source, &target)?;
+        } else if file_type.is_file() && !target.is_file() {
+            std::fs::copy(&source, &target)
+                .map_err(|error| format!("copy {}: {error}", source.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Resolve a bare command name (`node`, `python`) through PATH for read grants.

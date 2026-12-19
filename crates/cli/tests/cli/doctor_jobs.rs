@@ -162,6 +162,216 @@ fn daemon_start_status_and_stop_manage_a_real_host() {
 }
 
 #[test]
+fn source_promote_builds_and_restarts_the_managed_daemon() {
+    let home = TempDir::new("source-loop-home");
+    let workspace = TempDir::new("source-loop-workspace");
+    let source = TempDir::new("source-loop-repo");
+    let data_dir = home.path.join("data");
+    fs::create_dir_all(&data_dir).expect("data dir");
+    fs::create_dir_all(source.path.join("src")).expect("source src");
+    fs::write(source.path.join("Cargo.toml"), "[package]\nname=\"demo\"\n").expect("Cargo.toml");
+    fs::write(
+        source.path.join("src/lib.rs"),
+        "pub fn version() -> u32 { 1 }\n",
+    )
+    .expect("lib.rs");
+    let config = serde_json::json!({
+        "model": "daemon-test-model",
+        "dataDir": data_dir.to_string_lossy(),
+        "sandbox": "workspace-write",
+    });
+    home.write("config.json", &config.to_string());
+
+    let port = {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("free port");
+        listener.local_addr().expect("free address").port()
+    };
+    let addr = format!("127.0.0.1:{port}");
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let run = |args: &[&str]| -> std::process::Output {
+        Command::new(exe)
+            .args(args)
+            .env("H_AGENT_HOME", &home.path)
+            .env("H_AGENT_API_KEY", "daemon-test-key")
+            .env("H_AGENT_BASE_URL", "http://127.0.0.1:1/v1")
+            .output()
+            .expect("run h-agent")
+    };
+    let started = run(&[
+        "daemon",
+        "start",
+        "--addr",
+        &addr,
+        "--workspace",
+        workspace.path.to_str().expect("workspace"),
+        "--approve",
+        "never",
+        "--json",
+    ]);
+    assert_eq!(
+        started.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&started.stdout),
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let started: serde_json::Value = serde_json::from_slice(&started.stdout).expect("daemon start");
+    let old_pid = started["pid"].as_u64().expect("old pid");
+
+    let source_s = source.path.to_str().expect("source");
+    let data_s = data_dir.to_str().expect("data");
+    let staged = run(&[
+        "source",
+        "stage",
+        "--source",
+        source_s,
+        "--data-dir",
+        data_s,
+        "--json",
+    ]);
+    assert_eq!(
+        staged.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&staged.stdout),
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    fs::write(
+        data_dir.join("source/next/src/lib.rs"),
+        "pub fn version() -> u32 { 2 }\n",
+    )
+    .expect("edit next");
+
+    let mut verify_args = vec![
+        "source",
+        "verify",
+        "--source",
+        source_s,
+        "--data-dir",
+        data_s,
+        "--json",
+        "--",
+    ];
+    #[cfg(windows)]
+    verify_args.extend(["cmd", "/C", "exit 0"]);
+    #[cfg(not(windows))]
+    verify_args.extend(["true"]);
+    let verified = run(&verify_args);
+    assert_eq!(
+        verified.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+
+    let promoted = run(&[
+        "source",
+        "promote",
+        "--source",
+        source_s,
+        "--data-dir",
+        data_s,
+        "--build-cmd",
+        "echo built",
+        "--binary",
+        exe,
+        "--json",
+    ]);
+    assert_eq!(
+        promoted.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&promoted.stdout),
+        String::from_utf8_lossy(&promoted.stderr)
+    );
+    let promoted: serde_json::Value =
+        serde_json::from_slice(&promoted.stdout).expect("promote json");
+    assert_eq!(promoted["promoted"], true);
+    assert_eq!(promoted["build"]["status"], "built");
+    assert_eq!(promoted["restart"]["status"], "restarted");
+    assert_eq!(promoted["restart"]["addr"], addr);
+    let new_pid = promoted["restart"]["pid"].as_u64().expect("new pid");
+    assert_ne!(new_pid, old_pid, "the daemon must restart with a fresh pid");
+
+    let status = run(&["daemon", "status", "--json"]);
+    assert_eq!(status.status.code(), Some(0));
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(status["running"], true);
+    assert_eq!(status["pid"], new_pid);
+    assert_eq!(
+        fs::read_to_string(source.path.join("src/lib.rs")).expect("lib"),
+        "pub fn version() -> u32 { 2 }\n"
+    );
+    let daemon_state: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data_dir.join("daemon.json")).expect("daemon.json"),
+    )
+    .expect("state json");
+    let args: Vec<&str> = daemon_state["args"]
+        .as_array()
+        .expect("recorded args")
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert!(args.windows(2).any(|pair| pair == ["--approve", "never"]));
+    assert!(args
+        .windows(2)
+        .any(|pair| pair == ["--addr", addr.as_str()]));
+
+    // A second promote whose new binary cannot start must bring the previous
+    // daemon back instead of leaving the machine without a host.
+    let dummy = workspace.path.join("not-a-binary.exe");
+    fs::write(&dummy, "not a program").expect("dummy binary");
+    let staged = run(&[
+        "source",
+        "stage",
+        "--source",
+        source_s,
+        "--data-dir",
+        data_s,
+        "--json",
+    ]);
+    assert_eq!(staged.status.code(), Some(0));
+    fs::write(
+        data_dir.join("source/next/src/lib.rs"),
+        "pub fn version() -> u32 { 3 }\n",
+    )
+    .expect("edit next again");
+    let verified = run(&verify_args);
+    assert_eq!(verified.status.code(), Some(0));
+    let failed = run(&[
+        "source",
+        "promote",
+        "--source",
+        source_s,
+        "--data-dir",
+        data_s,
+        "--no-build",
+        "--binary",
+        dummy.to_str().expect("dummy"),
+        "--json",
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("previous daemon restored"),
+        "stderr: {stderr}"
+    );
+    let status = run(&["daemon", "status", "--json"]);
+    assert_eq!(
+        status.status.code(),
+        Some(0),
+        "daemon must be running again"
+    );
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(status["running"], true);
+    assert_ne!(status["pid"].as_u64(), Some(new_pid));
+
+    let stopped = run(&["daemon", "stop", "--json"]);
+    assert_eq!(stopped.status.code(), Some(0));
+}
+
+#[test]
 fn job_daemon_detach_confirms_a_live_daemon_and_stop_ends_it() {
     let home = TempDir::new("job-detach-home");
     let workspace = TempDir::new("job-detach-workspace");

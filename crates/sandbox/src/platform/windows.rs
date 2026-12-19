@@ -209,11 +209,19 @@ impl crate::Platform for WindowsPlatform {
     }
 }
 
-/// Map the frozen [`Spec`] to job limits. `Spec` has no memory fields, so the
-/// only input that matters is the mode; the function exists so the day the
-/// contract grows a field there is one place to change.
-fn job_limits_for(_spec: &Spec) -> Limits {
-    DEFAULT_LIMITS
+/// Map the frozen [`Spec`] to job limits.
+///
+/// The Windows wrapper is one process and the command it starts is a second;
+/// `allow_spawn == false` caps the job at exactly those two. A third process
+/// creation (`cmd.exe`, `node` running a helper) is refused by the kernel with
+/// `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`. Calls that keep the default `true` retain
+/// the historical resource ceiling.
+fn job_limits_for(spec: &Spec) -> Limits {
+    let mut limits = DEFAULT_LIMITS;
+    if !spec.allow_spawn {
+        limits.active_processes = limits.active_processes.min(2);
+    }
+    limits
 }
 
 struct JobState {
@@ -357,6 +365,10 @@ impl Enforcer for JobEnforcer {
             // full file/network boundary the mode name can suggest.
             Enforcement::Partial
         }
+    }
+
+    fn can_deny_spawn(&self) -> bool {
+        true
     }
 
     fn apply(&self, command: &mut std::process::Command) -> CoreResult<()> {

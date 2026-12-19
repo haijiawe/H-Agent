@@ -341,6 +341,42 @@ export interface PluginInfo {
   path?: string;
 }
 
+/** One mode-level plugin configuration entry (`plugins.json`). */
+export interface WorkbenchPluginConfig {
+  id: string;
+  name: string;
+  description: string;
+  /** `ready` or `missing`. */
+  status?: string;
+  version?: string;
+  /** Permissions declared by the plugin's own manifest; a mode may narrow them. */
+  declaredPermissions?: string[];
+  /** `null`/absent means every declared permission stays in force. */
+  permissions?: string[] | null;
+  config: unknown;
+  env?: Record<string, string>;
+}
+
+/** `GET /api/workbenches/{slug}/plugins`. */
+export interface WorkbenchPluginsConfig {
+  slug: string;
+  path: string;
+  plugins: WorkbenchPluginConfig[];
+}
+
+/** One entry in a `PUT /api/workbenches/{slug}/plugins` request. */
+export interface WorkbenchPluginConfigDraft {
+  id: string;
+  config: unknown;
+  env: Record<string, string>;
+  permissions?: string[] | null;
+}
+
+/** `PUT /api/workbenches/{slug}/plugins`. */
+export interface WorkbenchPluginsDraft {
+  plugins: WorkbenchPluginConfigDraft[];
+}
+
 export interface PluginCatalog {
   plugins: PluginInfo[];
   errors?: string[];

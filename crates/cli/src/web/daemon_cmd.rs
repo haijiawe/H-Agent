@@ -77,6 +77,10 @@ struct DaemonState {
     started_at: u64,
     binary: String,
     log: String,
+    /// Full `web ...` argument list the host was started with. Older state
+    /// files have none; restart then falls back to addr/workspace only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    args: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -255,6 +259,7 @@ fn run_start(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) ->
         started_at: now(),
         binary: current.display().to_string(),
         log: log_path.display().to_string(),
+        args: child_args,
     };
     if let Err(err) = write_state(&state_path, &state) {
         let _ = child.kill();
@@ -627,6 +632,217 @@ fn write_state(path: &Path, state: &DaemonState) -> std::io::Result<()> {
     fs::rename(&temp, path)
 }
 
+fn read_state_silent(path: &Path) -> std::result::Result<Option<DaemonState>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            let state: DaemonState = serde_json::from_str(&text).map_err(|err| {
+                format!("parse {}: {}", path.display(), one_line(&err.to_string()))
+            })?;
+            if state.v != 1 {
+                return Err(format!(
+                    "{} has unsupported version {}",
+                    path.display(),
+                    state.v
+                ));
+            }
+            Ok(Some(state))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("read {}: {err}", path.display())),
+    }
+}
+
+fn restart_args(state: &DaemonState) -> Vec<String> {
+    if !state.args.is_empty() {
+        return state.args.clone();
+    }
+    vec![
+        "web".to_string(),
+        "--no-browser".to_string(),
+        "--addr".to_string(),
+        state.addr.clone(),
+        "--workspace".to_string(),
+        state.workspace.clone(),
+        "--approve".to_string(),
+        "web".to_string(),
+    ]
+}
+
+fn spawn_managed_host(
+    binary: &Path,
+    args: &[String],
+    log_path: &Path,
+) -> std::io::Result<(Child, PathBuf)> {
+    if let Some(parent) = log_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let mut command = Command::new(binary);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    detach(&mut command);
+    let child = spawn_detached(command)?;
+    Ok((child, log_path.to_path_buf()))
+}
+
+/// Restart the managed daemon on a freshly built binary, keeping the address,
+/// workspace, flags and log it was started with. Returns a JSON status:
+/// `restarted`, `not-running`. If the new binary fails to become healthy, the
+/// previous binary is brought back and an error naming both outcomes is returned.
+pub(crate) fn restart_managed(binary: &Path) -> std::result::Result<serde_json::Value, String> {
+    let data_dir = crate::default_data_dir().map_err(|err| err.message().to_string())?;
+    restart_managed_in(&data_dir, binary)
+}
+
+fn restart_managed_in(
+    data_dir: &Path,
+    binary: &Path,
+) -> std::result::Result<serde_json::Value, String> {
+    let state_path = data_dir.join(STATE_FILE);
+    let Some(state) = read_state_silent(&state_path)? else {
+        return Ok(serde_json::json!({"status": "not-running"}));
+    };
+    if !health(&state.addr) {
+        let _ = fs::remove_file(&state_path);
+        return Ok(serde_json::json!({
+            "status": "not-running",
+            "stale": true,
+            "addr": state.addr,
+        }));
+    }
+    let token = read_token(data_dir).map_err(|err| format!("read daemon token: {err}"))?;
+    match request_shutdown(&state.addr, &token) {
+        Ok(202) => {}
+        Ok(code) => return Err(format!("daemon answered {code} to shutdown, expected 202")),
+        Err(err) => return Err(format!("request daemon shutdown: {err}")),
+    }
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while Instant::now() < deadline {
+        if !health(&state.addr) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if health(&state.addr) {
+        return Err(format!(
+            "daemon still answers at {} after {}s; not restarting",
+            state.addr,
+            STOP_TIMEOUT.as_secs()
+        ));
+    }
+    let _ = fs::remove_file(&state_path);
+
+    let args = restart_args(&state);
+    let log_path = PathBuf::from(&state.log);
+    let new_binary = binary.display().to_string();
+    let (mut child, _) = match spawn_managed_host(binary, &args, &log_path) {
+        Ok(child) => child,
+        Err(err) => {
+            let failure = format!("could not start: {err}");
+            return restore_previous_daemon(
+                &state,
+                &args,
+                &log_path,
+                &state_path,
+                binary,
+                &failure,
+            );
+        }
+    };
+    if wait_ready(&state.addr, &mut child) {
+        let next = DaemonState {
+            v: 1,
+            pid: child.id(),
+            addr: state.addr.clone(),
+            workspace: state.workspace.clone(),
+            started_at: now(),
+            binary: new_binary.clone(),
+            log: state.log.clone(),
+            args,
+        };
+        write_state(&state_path, &next)
+            .map_err(|err| format!("write {}: {err}", state_path.display()))?;
+        return Ok(serde_json::json!({
+            "status": "restarted",
+            "pid": next.pid,
+            "addr": next.addr,
+            "binary": new_binary,
+            "previousBinary": state.binary,
+        }));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let failure = format!(
+        "did not answer at {} within {}s",
+        state.addr,
+        READY_TIMEOUT.as_secs()
+    );
+    restore_previous_daemon(&state, &args, &log_path, &state_path, binary, &failure)
+}
+
+fn restore_previous_daemon(
+    state: &DaemonState,
+    args: &[String],
+    log_path: &Path,
+    state_path: &Path,
+    attempted: &Path,
+    failure: &str,
+) -> std::result::Result<serde_json::Value, String> {
+    let previous = PathBuf::from(&state.binary);
+    let attempted_text = attempted.display().to_string();
+    if state.binary != attempted_text && previous.is_file() {
+        let restore = spawn_managed_host(&previous, args, log_path).and_then(|(mut old, _)| {
+            if wait_ready(&state.addr, &mut old) {
+                Ok(old)
+            } else {
+                let _ = old.kill();
+                let _ = old.wait();
+                Err(std::io::Error::other(
+                    "previous binary also failed to answer",
+                ))
+            }
+        });
+        match restore {
+            Ok(old) => {
+                let restored = DaemonState {
+                    v: 1,
+                    pid: old.id(),
+                    addr: state.addr.clone(),
+                    workspace: state.workspace.clone(),
+                    started_at: now(),
+                    binary: state.binary.clone(),
+                    log: state.log.clone(),
+                    args: args.to_vec(),
+                };
+                let _ = write_state(state_path, &restored);
+                return Err(format!(
+                    "new binary {} {failure}; previous daemon restored (pid {})",
+                    attempted.display(),
+                    old.id()
+                ));
+            }
+            Err(err) => {
+                return Err(format!(
+                    "new binary {} {failure}, and restoring {} failed: {err}",
+                    attempted.display(),
+                    previous.display()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "new binary {} {failure}; see {}",
+        attempted.display(),
+        state.log
+    ))
+}
+
 fn read_token(data_dir: &Path) -> std::io::Result<String> {
     let path = data_dir.join(TOKEN_FILE);
     let token = fs::read_to_string(&path)?;
@@ -856,5 +1072,50 @@ mod tests {
         assert!(args
             .windows(2)
             .any(|pair| pair[0] == "--approve" && pair[1] == "web"));
+    }
+
+    #[test]
+    fn restart_without_daemon_state_reports_not_running() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-daemon-nostate-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let report = restart_managed_in(&dir, Path::new("h-agent")).expect("not running");
+        assert_eq!(report["status"], "not-running");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restart_args_keep_recorded_flags_and_fall_back_for_old_state() {
+        let with_args = DaemonState {
+            v: 1,
+            pid: 1,
+            addr: "127.0.0.1:9000".into(),
+            workspace: "D:\\work".into(),
+            started_at: 0,
+            binary: "old.exe".into(),
+            log: "daemon.log".into(),
+            args: strings(&[
+                "web",
+                "--addr",
+                "127.0.0.1:9000",
+                "--workspace",
+                "D:\\work",
+                "--approve",
+                "never",
+            ]),
+        };
+        assert!(restart_args(&with_args).iter().any(|arg| arg == "never"));
+        let legacy = DaemonState {
+            args: Vec::new(),
+            ..with_args
+        };
+        let args = restart_args(&legacy);
+        assert_eq!(args[0], "web");
+        assert!(args.iter().any(|arg| arg == "--workspace"));
+        assert!(args.iter().any(|arg| arg == "--approve"));
     }
 }

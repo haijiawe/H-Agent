@@ -95,4 +95,7 @@ Web 进程每轮构建宿主前会重扫工作台根与插件根，并比较能�
 `h-agent source stage --source <repo>` 把副本放到 `<dataDir>/source/next`，在副本里修改并
 `h-agent source verify --source <repo> -- <验证命令>`，再 `h-agent source promote --source <repo>`
 把改动应用到活动源码树并把旧版存进 `<dataDir>/source/backup`；`h-agent source rollback --source <repo>`
-可恢复旧版。promote 后仍需照仓库命令重建并重启一次二进制。
+可恢复旧版。对 H-Agent 源码树，`promote` / `rollback` 会自动构建需要更新的
+`web/` 与 `cargo build --release -p h-agent-cli`，再重启受管 daemon（新二进制失败会恢复
+旧 daemon）；`--no-build`、`--binary <path>`、`--build-cmd <cmd>`、`--no-restart` 可调整。
+构建失败会恢复原活动源码并保留暂存，修好后再重试。

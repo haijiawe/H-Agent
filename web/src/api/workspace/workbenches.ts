@@ -37,6 +37,8 @@ import type {
   WorkbenchDetail,
   WorkbenchDraft,
   WorkbenchInfo,
+  WorkbenchPluginsConfig,
+  WorkbenchPluginsDraft,
 } from '../core/types';
 import type { MutationReply } from '../control/capabilityAdmin';
 
@@ -201,6 +203,27 @@ export async function saveWorkbench(
 /** Delete one user definition; built-in packs are refused server-side. */
 export async function removeWorkbench(slug: string): Promise<MutationReply> {
   return http().deleteWorkbench(slug);
+}
+
+/** One mode's external plugin configuration (`plugins.json`) for the graphical editor. */
+export async function workbenchPlugins(slug: string): Promise<WorkbenchPluginsConfig> {
+  const api = http();
+  if (!api.workbenchPlugins) {
+    throw new Error('mode plugin configuration is not available in this client');
+  }
+  return api.workbenchPlugins(slug);
+}
+
+/** Replace one mode's plugin configuration; the server validates and writes `plugins.json`. */
+export async function saveWorkbenchPlugins(
+  slug: string,
+  draft: WorkbenchPluginsDraft,
+): Promise<WorkbenchPluginsConfig> {
+  const api = http();
+  if (!api.saveWorkbenchPlugins) {
+    throw new Error('mode plugin configuration is not available in this client');
+  }
+  return api.saveWorkbenchPlugins(slug, draft);
 }
 
 /** The host's plugin catalog: built-in modules, installed packages and UI panels. */

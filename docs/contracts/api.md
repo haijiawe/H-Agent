@@ -1593,6 +1593,12 @@ session chooser needs; these four routes are the editor.
   plugin against the plugin catalog: `source` is `builtin`, `process`, `market`,
   `ui` or `missing`; `status` is `ready` or `missing`; external entries also
   carry `version`, `permissions` and `ui`.
+- Per-mode plugin configuration is exposed at `GET /api/workbenches/{slug}/plugins` and
+  `PUT /api/workbenches/{slug}/plugins`: GET answers `WorkbenchPluginsConfig{slug,path,plugins}`
+  (installed status, version, declared/effective permissions, config, env per plugin); PUT takes
+  `WorkbenchPluginsDraft{plugins:[{id,config,env,permissions}]}`. Empty entries are dropped, an
+  all-empty draft removes that mode's `plugins.json`, and a successful save bumps the capability
+  epoch so the next turn picks it up.
 - `501` when the process did not wire an editor (a library embedder), `404` for an
   unknown user pack, `422` for a draft the parser refuses.
 

@@ -458,7 +458,10 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 界面/缺失）、版本、权限与界面面板。改 Rust 源码或内嵌前端走两槽闭环：`h-agent source stage --source <repo>`
 把副本放到 `<dataDir>/source/next`，在副本里修改并 `h-agent source verify --source <repo> -- <验证命令>`
 记录指纹，再 `h-agent source promote --source <repo>` 应用改动并把旧版存进 `<dataDir>/source/backup`；
-需要时 `h-agent source rollback --source <repo>` 恢复。promote 后仍需照仓库命令重建并重启一次二进制。
+需要时 `h-agent source rollback --source <repo>` 恢复。对 H-Agent 源码树，`promote` / `rollback`
+会自动构建需要更新的 `web/` 与 `cargo build --release -p h-agent-cli`，并重启受管 daemon；新二进制
+起不来会恢复旧 daemon。`--no-build`、`--binary <path>`、`--build-cmd <cmd>`、`--no-restart`
+可调整构建与重启；构建失败会恢复原活动源码并保留暂存供重试。
 
 `general` 与 `coding` 都声明了 `search: true` 和一份 `core`：`core` 的工具每一步直接广告，
 其余工具只出现在原生工具目录里，模型按名字发 `tool_search` 加载 schema 后再调用。`general`

@@ -39,8 +39,11 @@ changes can be made, checked and swapped in with one rollback slot:
   stage [--from <dir>]   copy the source tree into <dataDir>/source/next
   verify -- <program> [args...]
                          run a check inside next/ and record its fingerprint
-  promote                snapshot source to backup/, then apply next/ changes
-  rollback               restore the paths changed by the last promote
+  promote                snapshot source to backup/, apply next/ changes,
+                         build (front end when web/ changed + h-agent-cli),
+                         and restart the managed daemon on the new binary
+  rollback               restore the paths changed by the last promote,
+                         rebuild and restart the managed daemon
   discard                delete next/ (backup/ is untouched)
   status                 show the two slots and whether promote is allowed
 
@@ -48,6 +51,11 @@ flags:
   --source <dir>       live source tree (default: current directory)
   --data-dir <dir>     data directory holding source/ (default: configured)
   --from <dir>         source tree to copy for `stage` (default: --source)
+  --build-cmd <cmd>    replace the automatic build pipeline with one shell
+                       command run in the live source root
+  --binary <path>      binary for promoting/restarting (default: built target)
+  --no-build           skip the build step after promote/rollback
+  --no-restart         build but do not restart a running managed daemon
   --force              promote unverified/stale work, ignore rollback conflicts,
                        or replace an existing staging copy
   --json               machine-readable output
@@ -55,8 +63,12 @@ flags:
 
 The split is deliberately file-level: build products (.git, target, node_modules,
 dist, ...) are excluded, and paths that did not change in next/ are never touched
-during promote or rollback. After promote, rebuild/restart the binary once for
-the Rust or embedded front-end change to take effect.
+during promote or rollback. For an H-Agent source tree, promote/rollback build
+automatically: web/ changes rebuild web/dist first, then `cargo build --release
+-p h-agent-cli` embeds it. A failed build restores the live source and keeps a
+staged change (or rollback backup) so it can be retried. When a managed daemon
+was started with `h-agent daemon start`, it is stopped and restarted on the new
+binary with its original flags; `--no-build`/`--no-restart` opt out.
 ";
 
 #[derive(Debug, Default)]
@@ -68,6 +80,10 @@ struct Options {
     data_dir: String,
     from: String,
     verify_command: Vec<String>,
+    build_cmd: String,
+    binary: String,
+    no_build: bool,
+    no_restart: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -168,10 +184,14 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             match name {
                 "json" if inline.is_none() => opt.json = true,
                 "force" if inline.is_none() => opt.force = true,
+                "no-build" if inline.is_none() => opt.no_build = true,
+                "no-restart" if inline.is_none() => opt.no_restart = true,
                 "help" if inline.is_none() => return Err(EXIT_USAGE),
                 "source" => opt.source = take_value("source")?,
                 "data-dir" => opt.data_dir = take_value("data-dir")?,
                 "from" => opt.from = take_value("from")?,
+                "build-cmd" => opt.build_cmd = take_value("build-cmd")?,
+                "binary" => opt.binary = take_value("binary")?,
                 other => {
                     let _ = writeln!(stderr, "h-agent source: unknown flag --{other}");
                     return Err(EXIT_USAGE);
@@ -436,6 +456,234 @@ fn verify(opt: &Options) -> std::result::Result<serde_json::Value, String> {
     }))
 }
 
+struct BuildResult {
+    json: serde_json::Value,
+    binary: Option<PathBuf>,
+}
+
+fn host_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "h-agent.exe"
+    } else {
+        "h-agent"
+    }
+}
+
+fn looks_like_h_agent(root: &Path) -> bool {
+    root.join("Cargo.toml").is_file() && root.join("crates/cli/Cargo.toml").is_file()
+}
+
+fn default_target_binary(root: &Path) -> PathBuf {
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(value) if !value.is_empty() => {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                root.join(path)
+            }
+        }
+        _ => root.join("target"),
+    };
+    target.join("release").join(host_binary_name())
+}
+
+fn explicit_binary(opt: &Options) -> std::result::Result<Option<PathBuf>, String> {
+    if opt.binary.trim().is_empty() {
+        return Ok(None);
+    }
+    let path =
+        absolute(Path::new(opt.binary.trim())).map_err(|error| format!("binary: {error}"))?;
+    Ok(Some(path))
+}
+
+fn auto_build_commands(root: &Path, changed: &[String]) -> Vec<(String, String)> {
+    let mut commands = Vec::new();
+    if root.join("web/package.json").is_file() {
+        let web_changed = changed
+            .iter()
+            .any(|path| path.starts_with("web/") && !path.starts_with("web/dist/"));
+        let dist_missing = !root.join("web/dist/index.html").is_file();
+        if web_changed || dist_missing {
+            let web = root.join("web");
+            let line = if web.join("pnpm-lock.yaml").is_file() {
+                format!("pnpm --dir \"{}\" build", web.display())
+            } else if web.join("yarn.lock").is_file() {
+                format!("yarn --cwd \"{}\" build", web.display())
+            } else {
+                format!("npm --prefix \"{}\" run build", web.display())
+            };
+            commands.push(("web".to_string(), line));
+        }
+    }
+    commands.push((
+        "rust".to_string(),
+        "cargo build --release -p h-agent-cli".to_string(),
+    ));
+    commands
+}
+
+fn run_shell_line(root: &Path, line: &str) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("cmd");
+        command.arg("/C").arg(line).current_dir(root);
+        command.output()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(line).current_dir(root);
+        command.output()
+    }
+}
+
+fn build_tail_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    text.chars().skip(count - max).collect()
+}
+
+fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
+    let out = String::from_utf8_lossy(stdout);
+    let err = String::from_utf8_lossy(stderr);
+    let mut combined = String::new();
+    if !out.trim().is_empty() {
+        combined.push_str(out.trim_end());
+    }
+    if !err.trim().is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(err.trim_end());
+    }
+    build_tail_chars(combined.trim(), 4000)
+}
+
+fn run_build(
+    opt: &Options,
+    root: &Path,
+    changed: &[String],
+) -> std::result::Result<BuildResult, String> {
+    let explicit = explicit_binary(opt)?;
+    if opt.no_build {
+        if let Some(path) = explicit {
+            if !path.is_file() {
+                return Err(format!("--binary {} does not exist", path.display()));
+            }
+            return Ok(BuildResult {
+                json: json!({
+                    "status": "skipped",
+                    "reason": "--no-build",
+                    "binary": path.display().to_string(),
+                }),
+                binary: Some(path),
+            });
+        }
+        return Ok(BuildResult {
+            json: json!({"status": "skipped", "reason": "--no-build"}),
+            binary: None,
+        });
+    }
+
+    let commands: Vec<(String, String)> = if !opt.build_cmd.trim().is_empty() {
+        vec![("custom".to_string(), opt.build_cmd.trim().to_string())]
+    } else if looks_like_h_agent(root) {
+        auto_build_commands(root, changed)
+    } else {
+        return Ok(BuildResult {
+            json: json!({
+                "status": "skipped",
+                "reason": "no automatic build recipe for this source tree; pass --build-cmd <command>",
+            }),
+            binary: None,
+        });
+    };
+
+    let mut reports = Vec::new();
+    for (label, line) in &commands {
+        let output = run_shell_line(root, line)
+            .map_err(|error| format!("run {label} build `{line}`: {error}"))?;
+        let code = output.status.code().unwrap_or(-1);
+        let tail = output_tail(&output.stdout, &output.stderr);
+        if !output.status.success() {
+            let detail = if tail.is_empty() {
+                String::new()
+            } else {
+                format!("\n{tail}")
+            };
+            return Err(format!(
+                "{label} build failed (exit {code}): `{line}`{detail}"
+            ));
+        }
+        reports.push(json!({
+            "label": label,
+            "command": line,
+            "exitCode": code,
+            "outputTail": tail,
+        }));
+    }
+
+    let binary = if let Some(path) = explicit {
+        if !path.is_file() {
+            return Err(format!(
+                "build finished but --binary {} does not exist",
+                path.display()
+            ));
+        }
+        Some(path)
+    } else if looks_like_h_agent(root) {
+        let path = default_target_binary(root);
+        if !path.is_file() {
+            return Err(format!(
+                "build finished but the binary {} was not produced",
+                path.display()
+            ));
+        }
+        Some(path)
+    } else {
+        let fallback = root.join("target").join("release").join(host_binary_name());
+        if fallback.is_file() {
+            Some(fallback)
+        } else {
+            None
+        }
+    };
+    let note = if binary.is_none() {
+        "build finished, but no binary path is known; pass --binary <path> to restart a daemon"
+    } else {
+        ""
+    };
+    Ok(BuildResult {
+        json: json!({
+            "status": "built",
+            "commands": reports,
+            "binary": binary.as_ref().map(|path| path.display().to_string()),
+            "note": note,
+        }),
+        binary,
+    })
+}
+
+fn restart_after_update(
+    opt: &Options,
+    binary: Option<&Path>,
+) -> std::result::Result<serde_json::Value, String> {
+    if opt.no_restart {
+        return Ok(json!({"status": "skipped", "reason": "--no-restart"}));
+    }
+    let Some(binary) = binary else {
+        return Ok(json!({
+            "status": "skipped",
+            "reason": "no binary was built; pass --build-cmd or --binary to restart a daemon",
+        }));
+    };
+    crate::daemoncmd::restart_managed(binary)
+        .map_err(|error| format!("daemon restart failed: {error}"))
+}
+
 fn promote(opt: &Options) -> std::result::Result<serde_json::Value, String> {
     let slots = Slots::resolve(opt)?;
     let stage = slots
@@ -534,6 +782,17 @@ fn promote(opt: &Options) -> std::result::Result<serde_json::Value, String> {
             }
         }
     }
+    let changed = changed_paths(&current, &after_files);
+    let build = match run_build(opt, &source_root, &changed) {
+        Ok(build) => build,
+        Err(error) => {
+            let _ = restore_paths(&source_root, &slots.backup_dir, &actions, &current);
+            let _ = fs::remove_dir_all(&slots.backup_dir);
+            return Err(format!(
+                "{error}\nlive source was restored; the staged copy and its verification are kept for another attempt"
+            ));
+        }
+    };
     let active = ActiveState {
         source_root: source_root.display().to_string(),
         promoted_at_ms: now_ms(),
@@ -543,12 +802,15 @@ fn promote(opt: &Options) -> std::result::Result<serde_json::Value, String> {
     write_json(&slots.active_file, &active)?;
     let _ = fs::remove_dir_all(&slots.next_dir);
     let _ = fs::remove_file(&slots.stage_file);
+    let restart = restart_after_update(opt, build.binary.as_deref())
+        .map_err(|error| format!("promoted {} path(s) and built, but {error}", changed.len()))?;
     Ok(json!({
         "promoted": true,
         "sourceRoot": source_root.display().to_string(),
         "backupDir": slots.backup_dir.display().to_string(),
-        "changedPaths": changed_paths(&active.before_files, &active.after_files),
-        "note": "rebuild and restart the binary for Rust or embedded front-end changes to take effect",
+        "changedPaths": changed,
+        "build": build.json,
+        "restart": restart,
     }))
 }
 
@@ -588,19 +850,56 @@ fn rollback(opt: &Options) -> std::result::Result<serde_json::Value, String> {
         .iter()
         .map(|path| (path.clone(), active.after_files.get(path).cloned()))
         .collect();
-    restore_paths(
+    let keep = slots.state_dir.join("rollback-keep");
+    if keep.exists() {
+        fs::remove_dir_all(&keep).map_err(|error| format!("remove rollback-keep: {error}"))?;
+    }
+    for path in &paths {
+        if active.after_files.contains_key(path) {
+            let from = source_root.join(path);
+            let to = keep.join(path);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+            fs::copy(&from, &to)
+                .map_err(|error| format!("save {} before rollback: {error}", from.display()))?;
+        }
+    }
+    if let Err(error) = restore_paths(
         &source_root,
         &slots.backup_dir,
         &actions,
         &active.before_files,
-    )?;
+    ) {
+        let _ = fs::remove_dir_all(&keep);
+        return Err(error);
+    }
+    let build = match run_build(opt, &source_root, &paths) {
+        Ok(build) => build,
+        Err(error) => {
+            let restored = restore_paths(&source_root, &keep, &actions, &active.after_files);
+            let _ = fs::remove_dir_all(&keep);
+            let tail = match restored {
+                Ok(()) => "live source was restored to the promoted version; backup and active state were kept for another attempt".to_string(),
+                Err(restore_error) => format!(
+                    "restoring the promoted version also failed ({restore_error}); backup and rollback-keep were kept"
+                ),
+            };
+            return Err(format!("{error}\n{tail}"));
+        }
+    };
+    let _ = fs::remove_dir_all(&keep);
     let _ = fs::remove_dir_all(&slots.backup_dir);
     let _ = fs::remove_file(&slots.active_file);
+    let restart = restart_after_update(opt, build.binary.as_deref())
+        .map_err(|error| format!("rolled back {} path(s) and built, but {error}", paths.len()))?;
     Ok(json!({
         "rolledBack": true,
         "sourceRoot": source_root.display().to_string(),
         "restoredPaths": paths,
-        "note": "rebuild and restart the binary for the restored source to take effect",
+        "build": build.json,
+        "restart": restart,
     }))
 }
 
@@ -1188,5 +1487,200 @@ mod tests {
             "pub fn version() -> u32 { 9 }\n"
         );
         let _ = fs::remove_dir_all(base);
+    }
+
+    fn build_ok_command() -> &'static str {
+        if cfg!(windows) {
+            "echo built> built.txt"
+        } else {
+            "printf built > built.txt"
+        }
+    }
+
+    #[test]
+    fn build_failure_restores_live_source_and_keeps_stage_for_retry() {
+        let (base, source, data) = scratch("build-fail");
+        let source_s = source.display().to_string();
+        let data_s = data.display().to_string();
+        run_ok(&["stage", "--source", &source_s, "--data-dir", &data_s]);
+        let next = data.join("source").join("next");
+        fs::write(next.join("src/lib.rs"), "pub fn version() -> u32 { 2 }\n").unwrap();
+        let mut verify = vec![
+            "verify".to_string(),
+            "--source".to_string(),
+            source_s.clone(),
+            "--data-dir".to_string(),
+            data_s.clone(),
+            "--".to_string(),
+        ];
+        verify.extend(verify_args());
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(run(&verify, &mut out, &mut err), EXIT_OK);
+
+        let (code, error) = run_code(&[
+            "promote",
+            "--source",
+            &source_s,
+            "--data-dir",
+            &data_s,
+            "--build-cmd",
+            "exit 3",
+            "--no-restart",
+        ]);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(error.contains("custom build failed (exit 3)"), "{error}");
+        assert!(error.contains("live source was restored"), "{error}");
+        assert_eq!(
+            fs::read_to_string(source.join("src/lib.rs")).unwrap(),
+            "pub fn version() -> u32 { 1 }\n",
+            "a failed build must not leave promoted files in the live tree"
+        );
+        assert_eq!(
+            fs::read_to_string(next.join("src/lib.rs")).unwrap(),
+            "pub fn version() -> u32 { 2 }\n",
+            "the staged copy survives so the same change can be retried"
+        );
+        assert!(data.join("source/stage.json").is_file());
+        assert!(!data.join("source/active.json").exists());
+        assert!(!data.join("source/backup").exists());
+
+        let fake_bin = source.join(if cfg!(windows) {
+            "fake-bin.exe"
+        } else {
+            "fake-bin"
+        });
+        fs::write(&fake_bin, "fake").unwrap();
+        let bin_s = fake_bin.display().to_string();
+        let promoted = run_ok(&[
+            "promote",
+            "--source",
+            &source_s,
+            "--data-dir",
+            &data_s,
+            "--build-cmd",
+            build_ok_command(),
+            "--binary",
+            &bin_s,
+            "--no-restart",
+        ]);
+        assert_eq!(promoted["promoted"], true);
+        assert_eq!(promoted["build"]["status"], "built");
+        assert_eq!(
+            promoted["build"]["commands"][0]["command"],
+            build_ok_command()
+        );
+        assert_eq!(promoted["restart"]["status"], "skipped");
+        assert_eq!(promoted["restart"]["reason"], "--no-restart");
+        assert_eq!(promoted["build"]["binary"], fake_bin.display().to_string());
+        assert_eq!(
+            fs::read_to_string(source.join("built.txt")).unwrap().trim(),
+            "built"
+        );
+        assert_eq!(
+            fs::read_to_string(source.join("src/lib.rs")).unwrap(),
+            "pub fn version() -> u32 { 2 }\n"
+        );
+
+        let (code, error) = run_code(&[
+            "rollback",
+            "--source",
+            &source_s,
+            "--data-dir",
+            &data_s,
+            "--build-cmd",
+            "exit 4",
+            "--binary",
+            &bin_s,
+            "--no-restart",
+        ]);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(error.contains("custom build failed (exit 4)"), "{error}");
+        assert!(
+            error.contains("restored to the promoted version"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read_to_string(source.join("src/lib.rs")).unwrap(),
+            "pub fn version() -> u32 { 2 }\n",
+            "a failed rollback build must keep the promoted version"
+        );
+        assert!(
+            data.join("source/backup").is_dir() && data.join("source/active.json").is_file(),
+            "a failed rollback build keeps the backup for another attempt"
+        );
+
+        let rolled = run_ok(&[
+            "rollback",
+            "--source",
+            &source_s,
+            "--data-dir",
+            &data_s,
+            "--build-cmd",
+            build_ok_command(),
+            "--binary",
+            &bin_s,
+            "--no-restart",
+        ]);
+        assert_eq!(rolled["rolledBack"], true);
+        assert_eq!(rolled["build"]["status"], "built");
+        assert_eq!(rolled["restart"]["status"], "skipped");
+        assert_eq!(
+            fs::read_to_string(source.join("src/lib.rs")).unwrap(),
+            "pub fn version() -> u32 { 1 }\n"
+        );
+        assert!(!data.join("source/backup").exists());
+        assert!(!data.join("source/active.json").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn auto_build_recipe_orders_web_before_rust_and_skips_clean_web() {
+        let root = std::env::temp_dir().join(format!(
+            "h-agent-source-recipe-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("crates/cli")).unwrap();
+        fs::create_dir_all(root.join("web")).unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        fs::write(
+            root.join("crates/cli/Cargo.toml"),
+            "[package]\nname=\"h-agent-cli\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("web/package.json"),
+            "{\"scripts\":{\"build\":\"vite build\"}}",
+        )
+        .unwrap();
+        let with_pnpm = auto_build_commands(&root, &["web/src/App.tsx".to_string()]);
+        assert_eq!(
+            with_pnpm
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["web", "rust"],
+            "a web change rebuilds the embedded UI before the CLI binary"
+        );
+        assert!(with_pnpm[0].1.contains("npm --prefix") || with_pnpm[0].1.contains("pnpm --dir"));
+        assert!(with_pnpm[1]
+            .1
+            .contains("cargo build --release -p h-agent-cli"));
+
+        fs::write(root.join("web/pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+        let pnpm = auto_build_commands(&root, &["web/src/App.tsx".to_string()]);
+        assert_eq!(
+            pnpm[0].1,
+            format!("pnpm --dir \"{}\" build", root.join("web").display())
+        );
+
+        // With dist already built, a Rust-only change does not pay for the frontend build.
+        fs::create_dir_all(root.join("web/dist")).unwrap();
+        fs::write(root.join("web/dist/index.html"), "<!doctype html>").unwrap();
+        let rust_only = auto_build_commands(&root, &["crates/cli/src/lib.rs".to_string()]);
+        assert_eq!(rust_only.len(), 1);
+        assert_eq!(rust_only[0].0, "rust");
+        let _ = fs::remove_dir_all(&root);
     }
 }

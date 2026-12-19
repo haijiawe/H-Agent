@@ -64,7 +64,7 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `read_env` | 继承宿主完整环境变量。**不声明时只保留解释器/系统必需变量**（`PATH`、`PATHEXT`、`SystemRoot`、`HOME`/`USERPROFILE`、`TEMP`、`TMP`、`LANG` 等），API key 等宿主密钥不会泄漏给插件 |
 | `network` | 允许子进程联网。宿主有 OS 沙箱后端时，不声明则禁止网络 |
 | `filesystem` | 允许写入插件目录与私有数据目录（及每进程临时目录）。不声明时以只读方式运行，工作目录是插件目录 |
-| `spawn` | 声明需要启动子进程；宿主把它展示给操作者（当前没有可移植的 OS 原语在不拦截解释器自身的前提下禁止创建子进程） |
+| `spawn` | 允许启动子进程；Windows AppContainer 沙箱下未声明时作业对象限制活动进程数（插件自身加 wrapper），子进程创建会被拒绝，Linux/macOS 目前只在运行时备注提示 |
 
 模式级配置写在 `<dataDir>/workbenches/<slug>/plugins.json`，键必须是该模式 `plugins:` 列出的
 外部插件名；每个条目可包含：
@@ -86,9 +86,12 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 
 宿主为每个插件创建私有数据目录 `<dataDir>/plugin-data/<name>`（`initialize` 的 `params.dataDir`，
 也通过 `H_AGENT_PLUGIN_DATA` 提供）。声明 `filesystem` 时可写这里；未声明时该目录只读挂载。
-宿主有可用 OS 沙箱后端时按上述 `network`/`filesystem` 声明启动子进程（Windows AppContainer /
+宿主有可用 OS 沙箱后端时按上述 `network`/`filesystem`/`spawn` 声明启动子进程（Windows AppContainer /
 Linux Landlock / macOS Seatbelt 等）；后端不可用时会在运行时备注里明确写明只做了环境隔离，
-不会假装已经隔离。
+不会假装已经隔离。`h-agent plugin call <name> <tool> --sandboxed` 与 `plugin start --sandboxed`
+可主动启用 OS 沙箱。Windows 下 Node 插件在 AppContainer 内会由宿主自动加 `--preserve-symlinks`
+与 `--preserve-symlinks-main`（`realpathSync` 无法逐级 lstat 卷根）；非只读隔离时运行时会按
+`<dataDir>/plugin-runtime` 准备私有运行时副本，避免向系统级 Node/Python 目录写 ACL 失败。
 
 命令行是**推导**出来的，从不从清单里读：
 

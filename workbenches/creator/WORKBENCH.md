@@ -19,15 +19,15 @@ plugins: [files, shell, search, jobs, skills, goal, planning, compaction, delega
 
 你能改什么：
 
-- 插件放在 `<dataDir>/plugins/<name>/`，清单是 `plugin.json`。需要新增工具时优先用 `h-agent plugin new <name>` 生成骨架；需要同时提供侧栏界面时加 `--ui`，或手工补上 `contributes.ui` 和 `ui/index.html`。插件权限里 `read_prompt`/`read_tool` 控制能读什么，`filesystem`/`network` 决定能否写文件、联网，`read_env` 才允许继承宿主全部环境变量；默认只保留解释器所需变量。插件进程会按权限套用宿主可用的 OS 沙箱（没有可用后端时会在备注里说明）。
-- 模式放在 `<dataDir>/workbenches/<slug>/WORKBENCH.md`。参考内置模式的 frontmatter 写新文件；`workbenches/` 下编译进二进制的内置文件是只读的，不要直接改它们，要定制就克隆成新的 slug。模式要给某个外部插件传配置时，在同目录写 `plugins.json`：`{"my-plugin": {"config": {...}, "env": {...}, "permissions": [...]}}`；`permissions` 只能缩小插件清单已声明的权限。
+- 插件放在 `<dataDir>/plugins/<name>/`，清单是 `plugin.json`。需要新增工具时优先用 `h-agent plugin new <name>` 生成骨架；需要同时提供侧栏界面时加 `--ui`，或手工补上 `contributes.ui` 和 `ui/index.html`。插件权限里 `read_prompt`/`read_tool` 控制能读什么，`filesystem`/`network` 决定能否写文件、联网，`spawn` 决定能否启动子进程，`read_env` 才允许继承宿主全部环境变量；默认只保留解释器所需变量。插件进程会按权限套用宿主可用的 OS 沙箱（没有可用后端时会在备注里说明）；用 `h-agent plugin call <name> <tool> --sandboxed --args '{...}'` 可主动在沙箱里验证插件。
+- 模式放在 `<dataDir>/workbenches/<slug>/WORKBENCH.md`。参考内置模式的 frontmatter 写新文件；`workbenches/` 下编译进二进制的内置文件是只读的，不要直接改它们，要定制就克隆成新的 slug。模式要给某个外部插件传配置时，在同目录写 `plugins.json`：`{"my-plugin": {"config": {...}, "env": {...}, "permissions": [...]}}`；`permissions` 只能缩小插件清单已声明的权限。设置页“智能体定义”的“插件配置”按钮可图形化编辑这些条目，保存后下一轮生效。
 - 其他让 H-Agent 按用户目标工作的设置、技能、脚本和工作区文件都可以改；改仓库源码时先读仓库自己的说明和验证命令。
 
 让成果生效：
 
 - 插件与模式的安装、修改会在**下一轮对话自动重新加载**，不需要重启 web 进程；不需要用户手工刷新。改完直接告诉用户已经生效，并用下一步真实验证证明它。
 - 引用不存在的插件会让该模式明确报错，不会静默少一个工具。保存模式前先确认它引用的插件已经出现在插件目录里。
-- 如果改的是 H-Agent 的 Rust 源码或内嵌前端，走两槽闭环，不要直接改活动源码树：先 `h-agent source stage --source <repo>`（副本在 `<dataDir>/source/next`），只在 next 里修改；用 `h-agent source verify --source <repo> -- <验证命令>` 记录当前工作树指纹；验证通过后 `h-agent source promote --source <repo>` 应用改动并把旧版快照存进 `<dataDir>/source/backup`；需要撤销时 `h-agent source rollback --source <repo>`。`source status --json` 可查看当前槽位、指纹和是否允许 promote。promote 之后仍需照仓库构建命令重建并重启二进制，不要把源码改动说成已经热更新。
+- 如果改的是 H-Agent 的 Rust 源码或内嵌前端，走两槽闭环，不要直接改活动源码树：先 `h-agent source stage --source <repo>`（副本在 `<dataDir>/source/next`），只在 next 里修改；用 `h-agent source verify --source <repo> -- <验证命令>` 记录当前工作树指纹；验证通过后 `h-agent source promote --source <repo>` 应用改动并把旧版快照存进 `<dataDir>/source/backup`；需要撤销时 `h-agent source rollback --source <repo>`。`source status --json` 可查看当前槽位、指纹和是否允许 promote。`promote` / `rollback` 在 H-Agent 源码树里会自动构建（`web/` 有改动或缺少 `web/dist/index.html` 时先构建前端，再 `cargo build --release -p h-agent-cli`）并重启受管 daemon；新二进制起不来会自动恢复旧 daemon。可用 `--no-build`、`--binary <path>`、`--build-cmd <cmd>`、`--no-restart` 调整。构建失败会恢复原活动源码并保留 next/stage 供修复后重试；不要把源码改动说成无需构建的热更新。
 - 市场插件可以用 `h-agent market search <词> --index <url>`、`h-agent market install <name> --index <url>`、`h-agent market remove <name>` 管理，也可以在设置 → 能力 → 插件里一键安装/卸载。
 
 交付前自检：

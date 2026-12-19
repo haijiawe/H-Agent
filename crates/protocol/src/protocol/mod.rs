@@ -14,6 +14,8 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -356,6 +358,61 @@ pub struct WorkbenchPluginDetail {
     pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<PluginUi>,
+}
+
+/// `GET /api/workbenches/{slug}/plugins`: the graphical editor for one mode's
+/// `plugins.json`. Every external plugin the mode lists gets a card, including
+/// ones that are not installed yet (their `status` is `missing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchPluginsConfig {
+    pub slug: String,
+    pub path: String,
+    pub plugins: Vec<WorkbenchPluginConfig>,
+}
+
+/// One mode-level plugin configuration entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchPluginConfig {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// `ready` or `missing`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    /// Permissions the plugin's own `plugin.json` declares; the mode can only
+    /// narrow this set, never widen it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_permissions: Vec<String>,
+    /// `None` means the plugin keeps every permission it declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<String>>,
+    #[serde(default)]
+    pub config: Value,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// `PUT /api/workbenches/{slug}/plugins`: the complete replacement list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchPluginsDraft {
+    #[serde(default)]
+    pub plugins: Vec<WorkbenchPluginConfigDraft>,
+}
+
+/// One entry in a `plugins.json` save request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchPluginConfigDraft {
+    pub id: String,
+    #[serde(default)]
+    pub config: Value,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub permissions: Option<Vec<String>>,
 }
 
 /// An iframe panel an installed plugin contributes to the workspace.
