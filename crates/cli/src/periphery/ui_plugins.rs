@@ -23,7 +23,14 @@ const MAX_ASSET_BYTES: u64 = 4 << 20;
 /// inside the settings-page iframe: `allow-scripts` keeps inline panels working,
 /// while the missing `allow-same-origin` puts the document in an opaque origin
 /// with no cookies, storage or authenticated same-origin API access.
-const UI_PLUGIN_CSP: &str = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'";
+///
+/// `'self'` is required in the fetch directives: multi-file panels load their
+/// own sibling JS/CSS/images from the same plugin directory, and without it
+/// the browser blocks every external asset while allowing only inline code.
+/// The sandbox's opaque origin still prevents those assets from acting as the
+/// host origin; same-origin requests carry no credentials and get no CORS
+/// grant.
+const UI_PLUGIN_CSP: &str = "sandbox allow-scripts; default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +361,18 @@ mod tests {
             .expect("plugin assets carry a CSP");
         assert!(csp.contains("sandbox allow-scripts"), "{csp}");
         assert!(!csp.contains("allow-same-origin"), "{csp}");
+        for directive in [
+            "style-src 'self'",
+            "script-src 'self'",
+            "img-src 'self'",
+            "media-src 'self'",
+            "font-src 'self'",
+        ] {
+            assert!(
+                csp.contains(directive),
+                "multi-file plugin panels must be able to load their own assets: missing {directive:?} in {csp}"
+            );
+        }
         assert!(entry.headers.iter().any(|(name, value)| name
             .eq_ignore_ascii_case("X-Content-Type-Options")
             && value == "nosniff"));
