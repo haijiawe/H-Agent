@@ -2,9 +2,9 @@
 
 # H-Agent
 
-**本地优先的通用 Agent 宿主 · 让每一次行动可回放、可审计、可接入、可进化。**
+**本地优先的通用 Agent 宿主 · 也能按需装进你自己的项目。**
 
-单二进制 · 事件日志即真相 · 有边界的执行器 · 按需接入其他项目
+可回放 · 可审计 · 有边界 · 可嵌入 · 单二进制
 
 [![ci](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-1.0.1-0a4a57.svg)](Cargo.toml)
@@ -13,7 +13,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [接入其他项目](#接入其他项目) · [为什么是 H-Agent](#为什么是-h-agent) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
+[快速开始](#快速开始) · [接入其他项目](#接入其他项目) · [核心能力](#核心能力) · [为什么是 H-Agent](#为什么是-h-agent) · [自我进化](#自我进化) · [架构](#架构) · [文档](#文档)
 
 </div>
 
@@ -21,13 +21,16 @@
 
 <p align="center"><sub>真实两轮会话：左侧历史会话与最近活动，中间是会话、工具与计划，右侧是子代理团队、任务计划、上下文账和本轮改动。</sub></p>
 
-> **H-Agent 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具与 MCP、沙箱审批、多智能体、语音、Hook、PTY 终端、构建台 Web UI 和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **1.0.1**。其他项目可以按需接入：Rust 项目同进程嵌入 `h-agent-kernel`，任意语言用 `h-agent web` 做 sidecar，并通过功能模块清单勾选自己要的能力。
+> **H-Agent 不是又一个聊天壳，也不只能单独使用。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具与 MCP、沙箱审批、多智能体、语音、Hook、PTY 终端、构建台 Web UI 和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **1.0.1**。
+>
+> **它还可以按需装进其他项目：** Rust 项目同进程依赖 `h-agent-kernel`，任意语言用 `h-agent web` 做 sidecar 走 HTTP/WebSocket；也可以让目标项目的 agent 读取 [`skills/h-agent-install/SKILL.md`](skills/h-agent-install/SKILL.md)，先问你要哪些功能，再从 `scripts/integrate/features/` 的功能模块里逐项安装，不用整包搬运。详见 [接入其他项目](#接入其他项目)。
 
 ## 30 秒认识
 
 | 你得到什么 | 它怎么做到 |
 | --- | --- |
 | **一个能回放的会话** | 每个事实都是一行按顺序追加的 JSONL；重启、分叉、压缩、导入、审计都从同一份日志重新长出来 |
+| **一套能装进别处的内核** | Rust 同进程嵌入 `h-agent-kernel`，任意语言用 `h-agent web` sidecar；功能模块按需勾选，目标项目的 agent 可先问你要哪些再安装 |
 | **一个能收尾的长任务** | 回合预算、检查点、中断恢复和继续/重试路径，不靠“再试一次”把失败盖过去 |
 | **一个有边界的执行器** | 工具先过策略，需要时过审批；沙箱约束不足时 fail closed，而不是安静放行 |
 | **一条有证据的进化链** | 从真实会话日志发现摩擦 → 隔离修复 → 仓库门禁 → 复测 → 合并或拒绝 |
