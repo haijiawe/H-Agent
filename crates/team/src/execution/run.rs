@@ -360,6 +360,16 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
     let stop = Arc::clone(&plan.cancelled);
     let tracker = TaskTracker::new();
     let mut outcomes: Vec<WorkerOutcome> = refusals;
+    let owners: Vec<String> = runnable
+        .iter()
+        .map(|(worker, _)| worker.name.clone())
+        .collect();
+    // Claims were written just above. Give them a fresh full lease before any
+    // worker thread or the heartbeat thread has to be scheduled, so thread
+    // startup latency cannot consume a short lease.
+    if let Some(lease_ms) = plan.task_lease_ms {
+        let _ = board.renew_leases(&owners, lease_ms);
+    }
     let dispatch = Dispatch {
         root: plan.root(),
         workers_dir: workers_dir.as_path(),
@@ -372,10 +382,7 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
         let heartbeat_stop = Arc::new(AtomicBool::new(false));
         let heartbeat = plan.task_lease_ms.map(|lease_ms| {
             let stop = Arc::clone(&heartbeat_stop);
-            let owners: Vec<String> = runnable
-                .iter()
-                .map(|(worker, _)| worker.name.clone())
-                .collect();
+            let owners = owners.clone();
             let interval = std::time::Duration::from_millis((lease_ms / 3).max(1));
             scope.spawn(move || {
                 while !stop.load(Ordering::SeqCst) {

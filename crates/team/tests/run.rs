@@ -744,8 +744,33 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     let seen = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&seen);
     let runner = RecordingRunner::from_fn(move |call: &Call<'_>| {
-        std::thread::sleep(Duration::from_millis(420));
         let other = Board::open(call.root)?;
+        // Wait until the heartbeat has demonstrably extended the lease once,
+        // instead of assuming its thread wins a scheduling race on a loaded
+        // machine. Then stay busy past the original lease deadline: a working
+        // heartbeat keeps the claim alive, a missing one lets recovery reopen it.
+        let first = other
+            .task("t1")
+            .and_then(|task| task.lease_until)
+            .ok_or_else(|| h_agent_core::Error::new(ErrorKind::Invalid, "t1 has no lease"))?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let current = other
+                .task("t1")
+                .and_then(|task| task.lease_until)
+                .ok_or_else(|| h_agent_core::Error::new(ErrorKind::Invalid, "t1 lost its lease"))?;
+            if current > first {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(h_agent_core::Error::new(
+                    ErrorKind::Invalid,
+                    "heartbeat never extended the lease while the runner was busy",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(250));
         let reopened = other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
         *sink.lock().expect("seen") = Some(reopened.is_empty());
         Ok(WorkerResult::ok("done"))
