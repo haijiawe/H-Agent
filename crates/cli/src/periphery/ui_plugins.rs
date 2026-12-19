@@ -18,6 +18,12 @@ use super::store::read_json;
 use crate::periphery::Response;
 
 const MAX_ASSET_BYTES: u64 = 4 << 20;
+/// Response-level isolation for plugin HTML. The `sandbox` directive applies
+/// even when a user opens the plugin URL as a top-level document, not only
+/// inside the settings-page iframe: `allow-scripts` keeps inline panels working,
+/// while the missing `allow-same-origin` puts the document in an opaque origin
+/// with no cookies, storage or authenticated same-origin API access.
+const UI_PLUGIN_CSP: &str = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,10 +284,10 @@ pub fn handle_get(data_dir: &Path, parts: &[&str]) -> Response {
         );
     }
     match fs::read(&resolved) {
-        Ok(bytes) => Response::bytes(200, content_type(&resolved), bytes).with_header(
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:",
-        ),
+        Ok(bytes) => Response::bytes(200, content_type(&resolved), bytes)
+            .with_header("Content-Security-Policy", UI_PLUGIN_CSP)
+            .with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Referrer-Policy", "no-referrer"),
         Err(err) => Response::error(500, "internal_error", format!("read asset: {err}")),
     }
 }
@@ -340,6 +346,18 @@ mod tests {
             Some("text/html; charset=utf-8")
         );
         assert_eq!(handle_get(&dir, &["demo", "assets", "app.js"]).status, 200);
+        let csp = entry
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("Content-Security-Policy"))
+            .map(|(_, value)| value.as_str())
+            .expect("plugin assets carry a CSP");
+        assert!(csp.contains("sandbox allow-scripts"), "{csp}");
+        assert!(!csp.contains("allow-same-origin"), "{csp}");
+        assert!(entry
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("X-Content-Type-Options") && value == "nosniff"));
         assert_eq!(handle_get(&dir, &["demo", "..", "secret.txt"]).status, 400);
         assert_eq!(handle_get(&dir, &["missing"]).status, 404);
         let _ = fs::remove_dir_all(&dir);

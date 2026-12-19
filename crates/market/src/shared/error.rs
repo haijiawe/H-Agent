@@ -110,7 +110,7 @@ pub const ERR_SIGNATURE_MISSING: &str = "market: the bundle carries no signature
 pub const ERR_SIGNATURE_UNKNOWN_KEY: &str =
     "market: the index is signed by a key this root does not trust";
 /// The signature is not a signature (wrong length, not base64).
-pub const ERR_SIGNATURE_SHAPE: &str = "market: the signature is not a 64-byte Ed25519 signature";
+pub const ERR_SIGNATURE_SHAPE: &str = "market: the signature is not a hybrid Ed25519 + ML-DSA-65 signature";
 /// The signature is well-formed and does not verify.
 pub const ERR_SIGNATURE_INVALID: &str = "market: the signature does not verify";
 /// The keyring is unreadable, of another generation, or malformed.

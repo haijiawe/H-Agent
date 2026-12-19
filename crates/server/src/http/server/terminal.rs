@@ -39,13 +39,31 @@ impl Server {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if state.sandbox.trim() == "read-only" {
+        let mode = self.session_sandbox_mode(&state);
+        if mode == "read-only" {
             return Err(ApiFailure::new(
                 403,
                 code::FORBIDDEN,
                 "this session is read-only: switch to a wider permission preset first",
             ));
         }
+        if mode.is_empty() {
+            return Err(ApiFailure::new(
+                403,
+                code::FORBIDDEN,
+                "this session has no recorded sandbox mode and this host declares no default; \
+                 switch the session to a permission preset this host supports",
+            ));
+        }
+        let Some(runner) = factory(id, &mode) else {
+            return Err(ApiFailure::new(
+                403,
+                code::FORBIDDEN,
+                format!(
+                    "this host cannot enforce the session's {mode} sandbox for the command terminal; switch the session to a preset this host supports"
+                ),
+            ));
+        };
         let workspace = self.session_workspace(id)?;
         self.ws_upgrade(request, stream)?;
         // A terminal socket is idle most of the time, so it has to block on the
@@ -55,7 +73,7 @@ impl Server {
         // every read returning WouldBlock and end the session after one frame.
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(None);
-        self.pump_terminal(stream, id, &workspace, factory(id));
+        self.pump_terminal(stream, id, &workspace, runner);
         Ok(None)
     }
 

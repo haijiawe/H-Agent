@@ -170,13 +170,13 @@ impl Policy for Rules {
         // missing tool. Without this sentence the only visible fact is "no rule
         // matched", which reads as a policy bug and invites the same call again.
         if decision == Decision::Deny {
-            let (path, state) = call_path_arg(call);
-            if state == PathState::Outside {
+            let call_path = call_path_arg(call);
+            if call_path.state == PathState::Outside {
                 return (
                     Decision::Deny,
                     format!(
                         "{reason}; the call path {:?} is outside the workspace: retry with a workspace-relative path, or set \"escalate\":true to request one-call approval",
-                        path
+                        call_path.path
                     ),
                 );
             }
@@ -250,22 +250,22 @@ impl Rules {
             "fs_glob" | "fs_grep" => "search",
             _ => return None,
         };
-        let (path, state) = call_path_arg(call);
-        if state != PathState::Outside {
+        let call_path = call_path_arg(call);
+        if call_path.state != PathState::Outside {
             return None;
         }
-        Some((path, verb))
+        Some((call_path.path, verb))
     }
 
     fn decide_rules(&self, call: &Call) -> (Decision, String) {
-        let (path, state) = call_path_arg(call);
+        let call_path = call_path_arg(call);
         let mut skipped = String::new();
         for (index, rule) in self.rules.iter().enumerate() {
             if !tool_matches(&rule.tool, &call.name) {
                 continue;
             }
             if !rule.path.is_empty() {
-                match state {
+                match call_path.state {
                     PathState::Missing => {
                         if skipped.is_empty() {
                             skipped = format!("rule {index} needs a path; call has none");
@@ -276,14 +276,14 @@ impl Rules {
                         if skipped.is_empty() {
                             skipped = format!(
                                 "rule {index} needs a workspace-relative path; call path {:?} is outside the workspace",
-                                path
+                                call_path.path
                             );
                         }
                         continue;
                     }
                     PathState::Ok => {}
                 }
-                if !match_path_glob(&rule.path, &path) {
+                if !call_path.matches(&rule.path) {
                     continue;
                 }
             }
@@ -561,6 +561,36 @@ enum PathState {
     Outside,
 }
 
+/// The path a rule is matched against.
+///
+/// `path` is the lexically cleaned argument the model wrote; `resolved` is the
+/// canonical workspace-relative target after following symlinks. Path rules are
+/// matched against `resolved` when it exists, so a workspace symlink such as
+/// `public/link -> ../secrets/key` cannot make a call spelled `public/link`
+/// satisfy a rule for `public/**` while the file tools actually touch
+/// `secrets/key`. A symlink that leaves the workspace turns the call into
+/// `Outside` before any rule can match or an escalation can look redundant.
+struct CallPath {
+    path: String,
+    resolved: Option<String>,
+    state: PathState,
+}
+
+impl CallPath {
+    fn new(path: String, state: PathState) -> Self {
+        Self {
+            path,
+            resolved: None,
+            state,
+        }
+    }
+
+    fn matches(&self, pattern: &str) -> bool {
+        let candidate = self.resolved.as_deref().unwrap_or(self.path.as_str());
+        match_path_glob(pattern, candidate)
+    }
+}
+
 fn media_engine_action(call: &Call) -> Option<&'static str> {
     if call.name != "read_media" {
         return None;
@@ -598,40 +628,56 @@ fn normalize_rooted_drive(path: String) -> String {
     path
 }
 
-fn call_path_arg(call: &Call) -> (String, PathState) {
+fn call_path_arg(call: &Call) -> CallPath {
     let Value::Object(args) = &call.args else {
-        return (String::new(), PathState::Missing);
+        return CallPath::new(String::new(), PathState::Missing);
     };
     let Some(Value::String(raw)) = args.get("path") else {
-        return (String::new(), PathState::Missing);
+        return CallPath::new(String::new(), PathState::Missing);
     };
     let normalized = raw.trim().replace('\\', "/");
     let normalized = normalize_rooted_drive(normalized);
     if normalized.is_empty() {
-        return (String::new(), PathState::Missing);
+        return CallPath::new(String::new(), PathState::Missing);
     }
     if !is_slash_abs(&normalized) && escapes_workspace(&normalized) {
-        return (normalized, PathState::Outside);
+        return CallPath::new(normalized, PathState::Outside);
     }
     let clean = clean_slash(&normalized);
-    if !is_slash_abs(&clean) {
+    let (path, state) = if !is_slash_abs(&clean) {
         if escapes_workspace(&clean) {
-            return (clean, PathState::Outside);
+            return CallPath::new(clean, PathState::Outside);
         }
-        return (clean, PathState::Ok);
-    }
-    if call.workspace.is_empty() {
-        return (clean, PathState::Outside);
-    }
-    match relative_inside(&call.workspace, &clean) {
-        Some(rel) => {
-            if escapes_workspace(&rel) {
-                (rel, PathState::Outside)
-            } else {
+        (clean, PathState::Ok)
+    } else if call.workspace.is_empty() {
+        return CallPath::new(clean, PathState::Outside);
+    } else {
+        match relative_inside(&call.workspace, &clean) {
+            Some(rel) => {
+                if escapes_workspace(&rel) {
+                    return CallPath::new(rel, PathState::Outside);
+                }
                 (rel, PathState::Ok)
             }
+            None => return CallPath::new(clean, PathState::Outside),
         }
-        None => (clean, PathState::Outside),
+    };
+    if call.workspace.trim().is_empty() {
+        return CallPath::new(path, state);
+    }
+    match crate::path::resolve(&call.workspace, &path) {
+        Ok(resolved) => CallPath {
+            resolved: crate::path::rel(&call.workspace, &resolved),
+            path,
+            state: PathState::Ok,
+        },
+        Err(error) if crate::path::is_outside(&error) => {
+            CallPath::new(path, PathState::Outside)
+        }
+        // An unreadable path (for example a dangling symlink) falls back to the
+        // lexical path; the filesystem tools will fail their own resolve, and
+        // the policy does not widen an allow rule because resolution failed.
+        Err(_) => CallPath::new(path, state),
     }
 }
 
@@ -1159,6 +1205,79 @@ mod tests {
             "/ws",
         );
         assert_eq!(rules.decide(&call).0, Decision::Allow);
+    }
+
+    #[test]
+    fn path_rules_match_the_symlink_target_not_only_the_lexical_alias() {
+        let workspace = std::env::temp_dir().join(format!(
+            "h-agent-policy-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let outside = workspace.with_extension("outside");
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(workspace.join("secrets")).expect("secrets dir");
+        std::fs::create_dir_all(workspace.join("public")).expect("public dir");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        std::fs::write(workspace.join("secrets/key.txt"), "secret").expect("secret");
+        std::fs::write(outside.join("escape.txt"), "outside").expect("outside");
+        let inside_link = workspace.join("public/link.txt");
+        let outside_link = workspace.join("public/escape.txt");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(workspace.join("secrets/key.txt"), &inside_link)
+                .expect("inside symlink");
+            std::os::unix::fs::symlink(outside.join("escape.txt"), &outside_link)
+                .expect("outside symlink");
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_file(workspace.join("secrets/key.txt"), &inside_link)
+                .is_err()
+            {
+                let _ = std::fs::remove_dir_all(&workspace);
+                let _ = std::fs::remove_dir_all(&outside);
+                return;
+            }
+            std::os::windows::fs::symlink_file(outside.join("escape.txt"), &outside_link)
+                .expect("outside symlink");
+        }
+        let rules = Rules::parse(
+            r#"{"rules":[{"tool":"fs_read","path":"public/**","action":"allow"},{"tool":"*","action":"deny"}]}"#,
+        )
+        .expect("rules");
+        let workspace_text = workspace.to_string_lossy().to_string();
+        let target = Call::new(
+            "c",
+            "fs_read",
+            serde_json::json!({"path": "public/link.txt"}),
+            &workspace_text,
+        );
+        let (decision, reason) = rules.decide(&target);
+        assert_eq!(
+            decision,
+            Decision::Deny,
+            "a public alias of secrets/key.txt must not pass a public/** allow rule: {reason}"
+        );
+        let escape = Call::new(
+            "c",
+            "fs_read",
+            serde_json::json!({"path": "public/escape.txt"}),
+            &workspace_text,
+        );
+        let (decision, reason) = rules.decide(&escape);
+        assert_eq!(
+            decision,
+            Decision::Deny,
+            "a symlink out of the workspace is Outside, not public/**: {reason}"
+        );
+        assert!(reason.contains("outside the workspace"), "{reason}");
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

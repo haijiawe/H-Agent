@@ -521,6 +521,24 @@ impl Server {
         Ok(workspace)
     }
 
+    /// The sandbox mode this session actually runs under.
+    ///
+    /// A session without a recorded `sandbox/mode` event inherits the process
+    /// default (`capabilities.mode`), just like [`session_writes`] and the
+    /// permission catalog do. Callers that gate a capability on the mode must
+    /// read this rather than the raw folded field, otherwise every fresh
+    /// session looks like the empty mode. An empty result means neither the
+    /// session nor the host names a mode, which callers must treat as unknown
+    /// and refuse rather than assume permissive.
+    pub(in crate::server) fn session_sandbox_mode(&self, state: &SessionState) -> String {
+        let recorded = state.sandbox.trim();
+        if !recorded.is_empty() {
+            recorded.to_string()
+        } else {
+            self.shared.options.capabilities.mode.trim().to_string()
+        }
+    }
+
     /// Whether this session may change bytes on disk.
     ///
     /// The process flag is only the default for a session with nothing recorded.

@@ -159,10 +159,12 @@ impl Fixture {
         } else {
             None
         };
-        type TerminalFactory = Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>;
+        type TerminalFactory = Option<
+    Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>,
+>;
         let new_terminal: TerminalFactory = if offer_terminal {
-            Some(Arc::new(|_session: &str| {
-                Arc::new(NoopRunner) as Arc<dyn TerminalRunner>
+            Some(Arc::new(|_session: &str, _mode: &str| {
+                Some(Arc::new(NoopRunner) as Arc<dyn TerminalRunner>)
             }))
         } else {
             None
@@ -307,6 +309,20 @@ impl Fixture {
         let (status, value) = self.api_json("POST", "/api/sessions", Some(&body), &[]);
         assert_eq!(status, 201, "create failed: {value}");
         value["session"]["id"].as_str().expect("id").to_string()
+    }
+
+    /// New sessions start narrowed; PTY is only legal for full-access sessions, so
+    /// tests that exercise the socket must widen the session first.
+    fn widen_to_full_access(&self, session: &str) {
+        let key = format!("full-access-{session}");
+        let (status, changed) = self.api_json(
+            "POST",
+            &format!("/api/sessions/{session}/permission"),
+            Some(&json!({ "preset": "danger-full-access", "confirm": true })),
+            &[("Idempotency-Key", key.as_str())],
+        );
+        assert_eq!(status, 201, "permission: {changed}");
+        assert_eq!(changed["sandbox"], "full-access");
     }
 
     /// Open the PTY socket the way a browser does: cookie credential, the WS
@@ -493,9 +509,43 @@ fn pty_refuses_a_read_only_session_even_when_the_host_has_a_factory() {
 }
 
 #[test]
+fn pty_refuses_a_workspace_write_session_even_on_a_full_access_host() {
+    let fixture = Fixture::start(true, true, "web");
+    let session = fixture.create_session();
+    let (status, changed) = fixture.api_json(
+        "POST",
+        &format!("/api/sessions/{session}/permission"),
+        Some(&json!({ "preset": "workspace-write", "confirm": false })),
+        &[("Idempotency-Key", "narrow-workspace-write")],
+    );
+    assert_eq!(status, 201, "permission: {changed}");
+    assert_eq!(changed["sandbox"], "workspace-write");
+
+    let (status, _, bytes) = fixture.api(
+        "GET",
+        &format!("/api/sessions/{session}/pty"),
+        None,
+        &[("Upgrade", "websocket")],
+    );
+    assert_eq!(status, 403, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("decode refusal");
+    assert_eq!(value["error"]["code"], "forbidden");
+    let message = value["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("workspace-write") && message.contains("full-access"),
+        "{value}"
+    );
+    assert!(
+        fixture.shared().lock().expect("shared").spawns.is_empty(),
+        "a narrowed session must not start an unsandboxed shell"
+    );
+}
+
+#[test]
 fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
     let fixture = Fixture::start(true, true, "web");
     let session = fixture.create_session();
+    fixture.widen_to_full_access(&session);
     let mut stream = fixture.upgrade(&format!("/api/sessions/{session}/pty?cols=100&rows=40"));
     let head = read_upgrade_head(&mut stream);
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
@@ -626,6 +676,7 @@ fn pty_ready_output_input_resize_kill_and_exit_travel_over_the_socket() {
 fn pty_socket_close_kills_the_shell_and_clamps_requested_dimensions() {
     let fixture = Fixture::start(true, true, "web");
     let session = fixture.create_session();
+    fixture.widen_to_full_access(&session);
     let mut stream = fixture.upgrade(&format!("/api/sessions/{session}/pty?cols=5&rows=9999"));
     let head = read_upgrade_head(&mut stream);
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");

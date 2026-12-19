@@ -1,8 +1,8 @@
 //! Publisher signatures: what a signed index buys, and what an unsigned one cannot.
 //!
-//! Every test here signs with a real Ed25519 key generated in the test, because
-//! the failure this file is about is a *verification* failure: a fake signature
-//! would only prove that the code path runs.
+//! Every test here signs with a real hybrid Ed25519 + ML-DSA-65 key generated in
+//! the test, because the failure this file is about is a *verification* failure:
+//! a fake signature would only prove that the code path runs.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use h_agent_market::{
     TrustedKey, TrustedKeys, ERR_SIGNATURE_INVALID, ERR_SIGNATURE_MISSING,
     ERR_SIGNATURE_UNKNOWN_KEY, ERR_TRUSTED_KEYS,
 };
+use ml_dsa::{Generate, Keypair, MlDsa65, Signer, SigningKey};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -31,10 +32,11 @@ fn scratch(label: &str) -> PathBuf {
     dir
 }
 
-/// A keypair generated for one test, with its key id.
+/// A hybrid key pair generated for one test, with its key id.
 struct Key {
     id: String,
     pair: Ed25519KeyPair,
+    pq: SigningKey<MlDsa65>,
 }
 
 impl Key {
@@ -44,27 +46,36 @@ impl Key {
         Key {
             id: id.to_string(),
             pair: Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("load the key"),
+            pq: SigningKey::<MlDsa65>::generate(),
         }
     }
 
     fn trusted(&self) -> TrustedKey {
+        let pq_public = self.pq.verifying_key().encode();
         TrustedKey {
             id: self.id.clone(),
             ed25519: h_agent_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
+            ml_dsa65: h_agent_core::codec::base64_encode_padded(pq_public.as_ref()),
         }
     }
 
     fn signature_over(&self, name: &str, version: &str, sha256: &str) -> Signature {
         let message = signed_message(name, version, sha256);
+        let pq_signature = self.pq.sign(message.as_bytes());
+        let (ed25519, ml_dsa65) = h_agent_market::encode_signature(
+            self.pair.sign(message.as_bytes()).as_ref(),
+            pq_signature.encode().as_ref(),
+        );
         Signature {
             key_id: self.id.clone(),
-            value: h_agent_market::encode_signature(self.pair.sign(message.as_bytes()).as_ref()),
+            ed25519,
+            ml_dsa65,
         }
     }
 
     fn keyring(&self) -> TrustedKeys {
         TrustedKeys {
-            version: 1,
+            version: 2,
             keys: vec![self.trusted()],
         }
     }
@@ -265,23 +276,100 @@ fn a_keyring_of_another_generation_or_shape_is_refused_whole() {
         "{}",
         missing.message()
     );
-    let future = TrustedKeys::parse(br#"{"version":2,"keys":[]}"#).expect_err("a later generation");
+    let legacy = TrustedKeys::parse(
+        br#"{"version":1,"keys":[{"id":"k","ed25519":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}"#,
+    )
+    .expect_err("version 1 is Ed25519-only and no longer trusted");
     assert!(
-        future.message().contains("version 2"),
+        legacy.message().contains("version 1") && legacy.message().contains("2"),
+        "{}",
+        legacy.message()
+    );
+    let future = TrustedKeys::parse(br#"{"version":3,"keys":[]}"#).expect_err("a later generation");
+    assert!(
+        future.message().contains("version 3"),
         "{}",
         future.message()
     );
-    let short = TrustedKeys::parse(br#"{"version":1,"keys":[{"id":"k","ed25519":"aGk="}]}"#)
-        .expect_err("a key that is not 32 bytes");
+    let short_ed25519 = h_agent_core::codec::base64_encode_padded(&[0u8; 32]);
+    let short_ml_dsa = h_agent_core::codec::base64_encode_padded(&[0u8; 1952]);
+    let short = TrustedKeys::parse(
+        format!(
+            r#"{{"version":2,"keys":[{{"id":"k","ed25519":"aGk=","mlDsa65":"{short_ml_dsa}"}}]}}"#
+        )
+        .as_bytes(),
+    )
+    .expect_err("a key that is not 32 bytes");
     assert!(short.message().contains("32"), "{}", short.message());
+    let short_pq = TrustedKeys::parse(
+        format!(
+            r#"{{"version":2,"keys":[{{"id":"k","ed25519":"{short_ed25519}","mlDsa65":"aGk="}}]}}"#
+        )
+        .as_bytes(),
+    )
+    .expect_err("a post-quantum key that is not 1952 bytes");
+    assert!(short_pq.message().contains("1952"), "{}", short_pq.message());
     let twice = TrustedKeys::parse(
-        br#"{"version":1,"keys":[
-            {"id":"k","ed25519":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
-            {"id":"k","ed25519":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
-        ]}"#,
+        format!(
+            r#"{{"version":2,"keys":[
+                {{"id":"k","ed25519":"{short_ed25519}","mlDsa65":"{short_ml_dsa}"}},
+                {{"id":"k","ed25519":"{short_ed25519}","mlDsa65":"{short_ml_dsa}"}}
+            ]}}"#
+        )
+        .as_bytes(),
     )
     .expect_err("one id twice");
     assert!(twice.message().contains("twice"), "{}", twice.message());
+}
+
+#[test]
+fn both_halves_of_the_hybrid_signature_must_verify() {
+    let dir = scratch("hybrid-both-halves");
+    let store = Store::new(&dir);
+    let key = Key::generate("acme-2026");
+    let keys = key.keyring();
+    let path = tarball(&dir);
+
+    let mut published = bundle("signed-plugin", "1.0.0");
+    let pristine = key.signature_over(&published.name, &published.version, &published.sha256);
+
+    let mut bad_ed25519 = pristine.clone();
+    bad_ed25519.ed25519 = flip_base64(&bad_ed25519.ed25519);
+    published.signature = Some(bad_ed25519);
+    let error = install_with(
+        &store,
+        &published,
+        &path,
+        &SignaturePolicy {
+            keys: Some(&keys),
+            require: true,
+        },
+    )
+    .expect_err("a wrong Ed25519 half is refused even with a valid ML-DSA-65 half");
+    assert!(error.message().contains(ERR_SIGNATURE_INVALID), "{}", error.message());
+
+    let mut bad_ml_dsa = pristine.clone();
+    bad_ml_dsa.ml_dsa65 = flip_base64(&bad_ml_dsa.ml_dsa65);
+    published.signature = Some(bad_ml_dsa);
+    let error = install_with(
+        &store,
+        &published,
+        &path,
+        &SignaturePolicy {
+            keys: Some(&keys),
+            require: true,
+        },
+    )
+    .expect_err("a wrong ML-DSA-65 half is refused even with a valid Ed25519 half");
+    assert!(error.message().contains(ERR_SIGNATURE_INVALID), "{}", error.message());
+    assert!(!store.bundle_dir("signed-plugin").exists());
+}
+
+fn flip_base64(text: &str) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    let index = bytes.len() / 2;
+    bytes[index] = if bytes[index] == b'A' { b'B' } else { b'A' };
+    String::from_utf8(bytes).expect("base64 is utf-8")
 }
 
 #[test]

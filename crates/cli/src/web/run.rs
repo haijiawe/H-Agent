@@ -412,10 +412,12 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
             Arc::clone(&run.enforcer),
             run.enforcer_spec.clone(),
         ));
-    let exec_sandboxes = build_exec_sandboxes(&run);
+    let mode_enforcers = build_mode_enforcers(&run);
+    let exec_sandboxes = build_exec_sandboxes(&mode_enforcers);
     let mut server_options = build_server_options(
         &run,
         exec_sandbox.clone(),
+        &mode_enforcers,
         remote_terminal,
         remote_fs.clone(),
         &run.data_dir,
@@ -469,45 +471,52 @@ fn serve_web(run: WebRun, stderr: &mut dyn Write) -> i32 {
     wait_for_shutdown(&server, serve_rx, run.opts.no_browser, open_url, stderr)
 }
 
-fn build_exec_sandboxes(run: &WebRun) -> HashMap<SandboxMode, Arc<dyn h_agent_exec::Sandbox>> {
-    // One enforcer per mode, so a session whose log switched presets runs under
-    // the mode it recorded. The process-level one above still serves the
-    // terminal and the maintenance panel; each host takes its session's mode.
-    // A mode this host cannot build is simply absent, and the runner refuses a
-    // session that names it instead of falling back to unrestricted commands.
-    let mut sandboxes: HashMap<SandboxMode, Arc<dyn h_agent_exec::Sandbox>> = HashMap::new();
-    sandboxes.insert(
+/// One enforcer per sandbox mode, built once and shared by the model's tools,
+/// the command terminal, and the maintenance panel. A mode this host cannot
+/// build is simply absent, so a session that names it is refused instead of
+/// falling back to unrestricted commands.
+type ModeEnforcers = HashMap<SandboxMode, (Arc<dyn h_agent_sandbox::Enforcer>, SandboxSpec)>;
+
+fn build_mode_enforcers(run: &WebRun) -> ModeEnforcers {
+    let mut enforcers: ModeEnforcers = HashMap::new();
+    enforcers.insert(
         run.sandbox,
-        crate::exec_sandbox::tool_sandbox_with_spec(
-            Arc::clone(&run.enforcer),
-            run.enforcer_spec.clone(),
-        ),
+        (Arc::clone(&run.enforcer), run.enforcer_spec.clone()),
     );
     for mode in [
         SandboxMode::ReadOnly,
         SandboxMode::WorkspaceWrite,
         SandboxMode::FullAccess,
     ] {
-        if sandboxes.contains_key(&mode) {
+        if enforcers.contains_key(&mode) {
             continue;
         }
-        let mut spec = SandboxSpec::new(mode);
-        spec.workspace = run.workspace_str.clone();
-        let grants = crate::grants::effective(&run.cfg);
-        crate::grants::apply_to_spec(&mut spec, &grants);
+        let spec = build_enforcer_spec(mode, &run.workspace_str, &run.cfg);
         if let Ok(enforcer) = h_agent_sandbox::new(spec.clone(), None) {
-            sandboxes.insert(
-                mode,
-                crate::exec_sandbox::tool_sandbox_with_spec(Arc::from(enforcer), spec),
-            );
+            enforcers.insert(mode, (Arc::from(enforcer), spec));
         }
     }
-    sandboxes
+    enforcers
+}
+
+fn build_exec_sandboxes(
+    enforcers: &ModeEnforcers,
+) -> HashMap<SandboxMode, Arc<dyn h_agent_exec::Sandbox>> {
+    enforcers
+        .iter()
+        .map(|(mode, (enforcer, spec))| {
+            (
+                *mode,
+                crate::exec_sandbox::tool_sandbox_with_spec(Arc::clone(enforcer), spec.clone()),
+            )
+        })
+        .collect()
 }
 
 fn build_server_options(
     run: &WebRun,
     exec_sandbox: Option<Arc<dyn h_agent_exec::Sandbox>>,
+    mode_enforcers: &ModeEnforcers,
     remote_terminal: Option<h_agent_tool::RemoteShell>,
     remote_fs: Option<h_agent_tool::RemoteShell>,
     data_dir: &std::path::Path,
@@ -539,15 +548,29 @@ fn build_server_options(
         new_terminal: if run.sandbox == SandboxMode::ReadOnly {
             None
         } else if let Some(remote) = remote_terminal {
-            Some(Arc::new(move |_session: &str| {
-                Arc::new(crate::terminal::RemoteTerminal::new(remote.clone()))
-                    as Arc<dyn h_agent_server::api::TerminalRunner>
+            Some(Arc::new(move |_session: &str, _mode: &str| {
+                Some(Arc::new(crate::terminal::RemoteTerminal::new(remote.clone()))
+                    as Arc<dyn h_agent_server::api::TerminalRunner>)
             }))
         } else {
-            let enforcer = Arc::clone(&run.enforcer);
-            Some(Arc::new(move |_session: &str| {
-                Arc::new(crate::terminal::Terminal::new(Arc::clone(&enforcer)))
-                    as Arc<dyn h_agent_server::api::TerminalRunner>
+            // Select the enforcer for the session's own recorded sandbox, not
+            // the process-level one. A session that switches from full-access
+            // to workspace-write must not keep a terminal whose runner was
+            // captured under full-access; a mode this host cannot build is
+            // absent from the map and the server refuses the socket.
+            let runners: HashMap<&'static str, Arc<dyn h_agent_server::api::TerminalRunner>> =
+                mode_enforcers
+                    .iter()
+                    .map(|(mode, (enforcer, _spec))| {
+                        (
+                            mode.as_str(),
+                            Arc::new(crate::terminal::Terminal::new(Arc::clone(enforcer)))
+                                as Arc<dyn h_agent_server::api::TerminalRunner>,
+                        )
+                    })
+                    .collect();
+            Some(Arc::new(move |_session: &str, mode: &str| {
+                runners.get(mode).cloned()
             }))
         },
         // A persistent PTY bypasses the workspace enforcer, so it is offered

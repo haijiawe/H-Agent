@@ -207,7 +207,8 @@ Job Object 负责进程树、进程/作业内存与进程数。AppContainer 不�
 会写进报告，`Support.detail` 还会点明“host allowlist 请求了但该后端没有 host 级过滤”。
 Windows 没有按主机名的 allowlist；需要严格 per-host 网络隔离时，用 Linux 的 bwrap 严格路径、
 容器或远端执行器。Linux 优先用 bubblewrap，探针失败回退 Landlock（回退路径只有
-TCP 代理 + 端口规则，UDP 与直连 DNS 不在约束内）；macOS 用 `sandbox-exec`。
+TCP 代理 + 端口规则，UDP 与直连 DNS 不在约束内）；macOS 用 `sandbox-exec`，
+配置 `net_allowlist` 时只允许出站到本机 allowlist 代理，代理外部主机与直连、UDP 都被拒绝。
 一个约束都装不上的沙箱会**拒绝启动**，而不是安静地不受约束地启动；能装一部分的后端
 必须把 `partial` 和缺什么一起报出来。
 

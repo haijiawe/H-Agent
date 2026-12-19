@@ -42,6 +42,9 @@ mod windows_acl;
 #[cfg(target_os = "macos")]
 #[path = "platform/darwin.rs"]
 mod darwin;
+#[cfg(target_os = "macos")]
+#[path = "platform/proxy.rs"]
+mod proxy;
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 #[path = "platform/unsupported.rs"]

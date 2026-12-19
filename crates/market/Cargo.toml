@@ -9,9 +9,11 @@ license.workspace = true
 [dependencies]
 h-agent-core = { path = "../core" }
 h-agent-net = { path = "../net" }
-# Ed25519 verification of a publisher's signature. ring is already in the binary
-# (core uses it for SHA-256, net for TLS), so this is a manifest line, not a new
-# crate: no second implementation of anything enters the build.
+# Hybrid publisher signatures: Ed25519 for classical security and ML-DSA-65
+# (FIPS 204) for post-quantum security. Both halves must verify.
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "getrandom"] }
+# Ed25519 half of the hybrid signature. ring is already in the binary (core
+# uses it for SHA-256, net for TLS), so this is a manifest line, not a new crate.
 ring.workspace = true
 # SHA-256 of a downloaded tarball, and of every extracted file. Already in the
 # budget because rustls needs a digest; `sha2` would be a second implementation

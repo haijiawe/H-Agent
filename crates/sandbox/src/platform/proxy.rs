@@ -17,6 +17,11 @@
 //! rewriting beyond an absolute-form HTTP request line. It listens for one
 //! sandbox at a time.
 
+// macOS uses only the loopback TCP listener; the Unix-socket variants exist
+// for Linux's strict bwrap path, so they are dead code when this file is
+// compiled into the macOS backend.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::unix::fs::PermissionsExt;

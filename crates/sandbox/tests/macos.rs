@@ -15,6 +15,7 @@
 
 #![cfg(target_os = "macos")]
 
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -267,5 +268,113 @@ fn network_denies_by_default_and_allows_when_requested() {
     assert_eq!(
         outcome, "connected",
         "allow_net = true must leave the socket usable"
+    );
+}
+
+fn run_allowlisted(workspace: &Path, args: &[&str]) -> Output {
+    let mut spec = spec_in(Mode::WorkspaceWrite, workspace);
+    spec.allow_net = true;
+    spec.net_allowlist = vec!["localhost".to_string()];
+    let enforcer = new(spec, None).expect("install the allowlist sandbox");
+    let mut command = Command::new(helper());
+    command.args(args);
+    enforcer
+        .apply(&mut command)
+        .expect("apply the seatbelt profile");
+    let output = command.output().expect("run the helper");
+    enforcer.close().expect("close the enforcer");
+    output
+}
+
+#[test]
+fn network_allowlist_only_reaches_listed_hosts_through_the_proxy() {
+    let workspace = scratch("network-allowlist");
+    let upstream = TcpListener::bind("127.0.0.1:0").expect("bind upstream");
+    let port = upstream.local_addr().expect("upstream address").port();
+    let upstream_worker = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = upstream.accept() {
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+        }
+    });
+    let allowed_marker = workspace.join("allowlisted.txt");
+    let output = run_allowlisted(
+        &workspace,
+        &[
+            "proxy",
+            &format!("http://localhost:{port}/"),
+            allowed_marker.to_str().expect("utf-8 path"),
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "the proxy helper must report its outcome: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    upstream_worker.join().expect("join upstream");
+    let outcome = std::fs::read_to_string(&allowed_marker).expect("read allowlisted outcome");
+    assert!(
+        outcome.starts_with("HTTP/1.1 200"),
+        "a host on the allowlist must be reachable through the proxy, got {outcome:?}"
+    );
+
+    let blocked_marker = workspace.join("blocked.txt");
+    let output = run_allowlisted(
+        &workspace,
+        &[
+            "proxy",
+            "http://blocked.example/",
+            blocked_marker.to_str().expect("utf-8 path"),
+        ],
+    );
+    assert!(output.status.success(), "run blocked proxy helper");
+    let outcome = std::fs::read_to_string(&blocked_marker).expect("read blocked outcome");
+    assert!(
+        outcome.starts_with("HTTP/1.1 403"),
+        "a host outside the allowlist must be rejected, got {outcome:?}"
+    );
+
+    // The proxy is the only reachable socket: a direct connection, and a
+    // direct datagram, must be refused by Seatbelt rather than bypassing it.
+    let direct = TcpListener::bind("127.0.0.1:0").expect("bind direct listener");
+    let direct_address = direct.local_addr().expect("direct address").to_string();
+    let _ = std::thread::spawn(move || {
+        let _ = direct.accept();
+    });
+    let direct_marker = workspace.join("direct.txt");
+    let output = run_allowlisted(
+        &workspace,
+        &[
+            "connect",
+            &direct_address,
+            direct_marker.to_str().expect("utf-8 path"),
+        ],
+    );
+    assert!(output.status.success(), "run direct connect helper");
+    let outcome = std::fs::read_to_string(&direct_marker).expect("read direct outcome");
+    assert!(
+        outcome == "refused: permission denied",
+        "a direct outbound connection must be denied under an allowlist, got {outcome:?}"
+    );
+
+    let datagram = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind datagram listener");
+    let datagram_address = datagram.local_addr().expect("datagram address").to_string();
+    let udp_marker = workspace.join("udp.txt");
+    let output = run_allowlisted(
+        &workspace,
+        &[
+            "udp",
+            &datagram_address,
+            udp_marker.to_str().expect("utf-8 path"),
+        ],
+    );
+    assert!(output.status.success(), "run udp helper");
+    let outcome = std::fs::read_to_string(&udp_marker).expect("read udp outcome");
+    assert!(
+        outcome.starts_with("refused:"),
+        "direct UDP must not bypass the allowlist proxy, got {outcome:?}"
     );
 }

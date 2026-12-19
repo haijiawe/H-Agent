@@ -41,10 +41,12 @@ impl PtySink for PtyOutputSink {
 impl Server {
     /// Open one interactive shell for a session.
     ///
-    /// The factory is absent for read-only and sandboxed hosts because a PTY
-    /// cannot be wrapped by the existing workspace enforcer. Refusing before
-    /// the upgrade gives the browser a status instead of a socket that opens
-    /// and immediately closes.
+    /// The factory is absent for non-full-access hosts because a PTY cannot be
+    /// wrapped by the existing workspace enforcer, and a full-access host can
+    /// still have individual sessions that were narrowed to read-only or
+    /// workspace-write; those sessions must use the sandboxed command terminal.
+    /// Refusing before the upgrade gives the browser a status instead of a
+    /// socket that opens and immediately closes.
     pub(super) fn handle_pty(
         &self,
         request: &Request,
@@ -62,12 +64,20 @@ impl Server {
             return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
         }
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if state.sandbox.trim() == "read-only" {
-            return Err(ApiFailure::new(
-                403,
-                code::FORBIDDEN,
-                "this session is read-only: switch to a wider permission preset first",
-            ));
+        let mode = self.session_sandbox_mode(&state);
+        if mode != "full-access" {
+            let message = if mode == "read-only" {
+                "this session is read-only: switch to a wider permission preset first".to_string()
+            } else if mode.is_empty() {
+                "this session has no recorded sandbox mode and this host declares no default: \
+                 the interactive terminal requires an explicit full-access session"
+                    .to_string()
+            } else {
+                format!(
+                    "this session runs in {mode}: the interactive terminal only runs in full-access; use the sandboxed command terminal instead"
+                )
+            };
+            return Err(ApiFailure::new(403, code::FORBIDDEN, message));
         }
         let workspace = self.session_workspace(id)?;
         let cwd = PathBuf::from(&workspace);

@@ -43,7 +43,7 @@
 | --- | --- |
 | **单二进制** | CLI、HTTP/WebSocket 服务、构建台 Web UI 和静态资源一起发布；默认只监听本机回环地址 |
 | **只追加日志** | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`；恢复、分叉、压缩、检查点、定时提问和审计共用同一份真相 |
-| **沙箱与审批** | Windows 默认 AppContainer（package SID 管文件、`internetClient` 管网络、Job Object 管进程树与资源），无 AppContainer 时回退写受限令牌；Linux bwrap 优先 / 严格网络 allowlist / Landlock 回退；macOS `sandbox-exec`；一个约束都装不上就拒绝启动 |
+| **沙箱与审批** | Windows 默认 AppContainer（package SID 管文件、`internetClient` 管网络、Job Object 管进程树与资源），无 AppContainer 时回退写受限令牌；Linux bwrap 优先 / 严格网络 allowlist / Landlock 回退；macOS `sandbox-exec`（`net_allowlist` 经本机代理强制，直连与 UDP 被拒）；一个约束都装不上就拒绝启动 |
 | **会话生命周期** | 中断恢复、继续、分叉、压缩、检查点恢复、定时提问、标题刷新、导入、SQLite FTS5 检索 |
 | **多模型与语音** | OpenAI-compatible、Anthropic、Gemini、Responses；共用 SSE、取消和用量记录；语音输入与朗读可接多 Provider STT/TTS |
 | **工具与扩展** | 内置工具、PTC `run_script`（结构化结果 / 后台作业 / 取消 / 只暴露 `run_script` 的根模式与按需 schema）、MCP（含 `h-agent mcp import` 跨工具导入）、Skills、工作台、专家名册、动态 UI 插件、Office 页面渲染与公式重算 |
@@ -208,7 +208,7 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 - 项目仍在早期开发，版本与接口会变；以 `docs/contracts/` 的冻结契约为准。
 - Windows 是主开发平台；Linux 与 macOS 由 CI 覆盖，但本机未逐一验证。
 - **Windows 沙箱默认 AppContainer，回退时只限制写。** AppContainer 路径用 package SID 管读写、`internetClient` 管网络、Job Object 管进程树与资源；主机没有 AppContainer，或配置了 `net_allowlist` 时，回退到 ACL 受限令牌，此时只限制写、网络仍开放，`enforcement=partial` 会如实报出。Windows 没有按主机名的 allowlist；需要严格 per-host 网络隔离时，用 Linux 的 bwrap 严格路径、容器或远端执行器。
-- Web 控制台同时提供行式命令终端与持久交互终端（xterm）：行式终端用于沙箱会话与远端主机，持久 PTY 只对 `full-access` 宿主开放，支持原始输入与窗口缩放；独立 `pty` 工具也只在 Windows + `full-access` 注册。
+- Web 控制台同时提供行式命令终端与持久交互终端（xterm）：行式终端按会话当前沙箱模式选择对应的 enforcer，宿主无法构建该模式时直接拒绝；持久 PTY 只对 `full-access` 宿主且当前会话仍为 `full-access` 开放，切到 `workspace-write`/`read-only` 的会话会被拒绝，支持原始输入与窗口缩放；独立 `pty` 工具也只在 Windows + `full-access` 注册。
 - 交叉目标 release 构建只做编译检查，不链接；真正的原生产物由对应 CI runner 产出。
 - `https://` 与自定义 CA 路径已对着脚本化服务器验证；四种 provider 的真实回合走过 loopback 网关，但没有对每家厂商的 TLS 端点逐一验证。
 

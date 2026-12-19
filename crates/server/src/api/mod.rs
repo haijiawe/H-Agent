@@ -237,9 +237,14 @@ pub struct Options {
     /// HTTP conformance corpus exercises the surface without a model.
     pub new_runner: Option<Arc<dyn Fn(&str) -> Arc<dyn TurnRunner> + Send + Sync>>,
     /// `None` means no terminal: the WS upgrade answers 403, which is how a
-    /// read-only session refuses it. The CLI supplies the process-starting half
-    /// because this crate must not know how to spawn anything.
-    pub new_terminal: Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>,
+/// read-only session refuses it. The CLI supplies the process-starting half
+/// because this crate must not know how to spawn anything. The second argument
+/// is the session's recorded sandbox mode (`read-only`, `workspace-write`,
+/// `full-access`), so the factory returns the runner that actually enforces that
+/// mode, or `None` when this host cannot enforce it; the server refuses the
+/// socket rather than running a wider runner.
+pub new_terminal:
+        Option<Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>>,
     /// `None` means no interactive PTY: a PTY cannot be wrapped by the
     /// workspace sandbox, so the CLI supplies this only for full-access hosts.
     pub new_pty: Option<PtyFactory>,

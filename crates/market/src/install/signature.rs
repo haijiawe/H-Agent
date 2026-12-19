@@ -3,16 +3,18 @@
 //! A digest answers "are these the bytes the index described". It cannot answer
 //! "did the publisher describe them", because whoever can replace the index can
 //! replace the digest with it. A signature is what closes that: the index carries
-//! an Ed25519 signature by a key the operator already trusts, and it is checked
-//! against the same three facts install already depends on — name, version and
-//! tarball digest — so a signed digest cannot be replayed under another name.
+//! a hybrid Ed25519 + ML-DSA-65 signature by a key the operator already trusts,
+//! and both halves are checked against the same three facts install already
+//! depends on — name, version and tarball digest — so a signed digest cannot be
+//! replayed under another name. Requiring ML-DSA-65 alongside Ed25519 keeps the
+//! classically proven half while adding a post-quantum half (FIPS 204).
 //!
 //! # What is signed
 //!
 //! Exactly this text, UTF-8, `\n`-separated, no trailing newline:
 //!
 //! ```text
-//! agent bundle v1
+//! agent bundle v2
 //! name: <name>
 //! version: <version>
 //! sha256: <64 lowercase hex>
@@ -28,26 +30,32 @@
 //! `<market root>/trusted-keys.json`:
 //!
 //! ```json
-//! {"version":1,"keys":[{"id":"acme-2026","ed25519":"<base64, 32 bytes>"}]}
+//! {"version":2,"keys":[{"id":"acme-2026","ed25519":"<base64, 32 bytes>","mlDsa65":"<base64, 1952 bytes>"}]}
 //! ```
 //!
-//! One key is one 32-byte Ed25519 public key, base64 (standard, padded). Ids are
-//! unique and plain — they appear in messages and in the install record.
+//! One key pairs a 32-byte Ed25519 public key with a 1952-byte ML-DSA-65 public
+//! key, both base64 (standard, padded). Ids are unique and plain — they appear in
+//! messages and in the install record.
 //!
 //! # Fail closed
 //!
-//! * A bundle that *is* signed is refused when the key is unknown, the bytes are
-//!   not a signature, or the check fails. It is not installed with a warning.
+//! * A bundle that *is* signed is refused when the key is unknown, either half of
+//!   the signature is missing or malformed, or either check fails. It is not
+//!   installed with a warning.
 //! * A bundle that is signed and no keyring exists is refused too: "signed by
 //!   somebody I have never heard of" is not better than unsigned.
 //! * A bundle that is *not* signed installs only when the caller did not demand a
 //!   signature. [`SignaturePolicy::require`] is that demand, and it is the CLI's
 //!   `--require-signature`.
 //! * A keyring this build does not understand (another version, an unknown field,
-//!   a key that is not 32 bytes) is refused as a whole rather than read for the
-//!   parts it happens to understand.
+//!   a key that is not the exact key size) is refused as a whole rather than read
+//!   for the parts it happens to understand.
+//! * Version 1 keyrings and signatures used Ed25519 alone; they are refused
+//!   because a post-quantum half is required. Regenerate the keyring and sign
+//!   with version 2.
 
 use h_agent_core::codec::{base64_decode, base64_encode_padded};
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature, Verifier};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -58,30 +66,41 @@ use crate::index::{is_safe_name, Bundle};
 use crate::store::Store;
 
 /// The only trusted-key generation this build reads.
-pub const TRUSTED_KEYS_VERSION: u32 = 1;
+pub const TRUSTED_KEYS_VERSION: u32 = 2;
 /// The keyring's file name, relative to the market root.
 pub const TRUSTED_KEYS_NAME: &str = "trusted-keys.json";
 /// The prefix of the message that is signed. Bumping it is how a future format
 /// stops being verifiable by this build instead of silently cross-verifying.
-pub const SIGNED_PREFIX: &str = "agent bundle v1";
+pub const SIGNED_PREFIX: &str = "agent bundle v2";
 
-/// One signature as the index carries it.
+const ED25519_PUBLIC_KEY_BYTES: usize = 32;
+const ED25519_SIGNATURE_BYTES: usize = 64;
+const ML_DSA_65_PUBLIC_KEY_BYTES: usize = 1952;
+const ML_DSA_65_SIGNATURE_BYTES: usize = 3309;
+
+/// One signature as the index carries it: both halves of the hybrid signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Signature {
     /// Which trusted key signed this.
     pub key_id: String,
-    /// Standard base64 of the 64 signature bytes.
-    pub value: String,
+    /// Standard base64 of the 64 Ed25519 signature bytes.
+    pub ed25519: String,
+    /// Standard base64 of the 3309 ML-DSA-65 signature bytes.
+    pub ml_dsa65: String,
 }
 
-/// One key the operator trusts.
+/// One key the operator trusts: both halves of the hybrid key pair.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrustedKey {
     pub id: String,
     /// Standard base64 of the 32-byte Ed25519 public key.
+    #[serde(default)]
     pub ed25519: String,
+    /// Standard base64 of the 1952-byte ML-DSA-65 public key.
+    #[serde(default)]
+    pub ml_dsa65: String,
 }
 
 /// The keyring document.
@@ -130,7 +149,7 @@ impl TrustedKeys {
                 ERR_TRUSTED_KEYS,
                 format!(
                     "not a trusted-keys document: {error}; the shape is \
-                     {{\"version\":1,\"keys\":[{{\"id\":\"...\",\"ed25519\":\"<base64>\"}}]}}"
+                     {{\"version\":2,\"keys\":[{{\"id\":\"...\",\"ed25519\":\"<base64>\",\"mlDsa65\":\"<base64>\"}}]}}"
                 ),
             )
         })?;
@@ -164,28 +183,22 @@ impl TrustedKeys {
                 ));
             }
             seen.push(&key.id);
-            match base64_decode(&key.ed25519) {
-                Some(bytes) if bytes.len() == 32 => {}
-                Some(bytes) => {
-                    return Err(invalid_with(
-                        ERR_TRUSTED_KEYS,
-                        format!(
-                            "keys[{position}] ({:?}) is {} bytes; an Ed25519 public key is 32",
-                            key.id,
-                            bytes.len()
-                        ),
-                    ));
-                }
-                None => {
-                    return Err(invalid_with(
-                        ERR_TRUSTED_KEYS,
-                        format!(
-                            "keys[{position}] ({:?}) is not standard base64; a key is 32 bytes encoded with padding",
-                            key.id
-                        ),
-                    ));
-                }
-            }
+            validate_public_key(
+                position,
+                &key.id,
+                "ed25519",
+                &key.ed25519,
+                ED25519_PUBLIC_KEY_BYTES,
+                "an Ed25519 public key is 32",
+            )?;
+            validate_public_key(
+                position,
+                &key.id,
+                "mlDsa65",
+                &key.ml_dsa65,
+                ML_DSA_65_PUBLIC_KEY_BYTES,
+                "an ML-DSA-65 public key is 1952",
+            )?;
         }
         Ok(keys)
     }
@@ -193,6 +206,32 @@ impl TrustedKeys {
     /// The key with this id, if the operator trusts it.
     pub fn key(&self, id: &str) -> Option<&TrustedKey> {
         self.keys.iter().find(|key| key.id == id)
+    }
+}
+
+fn validate_public_key(
+    position: usize,
+    id: &str,
+    field: &str,
+    encoded: &str,
+    expected: usize,
+    description: &str,
+) -> h_agent_core::Result<()> {
+    match base64_decode(encoded) {
+        Some(bytes) if bytes.len() == expected => Ok(()),
+        Some(bytes) => Err(invalid_with(
+            ERR_TRUSTED_KEYS,
+            format!(
+                "keys[{position}] ({id:?}).{field} is {} bytes; {description}",
+                bytes.len()
+            ),
+        )),
+        None => Err(invalid_with(
+            ERR_TRUSTED_KEYS,
+            format!(
+                "keys[{position}] ({id:?}).{field} is not standard base64; {description} bytes encoded with padding"
+            ),
+        )),
     }
 }
 
@@ -236,40 +275,101 @@ pub fn verify(bundle: &Bundle, keys: &TrustedKeys) -> h_agent_core::Result<Strin
             format!("key {:?} is not standard base64", key.id),
         ));
     };
-    let Some(bytes) = base64_decode(&signature.value) else {
+    if public_key.len() != ED25519_PUBLIC_KEY_BYTES {
+        return Err(invalid_with(
+            ERR_TRUSTED_KEYS,
+            format!(
+                "key {:?} has an Ed25519 public key of {} bytes; expected {ED25519_PUBLIC_KEY_BYTES}",
+                key.id,
+                public_key.len()
+            ),
+        ));
+    }
+    let Some(pq_public_key) = base64_decode(&key.ml_dsa65) else {
+        return Err(invalid_with(
+            ERR_TRUSTED_KEYS,
+            format!("key {:?} has an ML-DSA-65 public key that is not standard base64", key.id),
+        ));
+    };
+    if pq_public_key.len() != ML_DSA_65_PUBLIC_KEY_BYTES {
+        return Err(invalid_with(
+            ERR_TRUSTED_KEYS,
+            format!(
+                "key {:?} has an ML-DSA-65 public key of {} bytes; expected {ML_DSA_65_PUBLIC_KEY_BYTES}",
+                key.id,
+                pq_public_key.len()
+            ),
+        ));
+    }
+    let Some(ed25519_bytes) = base64_decode(&signature.ed25519) else {
         return Err(invalid_with(
             ERR_SIGNATURE_SHAPE,
             format!(
-                "{} {}: signature is not standard base64",
+                "{} {}: Ed25519 signature half is not standard base64",
                 bundle.name, bundle.version
             ),
         ));
     };
-    if bytes.len() != 64 {
+    if ed25519_bytes.len() != ED25519_SIGNATURE_BYTES {
         return Err(invalid_with(
             ERR_SIGNATURE_SHAPE,
             format!(
-                "{} {}: signature is {} bytes; an Ed25519 signature is 64",
+                "{} {}: Ed25519 signature half is {} bytes; expected {ED25519_SIGNATURE_BYTES}",
                 bundle.name,
                 bundle.version,
-                bytes.len()
+                ed25519_bytes.len()
+            ),
+        ));
+    }
+    let Some(pq_bytes) = base64_decode(&signature.ml_dsa65) else {
+        return Err(invalid_with(
+            ERR_SIGNATURE_SHAPE,
+            format!(
+                "{} {}: ML-DSA-65 signature half is not standard base64",
+                bundle.name, bundle.version
+            ),
+        ));
+    };
+    if pq_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
+        return Err(invalid_with(
+            ERR_SIGNATURE_SHAPE,
+            format!(
+                "{} {}: ML-DSA-65 signature half is {} bytes; expected {ML_DSA_65_SIGNATURE_BYTES}",
+                bundle.name,
+                bundle.version,
+                pq_bytes.len()
             ),
         ));
     }
     let message = signed_message(&bundle.name, &bundle.version, &bundle.sha256);
-    let verdict = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public_key)
-        .verify(message.as_bytes(), &bytes);
-    match verdict {
-        Ok(()) => Ok(key.id.clone()),
-        Err(_) => Err(refuse_with(
+    let invalid = |half: &str| {
+        refuse_with(
             ERR_SIGNATURE_INVALID,
             format!(
-                "{} {}: the signature does not match {:?} over its name, version and sha256; \
+                "{} {}: the {half} half of the hybrid signature does not match {:?} over its name, version and sha256; \
                  the index and the tarball do not come from the same publisher",
                 bundle.name, bundle.version, key.id
             ),
-        )),
+        )
+    };
+    if ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public_key)
+        .verify(message.as_bytes(), &ed25519_bytes)
+        .is_err()
+    {
+        return Err(invalid("Ed25519"));
     }
+    let encoded_key = EncodedVerifyingKey::<MlDsa65>::try_from(pq_public_key.as_slice())
+        .map_err(|_| invalid_with(ERR_TRUSTED_KEYS, format!("key {:?} has an invalid ML-DSA-65 public key", key.id)))?;
+    let verifying_key = ml_dsa::VerifyingKey::<MlDsa65>::decode(&encoded_key);
+    let encoded_signature = EncodedSignature::<MlDsa65>::try_from(pq_bytes.as_slice())
+        .map_err(|_| invalid_with(ERR_SIGNATURE_SHAPE, format!("{} {}: invalid ML-DSA-65 signature encoding", bundle.name, bundle.version)))?;
+    let Some(pq_signature) = MlDsaSignature::<MlDsa65>::decode(&encoded_signature) else {
+        return Err(invalid("ML-DSA-65"));
+    };
+    if verifying_key.verify(message.as_bytes(), &pq_signature).is_err() {
+        return Err(invalid("ML-DSA-65"));
+    }
+    Ok(key.id.clone())
 }
 
 /// Enforce a policy: verify what is there, and refuse when a signature is
@@ -301,9 +401,13 @@ pub fn enforce(
     }
 }
 
-/// Base64 of a signature, for the producing half and for tests.
-pub fn encode_signature(bytes: &[u8]) -> String {
-    base64_encode_padded(bytes)
+/// Base64 of both halves of a hybrid signature, for the producing half and for
+/// tests: returns `(ed25519, ml_dsa65)`.
+pub fn encode_signature(ed25519: &[u8], ml_dsa65: &[u8]) -> (String, String) {
+    (
+        base64_encode_padded(ed25519),
+        base64_encode_padded(ml_dsa65),
+    )
 }
 
 /// A trusted-key document, serialised the way this build writes it.

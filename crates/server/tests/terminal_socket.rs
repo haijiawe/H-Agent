@@ -87,7 +87,9 @@ impl TerminalRunner for HoldRunner {
 }
 
 /// The factory the server calls once per session — `Options.new_terminal`'s type.
-type TerminalFactory = Option<Arc<dyn Fn(&str) -> Arc<dyn TerminalRunner> + Send + Sync>>;
+type TerminalFactory = Option<
+    Arc<dyn Fn(&str, &str) -> Option<Arc<dyn TerminalRunner>> + Send + Sync>,
+>;
 
 struct Fixture {
     addr: String,
@@ -109,6 +111,10 @@ impl Fixture {
             version: "terminal-test".to_string(),
             poll_interval: Duration::from_millis(2),
             delta_interval: Duration::from_millis(2),
+            capabilities: h_agent_server::Report {
+                mode: "full-access".to_string(),
+                ..Default::default()
+            },
             new_terminal,
             ..Options::default()
         };
@@ -324,9 +330,47 @@ fn read_json(stream: &mut TcpStream) -> Value {
 }
 
 fn echo() -> TerminalFactory {
-    Some(Arc::new(|_session: &str| {
-        Arc::new(EchoRunner) as Arc<dyn TerminalRunner>
+    Some(Arc::new(|_session: &str, _mode: &str| {
+        Some(Arc::new(EchoRunner) as Arc<dyn TerminalRunner>)
     }))
+}
+
+#[test]
+fn a_mode_the_host_factory_cannot_enforce_is_refused_before_upgrade() {
+    // The CLI factory returns one runner per sandbox mode. A host that cannot
+    // build the session's current mode returns None; the socket must be refused
+    // rather than falling back to a runner for a wider mode.
+    let fixture = Fixture::start(Some(Arc::new(|_session: &str, mode: &str| {
+        if mode == "full-access" {
+            Some(Arc::new(EchoRunner) as Arc<dyn TerminalRunner>)
+        } else {
+            None
+        }
+    })));
+    let session = fixture.create_session();
+    let (status, _, bytes) = fixture.api(
+        "POST",
+        &format!("/api/sessions/{session}/permission"),
+        Some(&json!({ "preset": "workspace-write", "confirm": false })),
+        &[("Idempotency-Key", "terminal-mode-workspace-write")],
+    );
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&bytes));
+    let (status, _, bytes) = fixture.api(
+        "GET",
+        &format!("/api/sessions/{session}/terminal"),
+        None,
+        &[("Upgrade", "websocket")],
+    );
+    assert_eq!(status, 403, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("decode refusal");
+    assert_eq!(value["error"]["code"], "forbidden");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("workspace-write"),
+        "{value}"
+    );
 }
 
 #[test]
@@ -434,8 +478,8 @@ fn a_command_streams_output_and_writes_both_lines() {
 
 #[test]
 fn a_second_run_while_one_is_live_is_denied_and_cancel_stops_it() {
-    let fixture = Fixture::start(Some(Arc::new(|_session: &str| {
-        Arc::new(HoldRunner) as Arc<dyn TerminalRunner>
+    let fixture = Fixture::start(Some(Arc::new(|_session: &str, _mode: &str| {
+        Some(Arc::new(HoldRunner) as Arc<dyn TerminalRunner>)
     })));
     let session = fixture.create_session();
     let mut stream = fixture.upgrade(&session);

@@ -58,9 +58,33 @@ impl Platform for DarwinPlatform {
                 format!("sandbox: darwin: {SANDBOX_EXEC} unavailable: {error}: {ERR_UNAVAILABLE}"),
             )
         })?;
-        let profile_path = write_profile(&seatbelt_profile(spec))?;
+        // A host allowlist is enforced by routing outbound traffic through the
+        // same loopback allowlisting proxy Linux uses, and allowing Seatbelt
+        // sockets to reach nothing but that proxy. Starting it before writing
+        // the profile means a proxy failure refuses installation instead of
+        // leaving a profile that promises a restriction it does not apply.
+        let proxy = if spec.allow_net && !spec.net_allowlist.is_empty() {
+            Some(
+                crate::proxy::AllowlistProxy::start(spec.net_allowlist.clone()).map_err(
+                    |error| {
+                        Error::new(
+                            ErrorKind::Refused,
+                            format!(
+                                "sandbox: darwin: cannot start the network allowlist proxy: {error}: {ERR_UNAVAILABLE}"
+                            ),
+                        )
+                    },
+                )?,
+            )
+        } else {
+            None
+        };
+        let proxy_url = proxy.as_ref().and_then(|proxy| proxy.tcp_url());
+        let profile_path = write_profile(&seatbelt_profile(spec, proxy.as_ref().map(|p| p.port())))?;
         Ok(Box::new(SeatbeltEnforcer {
             profile_path,
+            proxy_url,
+            proxy: Mutex::new(proxy),
             closed: Mutex::new(false),
         }))
     }
@@ -97,7 +121,7 @@ fn escape_profile_string(value: &str) -> String {
     escaped
 }
 
-fn seatbelt_profile(spec: &Spec) -> String {
+fn seatbelt_profile(spec: &Spec, proxy_port: Option<u16>) -> String {
     let mut profile = String::from(
         "(version 1)\n\
          (deny default)\n\
@@ -121,14 +145,49 @@ fn seatbelt_profile(spec: &Spec) -> String {
         }
     }
     if spec.allow_net {
-        profile.push_str("(allow network*)\n");
+        match proxy_port {
+            // Only outbound sockets to the loopback allowlist proxy are
+            // permitted. The profile cannot express hostname filtering itself,
+            // so it must never fall back to `(allow network*)` when the caller
+            // supplied an allowlist; the proxy checks every CONNECT/absolute
+            // URI, and direct outbound connections are denied by Seatbelt.
+            Some(port) => {
+                // SBPL only accepts the hostname "localhost" in an ip
+                // filter (a numeric 127.0.0.1 literal makes sandbox-exec
+                // reject the whole profile), and localhost covers the
+                // loopback address the proxy listens on.
+                profile.push_str(&format!(
+                    "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+                ));
+            }
+            None => profile.push_str("(allow network*)\n"),
+        }
     }
     profile
 }
 
 struct SeatbeltEnforcer {
     profile_path: PathBuf,
+    proxy_url: Option<String>,
+    proxy: Mutex<Option<crate::proxy::AllowlistProxy>>,
     closed: Mutex<bool>,
+}
+
+fn apply_proxy_env(command: &mut std::process::Command, url: &str) {
+    for key in [
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ] {
+        command.env(key, url);
+    }
+    // An inherited exemption would let a client bypass the proxy, and since
+    // only the proxy port is reachable the connection would fail confusingly.
+    command.env_remove("no_proxy");
+    command.env_remove("NO_PROXY");
 }
 
 impl crate::Enforcer for SeatbeltEnforcer {
@@ -137,15 +196,20 @@ impl crate::Enforcer for SeatbeltEnforcer {
     }
 
     fn support(&self) -> Support {
+        let detail = if self.proxy_url.is_some() {
+            "darwin sandbox-exec: seatbelt profile confines filesystem writes, and outbound network \
+             is confined to the allowlist proxy so only listed hosts are reachable. \
+             Process-tree teardown is internal/exec's job."
+        } else {
+            "darwin sandbox-exec: seatbelt profile confines filesystem writes and network. \
+             Process-tree teardown is internal/exec's job."
+        };
         Support {
             filesystem: true,
             network: true,
             process_tree: false,
             enforced: true,
-            detail:
-                "darwin sandbox-exec: seatbelt profile confines filesystem writes and network. \
-                     Process-tree teardown is internal/exec's job."
-                    .to_string(),
+            detail: detail.to_string(),
         }
     }
 
@@ -163,7 +227,11 @@ impl crate::Enforcer for SeatbeltEnforcer {
             }
         }
         let profile = self.profile_path.to_string_lossy().into_owned();
-        crate::wrap_command(command, Path::new(SANDBOX_EXEC), &["-f", profile.as_str()])
+        crate::wrap_command(command, Path::new(SANDBOX_EXEC), &["-f", profile.as_str()])?;
+        if let Some(url) = &self.proxy_url {
+            apply_proxy_env(command, url);
+        }
+        Ok(())
     }
 
     fn denial_signatures(&self) -> &'static [&'static str] {
@@ -183,6 +251,15 @@ impl crate::Enforcer for SeatbeltEnforcer {
             return Ok(());
         }
         *closed = true;
+        drop(closed);
+        let proxy = self
+            .proxy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(proxy) = proxy {
+            proxy.stop();
+        }
         match std::fs::remove_file(&self.profile_path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
