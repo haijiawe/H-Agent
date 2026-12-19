@@ -1275,8 +1275,8 @@ mod fallback {
 #[cfg(not(windows))]
 pub use fallback::{
     capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
-    focus, foreground_window, move_to, press_key, process_name, screen_size, scroll, type_text,
-    window_by_handle, windows,
+    focus, foreground_window, move_to, press_key, process_name, release_inputs, screen_size,
+    scroll, type_text, window_by_handle, windows,
 };
 
 /// Capture the primary monitor as a 32-bit BMP. Returns its physical size.
