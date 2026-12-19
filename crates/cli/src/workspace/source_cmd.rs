@@ -1571,7 +1571,10 @@ mod tests {
         );
         assert_eq!(promoted["restart"]["status"], "skipped");
         assert_eq!(promoted["restart"]["reason"], "--no-restart");
-        assert_eq!(promoted["build"]["binary"], fake_bin.display().to_string());
+        assert_eq!(
+            promoted["build"]["binary"],
+            absolute(&fake_bin).unwrap().display().to_string()
+        );
         assert_eq!(
             fs::read_to_string(source.join("built.txt")).unwrap().trim(),
             "built"

@@ -355,10 +355,14 @@ mod tests {
         // And it does not disturb the paths: one member's presence is not a
         // statement about the other two. Windows AppContainer consumes read
         // grants; the restricted-token fallback ignores them, but the resolver
-        // still keeps the defaults so a later AppContainer run can use them.
-        assert!(
-            !grants.read.is_empty(),
-            "the default read grants must survive `network: true`"
+        // still keeps the same defaults a network-neutral config resolves so a
+        // later AppContainer run can use them. Compare against the baseline
+        // rather than asserting non-empty: on a CI runner whose `~/.cargo` and
+        // `~/.rustup` exceed the cheap-tree cap every default may be skipped.
+        let baseline = effective(&Config::defaults());
+        assert_eq!(
+            grants.read, baseline.read,
+            "`network: true` must not change the default read grants"
         );
     }
 
