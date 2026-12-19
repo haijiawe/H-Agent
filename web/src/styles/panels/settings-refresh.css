@@ -3462,3 +3462,160 @@
     justify-content: flex-start;
   }
 }
+
+/* MCP import panel: inline below the MCP toolbar, before the server list. */
+.settings-mcp-import {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.settings-mcp-import-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-mcp-import-head p {
+  margin: 4px 0 0;
+}
+
+.settings-mcp-import-head-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.settings-mcp-import-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-mcp-import-source {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-mcp-import-source small {
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.settings-mcp-import-source.is-active {
+  border-color: var(--gold);
+  background: var(--surface-raised, var(--surface));
+}
+
+.settings-mcp-import-body {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-mcp-import-path {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.settings-mcp-import-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-mcp-import-list li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.settings-mcp-import-list li.is-unavailable {
+  opacity: 0.72;
+}
+
+.settings-mcp-import-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.settings-mcp-import-list li.is-unavailable label {
+  cursor: default;
+}
+
+.settings-mcp-import-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-mcp-import-name small,
+.settings-mcp-import-reason {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.settings-mcp-import-reason {
+  padding-left: 24px;
+}
+
+.settings-mcp-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-mcp-import-submit {
+  padding: 7px 12px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  background: var(--gold);
+  color: var(--gold-ink, #111);
+  font-weight: 600;
+}
+
+.settings-mcp-import-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings-mcp-import-error {
+  color: var(--danger, #d33);
+}
+
+.settings-mcp-import-reply {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-raised, var(--surface));
+}
+
+.settings-mcp-import-reply p,
+.settings-mcp-import-reply ul {
+  margin: 6px 0 0;
+}
+
+@media (max-width: 760px) {
+  .settings-mcp-import-head {
+    display: grid;
+  }
+}

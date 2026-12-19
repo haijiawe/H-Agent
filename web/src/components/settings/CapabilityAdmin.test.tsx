@@ -117,6 +117,8 @@ function stub(overrides: Partial<CapabilityAdminClient> = {}): CapabilityAdminCl
     setMcpEnabled: vi.fn(async (name) => reply(name, false)),
     updateMcp: vi.fn(async (name) => reply(name, true)),
     installMcp: vi.fn(async () => reply('installed', true)),
+    scanMcpImports: vi.fn(async () => ({ sources: [] })),
+    importMcp: vi.fn(async () => ({ imported: [], skipped: [], message: 'imported no servers' })),
     removeMcp: vi.fn(async (name) => reply(name, false)),
     probeMcp: vi.fn(async (name): Promise<McpProbeReply> => ({
       name,
@@ -683,5 +685,78 @@ describe('CapabilityAdmin', () => {
     interact(() => (logout as HTMLElement).click());
     await waitFor(() => vi.mocked(client.logoutMcpOAuth).mock.calls.length === 1);
     expect(client.logoutMcpOAuth).toHaveBeenCalledWith('alpha');
+  });
+
+  it('scans another tool and imports its selected MCP servers', async () => {
+    const client = stub({
+      scanMcpImports: vi.fn(async () => ({
+        sources: [
+          {
+            kind: 'claude-code',
+            label: 'Claude Code',
+            path: '/home/me/.claude.json',
+            state: 'read',
+            error: '',
+            servers: [
+              {
+                id: 'claude-code:0:docs',
+                name: 'docs',
+                project: '',
+                transport: 'http',
+                command: [],
+                url: 'https://docs.example/mcp',
+                disabled: false,
+                blocked: false,
+                reason: '',
+              },
+              {
+                id: 'claude-code:1:local',
+                name: 'local',
+                project: '/work/app',
+                transport: 'stdio',
+                command: ['node', 'server.js'],
+                url: '',
+                disabled: false,
+                blocked: true,
+                reason: 'project-scoped server',
+              },
+            ],
+          },
+        ],
+      })),
+      importMcp: vi.fn(async () => ({
+        imported: ['docs'],
+        skipped: [],
+        message: 'imported 1 server(s) from Claude Code',
+      })),
+    });
+    live = mount(<CapabilityAdmin client={client} />);
+    await loadMcp(live.container);
+
+    interact(() =>
+      (
+        live!.container.querySelector('[data-testid="settings-mcp-import-open"]') as HTMLElement
+      ).click(),
+    );
+    await waitFor(
+      () =>
+        live!.container.querySelector('[data-testid="settings-mcp-import-pick-docs"]') !== null,
+    );
+    expect(
+      (live.container.querySelector(
+        '[data-testid="settings-mcp-import-pick-local"]',
+      ) as HTMLInputElement).disabled,
+    ).toBe(true);
+    interact(() =>
+      (
+        live!.container.querySelector('[data-testid="settings-mcp-import-submit"]') as HTMLElement
+      ).click(),
+    );
+    await waitFor(() => vi.mocked(client.importMcp).mock.calls.length === 1);
+    expect(client.importMcp).toHaveBeenCalledWith({
+      from: 'claude-code',
+      ids: ['claude-code:0:docs'],
+    });
+    await waitFor(() => live!.container.textContent?.includes('imported 1 server(s)') === true);
   });
 });

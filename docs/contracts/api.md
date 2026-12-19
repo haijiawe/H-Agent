@@ -222,6 +222,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 72 | `POST` | `/api/skills/{name}/enable` `/disable`; `PUT` `/api/skills/{name}` | Rename `SKILL.md` in either direction; or rewrite its description | `200` |
 | 73 | `GET` | `/api/mcp` | Configured MCP servers, disabled ones included | `200` |
 | 74 | `POST` | `/api/mcp/install` | Add one MCP server entry to `config.json` | `201` |
+| 74a | `GET` | `/api/mcp/import` | Scan Codex / Claude Code / Kimi Code / ZCode / Antigravity user configs for importable MCP servers | `200` |
+| 74b | `POST` | `/api/mcp/import` | Add selected servers from one import source to `config.json`; report conflicts and blocked entries | `201` |
 | 75 | `POST` | `/api/mcp/{name}/enable` `/disable`; `PUT` `/api/mcp/{name}` | Set one entry's `disabled` flag; or replace its editable fields | `200` |
 | 76 | `POST` | `/api/mcp/{name}/remove` | Delete one MCP server entry | `200` |
 | 77 | `GET` | `/api/github/credential` | Whether a GitHub token is saved; never the token | `200` |
@@ -2790,6 +2792,36 @@ either a command or a URL are required. `201` answers
 The write is serialised by `config.json.lock`, validates the whole config before
 replacing it, and keeps a `.json.bak`. A duplicate name is `409`; an incomplete
 entry is `422`. A failure leaves the old file in place.
+
+### 4.75a `GET /api/mcp/import` and `POST /api/mcp/import`
+
+`GET` scans five local user configurations: Codex
+(`$CODEX_HOME/config.toml` or `~/.codex/config.toml`), Claude Code
+(`$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`, user and project
+scopes), Kimi Code (`$KIMI_CODE_HOME/mcp.json` or `~/.kimi-code/mcp.json`),
+ZCode (`~/.zcode/cli/config.json`) and Antigravity
+(`~/.gemini/config/mcp_config.json`). `200` answers
+`{"sources":[{"kind","label","path","state","error","servers":[{"id","name","project","transport","command","url","disabled","blocked","reason"}]}]}`.
+`kind` is `codex`, `claude-code`, `kimi-code`, `zcode` or `antigravity`;
+`state` is `missing`, `unreadable` or `read`. Only the server name, transport,
+command line or URL are returned. Environment variables, headers, tokens and
+OAuth settings are never read into the response, and a syntax error echoes no
+file contents.
+
+Entries that need semantics H-Agent does not model — a project scope or `cwd`,
+a non-local executor/environment, a `${...}` template, an unsupported transport
+or a malformed name — stay listed with `blocked:true` and a `reason`. Disabled
+source entries are listed with `disabled:true`.
+
+`POST` body: `{"from":"claude-code","ids":["claude-code:0:docs"]}`. Only the
+listed candidates are written, together under the `config.json` lock and full
+config validation. `201` answers
+`{"imported":["docs"],"skipped":[{"name":"…","reason":"…"}],"message":"…"}`.
+Entries blocked, disabled or no longer present in the source are reported in
+`skipped`, as are names that already exist in `config.json` or repeat earlier
+in the selection. `422` answers an empty source, an empty selection or an
+unknown source kind; `501` means no CLI. A missing or unreadable source file is
+reported by the CLI adapter as an error and leaves `config.json` untouched.
 
 ### 4.76 `POST /api/mcp/{name}/enable` and `POST /api/mcp/{name}/disable`; `PUT /api/mcp/{name}`
 

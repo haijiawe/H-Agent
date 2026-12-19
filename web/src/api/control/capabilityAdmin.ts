@@ -138,6 +138,48 @@ export interface McpInstallRequest {
   timeoutMs?: number;
 }
 
+export interface McpImportCandidate {
+  id: string;
+  name: string;
+  project: string;
+  transport: string;
+  command: string[];
+  url: string;
+  disabled: boolean;
+  blocked: boolean;
+  reason: string;
+}
+
+export interface McpImportSource {
+  kind: string;
+  label: string;
+  path: string;
+  /** `missing`, `unreadable` or `read`. */
+  state: string;
+  error: string;
+  servers: McpImportCandidate[];
+}
+
+export interface McpImportScan {
+  sources: McpImportSource[];
+}
+
+export interface McpImportRequest {
+  from: string;
+  ids: string[];
+}
+
+export interface McpImportSkip {
+  name: string;
+  reason: string;
+}
+
+export interface McpImportReply {
+  imported: string[];
+  skipped: McpImportSkip[];
+  message: string;
+}
+
 export interface McpUpdateRequest {
   name: string;
   /** Non-empty moves the entry key after a conflict check. */
@@ -230,6 +272,56 @@ export function parseSkillDetail(value: unknown): SkillDetail | null {
     path: text(row.path),
     enabled: row.enabled !== false,
     advanced: parseAdvanced(row.advanced),
+  };
+}
+
+export function parseMcpImportScan(value: unknown): McpImportScan {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('服务端没有返回可导入的 MCP 来源');
+  }
+  const root = value as Record<string, unknown>;
+  const rawSources = Array.isArray(root.sources) ? root.sources : [];
+  const sources: McpImportSource[] = rawSources
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => {
+      const rawServers = Array.isArray(item.servers) ? item.servers : [];
+      const servers: McpImportCandidate[] = rawServers
+        .filter((server): server is Record<string, unknown> => typeof server === 'object' && server !== null)
+        .map((server) => ({
+          id: text(server.id),
+          name: text(server.name),
+          project: text(server.project),
+          transport: text(server.transport),
+          command: strings(server.command),
+          url: text(server.url),
+          disabled: server.disabled === true,
+          blocked: server.blocked === true,
+          reason: text(server.reason),
+        }));
+      return {
+        kind: text(item.kind),
+        label: text(item.label),
+        path: text(item.path),
+        state: text(item.state),
+        error: text(item.error),
+        servers,
+      };
+    });
+  return { sources };
+}
+
+export function parseMcpImportReply(value: unknown): McpImportReply | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (!Array.isArray(row.imported)) return null;
+  const rawSkipped = Array.isArray(row.skipped) ? row.skipped : [];
+  const skipped: McpImportSkip[] = rawSkipped
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({ name: text(item.name), reason: text(item.reason) }));
+  return {
+    imported: strings(row.imported),
+    skipped,
+    message: text(row.message),
   };
 }
 

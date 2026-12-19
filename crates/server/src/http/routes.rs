@@ -205,6 +205,16 @@ pub const ROUTES: &[Route] = &[
         purpose: "往 config.json 加一条 MCP 服务器；加锁、校验、保留备份",
     },
     Route {
+        method: "GET",
+        path: "/api/mcp/import",
+        purpose: "扫描 Codex、Claude Code、Kimi Code、ZCode、Antigravity 用户配置中的 MCP 服务器；不含环境变量、请求头与凭据",
+    },
+    Route {
+        method: "POST",
+        path: "/api/mcp/import",
+        purpose: "把某个来源里选中的 MCP 服务器写入 config.json；重名或阻塞项逐条报告",
+    },
+    Route {
         method: "PUT",
         path: "/api/mcp/{name}",
         purpose: "替换一条 MCP 的可编辑字段；newName 会迁移条目键，disabled 与 oauth 原样保留",

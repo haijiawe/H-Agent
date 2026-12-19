@@ -201,6 +201,8 @@ the Rust signatures live in the crates' README.md files.
 | 72 | `POST` | `/api/skills/{name}/enable` `/disable`；`PUT` `/api/skills/{name}` | 双向改名 `SKILL.md`；或改写它的描述 | `200` |
 | 73 | `GET` | `/api/mcp` | 已配置的 MCP 服务器，含停用条目 | `200` |
 | 74 | `POST` | `/api/mcp/install` | 往 `config.json` 加一条 MCP 服务器 | `201` |
+| 74a | `GET` | `/api/mcp/import` | 扫描 Codex / Claude Code / Kimi Code / ZCode / Antigravity 用户配置中可导入的 MCP 服务器 | `200` |
+| 74b | `POST` | `/api/mcp/import` | 把某个来源里选中的 MCP 服务器写入 `config.json`；报告重名与阻塞项 | `201` |
 | 75 | `POST` | `/api/mcp/{name}/enable` `/disable`；`PUT` `/api/mcp/{name}` | 改一条的 `disabled` 标志；或替换它的可编辑字段 | `200` |
 | 76 | `POST` | `/api/mcp/{name}/remove` | 删除一条 MCP 服务器 | `200` |
 | 77 | `GET` | `/api/github/credential` | 是否已保存 GitHub 令牌；永远不回传令牌本身 | `200` |
@@ -2360,6 +2362,29 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 
 写入由 `config.json.lock` 串行化，替换前校验整份配置，并保留 `.json.bak`。
 重名是 `409`；条目不完整是 `422`。失败时旧文件留在原处。
+
+### 4.75a `GET /api/mcp/import` 与 `POST /api/mcp/import`
+
+`GET` 扫描五份本机用户配置：Codex（`$CODEX_HOME/config.toml` 或
+`~/.codex/config.toml`）、Claude Code（`$CLAUDE_CONFIG_DIR/.claude.json` 或
+`~/.claude.json`，含用户级与项目级）、Kimi Code（`$KIMI_CODE_HOME/mcp.json` 或
+`~/.kimi-code/mcp.json`）、ZCode（`~/.zcode/cli/config.json`）与 Antigravity
+（`~/.gemini/config/mcp_config.json`）。`200` 回
+`{"sources":[{"kind","label","path","state","error","servers":[{"id","name","project","transport","command","url","disabled","blocked","reason"}]}]}`。
+`kind` 为 `codex`、`claude-code`、`kimi-code`、`zcode` 或 `antigravity`；`state`
+为 `missing`、`unreadable` 或 `read`。只返回服务器名称、传输方式、命令行或 URL；
+环境变量、请求头、令牌与 OAuth 设置不会进入响应，语法错误也不回显文件内容。
+
+需要 H-Agent 尚不支持的语义的条目——项目作用域或 `cwd`、非本机 executor/environment、
+`${...}` 模板、不支持的传输方式或非法名称——仍会列出，但标 `blocked:true` 并给出
+`reason`。来源配置里停用的条目标 `disabled:true`。
+
+`POST` 请求体：`{"from":"claude-code","ids":["claude-code:0:docs"]}`。只写入所列候选项，
+在同一把 `config.json.lock` 下合并写入并校验整份配置。`201` 回
+`{"imported":["docs"],"skipped":[{"name":"…","reason":"…"}],"message":"…"}`。
+被阻塞、来源里已停用、扫描后已不存在的条目会放进 `skipped`；与 `config.json`
+现有条目或同批前项重名的也会跳过并报告。空来源、空选择或未知来源类型是 `422`；
+没有 CLI 是 `501`。来源文件缺失或不可读时 CLI 适配器报错，`config.json` 保持不变。
 
 ### 4.76 `POST /api/mcp/{name}/enable` 与 `POST /api/mcp/{name}/disable`；`PUT /api/mcp/{name}`
 

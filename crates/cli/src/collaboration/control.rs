@@ -16,12 +16,12 @@ use std::sync::{Arc, Mutex};
 use h_agent_protocol::{WorkbenchDetail, WorkbenchDraft, WorkbenchInfo};
 use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
-    MarketSearchReply, MarketSearchRequest, McpInstallRequest, McpOAuthStatus, McpProbeReply,
-    McpReport, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
-    PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
+    MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
+    McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
+    PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail,
+    SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport,
+    SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster,
+    TeamRosterEntry, TeamStopReply,
 };
 
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
@@ -685,6 +685,18 @@ impl Admin for Control {
 
     fn probe_mcp(&self, name: &str) -> Result<McpProbeReply, Problem> {
         crate::mcpcmd::probe(name).map_err(map_capability_error)
+    }
+
+    fn scan_mcp_imports(&self) -> Result<McpImportScan, Problem> {
+        Ok(crate::mcp_import::scan_sources())
+    }
+
+    fn import_mcp(&self, request: &McpImportRequest) -> Result<McpImportReply, Problem> {
+        let reply = crate::mcp_import::import_selected(request).map_err(map_capability_error)?;
+        if !reply.imported.is_empty() {
+            crate::capabilities_epoch::bump();
+        }
+        Ok(reply)
     }
 
     fn mcp_oauth_status(&self, name: &str) -> Result<McpOAuthStatus, Problem> {

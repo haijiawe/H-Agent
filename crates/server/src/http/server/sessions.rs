@@ -482,7 +482,9 @@ impl Server {
     fn dispatch_mcp(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
         match (segments.len(), request.method.as_str()) {
             (1, "GET") => self.handle_mcp(),
+            (2, "GET") if segments[1] == "import" => self.handle_mcp_import_scan(),
             (2, "POST") if segments[1] == "install" => self.handle_mcp_install(request),
+            (2, "POST") if segments[1] == "import" => self.handle_mcp_import(request),
             (2, "PUT") => self.handle_mcp_update(request, segments[1]),
             (3, "POST") if segments[2] == "enable" => {
                 self.handle_mcp_toggle(request, segments[1], true)
@@ -501,11 +503,51 @@ impl Server {
             }
             (1, _) => Err(method_not_allowed("GET")),
             (2, _) if segments[1] == "install" => Err(method_not_allowed("POST")),
+            (2, _) if segments[1] == "import" => Err(method_not_allowed("GET, POST")),
             (2, _) => Err(method_not_allowed("PUT")),
             (3, _) => Err(method_not_allowed("POST, GET")),
             (4, _) => Err(method_not_allowed("POST")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
+    }
+
+    pub(in crate::server) fn handle_mcp_import_scan(&self) -> ApiResult<Response> {
+        let admin = self.capability_admin()?;
+        let scan = admin.scan_mcp_imports().map_err(control_failure)?;
+        Ok(Response::json(200, &scan))
+    }
+
+    pub(in crate::server) fn handle_mcp_import(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::control_route::McpImportRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        if body.from.trim().is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "import needs a source",
+            ));
+        }
+        if body.ids.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "import needs at least one selected server",
+            ));
+        }
+        let admin = self.capability_admin()?;
+        let scan = admin.scan_mcp_imports().map_err(control_failure)?;
+        if !scan.sources.iter().any(|source| source.kind == body.from) {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "unknown MCP import source",
+            ));
+        }
+        let reply = admin.import_mcp(&body).map_err(control_failure)?;
+        Ok(Response::json(201, &reply))
     }
 
     fn handle_teams(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {

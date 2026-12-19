@@ -608,3 +608,19 @@ DSH 脚本钩子契约按本树“工作流是文档、脚本是 PTC”的设计
 | 会话标题刷新与重新生成 | `crates/agent/src/loop/agent/distill.rs` `TitleRefresh` / `regenerate_title`；`crates/session/src/history/meta.rs` `titled_revision`；`crates/cli/src/web/runner.rs`；`crates/server/src/http/server/writes.rs`；`POST /api/sessions/{id}/title`；`SessionHeader` 重新生成按钮 | 已实现：`session/titled` 带会话内单调 `revision`，折叠只接受更高 revision，旧行（无 revision）保持最后写入者生效并推进下限；`session.titleRefresh` 每回合用迄今全部人类提示词刷新标题，并发 CAS 防慢请求覆盖新标题；改过名的会话不写生成标题；Web 手动重新生成（无改名/有提示词）返回新标题，否则 409；无法生成/失败区分。边界：标题仍默认关闭（`session.titles`），每次刷新多一次模型调用 |
 
 **验证**：新增区分性测试覆盖检查点（模型请求前 provider 无请求；工具前工具未启动且配对）、shell 可信环境、配置解析与头尾预览/关闭、`waitMs` 待答/超时/回退、timed 审批折叠与状态、标题 revision 与旧行兼容、前端待答卡片。
+
+按“DSH 是逻辑行为基准，本树走通用路子”核对上游 `rc.2` 快照（2026-12-14）到最新 `master`（`9e7a0955`，2026-12-17；含 `rc.3`/`rc.4`）的差异。上游 360 个提交里大部分为注释缩短与产品壳调整；本树只收通用行为与可迁移的外围接入：
+
+| 上游变化 | 归类与取舍 | 本树落点 |
+|---|---|---|
+| `context/progress-updates` 固定行为段 | **已实现**：带工具回合的 system prompt 开工前/检查点报 1–2 句进展；走本树 `progress` 工具，`context.progressUpdates` 可关；无工具回合不注入 | `crates/config` `ContextConfig::progress_updates`；`crates/cli/src/memory/memory_prompt.rs` `PROGRESS_RULE`；chat/web runner 接线；配置与 prompt 测试 |
+| MCP 连接器从 Kimi Code / ZCode / Antigravity 导入（连同已有 Codex / Claude Code） | **已实现为通用导入器**：`h-agent mcp import [--from …] [--dry-run] [--json]`、`GET|POST /api/mcp/import`、设置页 MCP 面板“从其他工具导入”；只带名称/传输/命令/URL，不复制 env/header/token/OAuth；来源停用、项目作用域/`cwd`（本树 MCP 条目暂不建模 cwd）、非本机 executor/环境、`${...}` 模板、非法名称逐条 `blocked`/跳过，重名报告 | `crates/cli/src/market/mcp_import.rs`；`mcp_cmd.rs`；`crates/server/src/collaboration/control_route.rs`、`control.rs`、`http/server/sessions.rs`、`http/routes.rs`；`web/src/components/settings/McpImportPanel.tsx`、`CapabilityAdmin.tsx`、API 类型/i18n/CSS；Rust+前端测试与契约 |
+| `exec-host-policy` 每会话允许执行主机、`list_host`/`change_host`、远端工作区文件夹、子代理继承 | **不照搬**：上游面向多机 exec-host 插件栈；本树远程能力是 CLI `--ssh` / `--ssh-fs` 单远端工作区，没有多主机切换模型 | 已有 SSH 工作区继续保留；不引入 per-session 主机策略与主机切换工具 |
+| `user-questions` blocking deadline / `ASK_TIMED_OUT` / watch+hold | **已有等价语义**：上一批已实现 Host 审批/提问超时、交互取消 hold 与 `askTimed`/`waitMs` 非阻塞提问；参数名沿用本树 `waitMs`，不引入上游秒制 `timeout` 双口径 | `crates/tool/src/builtin/session/ask.rs`、`crates/cli/src/web/approvals.rs`、`pendingQuestions` 前端 |
+| `im` Thread-as-Chat / `im/resolve-chat` / `sendMarkdown`+`publish` / 就地恢复编辑流 | **不复刻平台语义**：本树 IM 外围是协议无关的通用 webhook 回复桥，平台话题线程与 Markdown 适配属于具体适配器 | `crates/cli/src/periphery/im.rs` 保持通用桥接 |
+| session fork 仅已存储事件截断、持久化继承共享前缀、移除 `origin` | **已一致/不适用**：本树 `session/log/fork.rs` 只在已落盘事件上截断，普通 fork header 本就没有 `origin`；JSONL 沿用复制前缀，不引入上游 persistence continuation 接口 | `crates/session/src/log/fork.rs` |
+| Workflow/Ralph 移除；`session/page` 移除；Chat 预设只留 web 检索/抓取 | **不涉及**：本树无 Ralph 工具与 `session/page`；工作台预设本身就是按工具面配置 | — |
+| CUA 默认启用、虚拟指针、审批 30 秒自动拒绝、电脑请求 blocking timeout | **部分已有**：电脑工具走统一审批超时/hold 与窗口级持久授权，不单独造 30 秒 CUA 特例；虚拟指针/投屏动画属产品 UI | `crates/cli/src/periphery/computer.rs` 等已有治理层 |
+| CLI `--ssh` 连接进度、`tool-exec-host` 改名、plugin-manager 改版、team 徽标、models Off reasoning 值、telemetry 产品分析、Linux AppImage、rc.4 Bash 可选 `description` | **不照搬或已兼容**：Bash `description` 本树早已可选；其余属上游客户端/发行/分析产品面；本树已有 OpenTelemetry 遥测与设置页插件/市场 | `crates/tool/src/builtin/runtime/shell.rs`（已是 `required:["command"]`） |
+
+**验证**：`context.progressUpdates` 配置解析+默认值与 prompt 开关测试；MCP 导入五种来源解析/阻塞/模板/TOML 错误不回显值测试；前端设置页导入面板单测；`cargo check`、前端 `typecheck` 与设置页测试通过。未迁移项如上表注明原因，不假装覆盖。

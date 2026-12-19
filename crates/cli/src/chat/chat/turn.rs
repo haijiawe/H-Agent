@@ -797,14 +797,17 @@ fn build_agent(
     } else {
         runtime.catalog()
     };
-    let system = crate::memory_prompt::system_with_memory_query_and_tools_opt(
+    let system = crate::memory_prompt::system_with_memory_query_and_tools_with(
         Some(pack),
         &inputs.opts.system,
         &setup.data_dir,
         inputs.workspace,
         inputs.prompt,
         &catalog,
-        !tool_less,
+        crate::memory_prompt::PromptFlags {
+            tooling: !tool_less,
+            progress_updates: inputs.cfg.context.progress_updates,
+        },
     );
     let tools: Option<Arc<dyn h_agent_agent::ToolRunner>> = if tool_less {
         None

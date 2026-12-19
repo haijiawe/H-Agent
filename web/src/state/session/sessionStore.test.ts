@@ -303,6 +303,8 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
     setMcpEnabled: vi.fn(async (name: string, enabled: boolean) => ({ name, enabled, message: '' })),
     updateMcp: vi.fn(async (name: string) => ({ name, enabled: true, message: '' })),
     installMcp: vi.fn(async () => ({ name: '', enabled: true, message: '' })),
+    scanMcpImports: vi.fn(async () => ({ sources: [] })),
+    importMcp: vi.fn(async () => ({ imported: [], skipped: [], message: '' })),
     removeMcp: vi.fn(async (name: string) => ({ name, enabled: false, message: '' })),
     probeMcp: vi.fn(async (name: string) => ({
       name,

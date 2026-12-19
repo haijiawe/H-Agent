@@ -49,6 +49,7 @@
 | Steering 与常驻唤醒 | 步间 steering、持久 inbox、`followup` / `steer` / `inject` 以及自然收尾前继续轮次的机制 | `crates/agent` |
 | 消费投影 | `ConsumedWork` / `TurnWork` 折叠哪些输入被认领、消费、取消或空转完成 | `crates/agent`（`events/consumed.rs`） |
 | 计划模式 | 只读白名单 + `PLAN_BRIEF` + 循环自处理的 `exit_plan_mode` 审批；批准后同回合解锁写工具，无审核器 fail closed | `crates/agent`、`crates/runtime` |
+| 多步进度提示 | `context.progressUpdates`（默认开）在带工具的回合系统提示里加入 `PROGRESS_RULE`：开工前与自然检查点调用 `progress` 工具给 1–2 句进展；无工具对话回合不注入 | `crates/cli/src/memory/memory_prompt.rs`、`crates/config` |
 | 模型选择与切换 | 常驻会话可在步内选择 provider/model/reasoning 参数并写回日志 | `crates/agent` |
 
 ## 3. 模型接入与上下文预算

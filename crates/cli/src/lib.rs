@@ -79,6 +79,8 @@ pub(crate) mod capabilities_epoch;
 pub mod configio;
 #[path = "market/market_cmd.rs"]
 pub mod marketcmd;
+#[path = "market/mcp_import.rs"]
+pub mod mcp_import;
 #[path = "market/mcp_oauth.rs"]
 pub mod mcp_oauth;
 #[path = "market/mcp_cmd.rs"]

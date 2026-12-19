@@ -1912,5 +1912,18 @@ mod tests {
         assert_eq!(defaults.tools.spill_bytes, 32 * 1024);
         assert_eq!(defaults.tools.spill_preview_bytes, 4096);
         assert!(!defaults.session.title_refresh);
+        assert!(defaults.context.progress_updates);
+    }
+
+    #[test]
+    fn progress_updates_can_be_switched_off() {
+        let path = std::env::temp_dir().join(format!(
+            "agent-config-progress-updates-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, r#"{"context": {"progressUpdates": false}}"#).expect("write");
+        let cfg = Config::load(&path).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert!(!cfg.context.progress_updates);
     }
 }

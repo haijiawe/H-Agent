@@ -513,6 +513,10 @@ pub struct ContextConfig {
     /// Restate the turn's standing instruction once this many steps have run.
     /// Zero means never; the loop then sends exactly what it sent before.
     pub remind_latest_after: u32,
+    /// Tell the model to share short progress updates during multi-step tool
+    /// work through the `progress` tool. On by default; turn off to keep the
+    /// prompt smaller or when a host shows progress itself.
+    pub progress_updates: bool,
 }
 
 impl Default for ContextConfig {
@@ -533,6 +537,7 @@ impl Default for ContextConfig {
             session_references: false,
             session_max_bytes: 32 << 10,
             remind_latest_after: 0,
+            progress_updates: true,
         }
     }
 }

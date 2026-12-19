@@ -2058,6 +2058,8 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
+h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
+                   [--dry-run] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
@@ -2080,6 +2082,22 @@ either `--command` or `--url`; `--transport` is inferred when omitted. Every
 write takes `<config.json>.lock` across processes, validates the whole config
 with the same loader the next process will use, keeps `config.json.bak`, and
 replaces the file atomically. A failed validation leaves the old file in place.
+
+`import` scans other coding agents' local user configurations for MCP servers:
+Codex (`$CODEX_HOME/config.toml` or `~/.codex/config.toml`), Claude Code
+(`$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json`), Kimi Code
+(`$KIMI_CODE_HOME/mcp.json` or `~/.kimi-code/mcp.json`), ZCode
+(`~/.zcode/cli/config.json`) and Antigravity (`~/.gemini/config/mcp_config.json`).
+Without `--from` all sources are checked; `--from` may repeat. Only the name,
+transport and command/URL are imported — environment variables, headers, tokens
+and OAuth sections are not copied. Disabled source entries, project-scoped
+entries, entries with `cwd`, a non-local executor/environment, a `${...}`
+template, an unsupported transport or an invalid name are skipped and reported
+individually; a name that already exists is skipped too. `--dry-run` prints the
+scan without writing; `--json` prints one JSON object. The whole batch shares
+install's lock, whole-config validation and backup. An unknown source is a usage
+error; an explicitly named source whose config is missing or unreadable exits
+`1`, while a missing source in the default all-sources scan is skipped.
 
 `update <name>` replaces one entry's editable fields: `transport`,
 `command`/`arg`, `url`, `env`, `header` and `timeoutMs`. It still needs either

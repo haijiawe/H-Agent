@@ -498,6 +498,73 @@ pub struct McpUpdateRequest {
     pub timeout_ms: i32,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportCandidate {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub project: String,
+    pub transport: String,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportSource {
+    pub kind: String,
+    pub label: String,
+    pub path: String,
+    /// `missing`, `unreadable` or `read`.
+    pub state: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub servers: Vec<McpImportCandidate>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportScan {
+    pub sources: Vec<McpImportSource>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportRequest {
+    /// Source kind, one of `codex`, `claude-code`, `kimi-code`, `zcode` or
+    /// `antigravity`.
+    #[serde(default)]
+    pub from: String,
+    /// Candidate ids from the scan; a server no longer present is skipped.
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportSkip {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpImportReply {
+    pub imported: Vec<String>,
+    pub skipped: Vec<McpImportSkip>,
+    pub message: String,
+}
+
 /// Edit one skill. `body` is the markdown after the frontmatter; omitted leaves
 /// the body untouched. `new_name` moves the directory and updates both the
 /// frontmatter name and the scanner-visible identity.
@@ -768,6 +835,21 @@ pub trait Admin: Send + Sync {
     fn probe_mcp(&self, _name: &str) -> Result<McpProbeReply, Problem> {
         Err(Problem::Io(
             "MCP probing is not available in this process".to_string(),
+        ))
+    }
+
+    /// Read the MCP server entries other coding tools keep in their user
+    /// configuration files. Credentials and headers are not included.
+    fn scan_mcp_imports(&self) -> Result<McpImportScan, Problem> {
+        Err(Problem::Io(
+            "MCP import scanning is not available in this process".to_string(),
+        ))
+    }
+
+    /// Add selected servers from one import source to `config.json`.
+    fn import_mcp(&self, _request: &McpImportRequest) -> Result<McpImportReply, Problem> {
+        Err(Problem::Io(
+            "MCP import is not available in this process".to_string(),
         ))
     }
 

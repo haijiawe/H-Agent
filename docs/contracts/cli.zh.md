@@ -1734,6 +1734,8 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
+h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
+                   [--dry-run] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
@@ -1753,6 +1755,18 @@ h-agent mcp logout <server>
 之一；省略 `--transport` 时自动推断。每次写入跨进程取 `<config.json>.lock`，
 用下一个进程会用的同一个加载器校验整份配置，保留 `config.json.bak`，并原子
 替换文件。校验失败时旧文件留在原处。
+
+`import` 从其他 coding agent 的本机用户配置扫描 MCP 服务器：Codex
+（`$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`）、Claude Code
+（`$CLAUDE_CONFIG_DIR/.claude.json` 或 `~/.claude.json`）、Kimi Code
+（`$KIMI_CODE_HOME/mcp.json` 或 `~/.kimi-code/mcp.json`）、ZCode
+（`~/.zcode/cli/config.json`）与 Antigravity（`~/.gemini/config/mcp_config.json`）。
+省略 `--from` 时读取全部来源；`--from` 可重复。只导入名称、传输方式与命令/URL，
+环境变量、请求头、令牌和 OAuth 段不会写入。来源里已停用、项目作用域、带 `cwd`、
+非本机 executor/environment、含 `${...}` 模板、传输方式不支持或名称非法的条目跳过
+并逐条报告；与现有条目重名的也跳过。`--dry-run` 只打印扫描结果，不写配置；`--json`
+输出一个 JSON 对象。整批写入与 `install` 共用加锁、整份配置校验与备份。未知来源是用法
+错误；显式指定的来源配置缺失或不可读是退出码 `1`，默认扫描时缺失的来源跳过。
 
 `update <name>` 替换一条的可编辑字段：`transport`、`command`/`arg`、`url`、
 `env`、`header` 与 `timeoutMs`。`--command`/`--arg` 或 `--url` 仍然至少给一个；

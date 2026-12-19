@@ -1104,14 +1104,17 @@ impl WebRunner {
         // load would spend prefix on names that can only return an error.
         let tooling = opts.tools.is_some();
         let catalog: &[h_agent_llm::ToolSpec] = if tooling { &tool_catalog } else { &[] };
-        opts.system = crate::memory_prompt::system_with_memory_query_and_tools_opt(
+        opts.system = crate::memory_prompt::system_with_memory_query_and_tools_with(
             Some(&pack),
             &self.env.system,
             &self.env.data_dir,
             &self.workspace,
             "",
             catalog,
-            tooling,
+            crate::memory_prompt::PromptFlags {
+                tooling,
+                progress_updates: self.env.cfg.context.progress_updates,
+            },
         );
         opts.workbench = slug.clone();
         // External hooks were loaded before wiring so children inherited them;

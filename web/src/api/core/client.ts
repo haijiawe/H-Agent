@@ -47,11 +47,16 @@ import { parseBoards, type TeamBoardReport } from '../collaboration/teams';
 import { parseGuardReport, type SessionGuardReport } from '../control/guard';
 import {
   parseMcp,
+  parseMcpImportReply,
+  parseMcpImportScan,
   parseMcpOAuth,
   parseMcpProbe,
   parseMutation,
   parseSkillDetail,
   parseSkills,
+  type McpImportReply,
+  type McpImportRequest,
+  type McpImportScan,
   type McpInstallRequest,
   type McpOAuthStatus,
   type McpProbeReply,
@@ -665,6 +670,10 @@ export interface AgentApi {
   setMcpEnabled(name: string, enabled: boolean): Promise<MutationReply>;
   updateMcp(name: string, request: McpUpdateRequest): Promise<MutationReply>;
   installMcp(request: McpInstallRequest): Promise<MutationReply>;
+  /** Scan other coding tools' user configs for importable MCP servers. */
+  scanMcpImports(): Promise<McpImportScan>;
+  /** Add selected servers from one import source to config.json. */
+  importMcp(request: McpImportRequest): Promise<McpImportReply>;
   removeMcp(name: string): Promise<MutationReply>;
   /** Dial one server, initialize MCP and list its tools. */
   probeMcp(name: string): Promise<McpProbeReply>;
@@ -1559,6 +1568,23 @@ export class AgentClient implements AgentApi {
       const reply = parseMutation(value);
       if (reply === null) {
         throw new ApiError('bad_mcp_install', '服务端没有确认 MCP 条目已写入', 201);
+      }
+      return reply;
+    });
+  }
+
+  scanMcpImports(): Promise<McpImportScan> {
+    return this.request<unknown>('/api/mcp/import').then(parseMcpImportScan);
+  }
+
+  importMcp(request: McpImportRequest): Promise<McpImportReply> {
+    return this.request<unknown>('/api/mcp/import', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    }).then((value) => {
+      const reply = parseMcpImportReply(value);
+      if (reply === null) {
+        throw new ApiError('bad_mcp_import', '服务端没有返回导入结果', 201);
       }
       return reply;
     });

@@ -14,6 +14,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { t as ui } from '../../i18n';
 import type {
   McpEntry,
+  McpImportReply,
+  McpImportRequest,
+  McpImportScan,
   McpInstallRequest,
   McpOAuthStatus,
   McpProbeReply,
@@ -31,6 +34,7 @@ import type {
   SkillsReport,
 } from '../../api/control/capabilityAdmin';
 import { McpEditor } from './McpEditor';
+import { McpImportPanel } from './McpImportPanel';
 import { DeveloperNav, type DeveloperSection } from './DeveloperNav';
 import {
   MCP_EXAMPLES,
@@ -53,6 +57,8 @@ export interface CapabilityAdminClient {
   setMcpEnabled(name: string, enabled: boolean): Promise<MutationReply>;
   updateMcp(name: string, request: McpUpdateRequest): Promise<MutationReply>;
   installMcp(request: McpInstallRequest): Promise<MutationReply>;
+  scanMcpImports(): Promise<McpImportScan>;
+  importMcp(request: McpImportRequest): Promise<McpImportReply>;
   removeMcp(name: string): Promise<MutationReply>;
   probeMcp(name: string): Promise<McpProbeReply>;
   mcpOAuthStatus(name: string): Promise<McpOAuthStatus>;
@@ -143,6 +149,7 @@ export function CapabilityAdmin({
   const [skillLimit, setSkillLimit] = useState(PAGE_SIZE);
   const [mcpLimit, setMcpLimit] = useState(PAGE_SIZE);
   const [removingMcp, setRemovingMcp] = useState<string | null>(null);
+  const [mcpImportOpen, setMcpImportOpen] = useState(false);
   // A ref closes the gap between the first click and React committing `busy`:
   // two synchronous clicks must not both start a write.
   const busyRef = useRef<string | null>(null);
@@ -1417,12 +1424,32 @@ export function CapabilityAdmin({
                 <button
                   type="button"
                   className="button settings-admin-refresh"
+                  data-testid="settings-mcp-import-open"
+                  disabled={busy !== null}
+                  onClick={() => setMcpImportOpen((open) => !open)}
+                >
+                  {mcpImportOpen ? ui('cap.mcp.import.close') : ui('cap.mcp.import.open')}
+                </button>
+                <button
+                  type="button"
+                  className="button settings-admin-refresh"
                   onClick={() => void loadMcp()}
                   disabled={busy !== null}
                 >
                   {busy === 'mcp' ? ui('cap.loading') : ui('cap.mcp.refresh')}
                 </button>
               </div>
+
+              {mcpImportOpen ? (
+                <McpImportPanel
+                  client={client}
+                  onClose={() => setMcpImportOpen(false)}
+                  onImported={async () => {
+                    await readMcp();
+                    onChanged?.();
+                  }}
+                />
+              ) : null}
 
               {mcp.servers.length === 0 ? (
                 <p className="settings-admin-empty">{ui('cap.mcp.empty')}</p>

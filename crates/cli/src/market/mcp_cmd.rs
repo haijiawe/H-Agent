@@ -36,6 +36,7 @@ commands:
   enable <name>        set disabled=false
   disable <name>       set disabled=true
   install              add one server (fails on a duplicate name)
+  import               import servers from another coding tool's user config
   update <name>        replace the editable fields of one server
   remove <name>        delete the entry
 
@@ -55,6 +56,9 @@ flags:
   --env <K=V>          one stdio environment pair; may be repeated
   --header <K=V>       one http header; may be repeated
   --timeout-ms <n>     one-call timeout; zero means the package default
+  --from <tool>        import source: codex, claude-code, kimi-code, zcode,
+                       antigravity; repeatable (default: all)
+  --dry-run            list what import would add without writing
   -h, --help           this message
 
 exit codes: 0 ok, 1 failure, 2 usage
@@ -70,6 +74,7 @@ const VALUE_FLAGS: &[&str] = &[
     "env",
     "header",
     "timeout-ms",
+    "from",
 ];
 
 #[derive(Debug, Default)]
@@ -84,6 +89,8 @@ struct Options {
     env: Vec<String>,
     headers: Vec<String>,
     timeout_ms: i32,
+    from: Vec<String>,
+    dry_run: bool,
     positionals: Vec<String>,
 }
 
@@ -106,6 +113,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "enable" => set_enabled(false, &opt, &reordered, stdout, stderr),
         "disable" => set_enabled(true, &opt, &reordered, stdout, stderr),
         "install" => install(&opt, stdout, stderr),
+        "import" => import_command(&opt, stdout, stderr),
         "update" => update_command(&opt, &reordered, stdout, stderr),
         "remove" => remove(&opt, &reordered, stdout, stderr),
         other => {
@@ -155,6 +163,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "transport" => opt.transport = take(&mut i)?,
             "env" => opt.env.push(take(&mut i)?),
             "header" => opt.headers.push(take(&mut i)?),
+            "from" => opt.from.push(take(&mut i)?),
+            "dry-run" if inline.is_none() => opt.dry_run = true,
             "timeout-ms" => {
                 let value = take(&mut i)?;
                 opt.timeout_ms = value.parse().map_err(|_| {
@@ -603,6 +613,181 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
             let _ = writeln!(stderr, "h-agent mcp: {message}");
             EXIT_FAILURE
         }
+    }
+}
+
+fn import_command(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    use h_agent_server::control_route::McpImportScan;
+
+    let scan = crate::mcp_import::scan_sources();
+    let known: Vec<&str> = scan
+        .sources
+        .iter()
+        .map(|source| source.kind.as_str())
+        .collect();
+    let requested: Vec<String> = if opt.from.is_empty() {
+        known.iter().map(|kind| (*kind).to_string()).collect()
+    } else {
+        opt.from
+            .iter()
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .collect()
+    };
+    let explicit = !opt.from.is_empty();
+    let mut selected_sources = Vec::new();
+    let mut usage_error = false;
+    for kind in &requested {
+        match scan.sources.iter().find(|source| &source.kind == kind) {
+            Some(source) => selected_sources.push(source.clone()),
+            None => {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent mcp: unknown import source {kind:?}; expected one of {}",
+                    known.join(", ")
+                );
+                usage_error = true;
+            }
+        }
+    }
+    if usage_error {
+        return EXIT_USAGE;
+    }
+    if opt.dry_run {
+        let filtered = McpImportScan {
+            sources: selected_sources,
+        };
+        if opt.json {
+            let code = crate::write_json(stdout, stderr, "mcp import", &filtered);
+            if code != EXIT_OK {
+                return code;
+            }
+        } else {
+            for source in &filtered.sources {
+                let _ = writeln!(stdout, "{} ({})", source.label, source.path);
+                if source.state == "missing" {
+                    let _ = writeln!(stdout, "  config not found");
+                    continue;
+                }
+                if source.state != "read" {
+                    let _ = writeln!(stdout, "  unreadable: {}", source.error);
+                    continue;
+                }
+                if source.servers.is_empty() {
+                    let _ = writeln!(stdout, "  no MCP servers");
+                }
+                for server in &source.servers {
+                    let target = if server.url.is_empty() {
+                        server.command.join(" ")
+                    } else {
+                        server.url.clone()
+                    };
+                    let state = if server.blocked {
+                        format!("blocked: {}", server.reason)
+                    } else if server.disabled {
+                        "disabled in source".to_string()
+                    } else {
+                        "ready".to_string()
+                    };
+                    let _ = writeln!(
+                        stdout,
+                        "  {} [{}] {}",
+                        server.name, server.transport, target
+                    );
+                    let _ = writeln!(stdout, "    {state}");
+                }
+            }
+        }
+        return EXIT_OK;
+    }
+
+    let mut replies: Vec<serde_json::Value> = Vec::new();
+    let mut had_error = false;
+    let mut total_imported = 0usize;
+    let mut total_skipped = 0usize;
+    for source in &selected_sources {
+        if source.state == "missing" {
+            if explicit {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent mcp: {} config not found at {}",
+                    source.label, source.path
+                );
+                had_error = true;
+            } else {
+                let _ = writeln!(stdout, "{}: config not found, skipped", source.label);
+            }
+            continue;
+        }
+        if source.state != "read" {
+            let _ = writeln!(
+                stderr,
+                "h-agent mcp: {} config at {} could not be read ({})",
+                source.label, source.path, source.error
+            );
+            had_error = true;
+            continue;
+        }
+        let ids: Vec<String> = source
+            .servers
+            .iter()
+            .filter(|server| !server.blocked && !server.disabled)
+            .map(|server| server.id.clone())
+            .collect();
+        if ids.is_empty() {
+            let _ = writeln!(stdout, "{}: nothing to import", source.label);
+            continue;
+        }
+        match crate::mcp_import::import_selected(&h_agent_server::control_route::McpImportRequest {
+            from: source.kind.clone(),
+            ids,
+        }) {
+            Ok(reply) => {
+                total_imported += reply.imported.len();
+                total_skipped += reply.skipped.len();
+                if opt.json {
+                    replies.push(serde_json::json!({
+                        "kind": source.kind,
+                        "label": source.label,
+                        "message": reply.message,
+                        "imported": reply.imported,
+                        "skipped": reply.skipped,
+                    }));
+                } else {
+                    let _ = writeln!(stdout, "{}: {}", source.label, reply.message);
+                    for name in &reply.imported {
+                        let _ = writeln!(stdout, "  imported {name}");
+                    }
+                    for skipped in &reply.skipped {
+                        let _ = writeln!(stdout, "  skipped {}: {}", skipped.name, skipped.reason);
+                    }
+                }
+            }
+            Err(message) => {
+                let _ = writeln!(stderr, "h-agent mcp: {}: {message}", source.label);
+                had_error = true;
+            }
+        }
+    }
+    if opt.json {
+        let summary = serde_json::json!({
+            "sources": replies,
+            "imported": total_imported,
+            "skipped": total_skipped,
+        });
+        let code = crate::write_json(stdout, stderr, "mcp import", &summary);
+        if code != EXIT_OK {
+            return code;
+        }
+    } else {
+        let _ = writeln!(
+            stdout,
+            "imported {total_imported} server(s), skipped {total_skipped}"
+        );
+    }
+    if had_error {
+        EXIT_FAILURE
+    } else {
+        EXIT_OK
     }
 }
 

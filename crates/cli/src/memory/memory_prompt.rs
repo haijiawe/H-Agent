@@ -11,6 +11,11 @@ use h_agent_agent::untrusted::TRUST_RULE;
 use h_agent_protocol::memory_scope;
 use h_agent_server::memory_route;
 
+/// Guidance for long, multi-step tool work. The wording matches the behavior
+/// other hosts expect from the model: a short update before starting and at
+/// natural checkpoints, saying what was found or finished and what comes next.
+pub const PROGRESS_RULE: &str = "For multi-step work, call the `progress` tool with a 1–2 sentence update before starting and at natural checkpoints so the person you work for can follow along. Say what you just found or finished, and what you're doing next.";
+
 /// The system prompt with the repository's standing instructions and the
 /// memories the model is allowed to see.
 ///
@@ -75,9 +80,54 @@ pub fn system_with_memory_query_and_tools_opt(
     tools: &[h_agent_llm::ToolSpec],
     tooling: bool,
 ) -> String {
+    system_with_memory_query_and_tools_with(
+        pack,
+        base,
+        data_dir,
+        workspace,
+        query,
+        tools,
+        PromptFlags {
+            tooling,
+            progress_updates: true,
+        },
+    )
+}
+
+/// Per-turn switches for prompt composition.
+#[derive(Debug, Clone, Copy)]
+pub struct PromptFlags {
+    /// The turn actually carries tools. A `--no-tools` turn is not the same as
+    /// an empty catalog, so the caller passes that distinction explicitly.
+    pub tooling: bool,
+    /// `context.progressUpdates`: ask the model to post short progress notes
+    /// through the `progress` tool before starting and at natural checkpoints.
+    pub progress_updates: bool,
+}
+
+/// The same prompt, with explicit switches for tools and multi-step progress
+/// guidance. A tool-less conversation turn never receives progress guidance,
+/// even when the switch is on, because it cannot call the tool.
+pub fn system_with_memory_query_and_tools_with(
+    pack: Option<&h_agent_workbench::Workbench>,
+    base: &str,
+    data_dir: &Path,
+    workspace: &str,
+    query: &str,
+    tools: &[h_agent_llm::ToolSpec],
+    flags: PromptFlags,
+) -> String {
+    let PromptFlags {
+        tooling,
+        progress_updates,
+    } = flags;
     let mut out = h_agent_runtime::wiring::system_for_with_tools(pack, base, tools);
     out.push_str("\n\n");
     out.push_str(TRUST_RULE);
+    if tooling && progress_updates {
+        out.push_str("\n\n");
+        out.push_str(PROGRESS_RULE);
+    }
     // A pack that grants no tools is a conversation pack. Repository
     // instructions describe how to change this tree; injecting them into a
     // pure Q&A turn only adds tokens and biases the model toward acting.
@@ -352,6 +402,52 @@ mod tests {
         );
         assert!(prompt.contains("ROOT-RULE"), "{prompt}");
         assert!(!prompt.contains("PACKAGE-RULE"), "{prompt}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn progress_guidance_is_on_for_tooling_and_switchable() {
+        let dir = scratch("progress-guidance");
+        let flags = |tooling, progress_updates| PromptFlags {
+            tooling,
+            progress_updates,
+        };
+        let on = system_with_memory_query_and_tools_with(
+            None,
+            "base",
+            &dir,
+            "",
+            "",
+            &[],
+            flags(true, true),
+        );
+        assert!(on.contains(PROGRESS_RULE), "{on}");
+        assert!(on.contains("`progress` tool"), "{on}");
+
+        let off = system_with_memory_query_and_tools_with(
+            None,
+            "base",
+            &dir,
+            "",
+            "",
+            &[],
+            flags(true, false),
+        );
+        assert!(!off.contains(PROGRESS_RULE), "{off}");
+
+        let conversation = system_with_memory_query_and_tools_with(
+            None,
+            "base",
+            &dir,
+            "",
+            "",
+            &[],
+            flags(false, true),
+        );
+        assert!(
+            !conversation.contains(PROGRESS_RULE),
+            "a tool-less turn cannot call progress: {conversation}"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }
