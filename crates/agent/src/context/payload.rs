@@ -279,6 +279,7 @@ pub(crate) struct RequestFacts<'a> {
     pub system_bytes: usize,
     pub system_fingerprint: &'a str,
     pub tools_fingerprint: &'a str,
+    pub tools_bytes: usize,
     pub pruned: crate::agent::Pruned,
     pub policy: &'a CachePolicy,
     /// The prompt-side context block this request carried, as one row per
@@ -350,6 +351,7 @@ pub(crate) fn request_context(facts: RequestFacts<'_>) -> (EventType, Value) {
     // weight for nothing.
     if !facts.tools_fingerprint.is_empty() {
         m.insert("toolsFingerprint".into(), json!(facts.tools_fingerprint));
+        m.insert("toolsBytes".into(), json!(facts.tools_bytes));
     }
     // The policy this request was actually built under. `h-agent trace` prefers
     // these three members over its own built-in table, because a log has to be

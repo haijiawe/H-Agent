@@ -179,6 +179,14 @@ pub fn policy_for(provider: &str) -> CachePolicy {
 /// digest is FNV-1a 64 through the same `fingerprint` the log uses for prompts,
 /// so a reader compares one family of strings.
 pub fn tools_fingerprint(tools: &[ToolSpec]) -> String {
+    tools_fingerprint_and_bytes(tools).0
+}
+
+/// The same wire-shape tool table as [`tools_fingerprint`], plus its UTF-8
+/// byte length. One pass gives a request log both the digest of the cached
+/// tool prefix and its size, so a card can tell an edited schema from a
+/// merely reordered one without serialising the table twice.
+pub fn tools_fingerprint_and_bytes(tools: &[ToolSpec]) -> (String, usize) {
     let mut table = String::new();
     for tool in tools {
         table.push_str(&tool.name);
@@ -194,7 +202,7 @@ pub fn tools_fingerprint(tools: &[ToolSpec]) -> String {
         }
         table.push('\u{1e}');
     }
-    h_agent_core::fingerprint(table.as_bytes())
+    (h_agent_core::fingerprint(table.as_bytes()), table.len())
 }
 
 /// The host part of whatever the caller passed, lower-cased, with any port
@@ -340,5 +348,26 @@ mod tests {
         // that both carried none carried the same prefix.
         assert_eq!(tools_fingerprint(&[]), tools_fingerprint(&[]));
         assert_eq!(tools_fingerprint(&[]).len(), 16);
+        assert_eq!(tools_fingerprint_and_bytes(&[]).1, 0);
+    }
+
+    #[test]
+    fn tools_bytes_match_the_same_wire_table_the_fingerprint_hashes() {
+        let tools = vec![
+            tool("read", "read a file", serde_json::json!({"type": "object"})),
+            tool(
+                "shell",
+                "run a command",
+                serde_json::json!({"type": "object", "properties": {"cmd": {"type": "string"}}}),
+            ),
+        ];
+        let (fingerprint, bytes) = tools_fingerprint_and_bytes(&tools);
+        assert_eq!(fingerprint, tools_fingerprint(&tools));
+        assert!(bytes > tools[1].description.len());
+        // Reordering changes the prefix bytes but not their total size.
+        let (reordered, reordered_bytes) =
+            tools_fingerprint_and_bytes(&[tools[1].clone(), tools[0].clone()]);
+        assert_ne!(reordered, fingerprint);
+        assert_eq!(reordered_bytes, bytes);
     }
 }

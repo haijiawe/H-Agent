@@ -181,25 +181,59 @@ DSH 第一次 headless 任务还要加载 profile/插件；缺 `DEEPSEEK_API_KEY
 是 7 条 correctness；`latency_probe` 需要显式 `--live-task latency_probe` 才运行，只作延迟
 样本，不进入 correctness 通过率，也不会因为一次慢样本把正确性回归判红。
 
-## 下一步
+## 已补的前缀预算与基准（2026-12-19）
 
-1. **工具轮前缀已经降到 13 个 schema / 8,058 字节系统提示（干净区）。** 仓库工作区
-   约 10,871 token，多出的约 4.4k 来自 `AGENTS.md` 注入，不是工具 schema 暴涨；
-   下一步按工作台测“核心工具 + `tool_search` 长尾”的预算，而不是一次性删 schema。
-2. **TTFT 已进入内核卡报告。** `LiveTaskReport` 与 `KernelMetrics` 现在都带
-   `cacheReadCalls`、`uncachedInputTokens`、`firstTokenMs`、`totalFirstTokenMs`、
-   `firstTokenCalls`；`--kernel --live` 的人读行与 JSON 都会给出这些值。下一步是用一次
-   真实 kernel live 运行确认卡片数据，而不是只看单测。
-3. **DSH 对照扩到多轮带工具。** 当前只有同模型单轮；多轮才能看出工具结果裁剪、压缩和
-   第二轮前缀缓存是否真的对齐。
-4. **延迟结论要等网关空闲。** 这次同一提示词的 TTFT 从 2.1 s 抖到 39 s；至少 5 轮、
-   跨分钟取中位数，才配写成“变快了多少”。`latency_probe` 是采集器，不是延迟结论。
+1. **按工作台守住“核心工具 + `tool_search` 长尾”预算。** 写作工作台之前是
+   `tools: ["*"]` 且没有 `search`，会把全部非 shell 工具 schema 都塞进每一步；
+   现在改为 `search: true`，核心只保留读写、问用户和交付共 8 个工具（含
+   `tool_search`），网页等长尾工具按目录搜索加载。通用工作台修正了
+   `ask_user` 名字（真实工具名是 `ask_user_question`），并把 `read_media`、
+   `checkpoint`、`browser_session` 移到长尾。`crates/runtime` 新增门禁测试
+   `every_builtin_search_pack_stays_within_its_prefix_budget`，在测试构建下：
+
+   | 工作台 | 首步工具数 | 工具表字节 | 系统提示字节 | 注册表工具数 |
+   | --- | ---: | ---: | ---: | ---: |
+   | general | 15 | 14,340 | 4,633 | 27 |
+   | coding | 13 | 16,850 | 7,245 | 27 |
+   | writing | 8 | 6,602 | 4,878 | 25 |
+
+   真实 CLI 请求里（`scripts/perf/tool_turn.mjs`，JSON wire 口径）general 首步
+   15 个工具 / 18,906 字节，`tool_search` 加载后 17 个工具 / 22,442 字节（会话
+   `request/context` 记录的系统/工具表为 7,106 / 21,085 字节）；writing 首步
+   8 个工具 / 9,908 字节，加载后 10 个工具 / 13,444 字节。`request/context`
+   新增 `toolsBytes`，`collect.mjs agent` 的 `prefix` 列同步显示系统/工具表字节
+   与工具数。
+
+2. **多轮带工具基线已可复现。** `scripts/perf/tool_turn.mjs` 起本地 loopback
+   provider，驱动真实 `h-agent chat` 走完三步：`tool_search("浏览器会话")` →
+   `fs_read("notes.md")` → 最终文本。它不花网关 token，校验第二次请求带上了
+   加载的长尾 schema、第三次请求的 `fs_read` 结果含文件标记、会话日志有
+   `toolsBytes`。开发机三次运行都通过，wall 为 379.1 / 245.2 / 258.3 ms，
+   p50 258.3 ms；这是循环/前缀回归基线，不是模型延迟。DSH 的同条件多轮对照
+   仍需要给它一份同样的 loopback provider patch，历史 DSH 轨迹继续只作形状参考。
+
+3. **并发会话读取有独立门禁。** `crates/server/tests/list_latency.rs` 新增 8 个
+   并发读者 × 25 次请求、100 个真实会话的用例，要求 p95 < 250 ms；开发机实测
+   p50 46.8 ms / p95 63.6 ms（单读者对照 p50 20.4 ms / p95 51.4 ms，预算
+   100 ms）。前端长列表已有约束：会话侧栏每页 50 条加载，转录区 5,000 行
+   虚拟滚动测试要求 DOM 行数 < 60，不新增时间敏感的前端门禁。
+
+4. **延迟样本默认至少 5 个。** `collect.mjs model` 的 `--samples` 默认改为 5，
+   少于 5 个会在报告里写抖动警告；真实网关空闲时段的 A/B 对照仍需在对应
+   网络环境跑，不能拿本地 loopback 的 wall 代替。
 
 ## 复现
 
 ```powershell
-# 模型探针（会花真实 token）
-node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
+# 模型探针（会花真实 token；默认 5 个样本）
+node scripts/perf/collect.mjs model --yes --samples 5 --max-tokens 96
+
+# 确定性多轮工具基线（不花 token，需要先编译 h-agent）
+node scripts/perf/tool_turn.mjs --binary "E:\path\to\h-agent.exe" --runs 3
+node scripts/perf/tool_turn.mjs --binary "E:\path\to\h-agent.exe" --workbench writing --runs 1
+
+# 并发会话列表门禁（Rust 集成测试）
+cargo test -p h-agent-server --test list_latency -- --nocapture
 
 # 折我们的会话
 node scripts/perf/collect.mjs agent --h-agent-sessions "$env:USERPROFILE\.h-agent\sessions"

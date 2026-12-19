@@ -2598,6 +2598,48 @@ fn a_search_pack_ships_its_catalog_in_the_prompt_the_wiring_hands_over() {
 }
 
 #[test]
+fn every_builtin_search_pack_stays_within_its_prefix_budget() {
+    // Prefix tokens are paid on every step and every turn. The workbench's
+    // search:true mode is what keeps the tools array small, so this gate makes
+    // a pack that quietly grows its core list (or forgets search:true) fail
+    // here instead of showing up as a bigger provider bill weeks later.
+    let cfg = Config::defaults();
+    let base = scratch("prefix-budget");
+    let workspace = base.to_string_lossy().to_string();
+    let set = search_fixture();
+    for (slug, max_tools, max_tools_bytes) in [
+        ("general", 17, 24_000usize),
+        ("coding", 14, 22_000),
+        ("writing", 10, 16_000),
+    ] {
+        let pack = set.get(slug).expect("builtin workbench");
+        let mut options = build_options(&cfg, &base, &workspace);
+        options.workbench = Some(pack);
+        let wired = build(options).expect("workbench assembles");
+        let specs = wired.runner().specs();
+        let (_, tools_bytes) = h_agent_llm::tools_fingerprint_and_bytes(&specs);
+        let prompt_bytes = wired.system("").len();
+        eprintln!(
+            "prefix_budget {slug}: tools={} toolsBytes={} promptBytes={} registry={}",
+            specs.len(),
+            tools_bytes,
+            prompt_bytes,
+            wired.names().len()
+        );
+        assert!(
+            specs.len() <= max_tools,
+            "{slug} advertises {} tool schemas (budget {max_tools}): {:?}",
+            specs.len(),
+            specs.iter().map(|spec| &spec.name).collect::<Vec<_>>()
+        );
+        assert!(
+            tools_bytes <= max_tools_bytes,
+            "{slug} tool table is {tools_bytes} bytes (budget {max_tools_bytes})"
+        );
+    }
+}
+
+#[test]
 fn a_turn_without_a_pack_hands_back_the_callers_prompt_untouched() {
     let cfg = Config::defaults();
     let base = scratch("no-pack-prompt");

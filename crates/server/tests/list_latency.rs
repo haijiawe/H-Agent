@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -160,5 +161,59 @@ fn listing_one_hundred_sessions_stays_under_100ms_p95() {
     assert!(
         p95 < Duration::from_millis(100),
         "p95 {p95:?} exceeds the 100 ms budget"
+    );
+}
+
+#[test]
+fn concurrent_session_listing_stays_under_250ms_p95() {
+    const READERS: usize = 8;
+    const PER_READER: usize = 25;
+
+    let fixture = Arc::new(Fixture::start("concurrent"));
+    for index in 0..100 {
+        fixture.create(index);
+    }
+    for _ in 0..5 {
+        let (status, body) = fixture.call("GET", "/api/sessions?limit=100", None);
+        assert_eq!(status, 200, "{body}");
+    }
+
+    let (sender, receiver) = mpsc::channel();
+    let mut workers = Vec::with_capacity(READERS);
+    for _ in 0..READERS {
+        let fixture = Arc::clone(&fixture);
+        let sender = sender.clone();
+        workers.push(thread::spawn(move || {
+            let mut local = Vec::with_capacity(PER_READER);
+            for _ in 0..PER_READER {
+                let started = Instant::now();
+                let (status, body) = fixture.call("GET", "/api/sessions?limit=100", None);
+                local.push(started.elapsed());
+                assert_eq!(status, 200, "{body}");
+                let value: Value = serde_json::from_str(&body).expect("json");
+                assert_eq!(
+                    value["sessions"].as_array().map(Vec::len),
+                    Some(100),
+                    "concurrent list returned the wrong count"
+                );
+            }
+            for sample in local {
+                sender.send(sample).expect("send sample");
+            }
+        }));
+    }
+    drop(sender);
+    for worker in workers {
+        worker.join().expect("concurrent reader panicked");
+    }
+    let mut samples: Vec<Duration> = receiver.iter().collect();
+    assert_eq!(samples.len(), READERS * PER_READER);
+    samples.sort_unstable();
+    let p50 = percentile(&samples, 50);
+    let p95 = percentile(&samples, 95);
+    eprintln!("list_sessions_100_concurrent p50={p50:?} p95={p95:?}");
+    assert!(
+        p95 < Duration::from_millis(250),
+        "concurrent p95 {p95:?} exceeds the 250 ms budget"
     );
 }

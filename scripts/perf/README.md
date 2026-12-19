@@ -12,8 +12,14 @@
 ## 命令
 
 ```powershell
-# 只看模型：必须 --yes，因为会花真实 token
-node scripts/perf/collect.mjs model --yes --samples 3 --max-tokens 96
+# 只看模型：必须 --yes，因为会花真实 token；默认 5 个样本，少给会有抖动警告
+node scripts/perf/collect.mjs model --yes --samples 5 --max-tokens 96
+
+# 确定性多轮工具基线：不花网关 token，验证 tool_search 加载与真实 fs_read
+node scripts/perf/tool_turn.mjs --binary "E:\path\to\h-agent.exe" --workbench general --runs 3
+
+# 写作工作台（已改成核心工具 + 长尾搜索）对照
+node scripts/perf/tool_turn.mjs --binary "E:\path\to\h-agent.exe" --workbench writing --runs 1
 
 # 折我们自己的会话日志
 node scripts/perf/collect.mjs agent --h-agent-sessions "$env:USERPROFILE\.h-agent\sessions"
@@ -35,7 +41,8 @@ node scripts/perf/collect.mjs startup --h-agent-bin "E:\path\to\h-agent.exe" `
 node scripts/perf/collect.mjs all --yes --out E:\agent-target\perf
 ```
 
-`--out` 写 `perf.json` 与 `perf.md`，不指定就只打印 Markdown（`--json` 打印 JSON）。
+`--out` 为 `collect.mjs` 写 `perf.json` 与 `perf.md`，为 `tool_turn.mjs` 写
+`tool-turn.json` 与 `tool-turn.md`；不指定就只打印 Markdown（`--json` 打印 JSON）。
 
 ## 指标口径
 
@@ -46,8 +53,13 @@ node scripts/perf/collect.mjs all --yes --out E:\agent-target\perf
 - `modelMs`：会话日志里 `assistant/message.payload.durationMs` 的和，覆盖整次模型调用。
 - `firstTokenMs`：同一条 `assistant/message` 里记录的首个可见 delta 时间；它通常占
   `modelMs` 的绝大部分，因此报告会单独列出 `TTFT p50` 与平均 TTFT。
-- `systemBytes` / `tools`：`request/context` 记录的系统提示字节数和请求里的工具数；
-  报告里的 `prefix` 列把两者写成 `系统字节/工具数`，用来比较裁剪前后的前缀。
+- `systemBytes` / `toolsBytes` / `tools`：`request/context` 记录的系统提示字节数、工具表
+  wire 字节数和请求里的工具数；报告里的 `prefix` 列写成 `系统字节/工具表字节 · 工具数`，
+  用来比较裁剪前后以及 `tool_search` 加载长尾工具后的前缀增长。
+- `tool_turn.mjs` 的三行检查：真实子进程退出 0 且回答 `TOOL_TURN_OK`；恰好三次模型请求；
+  第二次请求的工具表包含 `browser_session`；第三次请求的 `fs_read` 结果包含 `PERF-NOTES-OK`；
+  会话日志的 `request/context` 带 `toolsBytes`。其中 `wall ms` 是本地 loopback 工作量
+  的回归指标，不是网关延迟。
 - `toolMs`：`tool/result.payload.meta.durationMs` 的和。
 - `otherMs`：wall 减去上面两项，包含循环、检查、落盘和测试自身的准备。
 - DSH 的 `modelMs` 用 `assistant/message.time - step/start.time` 折叠；`tokens` 列取
@@ -87,7 +99,9 @@ $env:MAGPIE_API_KEY = 'magpie'
 ```
 
 对照时固定提示词与模型，记录进程 wall、会话日志的 `modelMs`、输入/输出 token；一次样本
-不够，至少跑三轮。网关 TTFT 会抖动，数字只能说明形状，不能当精确 A/B。
+不够，默认采集至少 5 个样本（少于 5 个会给出抖动警告），并尽量在网关空闲时跨分钟取
+中位数。多轮带工具的前缀与循环基线用 `tool_turn.mjs`；DSH 的同条件多轮对照仍需要其 CLI
+用同样的 loopback provider 配置运行，不能拿历史轨迹冒充同条件比赛。
 
 ## 边界
 
@@ -97,4 +111,5 @@ $env:MAGPIE_API_KEY = 'magpie'
   按 magic 切帧再逐帧解；不切帧只会看到一条 session 头。
 - DSH 轨迹来自不同 provider/model，不是同条件比赛。它只能说明“参考实现的形状”，
   不能证明“我们的模型比 DSH 快”。
-- 单测：`node --test scripts/perf/lib.test.mjs`。
+- 单测：`node --test scripts/perf/lib.test.mjs`；`tool_turn.mjs` 的端到端验证需要先编译
+  `h-agent` 二进制，用 `--binary` 指定。

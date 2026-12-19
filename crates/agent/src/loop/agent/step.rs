@@ -725,10 +725,10 @@ impl Agent {
             // The tool table gets its own digest because a name list cannot see an
             // edited description, and that edit rewrites the cached prefix just as
             // surely as adding a tool.
-            let tools_fingerprint = if req.tools.is_empty() {
-                String::new()
+            let (tools_fingerprint, tools_bytes) = if req.tools.is_empty() {
+                (String::new(), 0)
             } else {
-                h_agent_llm::tools_fingerprint(&req.tools)
+                h_agent_llm::tools_fingerprint_and_bytes(&req.tools)
             };
             let _ = self.emit(
                 turn,
@@ -742,6 +742,7 @@ impl Agent {
                     system_bytes,
                     system_fingerprint: &system_fingerprint,
                     tools_fingerprint: &tools_fingerprint,
+                    tools_bytes,
                     pruned: *pruned,
                     policy: &self.opt.cache,
                     context_parts: flags

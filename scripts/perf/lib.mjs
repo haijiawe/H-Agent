@@ -121,6 +121,7 @@ export function foldAgentEvents(events, meta = {}) {
   let firstTokenMs = 0;
   const firstTokens = [];
   let systemBytes = 0;
+  let toolsBytes = 0;
   let toolCount = 0;
 
   for (const event of events) {
@@ -143,6 +144,7 @@ export function foldAgentEvents(events, meta = {}) {
       case "request/context": {
         const payload = event.payload ?? {};
         systemBytes = payloadNumber(payload, "systemBytes");
+        toolsBytes = payloadNumber(payload, "toolsBytes");
         toolCount = payloadNumber(payload, "tools");
         break;
       }
@@ -198,6 +200,7 @@ export function foldAgentEvents(events, meta = {}) {
     firstTokenMs,
     firstTokenP50: percentile(firstTokens, 50),
     systemBytes,
+    toolsBytes,
     toolCount,
     events: events.length,
     skippedLines: meta.skippedLines ?? 0,
@@ -500,7 +503,7 @@ async function postStream({ url, headers, body, timeoutMs }) {
 export async function probeModel(options) {
   const {
     config,
-    samples = 3,
+    samples = 5,
     promptWords = 40,
     maxTokens = 96,
     effort = config.reasoningEffort,
@@ -674,7 +677,7 @@ export function renderMarkdown(report) {
       milliseconds(session.wallMs),
       session.toolErrors,
       `${session.inputTokens}/${session.outputTokens}`,
-      `${session.systemBytes}B/${session.toolCount}t`,
+      `${session.systemBytes}/${session.toolsBytes}B · ${session.toolCount}t`,
     ]);
     out.push(
       table(
@@ -689,7 +692,7 @@ export function renderMarkdown(report) {
           "wall",
           "tool errors",
           "tokens",
-          "prefix",
+          "prefix sys/tools",
         ],
         rows,
       ),

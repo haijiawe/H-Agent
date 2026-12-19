@@ -32,7 +32,7 @@ Flags:
   --yes                  allow the model probe to spend tokens
   --config <path>        h-agent config (default ~/.h-agent/config.json)
   --model <id>           override the configured model
-  --samples <n>          model samples (default 3)
+  --samples <n>          model samples (default 5; use at least 5 for a stable median)
   --prompt-words <n>     requested paragraph length (default 40)
   --max-tokens <n>       completion cap (default 96)
   --effort <level>       reasoning effort; empty means provider default
@@ -85,7 +85,7 @@ function parseArgs(argv) {
     json: false,
     config: defaultConfigPath(),
     model: "",
-    samples: 3,
+    samples: 5,
     promptWords: 40,
     maxTokens: 96,
     effort: "",
@@ -228,6 +228,12 @@ async function main() {
       return die(`config: ${error.message}`);
     }
     process.stderr.write(`perf: probing ${config.model} at ${config.baseUrl} (${options.samples} samples)\n`);
+    if (options.samples < 5) {
+      warn(
+        report,
+        `model probe uses ${options.samples} sample(s); fewer than 5 makes the TTFT median sensitive to one slow gateway response`,
+      );
+    }
     try {
       report.modelProbe = await probeModel({
         config,

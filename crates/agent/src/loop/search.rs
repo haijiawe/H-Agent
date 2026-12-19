@@ -29,6 +29,8 @@ const MAX_RESULTS: usize = 5;
 /// policy table, which is how a label stops outliving the tool it names.
 pub const LABELS: &[(&str, &[&str])] = &[
     ("repo_map", &["仓库结构", "代码地图", "项目结构", "符号表"]),
+    ("data_inspect", &["表格", "数据", "CSV", "Excel"]),
+    ("fs_apply_patch", &["补丁", "批量改", "patch"]),
     ("read_image", &["看图", "图片", "截图", "图像"]),
     ("read_pdf", &["PDF", "PDF文档", "文档"]),
     ("read_media", &["音视频", "媒体", "视频", "音频"]),

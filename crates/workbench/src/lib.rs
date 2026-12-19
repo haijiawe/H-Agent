@@ -122,6 +122,29 @@ mod tests {
         assert!(coding.core.iter().any(|name| name == "shell"));
         assert!(!coding.core.iter().any(|name| name == "batch"));
         assert_eq!(set.get("writing").expect("writing").dock, Dock::Manuscript);
+        let writing = set.get("writing").expect("writing");
+        assert!(
+            writing.search,
+            "writing must keep its long-tail tool schemas behind tool_search"
+        );
+        assert!(
+            writing.core.len() <= 10,
+            "writing core must stay a small always-on set, got {:?}",
+            writing.core
+        );
+        for name in ["fs_read", "fs_write", "fs_edit", "present"] {
+            assert!(
+                writing.core.iter().any(|tool| tool == name),
+                "writing core must carry {name}"
+            );
+        }
+        assert!(
+            !writing
+                .core
+                .iter()
+                .any(|name| name == "shell" || name == "worktree"),
+            "writing must not promote denied tools into core"
+        );
         for pack in set.workbenches() {
             assert!(pack.builtin);
             assert!(

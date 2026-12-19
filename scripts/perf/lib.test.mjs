@@ -30,7 +30,7 @@ test("summarize reports nearest-rank percentiles", () => {
 test("agent events split wall time into model, tool, and other", () => {
   const events = [
     { type: "turn/start", ts: 1000 },
-    { type: "request/context", ts: 1100, payload: { systemBytes: 2400, tools: 3 } },
+    { type: "request/context", ts: 1100, payload: { systemBytes: 2400, toolsBytes: 900, tools: 3 } },
     {
       type: "assistant/message",
       ts: 2000,
@@ -56,6 +56,7 @@ test("agent events split wall time into model, tool, and other", () => {
   assert.equal(result.firstTokenMs, 1800);
   assert.equal(result.firstTokenP50, 1800);
   assert.equal(result.systemBytes, 2400);
+  assert.equal(result.toolsBytes, 900);
   assert.equal(result.toolCount, 3);
 });
 
