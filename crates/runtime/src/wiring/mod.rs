@@ -842,18 +842,20 @@ fn register_unique_with_rule(
 /// plugin the active mode names in `plugins:` is a requirement: failing to load
 /// it refuses the turn instead of silently dropping a capability the mode
 /// promised.
+type PluginRegistration = (
+    Option<Arc<h_agent_plugin::Host>>,
+    h_agent_agent::Hooks,
+    Vec<String>,
+    String,
+);
+
 fn register_plugins(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
     bridge_rules: &mut Vec<h_agent_tool::Rule>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
-) -> h_agent_core::Result<(
-    Option<Arc<h_agent_plugin::Host>>,
-    h_agent_agent::Hooks,
-    Vec<String>,
-    String,
-)> {
+) -> h_agent_core::Result<PluginRegistration> {
     // --- Plugins -----------------------------------------------------------
     // A plugin is a child process the operator named in `plugins.enabled` or
     // the active mode named in its `plugins:` list. The host is started here but

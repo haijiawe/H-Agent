@@ -722,7 +722,7 @@ impl Admin for Control {
             );
         }
         h_agent_runtime::wiring::plugin_support::save_mode_config(&self.data_dir, pack, &entries)
-            .map_err(|message| map_mode_plugin_error(message))?;
+            .map_err(map_mode_plugin_error)?;
         crate::capabilities_epoch::bump();
         self.mode_plugins_view(pack)
     }

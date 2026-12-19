@@ -78,48 +78,10 @@ export interface WorkbenchInfo {
   skills: string[];
   experts: string[];
   plugins?: string[];
-  ptcRoot?: boolean;
+  ptc_root?: boolean;
   model?: string;
   builtin: boolean;
   path: string;
-}
-
-export interface PluginUi {
-  entry: string;
-  title?: string;
-}
-
-export interface WorkbenchPluginDetail {
-  id: string;
-  name: string;
-  description: string;
-  tools: string[];
-  prompt?: string;
-  mode?: string;
-  source?: string;
-  status?: string;
-  version?: string;
-  permissions?: string[];
-  ui?: PluginUi;
-}
-
-export interface PluginInfo {
-  id: string;
-  name: string;
-  source: string;
-  status: string;
-  description: string;
-  version?: string;
-  tools?: string[];
-  permissions?: string[];
-  ui?: PluginUi;
-  path?: string;
-}
-
-export interface PluginCatalog {
-  plugins: PluginInfo[];
-  errors?: string[];
-  notes?: string[];
 }
 
 export interface WorkbenchDetail {
@@ -144,6 +106,73 @@ export interface WorkbenchDetail {
   resolvedPrompt?: string;
   builtin: boolean;
   path: string;
+}
+
+export interface WorkbenchPluginDetail {
+  id: string;
+  name: string;
+  description: string;
+  tools: string[];
+  prompt?: string;
+  mode?: string;
+  source?: string;
+  status?: string;
+  version?: string;
+  permissions?: string[];
+  ui?: PluginUi;
+}
+
+export interface WorkbenchPluginsConfig {
+  slug: string;
+  path: string;
+  plugins: WorkbenchPluginConfig[];
+}
+
+export interface WorkbenchPluginConfig {
+  id: string;
+  name: string;
+  description: string;
+  status?: string;
+  version?: string;
+  declaredPermissions?: string[];
+  permissions?: string[];
+  config: unknown;
+  env?: Record<string, string>;
+}
+
+export interface WorkbenchPluginsDraft {
+  plugins: WorkbenchPluginConfigDraft[];
+}
+
+export interface WorkbenchPluginConfigDraft {
+  id: string;
+  config: unknown;
+  env: Record<string, string>;
+  permissions?: string[];
+}
+
+export interface PluginUi {
+  entry: string;
+  title?: string;
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  source: string;
+  status: string;
+  description: string;
+  version?: string;
+  tools?: string[];
+  permissions?: string[];
+  ui?: PluginUi;
+  path?: string;
+}
+
+export interface PluginCatalog {
+  plugins: PluginInfo[];
+  errors?: string[];
+  notes?: string[];
 }
 
 export interface WorkbenchDraft {
