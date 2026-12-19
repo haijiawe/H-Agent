@@ -7,7 +7,7 @@
 本地优先 · 单二进制 · 只追加事件日志 · 有边界的自我进化
 
 [![ci](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml)
-[![version](https://img.shields.io/badge/version-0.2.1-0a4a57.svg)](Cargo.toml)
+[![version](https://img.shields.io/badge/version-1.0.1-0a4a57.svg)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/rust-2021%20%7C%20MSRV%201.100.1-orange.svg)](Cargo.toml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
@@ -21,7 +21,7 @@
 
 <p align="center"><sub>真实两轮会话：左侧历史会话与最近活动，中间是会话、工具与计划，右侧是子代理团队、任务计划、上下文账和本轮改动。</sub></p>
 
-> **H-Agent 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **0.2.1**。其他项目可以按需接入：Rust 项目同进程嵌入 `h-agent-kernel`，任意语言用 `h-agent web` 做 sidecar，并通过功能模块清单勾选自己要的能力。
+> **H-Agent 不是又一个聊天壳。** 它是一个本地优先的通用 Agent 宿主：模型线路、会话存储、工具执行、沙箱、审批、Web 控制台和自我进化都在同一个可执行文件里；默认只监听 `127.0.0.1`。默认工作台是「通用」，编程只是其中一个可切换的 profile。当前版本 **1.0.1**。其他项目可以按需接入：Rust 项目同进程嵌入 `h-agent-kernel`，任意语言用 `h-agent web` 做 sidecar，并通过功能模块清单勾选自己要的能力。
 
 ## 30 秒认识
 

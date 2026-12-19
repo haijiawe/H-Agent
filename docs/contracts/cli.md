@@ -26,7 +26,7 @@ the Rust signatures live in the crates' README.md files.
 > ② 本文对应的那一节。只改代码不改本文，或者只改本文不改代码，都会红。
 
 Status: **normative for the commands that exist today**, as implemented by the
-Rust binary at version `0.2.1`. Anything not in [§2](#2-commands-that-exist-today)
+Rust binary at version `1.0.1`. Anything not in [§2](#2-commands-that-exist-today)
 is not part of the CLI.
 
 Everything below was verified by running the built binary; the exact byte
@@ -55,7 +55,7 @@ agent <command> [flags]
   `h-agent chat --approve=prompt`, which reads one line per tool approval
   (§2.3, "Tools and approvals").
   Every other command ignores stdin and never blocks waiting for input.
-- Version string: `0.2.1` (from the workspace package version). Commit: the
+- Version string: `1.0.1` (from the workspace package version). Commit: the
   short git SHA injected by the release build (`H_AGENT_BUILD_COMMIT`), or
   `unknown` for a working-tree build. Both are printed; the version follows the
   source tree, the release commit is stamped at build time.
@@ -142,7 +142,7 @@ directory, the workspace or the network, so it works in a broken environment.
 stdout, exactly one line:
 
 ```text
-h-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
+h-agent 1.0.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
 ```
 
 Format: `h-agent {version} ({commit}) {os}/{arch} {rustVersion}` followed by
@@ -840,7 +840,7 @@ the exit code**; `warn` and `skip` do not.
 #### Text output
 
 ```text
-h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
+h-agent 1.0.1 (unknown)  windows/amd64  go1.27.0
 config     C:\Users\Administrator\.h-agent\config.json
 workspace  D:\魔改版Agent框架\h
 
@@ -901,7 +901,7 @@ A single JSON object, 2-space indented, followed by one `\n`:
 
 ```json
 {
-  "version": "0.2.1 (unknown)",
+  "version": "1.0.1 (unknown)",
   "os": "windows",
   "arch": "amd64",
   "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
@@ -930,7 +930,7 @@ Schema:
 
 | Member | Type | Presence | Meaning |
 | --- | --- | --- | --- |
-| `version` | string | always | `Version` composed with the commit, exactly `"0.2.1 (unknown)"` for this build. Note this is the whole version line's first group, not the bare `0.2.1` that `--version` prints in front of it. |
+| `version` | string | always | `Version` composed with the commit, exactly `"1.0.1 (unknown)"` for this build. Note this is the whole version line's first group, not the bare `1.0.1` that `--version` prints in front of it. |
 | `os` | string | always | Target operating system (`std::env::consts::OS`). |
 | `arch` | string | always | Target CPU architecture (`std::env::consts::ARCH`). |
 | `rustVersion` | string | always | Rust compiler version used to build the binary. |

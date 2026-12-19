@@ -25,7 +25,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "archcheck"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "serde_json",
 ]
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-agent"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-context",
  "h-agent-core",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-bench"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-agent",
  "h-agent-core",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-cli"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "ctrlc",
  "getrandom 0.3.4",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-config"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-context"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde_json",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-core"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -262,14 +262,14 @@ dependencies = [
 
 [[package]]
 name = "h-agent-e2e"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "h-agent-exec"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "libc",
@@ -278,11 +278,11 @@ dependencies = [
 
 [[package]]
 name = "h-agent-experts"
-version = "0.2.1"
+version = "1.0.1"
 
 [[package]]
 name = "h-agent-goal"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde_json",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-kernel"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-agent",
  "h-agent-config",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-llm"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "rustls",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-market"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "h-agent-net",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-mcp"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "rustls",
  "rustls-pki-types",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-net"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "rustls",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-plugin"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-mcp",
  "serde",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-protocol"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-run"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde",
@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-runtime"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-agent",
  "h-agent-config",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-sandbox"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-schedule"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "serde",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-server"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "flate2",
  "h-agent-agent",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-session"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "rusqlite",
@@ -443,11 +443,11 @@ dependencies = [
 
 [[package]]
 name = "h-agent-skill"
-version = "0.2.1"
+version = "1.0.1"
 
 [[package]]
 name = "h-agent-store"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "h-agent-protocol",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-subagent"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-agent",
  "h-agent-core",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-team"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "h-agent-exec",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-tool"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "flate2",
  "h-agent-core",
@@ -499,11 +499,11 @@ dependencies = [
 
 [[package]]
 name = "h-agent-workbench"
-version = "0.2.1"
+version = "1.0.1"
 
 [[package]]
 name = "h-agent-ws"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "h-agent-core",
  "h-agent-server",

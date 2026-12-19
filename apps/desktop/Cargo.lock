@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "h-agent-desktop"
-version = "0.2.1"
+version = "1.0.1"
 dependencies = [
  "tauri",
  "tauri-build",

@@ -278,7 +278,7 @@ A request with a valid token (the same `Authorization: Bearer <token>` or
 `h_agent_token` cookie as `/api/*`) also gets the build version and uptime:
 
 ```json
-{"status":"ok","protocol":1,"version":"0.2.1","uptimeMs":123456}
+{"status":"ok","protocol":1,"version":"1.0.1","uptimeMs":123456}
 ```
 
 Used by a supervisor process. It must not touch the filesystem or the log, and
@@ -3611,7 +3611,7 @@ added; unknown codes must be handled as their HTTP status category.
 - Responses may add members at any time; clients MUST ignore unknown members.
   Clients MUST NOT fail on an unknown event `type` (it is passed through).
 - The `version` field in an authenticated `/healthz` response is the build
-  version (`0.2.1` style) and is **not** the protocol version; do not gate
+  version (`1.0.1` style) and is **not** the protocol version; do not gate
   features on it.
 - The spec is authoritative where it is explicit, but the eventual implementation
   plus its conformance tests are the truth (`AGENTS.md`): when they disagree, fix

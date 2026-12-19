@@ -284,7 +284,7 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
   return {
     source: 'demo',
     workspace: 'H-Agent',
-    version: '0.2.1',
+    version: '1.0.1',
     sessions: demoSessions,
     activeSessionId: spec.id,
     title: spec.title,

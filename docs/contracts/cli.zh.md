@@ -26,7 +26,7 @@ the Rust signatures live in the crates' README.md files.
 > `crates/cli/tests/cli/observability.rs` 的 `usage_is_byte_equal_to_the_frozen_contract` 会逐字节比对它；
 > ② 本文对应的那一节。只改代码不改本文，或者只改本文不改代码，都会红。
 
-状态：**对今天存在的命令具有规范性**，由当前 Rust 二进制在版本 `0.2.1` 下实现。
+状态：**对今天存在的命令具有规范性**，由当前 Rust 二进制在版本 `1.0.1` 下实现。
 凡不在 [§2](#2-commands-that-exist-today) 里的内容，都不属于 CLI 的一部分。
 
 下文的一切都是通过运行构建出的二进制验证的；那些确切的字节序列就是从那一次运行里复现的。
@@ -49,7 +49,7 @@ agent <command> [flags]
 - `h-agent` 从不主动索要输入。只有两种调用会读 stdin：不带 prompt 参数的 `h-agent chat`，它读到
   EOF（§2.3）；以及 `h-agent chat --approve=prompt`，它每次工具审批读一行（§2.3“工具与审批”）。
   其他所有命令都忽略 stdin，绝不阻塞等待输入。
-- 版本字符串：`0.2.1`（来自 workspace 包版本）。commit：发布构建注入的短 git SHA
+- 版本字符串：`1.0.1`（来自 workspace 包版本）。commit：发布构建注入的短 git SHA
   （`H_AGENT_BUILD_COMMIT`），工作区构建则为 `unknown`。两者都会被打印；版本跟随源码树，
   发布 commit 在构建时写入。
 
@@ -134,7 +134,7 @@ agent <command> [flags]
 stdout，恰好一行：
 
 ```text
-h-agent 0.2.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
+h-agent 1.0.1 (unknown) windows/amd64 rustc 1.100.1 (20ddd0171 2026-11-25)
 ```
 
 格式：`h-agent {version} ({commit}) {os}/{arch} {rustVersion}`，后面跟一个 `\n`。`{rustVersion}`
@@ -711,7 +711,7 @@ flag：
 #### 文本输出
 
 ```text
-h-agent 0.2.1 (unknown)  windows/amd64  go1.27.0
+h-agent 1.0.1 (unknown)  windows/amd64  go1.27.0
 config     C:\Users\Administrator\.h-agent\config.json
 workspace  D:\魔改版Agent框架\h
 
@@ -766,7 +766,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 ```json
 {
-  "version": "0.2.1 (unknown)",
+  "version": "1.0.1 (unknown)",
   "os": "windows",
   "arch": "amd64",
   "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
@@ -795,7 +795,7 @@ SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqli
 
 | 成员 | 类型 | 出现 | 含义 |
 | --- | --- | --- | --- |
-| `version` | string | 总有 | `Version` 与 commit 组合，对这个构建恰好是 `"0.2.1 (unknown)"`。注意这是整条版本行里的第一组，不是 `--version` 打在它前面的那个裸 `0.2.1`。 |
+| `version` | string | 总有 | `Version` 与 commit 组合，对这个构建恰好是 `"1.0.1 (unknown)"`。注意这是整条版本行里的第一组，不是 `--version` 打在它前面的那个裸 `1.0.1`。 |
 | `os` | string | 总有 | 目标操作系统（`std::env::consts::OS`）。 |
 | `arch` | string | 总有 | 目标 CPU 架构（`std::env::consts::ARCH`）。 |
 | `rustVersion` | string | 总有 | 构建二进制时使用的 Rust 编译器版本。 |

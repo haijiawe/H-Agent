@@ -27,7 +27,7 @@
 **不主张**（别从产物里读出比这更多的东西）：
 
 - **不发别的平台。** 特别地，**没有** `windows-arm64`、**没有** `linux-arm64`、**没有** `darwin-amd64`（Intel Mac）二进制。交叉编译目标（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）在开发机上只作为本地的**编译检查**存在（见 Makefile 的 `release` 目标）；两者都没有可用的目标链接器，而 `ring` 需要目标平台的 C 编译器，所以**不主张**有一个能跑起来的交叉链接二进制。`macos-latest` 是 Apple 芯片的 runner，因此只有 `darwin/arm64`。
-- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v0.2.1` 的包自称别的版本或退回工作区构建。
+- **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v1.0.1` 的包自称别的版本或退回工作区构建。
 - **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
 - **没有代码签名，没有公证。** macOS 二进制未签名（见 §7）。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
@@ -40,7 +40,7 @@
 agent <VERSION> (<COMMIT>) <os>/<arch> <rustc>
 ```
 
-对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`。v0.2.1 的发布包前缀形如 `h-agent 0.2.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `h-agent 0.2.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
+对已发布的二进制，`VERSION` 来自 `[workspace.package] version`，`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`。v1.0.1 的发布包前缀形如 `h-agent 1.0.1 (<12位 commit>) `；工作区构建没有注入 commit，所以显示 `h-agent 1.0.1 (unknown) `。`<os>/<arch>` 反映二进制**为哪个平台构建**（`windows/amd64`、`linux/amd64`、`darwin/arm64`），`<rustc>` 是 `crates/cli/build.rs` 捕获的编译器版本。CI 会断言这个形状、预期的 OS/arch、版本号和注入的 commit，并在发布时核对 tag 与 workspace 版本一致。
 
 ## 4. 本地构建
 
@@ -162,7 +162,7 @@ h-agent chat     # 交互式会话
 
 发布没有安装器或数据库迁移，回滚就是换回上一版二进制；但新版本可能已经往数据目录写入了旧版本读不懂的内容，所以升级前先留一份备份：
 
-1. **升级前备份**：先停掉正在运行的宿主（有 daemon 时 `h-agent daemon stop`，或 Ctrl+C 结束 `h-agent web`）。把当前二进制另存为带版本号的名字（例如 `h-agent-0.2.1.exe`），再复制整个数据目录（`$H_AGENT_HOME`，未设置时是 `~/.h-agent` / `%USERPROFILE%\.h-agent`，至少包含 `config.json` 和保存会话日志的子目录）到带时间戳的备份目录。记下备份时间、原版本号（`h-agent --version`）和数据目录路径；本文不假定存在自动化备份系统。
+1. **升级前备份**：先停掉正在运行的宿主（有 daemon 时 `h-agent daemon stop`，或 Ctrl+C 结束 `h-agent web`）。把当前二进制另存为带版本号的名字（例如 `h-agent-1.0.1.exe`），再复制整个数据目录（`$H_AGENT_HOME`，未设置时是 `~/.h-agent` / `%USERPROFILE%\.h-agent`，至少包含 `config.json` 和保存会话日志的子目录）到带时间戳的备份目录。记下备份时间、原版本号（`h-agent --version`）和数据目录路径；本文不假定存在自动化备份系统。
 2. **回滚步骤**：停掉新版本；用上一版 release 的 `SHA256SUMS` 校验并恢复备份的二进制（Unix 上恢复可执行权限）；如果新版本运行过，删掉或移走当前数据目录，把升级前的数据目录备份复制回去；再启动并用 `h-agent --version` 和 `GET /healthz` 确认版本与存活状态。会话日志是升级时唯一需要跨版本保留的状态，配置文件里若手动改过 provider 设置，请自行确认是否保留新改动。
 
 ## 7. macOS：未签名二进制
