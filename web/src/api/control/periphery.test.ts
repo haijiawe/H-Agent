@@ -128,12 +128,13 @@ describe('periphery parsers', () => {
     expect(forge.bindings[0]).toMatchObject({ id: 'pr_1', provider: 'gitlab', repo: 'g/r', number: 7 });
 
     const computer = parseComputerReport({
-      policy: { mode: 'allowlist', allowedApps: ['chrome.exe'], allowedWindows: [], authorizedApps: ['notepad.exe'], allowSystemInput: true },
+      policy: { mode: 'allowlist', allowedApps: ['chrome.exe'], allowedWindows: [], authorizedApps: ['notepad.exe'], authorizedWindows: ['* - Notepad'], allowSystemInput: true },
       activity: [{ ts: 1, action: 'click', target: 'x', allowed: false, reason: 'denied', callId: 'c' }],
       mode: 'allowlist',
     });
     expect(computer.policy.mode).toBe('allowlist');
     expect(computer.policy.authorizedApps).toEqual(['notepad.exe']);
+    expect(computer.policy.authorizedWindows).toEqual(['* - Notepad']);
     expect(computer.policy.allowSystemInput).toBe(true);
     expect(computer.activity[0]).toMatchObject({ action: 'click', allowed: false });
 
@@ -193,6 +194,7 @@ describe('periphery api calls', () => {
       allowedApps: ['a'],
       allowedWindows: [],
       authorizedApps: ['b'],
+      authorizedWindows: ['* - Notepad'],
       allowSystemInput: true,
     }, client);
     await connectConnectorAccount({ id: 'work', connector: 'feishu', label: 'Work' }, client);

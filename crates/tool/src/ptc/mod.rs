@@ -18,13 +18,14 @@
 //! bridge is a trait, and the registry wiring is what adapts it.
 
 pub mod agents;
+pub mod background;
 pub mod tool;
 
 pub use agents::{install_agents, installed_agents, AgentRun, AgentSlot, AgentSpec, ScriptAgents};
 pub use tool::{
-    install, RunScriptTool, Slot, CODE_AGENTS_REFUSED, CODE_NOT_ENABLED, CODE_SCRIPT_FAILED,
-    DEFAULT_MEMORY_BYTES, DEFAULT_WALL, LOG_ROW_BYTES, MAX_RESULT_BYTES, SCRIPT_AGENTS_META,
-    SCRIPT_CALLS_META, SCRIPT_RUN_META, SCRIPT_TOOL,
+    install, install_cancel, CancelSlot, RunScriptTool, Slot, CODE_AGENTS_REFUSED,
+    CODE_NOT_ENABLED, CODE_SCRIPT_FAILED, DEFAULT_MEMORY_BYTES, DEFAULT_WALL, LOG_ROW_BYTES,
+    MAX_RESULT_BYTES, SCRIPT_AGENTS_META, SCRIPT_CALLS_META, SCRIPT_RUN_META, SCRIPT_TOOL,
 };
 
 use std::cell::RefCell;

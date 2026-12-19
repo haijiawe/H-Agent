@@ -583,6 +583,7 @@ export const ZH_SETTINGS: Record<string, string> = {
   "settings.periphery.computer.allowedWindows": "允许的窗口标题（每行一个，支持 * 通配）",
   "settings.periphery.computer.allowlistHint": "白名单模式下，进程或窗口标题匹配任意一条才放行；空列表表示全部拒绝。",
   "settings.periphery.computer.authorizedApps": "允许控制的进程（每行一个，支持 * 通配；留空回退到允许的进程）",
+  "settings.periphery.computer.authorizedWindows": "允许控制的窗口标题（每行一个，支持 * 通配；命中标题的窗口即使进程不在上方列表中也可操作）",
   "settings.periphery.computer.allowSystemInput": "允许模拟鼠标键盘输入",
   "settings.periphery.computer.allowSystemInputHint": "默认关闭。开启后模型仍需先观察窗口再操作，并在输入后重新观察。",
   "settings.periphery.computer.saved": "策略已保存",

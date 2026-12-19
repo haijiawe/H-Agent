@@ -686,6 +686,7 @@ export interface ComputerPolicy {
   allowedApps: string[];
   allowedWindows: string[];
   authorizedApps: string[];
+  authorizedWindows: string[];
   allowSystemInput: boolean;
 }
 
@@ -713,6 +714,7 @@ function parsePolicy(value: unknown): ComputerPolicy {
     allowedApps: strings(row?.allowedApps),
     allowedWindows: strings(row?.allowedWindows),
     authorizedApps: strings(row?.authorizedApps),
+    authorizedWindows: strings(row?.authorizedWindows),
     allowSystemInput: flag(row?.allowSystemInput, false),
   };
 }

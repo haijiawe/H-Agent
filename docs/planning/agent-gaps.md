@@ -44,13 +44,13 @@
 >
 > **2026-12-19 补记（DSH 外围包通用逻辑落地）**：把上一轮调研的七条可吸收通用逻辑实现到本树——
 > ① 子代理进程后端 v2（握手/取消/停止原因 `StopReason`/安全诊断/敏感环境变量清洗，保留 v1 兼容，`crates/subagent/src/runner/backend.rs` + `crates/cli/src/collaboration/subagent_cmd.rs`）；
-> ② PTC 脚本语义（`StopReason`、结构化 `ScriptOutcome`、`phase`/`log` 进度各 128 条 + `droppedProgress`、宿主取消/超时中断、`meta.scriptRun` 始终存在，`crates/tool/src/ptc/`）；
-> ③ 电脑操作治理层（`authorizedApps` 独立授权、`allowSystemInput` 默认关闭、写前观察 `computer_observe_first`、动作后待复观察、输入台账与取消/出错 `release_inputs`、`action=release`，`crates/tool/src/builtin/runtime/computer*.rs` + `crates/exec/src/desktop/computer.rs`）；
-> ④ 持久终端工具（session 归属 agent 所有权校验 `pty_forbidden`、单活跃发送 `pty_send_active`、read/write 等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`accepted`、kill 等待进程退出，`crates/tool/src/builtin/runtime/pty.rs`）；
+> ② PTC 脚本语义（`StopReason`、结构化 `ScriptOutcome`、`phase`/`log` 进度各 128 条 + `droppedProgress`、宿主取消/超时中断、`meta.scriptRun` 始终存在；`runInBackground` 把整段脚本作为持久作业写入 `<workspace>/.h-agent/runs` 的 `ptc` 记录，带独立取消令牌、租约心跳与 `job`/`cancel`/`list` 控制，兼容 `job action=runs`/`job kill`，`crates/tool/src/ptc/`）；
+> ③ 电脑操作治理层（`authorizedApps` 独立授权、`authorizedWindows` 窗口级持久授权、`allowSystemInput` 默认关闭、写前观察 `computer_observe_first`、动作后待复观察、输入台账与取消/出错 `release_inputs`、`action=release`，`crates/tool/src/builtin/runtime/computer*.rs` + `crates/exec/src/desktop/computer.rs`）；
+> ④ 持久终端工具（session 归属 agent 所有权校验 `pty_forbidden`、单活跃发送 `pty_send_active`、read/write 等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`stdin_read`/`accepted`、Linux procfs 输入等待推断 `InferStdinRead`、kill 等待进程退出，`crates/tool/src/builtin/runtime/pty.rs` + `crates/exec/src/process/pty*.rs`）；
 > ⑤ `h-agent sdk` stdio JSON-RPC 2.0 入口（`initialize`/`session/new|resume|list|prompt|cancel|close`/`ping`/`shutdown`，流式 `session/delta`/`session/event` 通知与 `session/turnFinished` 停止原因，`crates/cli/src/sdk/mod.rs`）；
 > ⑥ 连接器账号生命周期与固定版本校验（`accounts.json`、租约 `ACCOUNT_BUSY`、受信主机 https 校验 `untrusted_host`、`--pinned-version/--skill-commit/--skill-digest/--trusted-host`、`verify`/`accounts`/`connect`/`disconnect`/`run-account`，`crates/cli/src/periphery/connector.rs`）；
 > ⑦ Office `office_render`（pdf/png 渲染 + 缺失字体诊断）与 `office_recalculate`（xlsx 公式重算、临时 profile、不改输入、输出可读校验，`crates/cli/src/office/office_external.rs`）。
-> 同步前端设置页（电脑策略字段、连接器固定版本校验与账号管理）与契约文档。仍保留的边界：PTC 后台作业 `runInBackground` 未做；`RunScriptTool` 取消探针已提供 API 但运行时装配尚未每轮注入；pty 未区分 `InferStdinRead`；电脑应用授权按进程名通配、未做窗口级持久化；Office 外部转换依赖本机 LibreOffice。
+> 同步前端设置页（电脑策略字段含 `authorizedWindows`、连接器固定版本校验与账号管理）与契约文档。`Host` 装配时把会话取消令牌通过 `Runtime::bind_cancel` 写入 `RunScriptTool` 取消槽，用户取消会同时中断正在运行的脚本，不再只停模型流。仍保留的边界：Office 外部转换依赖本机 LibreOffice；`stdin_read` 推断只在 Linux procfs 上可用（Windows/macOS 回退为 `inferred_idle`）；后台脚本的内层调用明细保存在 run record 中，不重放为主会话实时事件；`h-agent sdk` 走 stdio JSON-RPC 2.0，未做 ACP 线协议。
 >
 > **H-Agent 波（2026-11-20，参照 DSH 但按「比他好」重做）**：H1 `request/context` 记实际生效的采样参数与系统提示指纹（DSH 只记 provider/model）`5cc02ed`；H2 `turn/end.cancelledBy` 把停止原因**写进日志**（DSH 只在内存）`226921d`；H3 `h-agent-goal` 拆 `domain`/`fold`/`runtime` 且轮次决策变**纯函数** `next(snapshot)`（DSH 是异步有状态 driver），`Superseded` 与 `Ended` 分开 `45bfa5c`；H4 `h-agent web` 每轮后抽干队列 `b4be25d`；H5 `session/archived` + `h-agent session archive` + 归档祖先拒跑（把 `archive-admission` 做出来）`f74ecbf`；H6 用**证据测试**替代 `deepFreeze` `474677b`；H7 每会话一个常驻 `Agent` 跨轮复用（`host_builds` 计数证明只装配一次）。
 >

@@ -557,6 +557,7 @@ export const EN_EXTRA_SETTINGS: Record<string, string> = {
   "settings.periphery.computer.allowedWindows": "Allowed window titles (one per line, * wildcard)",
   "settings.periphery.computer.allowlistHint": "In allowlist mode a process or window title must match one entry; an empty list denies everything.",
   "settings.periphery.computer.authorizedApps": "Authorized control processes (one per line, * wildcard; empty falls back to allowed processes)",
+  "settings.periphery.computer.authorizedWindows": "Authorized control windows (one per line, * wildcard; a matching title can be driven even if its process is not listed above)",
   "settings.periphery.computer.allowSystemInput": "Allow synthetic mouse and keyboard input",
   "settings.periphery.computer.allowSystemInputHint": "Off by default. Even when on, the model must observe a window before acting and re-observe after input.",
   "settings.periphery.computer.saved": "Policy saved",

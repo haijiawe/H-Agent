@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 use crate::contract::{Call, Result, Tool, CODE_CANCELLED, CODE_TIMEOUT, ERR_BAD_ARGS};
 use crate::executor::Executor;
 use crate::ptc::agents::{installed_agents, AgentRun, AgentSlot, AgentSpec, ScriptAgents};
-use crate::ptc::{self, Bridge, Budget};
+use crate::ptc::{self, background, Bridge, Budget};
 
 /// The name the model calls.
 pub const SCRIPT_TOOL: &str = "run_script";
@@ -99,6 +99,16 @@ pub type Slot = Arc<Mutex<Option<Arc<Executor>>>>;
 /// time. An unset slot means "nothing asks this script to stop early".
 pub type CancelSlot = Arc<Mutex<Option<ptc::CancelProbe>>>;
 
+/// Publish (or clear) the cancellation probe in a slot. Hosts call this once
+/// with a closure over their per-session cancellation token; the proof is
+/// read at call time, so a token reset between turns needs no reinstall.
+pub fn install_cancel(slot: &CancelSlot, probe: Option<ptc::CancelProbe>) {
+    match slot.lock() {
+        Ok(mut guard) => *guard = probe,
+        Err(poisoned) => *poisoned.into_inner() = probe,
+    }
+}
+
 fn installed_cancel(slot: &CancelSlot) -> Option<ptc::CancelProbe> {
     match slot.lock() {
         Ok(guard) => guard.clone(),
@@ -148,10 +158,7 @@ impl RunScriptTool {
     /// bytecode instructions. A host that has no token can simply leave it
     /// unset; a script then ends on its own deadline or normal completion.
     pub fn set_cancel(&self, probe: Option<ptc::CancelProbe>) {
-        match self.cancel.lock() {
-            Ok(mut guard) => *guard = probe,
-            Err(poisoned) => *poisoned.into_inner() = probe,
-        }
+        install_cancel(&self.cancel, probe);
     }
 
     /// The slot form, for wiring that fills it once at build time.
@@ -175,9 +182,22 @@ impl RunScriptTool {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
+    #[serde(default)]
     script: String,
     #[serde(default, rename = "throwOnError")]
     throw_on_error: bool,
+    /// Start the whole script as a durable background job and return its id.
+    #[serde(default, rename = "runInBackground")]
+    run_in_background: bool,
+    /// Poll a background script job started by an earlier call.
+    #[serde(default)]
+    job: String,
+    /// Ask a running background script job to stop.
+    #[serde(default)]
+    cancel: String,
+    /// List background script jobs recorded under this workspace.
+    #[serde(default)]
+    list: bool,
 }
 
 impl Tool for RunScriptTool {
@@ -200,11 +220,13 @@ impl Tool for RunScriptTool {
                 "remaining() reports {remainingMs, calls}. When the session has an agent ",
                 "runner, agent({prompt, name}) starts one child agent and answers ",
                 "{ok, name, text, note}, and agents([...]) runs up to 4 at once and answers ",
-                "one result per spec (at most 64 agents per script); a script may not start a background agent, because it ",
-                "may not outlive this call. The value of the last expression is the tool ",
+                "one result per spec (at most 64 agents per script); a script may not start a background agent; use runInBackground for the whole script. The value of the last expression is the tool ",
                 "result; past 64 KiB it is cut. A script may not call run_script. ",
                 "Use phase(name, detail) and log(message, level) to expose progress; ",
                 "they are recorded with the call (at most 128 events, text clipped). ",
+                "With runInBackground:true the call starts a durable ptc job under .h-agent/runs and ",
+                "returns its jobId immediately; poll with {job}, stop with {cancel}, list with {list}. ",
+                "A background run has its own cancellation token and does not stop with the foreground turn. ",
                 "The run settles with a stop reason: completed, cancelled, timeout, ",
                 "error, or limit."
             )
@@ -219,9 +241,24 @@ impl Tool for RunScriptTool {
                     "throwOnError": {
                         "type": "boolean",
                         "description": "Throw at the first failed tool call instead of returning an ok:false envelope. Default false."
+                    },
+                    "runInBackground": {
+                        "type": "boolean",
+                        "description": "Start the script as a durable background job and return its jobId immediately. Default false."
+                    },
+                    "job": {
+                        "type": "string",
+                        "description": "Return the status and result of a background script job started by an earlier runInBackground call."
+                    },
+                    "cancel": {
+                        "type": "string",
+                        "description": "Ask a running background script job to stop; poll job until it settles."
+                    },
+                    "list": {
+                        "type": "boolean",
+                        "description": "List background script jobs recorded under this workspace."
                     }
                 },
-                "required": ["script"],
                 "additionalProperties": false
             }),
         }
@@ -238,11 +275,20 @@ impl Tool for RunScriptTool {
                 return Result::error(
                     ERR_BAD_ARGS,
                     format!(
-                        "{SCRIPT_TOOL}: invalid arguments: {err}; expected {{\"script\": \"<javascript>\", \"throwOnError\": false}}"
+                        "{SCRIPT_TOOL}: invalid arguments: {err}; expected {{\"script\": \"<javascript>\", \"throwOnError\": false}} or a job control request {{\"job\"|\"cancel\"|\"list\"}}"
                     ),
                 )
             }
         };
+        if !args.job.trim().is_empty() {
+            return background::poll(&call.workspace, &args.job);
+        }
+        if !args.cancel.trim().is_empty() {
+            return background::cancel(&call.workspace, &args.cancel);
+        }
+        if args.list {
+            return background::list(&call.workspace);
+        }
         if args.script.trim().is_empty() {
             return Result::error(
                 ERR_BAD_ARGS,
@@ -262,7 +308,29 @@ impl Tool for RunScriptTool {
         let executor = crate::executor::active_executor()
             .map(Arc::new)
             .unwrap_or(installed);
-
+        if args.run_in_background {
+            let name = script_label(&args.script);
+            let script = args.script;
+            let throw_on_error = args.throw_on_error;
+            let memory_bytes = self.limits.memory_bytes;
+            let wall = self.limits.wall;
+            let call_id = call.id.clone();
+            let workspace = call.workspace.clone();
+            let agents = installed_agents(&self.agents);
+            return background::start(&call.workspace, &call.id, name, move |probe| {
+                execute_script(
+                    executor,
+                    agents,
+                    memory_bytes,
+                    wall,
+                    &call_id,
+                    &workspace,
+                    &script,
+                    throw_on_error,
+                    probe,
+                )
+            });
+        }
         // The parent call's budget is the ceiling; the engine's own wall clock
         // is the other one. Whichever ends first stops the script, and
         // `remaining()` answers with what is left of that.
@@ -270,141 +338,17 @@ impl Tool for RunScriptTool {
             Some(left) => self.limits.wall.min(left),
             None => self.limits.wall,
         };
-        let started = Instant::now();
-        let deadline = started + wall;
-        let specs = executor.specs();
-        let rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-        // Bytes the script pulled out of tools, counted as they arrive. A cost
-        // reader that wants "what did this script read" would otherwise have to
-        // sum rows it truncated, and a row is capped at `LOG_ROW_BYTES`.
-        let read_bytes = Arc::new(AtomicUsize::new(0));
-        let agent_rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-        let script = format!("{}\n{}", tools_prelude(&specs), args.script);
-        let bridge = Script {
-            executor: Arc::clone(&executor),
-            specs,
-            parent: call.id.clone(),
-            workspace: call.workspace.clone(),
-            rows: Arc::clone(&rows),
-            read_bytes: Arc::clone(&read_bytes),
-            calls: 0,
-            throw_on_error: args.throw_on_error,
-            deadline,
-            agents: installed_agents(&self.agents),
-            agent_rows: Arc::clone(&agent_rows),
-            agents_started: 0,
-            agents_failed: 0,
-            cancel: installed_cancel(&self.cancel),
-        };
-        let cancel = installed_cancel(&self.cancel);
-        let outcome = ptc::run_controlled(
-            &script,
-            Box::new(bridge),
-            ptc::Limits {
-                memory_bytes: self.limits.memory_bytes,
-                wall,
-            },
-            cancel,
-        );
-        let recorded = match rows.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        let recorded_agents = match agent_rows.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        let stop_reason = outcome.stop_reason;
-        let progress = outcome.progress.clone();
-        let mut result = match outcome.into_result() {
-            Ok(text) => {
-                let (kept, cut) = head_at(&text, MAX_RESULT_BYTES);
-                if cut {
-                    Result {
-                        output: format!(
-                            "{kept}\n\n[truncated] the script returned {} bytes and only the first {MAX_RESULT_BYTES} are above. Return less: slice the value in the script, or ask a narrower question.",
-                            text.len()
-                        ),
-                        truncated: true,
-                        ..Result::default()
-                    }
-                } else {
-                    Result::ok(kept.to_string())
-                }
-            }
-            Err(message) => {
-                let code = match stop_reason {
-                    ptc::StopReason::Cancelled => CODE_CANCELLED,
-                    ptc::StopReason::Timeout => CODE_TIMEOUT,
-                    _ => CODE_SCRIPT_FAILED,
-                };
-                Result::error(code, format!("{SCRIPT_TOOL}: {message}"))
-            }
-        };
-        // A script that died half way still made the calls it made; the rows
-        // are attached either way so the log never loses a side effect.
-        result.meta.insert(
-            SCRIPT_CALLS_META.to_string(),
-            Value::Array(recorded.clone()),
-        );
-        result
-            .meta
-            .insert("scriptCallCount".to_string(), json!(recorded.len()));
-        result.meta.insert(
-            "scriptBytes".to_string(),
-            json!(read_bytes.load(Ordering::Acquire)),
-        );
-        result.meta.insert(
-            "scriptWallMs".to_string(),
-            json!(started.elapsed().as_millis() as i64),
-        );
-        // The run row is always attached, even when no agent started: the stop
-        // reason and the progress a script reported are facts about this call.
-        let failed_agents = recorded_agents
-            .iter()
-            .filter(|row| row.get("ok").and_then(Value::as_bool) != Some(true))
-            .count();
-        let phases: Vec<Value> = progress
-            .phases
-            .iter()
-            .map(|phase| match &phase.detail {
-                Some(detail) => json!({"name": phase.name, "detail": detail}),
-                None => json!({"name": phase.name}),
-            })
-            .collect();
-        let logs: Vec<Value> = progress
-            .logs
-            .iter()
-            .map(|line| json!({"level": line.level, "message": line.message}))
-            .collect();
-        let mut run_row = json!({
-            "parent": call.id,
-            "agents": recorded_agents.len(),
-            "failed": failed_agents,
-            "ok": stop_reason == ptc::StopReason::Completed && failed_agents == 0,
-            "ms": started.elapsed().as_millis() as i64,
-            "stopReason": stop_reason.as_str(),
-        });
-        if !phases.is_empty() {
-            run_row["phases"] = Value::Array(phases);
-        }
-        if !logs.is_empty() {
-            run_row["logs"] = Value::Array(logs);
-        }
-        if progress.dropped > 0 {
-            run_row["droppedProgress"] = json!(progress.dropped);
-        }
-        result.meta.insert(SCRIPT_RUN_META.to_string(), run_row);
-        // The agents a script started are facts about this call, and the loop is
-        // still the only writer: the rows go back with the result and the loop
-        // turns each into a `workflow/agent`, then closes the run.
-        if !recorded_agents.is_empty() {
-            result.meta.insert(
-                SCRIPT_AGENTS_META.to_string(),
-                Value::Array(recorded_agents),
-            );
-        }
-        result
+        execute_script(
+            executor,
+            installed_agents(&self.agents),
+            self.limits.memory_bytes,
+            wall,
+            &call.id,
+            &call.workspace,
+            &args.script,
+            args.throw_on_error,
+            installed_cancel(&self.cancel),
+        )
     }
 
     /// The script engine polls this deadline between bytecode instructions, so
@@ -413,6 +357,169 @@ impl Tool for RunScriptTool {
     fn timeout(&self) -> Option<Duration> {
         Some(self.limits.wall)
     }
+}
+
+/// A short human label for a background job's name: the first non-empty line
+/// of the script, clipped on a character boundary.
+fn script_label(source: &str) -> String {
+    let line = source
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("script");
+    let clipped: String = line.chars().take(80).collect();
+    if clipped.is_empty() {
+        "script".to_string()
+    } else {
+        clipped
+    }
+}
+
+/// Execute one script to settlement. Shared by the foreground call and a
+/// background worker so both produce the same rows, stop reasons, and result.
+#[allow(clippy::too_many_arguments)]
+fn execute_script(
+    executor: Arc<Executor>,
+    agents: Option<Arc<dyn ScriptAgents>>,
+    memory_bytes: usize,
+    wall: Duration,
+    call_id: &str,
+    workspace: &str,
+    source: &str,
+    throw_on_error: bool,
+    cancel: Option<ptc::CancelProbe>,
+) -> Result {
+    let started = Instant::now();
+    let deadline = started + wall;
+    let specs = executor.specs();
+    let rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    // Bytes the script pulled out of tools, counted as they arrive. A cost
+    // reader that wants "what did this script read" would otherwise have to
+    // sum rows it truncated, and a row is capped at `LOG_ROW_BYTES`.
+    let read_bytes = Arc::new(AtomicUsize::new(0));
+    let agent_rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let script = format!("{}\n{}", tools_prelude(&specs), source);
+    let bridge = Script {
+        executor: Arc::clone(&executor),
+        specs,
+        parent: call_id.to_string(),
+        workspace: workspace.to_string(),
+        rows: Arc::clone(&rows),
+        read_bytes: Arc::clone(&read_bytes),
+        calls: 0,
+        throw_on_error,
+        deadline,
+        agents,
+        agent_rows: Arc::clone(&agent_rows),
+        agents_started: 0,
+        agents_failed: 0,
+        cancel: cancel.clone(),
+    };
+    let outcome = ptc::run_controlled(
+        &script,
+        Box::new(bridge),
+        ptc::Limits { memory_bytes, wall },
+        cancel,
+    );
+    let recorded = match rows.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let recorded_agents = match agent_rows.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let stop_reason = outcome.stop_reason;
+    let progress = outcome.progress.clone();
+    let mut result = match outcome.into_result() {
+        Ok(text) => {
+            let (kept, cut) = head_at(&text, MAX_RESULT_BYTES);
+            if cut {
+                Result {
+                    output: format!(
+                        "{kept}\n\n[truncated] the script returned {} bytes and only the first {MAX_RESULT_BYTES} are above. Return less: slice the value in the script, or ask a narrower question.",
+                        text.len()
+                    ),
+                    truncated: true,
+                    ..Result::default()
+                }
+            } else {
+                Result::ok(kept.to_string())
+            }
+        }
+        Err(message) => {
+            let code = match stop_reason {
+                ptc::StopReason::Cancelled => CODE_CANCELLED,
+                ptc::StopReason::Timeout => CODE_TIMEOUT,
+                _ => CODE_SCRIPT_FAILED,
+            };
+            Result::error(code, format!("{SCRIPT_TOOL}: {message}"))
+        }
+    };
+    // A script that died half way still made the calls it made; the rows
+    // are attached either way so the log never loses a side effect.
+    result.meta.insert(
+        SCRIPT_CALLS_META.to_string(),
+        Value::Array(recorded.clone()),
+    );
+    result
+        .meta
+        .insert("scriptCallCount".to_string(), json!(recorded.len()));
+    result.meta.insert(
+        "scriptBytes".to_string(),
+        json!(read_bytes.load(Ordering::Acquire)),
+    );
+    result.meta.insert(
+        "scriptWallMs".to_string(),
+        json!(started.elapsed().as_millis() as i64),
+    );
+    // The run row is always attached, even when no agent started: the stop
+    // reason and the progress a script reported are facts about this call.
+    let failed_agents = recorded_agents
+        .iter()
+        .filter(|row| row.get("ok").and_then(Value::as_bool) != Some(true))
+        .count();
+    let phases: Vec<Value> = progress
+        .phases
+        .iter()
+        .map(|phase| match &phase.detail {
+            Some(detail) => json!({"name": phase.name, "detail": detail}),
+            None => json!({"name": phase.name}),
+        })
+        .collect();
+    let logs: Vec<Value> = progress
+        .logs
+        .iter()
+        .map(|line| json!({"level": line.level, "message": line.message}))
+        .collect();
+    let mut run_row = json!({
+        "parent": call_id,
+        "agents": recorded_agents.len(),
+        "failed": failed_agents,
+        "ok": stop_reason == ptc::StopReason::Completed && failed_agents == 0,
+        "ms": started.elapsed().as_millis() as i64,
+        "stopReason": stop_reason.as_str(),
+    });
+    if !phases.is_empty() {
+        run_row["phases"] = Value::Array(phases);
+    }
+    if !logs.is_empty() {
+        run_row["logs"] = Value::Array(logs);
+    }
+    if progress.dropped > 0 {
+        run_row["droppedProgress"] = json!(progress.dropped);
+    }
+    result.meta.insert(SCRIPT_RUN_META.to_string(), run_row);
+    // The agents a script started are facts about this call, and the loop is
+    // still the only writer: the rows go back with the result and the loop
+    // turns each into a `workflow/agent`, then closes the run.
+    if !recorded_agents.is_empty() {
+        result.meta.insert(
+            SCRIPT_AGENTS_META.to_string(),
+            Value::Array(recorded_agents),
+        );
+    }
+    result
 }
 
 /// One script's view of the tool set.
@@ -1645,5 +1752,48 @@ mod tests {
             "{}",
             result.output
         );
+    }
+
+    #[test]
+    fn a_background_script_runs_as_a_job_and_can_be_polled() {
+        let dir = scratch("bg");
+        let workspace = dir.to_string_lossy().into_owned();
+        let (executor, _slot) = executor_with(vec![probe("alpha")], &workspace);
+        let started = run_script_in(
+            &executor,
+            "call-bg",
+            &workspace,
+            json!({"script": "tools.alpha({text: 'hi'})", "runInBackground": true}),
+        );
+        assert!(!started.is_error, "{}", started.output);
+        let id = started
+            .meta
+            .get("jobId")
+            .and_then(Value::as_str)
+            .expect("jobId")
+            .to_string();
+        assert!(
+            started.output.contains("started in background"),
+            "{}",
+            started.output
+        );
+        let mut settled = None;
+        for _ in 0..200 {
+            let polled = run_script_in(&executor, "poll-1", &workspace, json!({"job": id.clone()}));
+            if polled.meta.get("status") == Some(&json!("completed")) {
+                settled = Some(polled);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let settled = settled.expect("background script settled");
+        assert!(settled.output.contains("alpha:hi"), "{}", settled.output);
+        assert_eq!(settled.meta.get("stopReason"), Some(&json!("completed")));
+        let listed = run_script_in(&executor, "list-1", &workspace, json!({"list": true}));
+        assert!(!listed.is_error, "{}", listed.output);
+        assert!(listed.output.contains(&id), "{}", listed.output);
+        let missing = run_script_in(&executor, "job-1", &workspace, json!({"job": "nope"}));
+        assert!(missing.is_error);
+        assert_eq!(missing.code, background::CODE_JOB_NOT_FOUND);
     }
 }

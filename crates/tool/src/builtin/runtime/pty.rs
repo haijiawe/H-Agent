@@ -572,7 +572,19 @@ impl PtyTool {
                 }
                 if let Some(changed) = last_change {
                     if changed.elapsed() >= Duration::from_millis(quiet_ms) {
-                        wait_reason = "inferred_idle";
+                        // Silence alone cannot tell "thinking" from "waiting
+                        // for stdin". Ask the foreground process group; when
+                        // the platform can prove it is blocked on fd 0, say so
+                        // instead of guessing idle.
+                        let waiting = match session.lock() {
+                            Ok(mut session) => session.input_waiting(),
+                            Err(poisoned) => poisoned.into_inner().input_waiting(),
+                        };
+                        wait_reason = if waiting {
+                            "stdin_read"
+                        } else {
+                            "inferred_idle"
+                        };
                         break;
                     }
                 }
@@ -599,6 +611,9 @@ impl PtyTool {
             .insert("bytesWritten".into(), json!(bytes.len()));
         result.meta.insert("newBytes".into(), json!(new_bytes));
         result.meta.insert("waitReason".into(), json!(wait_reason));
+        result
+            .meta
+            .insert("inputWaiting".into(), json!(wait_reason == "stdin_read"));
         result
     }
 
@@ -708,7 +723,7 @@ impl Tool for PtyTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "pty".into(),
-            description: "Real TTY terminal (ConPTY on Windows, pty on POSIX) for interactive programs. Actions: start, read, write, resize, kill, status, list; output appends to a workspace log read by byte offset. Sessions are process-local and owned by the starting agent (others get pty_forbidden; concurrent sends get pty_send_active). write waits waitMs (default 2000) and returns dispatched plus waitReason (inferred_idle|session_exit|timeout|accepted), never success; read waitMs long-polls with waitReason (ready|output|session_exit|timeout); kill waits up to 1s and reports exited/exitCode. Full-access only; prefer shell for ordinary commands."
+            description: "Real TTY terminal (ConPTY on Windows, pty on POSIX) for interactive programs. Actions: start, read, write, resize, kill, status, list; output appends to a workspace log read by byte offset. Sessions are process-local and owned by the starting agent (others get pty_forbidden; concurrent sends get pty_send_active). write waits waitMs (default 2000) and returns dispatched plus waitReason (stdin_read|inferred_idle|session_exit|timeout|accepted), never success; read waitMs long-polls with waitReason (ready|output|session_exit|timeout); kill waits up to 1s and reports exited/exitCode. stdin_read means the foreground process group was observed blocked reading stdin (Linux procfs); other platforms report inferred_idle. Full-access only; prefer shell for ordinary commands."
                 .into(),
             schema: json!({
                 "type": "object",
@@ -726,7 +741,7 @@ impl Tool for PtyTool {
                     "from": {"type": "integer", "minimum": 0, "description": "Byte offset. Default 0."},
                     "maxBytes": {"type": "integer", "minimum": 1, "maximum": 524288, "description": "Read window. Default 65536."},
                     "waitMs": {"type": "integer", "minimum": 0, "maximum": 30000, "description": "write: settle wait ms (default 2000; 0=accepted). read: long-poll ms (default 0)."},
-                    "quietForMs": {"type": "integer", "minimum": 0, "maximum": 5000, "description": "write: quiet window ms for inferred_idle (default 120)."}
+                    "quietForMs": {"type": "integer", "minimum": 0, "maximum": 5000, "description": "write: quiet window ms before declaring stdin_read or inferred_idle (default 120)."}
                 }
             }),
         }

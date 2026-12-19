@@ -81,6 +81,9 @@ impl Host {
         if options.plan_review.is_none() {
             options.plan_review = runtime.plan_review();
         }
+        // The script tool is built once with the runtime; give it this agent's
+        // cancellation token so a cancel stops a running script too.
+        runtime.bind_cancel(&options.cancel);
         let agent = Agent::new(options)?;
         Ok(Self { agent, runtime })
     }

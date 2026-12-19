@@ -221,6 +221,9 @@ pub struct WiredTools {
     /// builds both in this order, so the tool gets a slot and every executor
     /// built here installs itself into it. `None` when `ptc.enabled` is off.
     script_slot: Option<h_agent_tool::ptc::Slot>,
+    /// Published by `bind_cancel`: the per-session cancellation probe the
+    /// script engine polls, so a user cancel also interrupts a running script.
+    script_cancel: Option<h_agent_tool::ptc::CancelSlot>,
     /// `Some(only)` when the config asked for a verify after every file edit and
     /// this registry actually carries `verify`. Computed once at build so the
     /// loop-facing runner and the subagent adapters cannot disagree.
@@ -271,6 +274,16 @@ impl WiredTools {
         // `agent()` is not filled here: it starts a child through the same worker
         // path `team` uses, so it does not depend on which executor is running
         // this turn's script, and `wiring` fills it once.
+    }
+
+    /// Bind `run_script` to the session's cancellation token. The probe reads
+    /// the token when polled, so resetting the token for a later turn works
+    /// without reinstalling anything.
+    pub fn bind_cancel(&self, cancel: &h_agent_agent::Cancel) {
+        if let Some(slot) = &self.script_cancel {
+            let token = cancel.clone();
+            h_agent_tool::ptc::install_cancel(slot, Some(Arc::new(move || token.is_cancelled())));
+        }
     }
 
     /// The same executor, narrowed to the agent loop's `ToolRunner` seam.
@@ -1781,7 +1794,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // installed by `WiredTools::executor`, because the executor is built from
     // this registry: the tool cannot hold the thing that holds it.
     let mut agents_slot: Option<h_agent_tool::ptc::AgentSlot> = None;
-    let script_slot = if options.cfg.ptc.enabled {
+    let (script_slot, script_cancel) = if options.cfg.ptc.enabled {
         let tool = h_agent_tool::ptc::RunScriptTool::new(
             options.cfg.ptc.memory_bytes(),
             options.cfg.ptc.wall(),
@@ -1792,10 +1805,11 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         } else {
             None
         };
+        let cancel = tool.cancel_slot();
         registry.register_arc(Arc::new(tool));
-        Some(slot)
+        (Some(slot), Some(cancel))
     } else {
-        None
+        (None, None)
     };
 
     let mut contributed = register_mcp_servers(
@@ -1930,6 +1944,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         plugins: plugin_host,
         hooks: plugin_hooks,
         script_slot,
+        script_cancel,
         auto_verify,
         search_core,
         workbench_prompt,

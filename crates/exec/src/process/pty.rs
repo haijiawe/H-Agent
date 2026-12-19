@@ -100,6 +100,13 @@ impl PtySession {
     pub fn poll_interval() -> Duration {
         Duration::from_millis(50)
     }
+
+    /// Whether the foreground process group appears to be blocked reading
+    /// standard input. Windows has no portable read-blocking probe (DSH reports
+    /// false here too), so callers fall back to output silence.
+    pub fn input_waiting(&mut self) -> bool {
+        false
+    }
 }
 
 #[cfg(unix)]
@@ -142,6 +149,12 @@ impl PtySession {
 
     pub fn poll_interval() -> Duration {
         Duration::from_millis(50)
+    }
+
+    /// Whether the foreground process group appears to be blocked reading
+    /// standard input (Linux `/proc/<pid>/syscall`; false on other Unixes).
+    pub fn input_waiting(&mut self) -> bool {
+        self.inner.input_waiting()
     }
 }
 
@@ -187,6 +200,10 @@ impl PtySession {
     pub fn poll_interval() -> Duration {
         Duration::from_millis(50)
     }
+
+    pub fn input_waiting(&mut self) -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -204,3 +221,95 @@ mod pty_windows;
 #[cfg(unix)]
 #[path = "pty_unix.rs"]
 mod pty_unix;
+
+/// The process group id (field 5) from a Linux `/proc/<pid>/stat` line. The
+/// command name in parentheses can contain spaces, so parsing starts after the
+/// last `)`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn process_group_from_stat(stat: &str) -> Option<i32> {
+    let tail = &stat[stat.rfind(')')? + 1..];
+    let mut fields = tail.split_whitespace();
+    let _state = fields.next()?;
+    let _ppid = fields.next()?;
+    fields.next()?.parse().ok()
+}
+
+/// The terminal foreground process group id (field 8) from `/proc/<pid>/stat`.
+/// Zero or negative means the process has no controlling terminal foreground.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn foreground_pgrp_from_stat(stat: &str) -> Option<i32> {
+    let tail = &stat[stat.rfind(')')? + 1..];
+    let mut fields = tail.split_whitespace();
+    for _ in 0..5 {
+        fields.next()?;
+    }
+    let tpgid: i32 = fields.next()?.parse().ok()?;
+    (tpgid > 0).then_some(tpgid)
+}
+
+/// Whether a Linux `/proc/<pid>/syscall` line says this thread is blocked in
+/// `read(fd=0, ...)` or `readv(fd=0, ...)`. Numbers are per architecture; an
+/// architecture we do not know is reported false rather than guessed.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn syscall_reads_stdin(syscall: &str) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    const READ_CALLS: &[u32] = &[0, 19];
+    #[cfg(target_arch = "aarch64")]
+    const READ_CALLS: &[u32] = &[63, 65];
+    #[cfg(target_arch = "x86")]
+    const READ_CALLS: &[u32] = &[3, 145];
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86")))]
+    return {
+        let _ = syscall;
+        false
+    };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "x86"))]
+    {
+        let mut fields = syscall.split_whitespace();
+        let Some(call) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
+            return false;
+        };
+        if !READ_CALLS.contains(&call) {
+            return false;
+        }
+        let Some(fd_text) = fields.next() else {
+            return false;
+        };
+        let fd = if let Some(hex) = fd_text.strip_prefix("0x") {
+            u64::from_str_radix(hex, 16).ok()
+        } else {
+            fd_text.parse::<u64>().ok()
+        };
+        fd == Some(0)
+    }
+}
+
+#[cfg(test)]
+mod stat_tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_stat_fields_past_a_command_with_spaces() {
+        let stat = "4242 (bash (interactive)) S 4100 4242 4200 34816 4242 4194304 100 0 0 0 0 0 0 0 20 0 1 0 100 0 0";
+        assert_eq!(process_group_from_stat(stat), Some(4242));
+        assert_eq!(foreground_pgrp_from_stat(stat), Some(4242));
+        let background = "700 (cat) S 4100 4242 4200 34816 500 0 0 0";
+        assert_eq!(process_group_from_stat(background), Some(4242));
+        assert_eq!(foreground_pgrp_from_stat(background), Some(500));
+        let no_tty = "1 (init) S 0 1 1 0 -1 0 0";
+        assert_eq!(foreground_pgrp_from_stat(no_tty), None);
+    }
+
+    #[test]
+    fn only_read_on_fd_zero_counts_as_waiting_for_stdin() {
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert!(syscall_reads_stdin("0 0x0 0x7ffd 0x1000 0 0 0 0"));
+            assert!(syscall_reads_stdin("19 0x0 0x7ffd 0x10 0 0 0 0"));
+            assert!(!syscall_reads_stdin("0 0x3 0x7ffd 0x1000 0 0 0 0"));
+            assert!(!syscall_reads_stdin("1 0x1 0x7ffd 0x10 0 0 0 0"));
+        }
+        assert!(!syscall_reads_stdin("running"));
+        assert!(!syscall_reads_stdin("-1 0x2 0x0"));
+    }
+}

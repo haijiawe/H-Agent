@@ -123,6 +123,12 @@ impl Runtime {
         self.inner.runner()
     }
 
+    /// Bind `run_script` to the session's cancellation token so a user cancel
+    /// interrupts a running script, not only the model stream.
+    pub fn bind_cancel(&self, cancel: &h_agent_agent::Cancel) {
+        self.inner.bind_cancel(cancel);
+    }
+
     /// Names in registry order, for the `tools=N` diagnostic line.
     pub fn names(&self) -> Vec<String> {
         self.inner.names()

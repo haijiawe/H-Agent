@@ -210,8 +210,8 @@ context/compressed, …
 | present | `deliverables/tool-present` + `ui-deliverables` + git 工作树差异 | `present` 工具 + `GET /api/delivery/presents.ts` + 浏览器面板 |
 | worktree | `experimental/tool-worktree` + worktree service | `agent worktree` 工具，经 `h-agent-exec` |
 | Web UI | 62 个 `ui-*` 包 | 少量组件：transcript、能力面板、团队板、goal 药丸、交接面板、附件 |
-| 持久终端 | `packages/terminal/*`、`tool-terminal` | `pty` 工具：按 agent 所有权隔离、单活跃发送（`pty_send_active`）、等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`accepted`、kill 等待退出回收 |
-| 电脑控制治理 | `packages/computer-use` | `computer` 工具：观察/控制授权分离（`authorizedApps`）、系统输入默认关闭（`allowSystemInput`）、写前观察（`computer_observe_first`）、输入台账与取消释放（`action=release`） |
+| 持久终端 | `packages/terminal/*`、`tool-terminal` | `pty` 工具：按 agent 所有权隔离、单活跃发送（`pty_send_active`）、等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`stdin_read`/`accepted`（Linux procfs 推断输入等待）、kill 等待退出回收 |
+| 电脑控制治理 | `packages/computer-use` | `computer` 工具：观察/控制授权分离（`authorizedApps` + `authorizedWindows` 窗口级持久授权）、系统输入默认关闭（`allowSystemInput`）、写前观察（`computer_observe_first`）、输入台账与取消释放（`action=release`） |
 | Workflow / PTC | `packages/workflow/*`（Node PTC 进程） | `run_script` 进程内 rquickjs：`phase`/`log` 进度（各 128 条 + `droppedProgress`）、`stopReason`、结构化 `value`、宿主取消/超时中断、`workflow/agent` + `workflow/run` 摘要 |
 | Webhook / 分享 / 语音 | DSH 的 webhook、liveshare、voice-input | 已实现通用 Webhook、Liveshare（view/chat）、`H_AGENT_ASR_CMD` 语音转写 |
 | 文档办公 | `packages/document/*`、`office-kit` | 原生 DOCX/XLSX/PPTX 读写 + `office_render`（LibreOffice 渲染 pdf/png 到临时目录）、`office_recalculate`（临时 profile 重算 xlsx 公式），不改输入文件 |

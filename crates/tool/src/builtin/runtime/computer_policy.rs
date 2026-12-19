@@ -34,6 +34,11 @@ pub struct ComputerPolicy {
     /// allowed while control of an app still requires naming it here. Empty
     /// means "same as allowedApps" for backwards compatibility.
     pub authorized_apps: Vec<String>,
+    /// Window title patterns (case-insensitive, `*`/`?` wildcards) explicitly
+    /// authorized for control. A matching window may be driven even when its
+    /// process is not in `authorizedApps`; this is the persistent, window-level
+    /// grant. Empty means none.
+    pub authorized_windows: Vec<String>,
     /// Whether the tool may synthesize system-wide mouse/keyboard input.
     /// Closed by default: observation works, input is refused until the
     /// operator turns this on.
@@ -47,6 +52,7 @@ impl Default for ComputerPolicy {
             allowed_apps: Vec::new(),
             allowed_windows: Vec::new(),
             authorized_apps: Vec::new(),
+            authorized_windows: Vec::new(),
             allow_system_input: false,
         }
     }
@@ -95,6 +101,7 @@ pub fn normalize(mut policy: ComputerPolicy) -> Result<ComputerPolicy, String> {
     policy.allowed_apps = clean_patterns(policy.allowed_apps);
     policy.allowed_windows = clean_patterns(policy.allowed_windows);
     policy.authorized_apps = clean_patterns(policy.authorized_apps);
+    policy.authorized_windows = clean_patterns(policy.authorized_windows);
     Ok(policy)
 }
 
@@ -191,6 +198,14 @@ pub fn authorize(policy: &ComputerPolicy, title: &str, app: &str) -> Result<(), 
 /// authorized for pointer or keyboard control.
 pub fn authorize_control(policy: &ComputerPolicy, title: &str, app: &str) -> Result<(), String> {
     authorize(policy, title, app)?;
+    let window_authorized = !title.is_empty()
+        && policy
+            .authorized_windows
+            .iter()
+            .any(|pattern| matches_pattern(pattern, title));
+    if window_authorized {
+        return Ok(());
+    }
     let control_patterns: &[String] = if policy.authorized_apps.is_empty() {
         &policy.allowed_apps
     } else {
@@ -198,7 +213,7 @@ pub fn authorize_control(policy: &ComputerPolicy, title: &str, app: &str) -> Res
     };
     if !control_patterns.is_empty() && (app.is_empty() || !app_matches(control_patterns, app)) {
         return Err(format!(
-            "application {app:?} is not authorized for control; observation is allowed, but input requires adding it to authorizedApps in settings"
+            "application {app:?} (window {title:?}) is not authorized for control; observation is allowed, but input requires adding the app to authorizedApps or the window title to authorizedWindows in settings"
         ));
     }
     Ok(())
@@ -288,17 +303,47 @@ mod tests {
     fn control_authorization_is_separate_from_observation() {
         let policy = normalize(ComputerPolicy {
             mode: POLICY_MODE_ALLOWLIST.into(),
-            allowed_apps: vec!["notepad.exe".into(), "chrome.exe".into()],
+            allowed_apps: vec!["notepad.exe".into(), "calc.exe".into()],
             allowed_windows: vec![],
             authorized_apps: vec!["notepad.exe".into()],
+            authorized_windows: vec!["* - Calculator".into()],
             allow_system_input: true,
         })
         .unwrap();
-        assert!(authorize(&policy, "Chrome", "chrome.exe").is_ok());
+        assert!(authorize(&policy, "Chrome", "chrome.exe").is_err());
         assert!(authorize_control(&policy, "Chrome", "chrome.exe").is_err());
         assert!(authorize_control(&policy, "notes - Notepad", "notepad.exe").is_ok());
+        // A persistent window-title grant authorizes control of that window
+        // even though its process is not in authorizedApps.
+        assert!(authorize_control(&policy, "Calculator - Calculator", "calc.exe").is_ok());
+        assert!(authorize_control(&policy, "Other window", "calc.exe").is_err());
         assert!(!system_input_allowed(&ComputerPolicy::default()));
         assert!(system_input_allowed(&policy));
+    }
+
+    #[test]
+    fn window_grants_round_trip_through_the_policy_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-computer-windows-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let saved = save_policy(
+            &dir,
+            ComputerPolicy {
+                mode: POLICY_MODE_ALLOWLIST.into(),
+                allowed_apps: vec!["notepad.exe".into()],
+                authorized_apps: vec![],
+                authorized_windows: vec!["* - Notepad".into(), "  ".into(), "* - Notepad".into()],
+                ..ComputerPolicy::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.authorized_windows, vec!["* - Notepad".to_string()]);
+        let loaded = load_policy(&dir);
+        assert_eq!(loaded.authorized_windows, vec!["* - Notepad".to_string()]);
+        assert!(authorize_control(&loaded, "notes - Notepad", "notepad.exe").is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

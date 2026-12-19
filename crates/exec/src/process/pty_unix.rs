@@ -273,6 +273,62 @@ impl PtySession {
         self.reader.take()
     }
 
+    /// Whether the foreground process group on this pty looks blocked reading
+    /// standard input. Linux exposes the info through procfs: the pty's own
+    /// `/proc/<pid>/stat` names the foreground process group (tpgid), and a
+    /// task in that group blocked in `read(0, ...)`/`readv(0, ...)` is waiting
+    /// for input. Other Unixes (and restricted procfs) answer false, so the
+    /// caller falls back to output silence rather than guessing.
+    pub fn input_waiting(&mut self) -> bool {
+        if !self.status().running {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let self_stat = match std::fs::read_to_string(format!("/proc/{}/stat", self.pid)) {
+                Ok(stat) => stat,
+                Err(_) => return false,
+            };
+            let Some(tpgid) = super::foreground_pgrp_from_stat(&self_stat) else {
+                return false;
+            };
+            let Ok(proc_entries) = std::fs::read_dir("/proc") else {
+                return false;
+            };
+            for entry in proc_entries.flatten() {
+                let name = entry.file_name();
+                let Some(text) = name.to_str() else {
+                    continue;
+                };
+                if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+                    continue;
+                }
+                let process_dir = entry.path();
+                let Ok(stat) = std::fs::read_to_string(process_dir.join("stat")) else {
+                    continue;
+                };
+                if super::process_group_from_stat(&stat) != Some(tpgid) {
+                    continue;
+                }
+                if task_waits_for_stdin(process_dir.join("task").join(text).join("syscall")) {
+                    return true;
+                }
+                if let Ok(tasks) = std::fs::read_dir(process_dir.join("task")) {
+                    for task in tasks.flatten() {
+                        if task_waits_for_stdin(task.path().join("syscall")) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
     fn reap_blocking(&mut self) {
         if self.reaped {
             return;
@@ -400,6 +456,14 @@ fn read_loop(fd: RawFd, observer: Option<Observer>) {
         }
     }
     close_fd(fd);
+}
+
+#[cfg(target_os = "linux")]
+fn task_waits_for_stdin(path: std::path::PathBuf) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(text) => super::syscall_reads_stdin(&text),
+        Err(_) => false,
+    }
 }
 
 fn decode_status(raw: libc::c_int) -> Option<i32> {

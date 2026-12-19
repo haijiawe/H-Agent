@@ -962,6 +962,28 @@ fn run_script_exists_only_when_ptc_is_on_and_reaches_the_executor() {
     assert_eq!(result.output, "ok");
 }
 
+/// The script engine polls the session cancellation token through the probe
+/// `bind_cancel` installs; a cancelled turn must not leave a script running.
+#[test]
+fn run_script_polls_the_bound_session_cancel() {
+    let base = scratch("ptc-cancel");
+    let workspace = base.to_string_lossy().to_string();
+    let mut cfg = Config::defaults();
+    cfg.ptc.enabled = true;
+    let runtime = crate::Runtime::build(build_options(&cfg, &base, &workspace)).expect("wire");
+    let cancel = h_agent_agent::Cancel::default();
+    runtime.bind_cancel(&cancel);
+    cancel.cancel();
+    let result = runtime.executor().run(h_agent_tool::Call::new(
+        "c1",
+        "run_script",
+        serde_json::json!({"script": "1"}),
+        workspace.clone(),
+    ));
+    assert!(result.is_error);
+    assert_eq!(result.code, "cancelled", "{}", result.output);
+}
+
 /// `agent()` inside a script is its own switch.
 ///
 /// `ptc.enabled` alone must not hand a script the ability to start children, and

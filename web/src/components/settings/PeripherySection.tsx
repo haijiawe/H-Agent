@@ -1388,6 +1388,7 @@ function ComputerPanel() {
   const [apps, setApps] = useState('');
   const [windows, setWindows] = useState('');
   const [authorizedApps, setAuthorizedApps] = useState('');
+  const [authorizedWindows, setAuthorizedWindows] = useState('');
   const [allowSystemInput, setAllowSystemInput] = useState(false);
 
   const reload = useCallback(() => {
@@ -1398,6 +1399,7 @@ function ComputerPanel() {
         setApps(next.policy.allowedApps.join('\n'));
         setWindows(next.policy.allowedWindows.join('\n'));
         setAuthorizedApps(next.policy.authorizedApps.join('\n'));
+        setAuthorizedWindows(next.policy.authorizedWindows.join('\n'));
         setAllowSystemInput(next.policy.allowSystemInput);
         setError(null);
       },
@@ -1416,6 +1418,7 @@ function ComputerPanel() {
       allowedApps: lines(apps),
       allowedWindows: lines(windows),
       authorizedApps: lines(authorizedApps),
+      authorizedWindows: lines(authorizedWindows),
       allowSystemInput,
     };
     saveComputerPolicy(policy).then(
@@ -1481,6 +1484,17 @@ function ComputerPanel() {
               placeholder={'chrome.exe\nnotepad.exe'}
               onChange={(event) => setAuthorizedApps(event.target.value)}
               aria-label={ui('settings.periphery.computer.authorizedApps')}
+            />
+          </label>
+          <label className="settings-provider-field">
+            <span>{ui('settings.periphery.computer.authorizedWindows')}</span>
+            <textarea
+              className="settings-input settings-provider-text"
+              rows={3}
+              value={authorizedWindows}
+              placeholder={'* - Notepad\n*H-Agent*'}
+              onChange={(event) => setAuthorizedWindows(event.target.value)}
+              aria-label={ui('settings.periphery.computer.authorizedWindows')}
             />
           </label>
         </div>
