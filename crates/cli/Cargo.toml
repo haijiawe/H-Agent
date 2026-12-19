@@ -39,7 +39,7 @@ getrandom.workspace = true
 ctrlc = "3.4"
 serde.workspace = true
 serde_json.workspace = true
-zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true

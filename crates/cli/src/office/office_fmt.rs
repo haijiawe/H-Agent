@@ -340,7 +340,7 @@ fn read_xlsx(archive: &mut ZipArchive<fs::File>, summary: &mut OfficeSummary) ->
     let mut total = 0u64;
     let has_shared = archive
         .file_names()
-        .any(|name| name == "xl/sharedStrings.xml");
+        .any(|name| name.is_ok_and(|name| name == "xl/sharedStrings.xml"));
     let shared = if has_shared {
         let xml = read_text_part_budget(archive, "xl/sharedStrings.xml", &mut total)?;
         elements(&xml, "<si", "</si>")
@@ -355,8 +355,8 @@ fn read_xlsx(archive: &mut ZipArchive<fs::File>, summary: &mut OfficeSummary) ->
     if sheets.is_empty() {
         let mut names = archive
             .file_names()
+            .filter_map(|name| name.ok().map(|name| name.into_owned()))
             .filter(|name| name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
-            .map(str::to_string)
             .collect::<Vec<_>>();
         names.sort_by_key(|name| sheet_number(name));
         sheets = names
@@ -524,8 +524,8 @@ fn read_pptx(archive: &mut ZipArchive<fs::File>, summary: &mut OfficeSummary) ->
     if names.is_empty() {
         names = archive
             .file_names()
+            .filter_map(|name| name.ok().map(|name| name.into_owned()))
             .filter(|name| name.starts_with("ppt/slides/slide") && name.ends_with(".xml"))
-            .map(str::to_string)
             .collect::<Vec<_>>();
         names.sort_by_key(|name| slide_number(name));
     }

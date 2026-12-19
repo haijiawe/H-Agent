@@ -25,3 +25,11 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Tauri 2.12 still locks gtk 0.18 -> glib ^0.18, while the VariantStrIter
+# soundness fix (GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429) landed only in
+# glib 0.20.0. Keep the compatible 0.18.5 API and carry the one-line upstream
+# fix (gtk-rs-core PR #1343) locally until Tauri's GTK stack moves to
+# glib >= 0.20; remove this patch and the vendor directory when that happens.
+[patch.crates-io]
+glib = { path = "vendor/glib" }
