@@ -255,6 +255,7 @@ describe('RowAccumulator', () => {
           model: 'demo-model',
           messages: 12,
           tools: 7,
+          toolsBytes: 2048,
           systemBytes: 4096,
           systemFingerprint: 'abcdef0123456789',
         },
@@ -266,6 +267,7 @@ describe('RowAccumulator', () => {
       model: 'demo-model',
       messages: 12,
       tools: 7,
+      toolsBytes: 2048,
       systemBytes: 4096,
       systemFingerprint: 'abcdef0123456789',
     });
@@ -306,6 +308,7 @@ describe('RowAccumulator', () => {
     expect(old).not.toHaveProperty('cacheMode');
     expect(old).not.toHaveProperty('cacheRewrite');
     expect(old).not.toHaveProperty('pruneBlocked');
+    expect(old).not.toHaveProperty('toolsBytes');
   });
 
   it('joins session/start.system into later request/context rows instead of inventing a body', () => {

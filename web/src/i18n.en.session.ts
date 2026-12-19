@@ -187,6 +187,8 @@ export const EN_BY_ZH_SESSION: Record<string, string> = {
   "移除工具：{name}": "Tool removed: {name}",
   "工具目录更新": "Tool catalog updated",
   "系统提示": "System prompt",
+  "工具表": "Tool table",
+  "{count} 个工具 · 工具表 {bytes} 字节": "{count} tools · {bytes} B tool table",
   "系统提示已更新": "System prompt updated",
   "压缩命令": "Compaction command",
   "正在压缩": "Compacting",

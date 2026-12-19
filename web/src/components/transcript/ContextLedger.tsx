@@ -71,6 +71,8 @@ export function ContextLedger({ rows, rowKeys }: ContextLedgerProps) {
           <dd>{exact(facts.tools)}</dd>
           <dt>{t('系统提示')}</dt>
           <dd>{bytes(facts.systemBytes)}</dd>
+          <dt>{t('工具表')}</dt>
+          <dd>{bytes(facts.toolsBytes)}</dd>
           <dt>{t('输出上限')}</dt>
           <dd>{facts.maxTokens === undefined ? '—' : `${formatTokens(facts.maxTokens, t)} tokens`}</dd>
           <dt>{t('声明窗口')}</dt>

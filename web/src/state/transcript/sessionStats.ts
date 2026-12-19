@@ -238,6 +238,7 @@ export interface ContextFacts {
   model?: string;
   messages?: number;
   tools?: number;
+  toolsBytes?: number;
   systemBytes?: number;
   maxTokens?: number;
   contextWindow?: number;
@@ -266,6 +267,7 @@ export function contextFactsOf(rows: readonly Row[]): ContextFacts | undefined {
     ...(row.model === undefined ? {} : { model: row.model }),
     ...(row.messages === undefined ? {} : { messages: row.messages }),
     ...(row.tools === undefined ? {} : { tools: row.tools }),
+    ...(row.toolsBytes === undefined ? {} : { toolsBytes: row.toolsBytes }),
     ...(row.systemBytes === undefined ? {} : { systemBytes: row.systemBytes }),
     ...(row.maxTokens === undefined ? {} : { maxTokens: row.maxTokens }),
     ...(row.contextWindow === undefined ? {} : { contextWindow: row.contextWindow }),

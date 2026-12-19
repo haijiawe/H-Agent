@@ -41,6 +41,15 @@ describe('ContextLedger', () => {
     view.unmount();
   });
 
+  it('shows the tool-table bytes when the log recorded them', () => {
+    const rows = [context({ tools: 7, toolsBytes: 2048, systemBytes: 4096 })];
+    const view = mount(<ContextLedger rows={rows} rowKeys={rows.map((row) => row.key)} />);
+    expect(view.container.textContent).toContain('工具表');
+    expect(view.container.textContent).toContain('2.0 KB');
+    expect(view.container.textContent).toContain('4.0 KB');
+    view.unmount();
+  });
+
   it('renders an em dash for unrecorded fields rather than zero', () => {
     const rows = [context({})];
     const view = mount(<ContextLedger rows={rows} rowKeys={rows.map((row) => row.key)} />);

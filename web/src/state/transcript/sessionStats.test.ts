@@ -237,7 +237,7 @@ describe('contextFactsOf', () => {
       assistant(2, 10, { usage: { inputTokens: 90, outputTokens: 10 } }),
       context(3, {
         provider: 'api.example.test', model: 'new-model', messages: 5, tools: 3,
-        systemBytes: 400, maxTokens: 8_000, contextWindow: 128_000,
+        toolsBytes: 2048, systemBytes: 400, maxTokens: 8_000, contextWindow: 128_000,
         pruned: 2, prunedBytes: 300,
       }),
       assistant(5, 20, { streaming: true, usage: { uncachedInputTokens: 1_000 } }),
@@ -250,6 +250,7 @@ describe('contextFactsOf', () => {
       model: 'new-model',
       messages: 5,
       tools: 3,
+      toolsBytes: 2048,
       systemBytes: 400,
       maxTokens: 8_000,
       contextWindow: 128_000,

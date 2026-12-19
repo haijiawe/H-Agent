@@ -206,7 +206,11 @@ export const RequestContextRowView = memo(function RequestContextRowView({
   const summary = [
     row.model === undefined ? undefined : `${t('row.context.model')} ${row.model}`,
     row.messages === undefined ? undefined : `${String(row.messages)} ${t('row.context.messages')}`,
-    row.tools === undefined ? undefined : `${String(row.tools)} ${t('row.context.tools')}`,
+    row.tools === undefined
+      ? undefined
+      : row.toolsBytes === undefined
+        ? `${String(row.tools)} ${t('row.context.tools')}`
+        : t('row.context.toolsWithBytes', { count: String(row.tools), bytes: String(row.toolsBytes) }),
     row.systemBytes === undefined ? undefined : `${String(row.systemBytes)} ${t('row.context.bytes')}`,
   ]
     .filter((part): part is string => part !== undefined)

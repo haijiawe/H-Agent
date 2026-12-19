@@ -200,7 +200,7 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `H-
 | `compaction/summary-error` | a summary could not be produced, so the history stays visible (§4.0.6) | `reason` (`empty` \| `error`), `message`, optional `meta` (`{model?, usage?}`) |
 | `compaction/prune` | the loop shortened old tool results for a request, after preparing it and before the model sees it (§4.0.6) | `items` (`[{seq,callId,output,bytesBefore,bytesAfter}]`), `bytesSaved` |
 | `request/header` | the loop names a request it is about to send (§4.0.7) | `reason` (`initial` \| `series` \| `change` \| `resume`), `model`, `messages` (count), `tools` (names) |
-| `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `estimatedTokens`, optional `compactAtTokens`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `contextParts`, optional `contextRefused`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
+| `request/context` | the loop names what a request actually carries (§4.0.9) | optional `provider`, `model`, `messages` (count), `tools` (count), optional `temperature`, optional `maxTokens`, optional `contextWindow`, optional `estimatedTokens`, optional `compactAtTokens`, optional `stop`, `systemBytes`, `systemFingerprint`, optional `toolsFingerprint`, optional `toolsBytes`, optional `pruned`, optional `prunedBytes`, optional `pruneBlocked`, optional `contextParts`, optional `contextRefused`, optional `cacheMode`, optional `cacheScope`, optional `cacheRewrite` |
 | `assistant/attempt` | a provider attempt that did **not** become the visible answer (§4.0.7) | `attempt` (0 based), `outcome` (`retry` \| `error` \| `cancelled`), `retryable` (bool), optional `message`, optional `code`, optional `durationMs`, optional `firstTokenMs`, optional `usage`, optional `stream` (§4.0.25) |
 | `agent/inbox` | one change to the durable input queues (§4.0.8) | `target` (`next turn` \| `next step`), `start`, `removed`, `inserted` (`[{id,text}]`), optional `outcome` (`canceled` when the removal is a discard rather than a claim) |
 | `agent/status` | a resident loop entered or left a phase (§4.0.8) | `phase` (`running` \| `maintenance` \| `idle`) |
@@ -693,7 +693,7 @@ recoverable from the log.
 it carried*, which is the question you ask when two runs over the same log
 disagree about an answer.
 
-  `request/context{provider?,model,messages,tools,temperature?,maxTokens?,contextWindow?,estimatedTokens?,compactAtTokens?,stop?,systemBytes,systemFingerprint,toolsFingerprint?,pruned?,prunedBytes?,pruneBlocked?,contextParts?,contextRefused?,cacheMode?,cacheScope?,cacheRewrite?}`
+  `request/context{provider?,model,messages,tools,temperature?,maxTokens?,contextWindow?,estimatedTokens?,compactAtTokens?,stop?,systemBytes,systemFingerprint,toolsFingerprint?,toolsBytes?,pruned?,prunedBytes?,pruneBlocked?,contextParts?,contextRefused?,cacheMode?,cacheScope?,cacheRewrite?}`
   is written once per request, immediately after `request/header` and again
   before `llm/call`.
 
@@ -712,6 +712,7 @@ Every member is a scalar or a digest:
 | `systemBytes` | Byte length of the system block this request led with, after any hook rewrite. `0` when it led with none. |
 | `systemFingerprint` | 16 lowercase hex characters: FNV 1a 64 of that same block. A hook that rewrites the prompt moves this value — deliberately: the digest describes the wire, while `session/system` records what was configured. |
 | `toolsFingerprint` | 16 lowercase hex characters: FNV 1a 64 over the tool table in request order — each spec's name, description and canonically serialised parameter schema. Absent when the request carried no tools, and absent from rows written before this member existed. It exists because a name list cannot see an edited description, and that edit rewrites a cached prefix exactly as adding a tool does. |
+| `toolsBytes` | Byte length of the tool table this request carried, in the same canonical serialisation the fingerprint hashes. Absent when the request carried no tools, and absent from rows written before this member existed. |
 | `pruned` | How many tool results this request shortened. Absent means none were: the history went out as the log folded it. The number describes the wire — no `tool/result` record changes, and the log keeps every byte. |
 | `prunedBytes` | Bytes those results would have carried untrimmed, minus what they did carry. At least 1 whenever `pruned` is present, because a trim that would not save bytes is not applied. |
 | `pruneBlocked` | `true` when a trim was configured but the line's cache policy forbids rewriting history, so the history went out whole. A refusal is reported here rather than looking like a trim that found nothing. |

@@ -270,6 +270,8 @@ export interface RequestContextPayload {
   systemFingerprint?: string;
   /** Same idea as {@link systemFingerprint}, over the tool table in send order. */
   toolsFingerprint?: string;
+  /** Bytes in the serialised tool table this request carried. */
+  toolsBytes?: number;
   /** Old tool results shortened for this request only (§4.0.9). */
   pruned?: number;
   /** Bytes those trims gave back; absent when nothing was trimmed. */

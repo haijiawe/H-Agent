@@ -176,6 +176,8 @@ export interface RequestContextRow extends RowBase {
   systemTruncated?: boolean;
   /** Tool-table fingerprint, when the writer recorded one. */
   toolsFingerprint?: string;
+  /** Bytes in the serialised tool table, when the writer recorded them. */
+  toolsBytes?: number;
   /** Old tool results this request dropped, and the bytes they gave back. */
   pruned?: number;
   prunedBytes?: number;
@@ -540,6 +542,7 @@ export function rowFromEvent(
       const contextWindow = num(payload['contextWindow']);
       const systemBytes = num(payload['systemBytes']);
       const toolsFingerprint = str(payload['toolsFingerprint']);
+      const toolsBytes = num(payload['toolsBytes']);
       const pruned = num(payload['pruned']);
       const prunedBytes = num(payload['prunedBytes']);
       const cacheMode = str(payload['cacheMode']);
@@ -559,6 +562,7 @@ export function rowFromEvent(
           ? {}
           : { systemFingerprint: str(payload['systemFingerprint']) }),
         ...(toolsFingerprint === undefined ? {} : { toolsFingerprint }),
+        ...(toolsBytes === undefined ? {} : { toolsBytes }),
         ...(pruned === undefined ? {} : { pruned }),
         ...(prunedBytes === undefined ? {} : { prunedBytes }),
         ...(typeof payload['pruneBlocked'] === 'boolean' ? { pruneBlocked: payload['pruneBlocked'] } : {}),
