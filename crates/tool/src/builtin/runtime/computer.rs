@@ -13,13 +13,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
 use crate::builtin::computer_policy::{
-    append_activity, authorize, load_policy, ComputerActivity, ComputerPolicy,
-    POLICY_MODE_ALLOW_ALL,
+    append_activity, authorize, authorize_control, load_policy, now_ms, system_input_allowed,
+    ComputerActivity, ComputerPolicy, POLICY_MODE_ALLOW_ALL,
 };
 use crate::contract::{Call, Result as ToolResult, CODE_IO_ERROR, ERR_BAD_ARGS};
 use crate::truncate::Limits;
@@ -28,6 +29,16 @@ use crate::Tool;
 pub const COMPUTER_CODE_UNAVAILABLE: &str = "computer_unavailable";
 pub const COMPUTER_CODE_FAILED: &str = "computer_failed";
 pub const COMPUTER_CODE_DENIED: &str = "computer_denied";
+/// System input is off until the operator authorizes it.
+pub const COMPUTER_CODE_INPUT_DISABLED: &str = "computer_input_disabled";
+/// The model tried to act twice without observing the result in between.
+pub const COMPUTER_CODE_OBSERVE_FIRST: &str = "computer_observe_first";
+/// The call's deadline elapsed before input was dispatched (or an input was
+/// released by the ledger).
+pub const COMPUTER_CODE_CANCELLED: &str = "computer_cancelled";
+
+const OBSERVING_ACTIONS: &[&str] = &["windows", "focus", "screenshot", "screenshot_window"];
+const MUTATING_ACTIONS: &[&str] = &["move", "click", "drag", "scroll", "type", "key"];
 
 const MAX_TEXT_CHARS: usize = 4096;
 const MAX_KEY_CHARS: usize = 64;
@@ -37,15 +48,70 @@ const MAX_DRAG_MS: u64 = 5000;
 const MAX_WINDOWS: usize = 200;
 static NEXT_SHOT: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Default)]
+struct ObservationState {
+    /// Incremented after every successful observation. Zero means the model
+    /// has not seen the desktop in this tool instance yet.
+    generation: u64,
+    /// The mutating action whose effect has not been observed yet.
+    pending: Option<String>,
+}
+
+#[derive(Default)]
+struct InputLedger {
+    sequence: u64,
+    last_action: Option<String>,
+    last_at_ms: i64,
+    released: u64,
+}
+
 pub struct ComputerTool {
     data_dir: PathBuf,
+    observation: Mutex<ObservationState>,
+    ledger: Mutex<InputLedger>,
 }
 
 impl ComputerTool {
     pub fn new(_limits: Limits) -> Self {
         Self {
             data_dir: PathBuf::new(),
+            observation: Mutex::new(ObservationState::default()),
+            ledger: Mutex::new(InputLedger::default()),
         }
+    }
+
+    /// Release every held mouse button and modifier key. Called by the input
+    /// ledger when a call is cancelled or fails partway.
+    pub fn release_held_inputs(&self) -> Result<(), String> {
+        h_agent_exec::computer::release_inputs()?;
+        if let Ok(mut ledger) = self.ledger.lock() {
+            ledger.released += 1;
+            ledger.last_action = None;
+        }
+        Ok(())
+    }
+
+    fn observation_generation(&self) -> u64 {
+        self.observation
+            .lock()
+            .map(|state| state.generation)
+            .unwrap_or(0)
+    }
+
+    fn note_mutating(&self, action: &str) -> u64 {
+        let sequence = match self.ledger.lock() {
+            Ok(mut ledger) => {
+                ledger.sequence += 1;
+                ledger.last_action = Some(action.to_string());
+                ledger.last_at_ms = now_ms();
+                ledger.sequence
+            }
+            Err(poisoned) => poisoned.into_inner().sequence + 1,
+        };
+        if let Ok(mut state) = self.observation.lock() {
+            state.pending = Some(action.to_string());
+        }
+        sequence
     }
 
     /// Where `computer-policy.json` and `computer/activity.jsonl` live. An
@@ -320,22 +386,92 @@ impl ComputerTool {
                 | "scroll"
                 | "type"
                 | "key"
+                | "release"
         ) {
             return ToolResult::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "computer: unknown action {action:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key"
+                    "computer: unknown action {action:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type, key or release"
                 ),
             );
         }
+        if action == "release" {
+            return match self.release_held_inputs() {
+                Ok(()) => {
+                    let mut result =
+                        ToolResult::ok("computer: released held buttons and modifiers");
+                    result.meta.insert("released".into(), json!(true));
+                    result.meta.insert(
+                        "observationGeneration".into(),
+                        json!(self.observation_generation()),
+                    );
+                    result
+                }
+                Err(message) => ToolResult::error(
+                    COMPUTER_CODE_UNAVAILABLE,
+                    format!("computer: release: {message}"),
+                ),
+            };
+        }
 
+        // Governance is active whenever a data directory is configured (the
+        // real tool). An empty directory is the unit-test/legacy embedded mode
+        // and keeps the historical argument-checking behavior.
+        let enforce = !self.data_dir.as_os_str().is_empty();
+        let mutating = MUTATING_ACTIONS.contains(&action.as_str());
+        let observing = OBSERVING_ACTIONS.contains(&action.as_str());
         let policy = self.policy();
+        if enforce && mutating {
+            if !system_input_allowed(&policy) {
+                let reason = "system input is disabled by policy; observation actions still work, but pointer/keyboard input requires allowSystemInput=true in computer-policy.json";
+                self.record(call, &action, "system-input", false, reason);
+                return ToolResult::error(
+                    COMPUTER_CODE_INPUT_DISABLED,
+                    format!("computer: {reason}"),
+                );
+            }
+            let state = self.observation.lock();
+            if let Ok(state) = state {
+                if state.generation == 0 {
+                    let reason = "observe the desktop before acting: call windows, focus/screenshot or screenshot_window first, then act on what you saw";
+                    drop(state);
+                    self.record(call, &action, "observation", false, reason);
+                    return ToolResult::error(
+                        COMPUTER_CODE_OBSERVE_FIRST,
+                        format!("computer: {reason}"),
+                    );
+                }
+                if let Some(pending) = &state.pending {
+                    let reason = format!(
+                        "the effect of {pending} has not been observed yet; take a screenshot (or list windows) before another input so you act on the actual state"
+                    );
+                    drop(state);
+                    self.record(call, &action, &reason, false, &reason);
+                    return ToolResult::error(
+                        COMPUTER_CODE_OBSERVE_FIRST,
+                        format!("computer: {reason}"),
+                    );
+                }
+            }
+            if call
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                let _ = self.release_held_inputs();
+                let reason = "the call deadline elapsed before input was dispatched; any held input was released";
+                self.record(call, &action, "deadline", false, reason);
+                return ToolResult::error(COMPUTER_CODE_CANCELLED, format!("computer: {reason}"));
+            }
+        }
+
         let handle_arg = args.get("handle").and_then(Value::as_i64);
         let mut target = handle_arg
             .map(|handle| format!("window {handle}"))
             .unwrap_or_else(|| "foreground".to_string());
-        let verdict: Result<(), String> = if policy.mode == POLICY_MODE_ALLOW_ALL
-            || action == "windows"
+        let mut inspected: Option<(String, String)> = None;
+        let verdict: Result<(), String> = if action == "windows"
+            || (policy.mode == POLICY_MODE_ALLOW_ALL
+                && (!mutating || policy.authorized_apps.is_empty()))
         {
             Ok(())
         } else if matches!(action.as_str(), "focus" | "screenshot_window") {
@@ -344,7 +480,12 @@ impl ComputerTool {
                     let app = h_agent_exec::computer::process_name(window.process_id)
                         .unwrap_or_else(|| format!("pid:{}", window.process_id));
                     target = format!("{} ({})", window.title, app);
-                    authorize(&policy, &window.title, &app)
+                    inspected = Some((window.title.clone(), app.clone()));
+                    if mutating {
+                        authorize_control(&policy, &window.title, &app)
+                    } else {
+                        authorize(&policy, &window.title, &app)
+                    }
                 }
                 None => Err(
                     "window is not live/visible or not listed in action=windows; policy cannot authorize it"
@@ -357,20 +498,28 @@ impl ComputerTool {
                     let app = h_agent_exec::computer::process_name(window.process_id)
                         .unwrap_or_else(|| format!("pid:{}", window.process_id));
                     target = format!("{} ({})", window.title, app);
-                    authorize(&policy, &window.title, &app)
+                    inspected = Some((window.title.clone(), app.clone()));
+                    if mutating {
+                        authorize_control(&policy, &window.title, &app)
+                    } else {
+                        authorize(&policy, &window.title, &app)
+                    }
                 }
-                Ok(None) => Err(
-                    "no foreground window is available for the computer policy allowlist check".into(),
-                ),
-                Err(message) => Err(format!("could not inspect the foreground window: {message}")),
+                Ok(None) => {
+                    Err("no foreground window is available for the computer policy check".into())
+                }
+                Err(message) => Err(format!(
+                    "could not inspect the foreground window: {message}"
+                )),
             }
         };
+        let _ = inspected;
         if let Err(reason) = verdict {
             self.record(call, &action, &target, false, &reason);
             return ToolResult::error(COMPUTER_CODE_DENIED, format!("computer: {reason}"));
         }
 
-        let result = if action == "windows" {
+        let mut result = if action == "windows" {
             self.windows(&policy)
         } else if action == "focus" {
             self.focus(args)
@@ -381,6 +530,28 @@ impl ComputerTool {
         } else {
             self.perform_action(call, &action, args)
         };
+        if mutating {
+            if result.is_error {
+                // A primitive that failed partway must not leave a button or
+                // modifier held; release and record it in the ledger.
+                let _ = self.release_held_inputs();
+            } else {
+                let sequence = self.note_mutating(&action);
+                result.meta.insert("inputSequence".into(), json!(sequence));
+                result.meta.insert("inputDispatched".into(), json!(true));
+            }
+            result.meta.insert("needsObservation".into(), json!(true));
+        }
+        if observing && !result.is_error {
+            if let Ok(mut state) = self.observation.lock() {
+                state.generation += 1;
+                state.pending = None;
+            }
+        }
+        result.meta.insert(
+            "observationGeneration".into(),
+            json!(self.observation_generation()),
+        );
         self.record(call, &action, &target, true, "");
         result
     }
@@ -583,13 +754,14 @@ impl Tool for ComputerTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "computer".into(),
-            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical primary-screen coordinates. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it. Focus, then screenshot, then act. Failures are errors, never silent no-ops.".into(),
+            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical primary-screen coordinates. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it; release lifts every held button/modifier. Governance: system input is refused with computer_input_disabled unless allowSystemInput is enabled in the policy; control additionally requires the app to match authorizedApps when set; the first input needs a prior observation (windows/focus/screenshot/screenshot_window), and after every input the next input requires a fresh observation (computer_observe_first) so you act on what is actually on screen. Dispatched input is recorded in the input ledger and is not proof the app reacted: observe the result. Failures are errors, never silent no-ops."
+                .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key"]
+                        "enum": ["windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key", "release"]
                     },
                     "handle": {"type": "integer", "description": "Window handle from action=windows, for focus or screenshot_window."},
                     "x": {"type": "integer", "description": "Physical x coordinate on the primary monitor."},
@@ -763,6 +935,32 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn governance_gates_system_input_and_requires_observation_first() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-computer-governance-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let tool = ComputerTool::new(Limits::default()).with_data_dir(dir.clone());
+        // Default policy: observation allowed, synthetic input disabled.
+        let result = tool.call(call(json!({"action": "click", "x": 1, "y": 1})));
+        assert!(result.is_error);
+        assert_eq!(result.code, COMPUTER_CODE_INPUT_DISABLED);
+
+        let policy = ComputerPolicy {
+            allow_system_input: true,
+            ..Default::default()
+        };
+        crate::builtin::computer_policy::save_policy(&dir, policy).expect("save policy");
+        let result = tool.call(call(json!({"action": "click", "x": 1, "y": 1})));
+        assert!(result.is_error);
+        assert_eq!(result.code, COMPUTER_CODE_OBSERVE_FIRST);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn windows_reports_the_desktop_without_focusing_anything() {
         let tool = ComputerTool::new(Limits::default());

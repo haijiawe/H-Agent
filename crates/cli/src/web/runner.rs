@@ -963,6 +963,14 @@ impl WebRunner {
                 Arc::new(crate::officetools::OfficeWriteTool),
                 h_agent_tool::Class::Write,
             )
+            .tool(
+                Arc::new(crate::officeexternal::OfficeRenderTool),
+                h_agent_tool::Class::Write,
+            )
+            .tool(
+                Arc::new(crate::officeexternal::OfficeRecalculateTool),
+                h_agent_tool::Class::Write,
+            )
             .asker(Some(Arc::new(WebAsker {
                 calls: crate::chat::CallLocator::new(Arc::clone(&log)),
                 log: Arc::clone(&log),

@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { AgentClient } from '../core/client';
 import {
   bindForge,
+  connectConnectorAccount,
   createShare,
+  disconnectConnectorAccount,
   getComputer,
+  getConnectorAccounts,
   getConnectors,
   parseComputerReport,
+  parseConnectorAccounts,
   parseConnectorReport,
+  parseConnectorVerifyReport,
   parseForgeReport,
   parseImReport,
   parseShareList,
@@ -16,6 +21,7 @@ import {
   saveComputerPolicy,
   transcribeVoice,
   upsertWebhook,
+  verifyConnector,
 } from './periphery';
 
 function fakeClient(payloads: unknown[], calls: Array<{ url: string; method: string; body?: string }>): AgentClient {
@@ -44,11 +50,57 @@ describe('periphery parsers', () => {
   it('degrades missing connector fields to an empty catalog', () => {
     expect(parseConnectorReport(null)).toEqual({ connectors: [], templates: [] });
     const parsed = parseConnectorReport({
-      connectors: [{ name: 'github', command: 'gh', available: true, defaultArgs: ['x', 1] }],
+      connectors: [{
+        name: 'github',
+        command: 'gh',
+        available: true,
+        defaultArgs: ['x', 1],
+        pinnedVersion: '2.5.0',
+        trustedHosts: ['github.com', '*.github.com'],
+        skillPin: { state: 'verified' },
+      }],
       templates: [{ name: 'gitlab', command: 'glab' }],
     });
-    expect(parsed.connectors[0]).toMatchObject({ name: 'github', command: 'gh', available: true, defaultArgs: ['x'] });
+    expect(parsed.connectors[0]).toMatchObject({
+      name: 'github',
+      command: 'gh',
+      available: true,
+      defaultArgs: ['x'],
+      pinnedVersion: '2.5.0',
+      trustedHosts: ['github.com', '*.github.com'],
+      skillPin: 'verified',
+    });
     expect(parsed.templates[0]).toMatchObject({ name: 'gitlab', description: '', skill: '' });
+  });
+
+  it('parses connector accounts and verify reports defensively', () => {
+    expect(parseConnectorAccounts(null)).toEqual([]);
+    expect(parseConnectorAccounts({
+      accounts: [{
+        id: 'work',
+        connector: 'feishu',
+        label: 'Work',
+        status: 'linked',
+        busy: true,
+        installed: true,
+        trustedHosts: ['open.feishu.cn'],
+        lastExitCode: 0,
+      }],
+    })[0]).toMatchObject({
+      id: 'work',
+      connector: 'feishu',
+      status: 'linked',
+      busy: true,
+      installed: true,
+      trustedHosts: ['open.feishu.cn'],
+    });
+    expect(parseConnectorVerifyReport({
+      ok: false,
+      checks: [{ name: 'feishu', command: 'lark-cli', pinnedVersion: '1.0.0', actualVersion: '1.1.0', versionOk: false, skillPin: { state: 'mismatch' }, ok: false }],
+    })).toMatchObject({
+      ok: false,
+      checks: [{ name: 'feishu', pinnedVersion: '1.0.0', actualVersion: '1.1.0', versionOk: false, skillPin: 'mismatch', ok: false }],
+    });
   });
 
   it('parses webhook, IM, share, forge, computer and voice reports defensively', () => {
@@ -76,11 +128,13 @@ describe('periphery parsers', () => {
     expect(forge.bindings[0]).toMatchObject({ id: 'pr_1', provider: 'gitlab', repo: 'g/r', number: 7 });
 
     const computer = parseComputerReport({
-      policy: { mode: 'allowlist', allowedApps: ['chrome.exe'], allowedWindows: [] },
+      policy: { mode: 'allowlist', allowedApps: ['chrome.exe'], allowedWindows: [], authorizedApps: ['notepad.exe'], allowSystemInput: true },
       activity: [{ ts: 1, action: 'click', target: 'x', allowed: false, reason: 'denied', callId: 'c' }],
       mode: 'allowlist',
     });
     expect(computer.policy.mode).toBe('allowlist');
+    expect(computer.policy.authorizedApps).toEqual(['notepad.exe']);
+    expect(computer.policy.allowSystemInput).toBe(true);
     expect(computer.activity[0]).toMatchObject({ action: 'click', allowed: false });
 
     expect(parseVoiceStatus({ configured: true, maxBytes: 10, accepts: ['audio/webm'] })).toMatchObject({
@@ -116,36 +170,51 @@ describe('periphery parsers', () => {
 describe('periphery api calls', () => {
   it('uses the shared client for JSON verbs and paths', async () => {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
-    const client = fakeClient(
-      [
+    const responses = [
         { connectors: [], templates: [] },
+        { accounts: [{ id: 'work', connector: 'feishu', status: 'linked' }] },
+        { ok: true, checks: [] },
         { source: { name: 'ci' } },
         { id: 'sh', token: 'tok', sessionId: 's1', tier: 'chat' },
         { binding: { id: 'pr_1', provider: 'github', repo: 'o/r', number: 1 } },
-        { policy: { mode: 'allowlist', allowedApps: ['a'], allowedWindows: [] } },
+        { policy: { mode: 'allowlist', allowedApps: ['a'], allowedWindows: [], authorizedApps: ['b'], allowSystemInput: true } },
         { text: 'spoken words' },
-        { policy: { mode: 'allow-all', allowedApps: [], allowedWindows: [] }, activity: [], mode: 'allow-all' },
-      ],
-      calls,
-    );
+        { policy: { mode: 'allow-all', allowedApps: [], allowedWindows: [], authorizedApps: [], allowSystemInput: false }, activity: [], mode: 'allow-all' },
+      ];
+    const client = fakeClient(responses, calls);
     await getConnectors(client);
+    await getConnectorAccounts(client);
+    await verifyConnector('feishu', client);
     await upsertWebhook('ci', { secret: 's', enabled: true }, client);
     await createShare({ sessionId: 's1', tier: 'chat' }, client);
     await bindForge({ url: 'https://github.com/o/r/pull/1' }, client);
-    await saveComputerPolicy({ mode: 'allowlist', allowedApps: ['a'], allowedWindows: [] }, client);
+    await saveComputerPolicy({
+      mode: 'allowlist',
+      allowedApps: ['a'],
+      allowedWindows: [],
+      authorizedApps: ['b'],
+      allowSystemInput: true,
+    }, client);
+    await connectConnectorAccount({ id: 'work', connector: 'feishu', label: 'Work' }, client);
+    await disconnectConnectorAccount('work', client);
     await transcribeVoice('AAA=', 'audio/webm', client);
     await getComputer(client);
 
     expect(calls.map((call) => `${call.method} ${call.url.replace('http://example.test', '')}`)).toEqual([
       'GET /api/periphery/connectors',
+      'GET /api/periphery/connectors/accounts',
+      'POST /api/periphery/connectors/feishu/verify',
       'PUT /api/periphery/webhooks/sources/ci',
       'POST /api/periphery/shares',
       'POST /api/periphery/forge/bindings',
       'PUT /api/periphery/computer/policy',
+      'POST /api/periphery/connectors/accounts',
+      'DELETE /api/periphery/connectors/accounts/work',
       'POST /api/periphery/voice/transcribe',
       'GET /api/periphery/computer',
     ]);
-    expect(JSON.parse(calls[1]?.body ?? '{}')).toMatchObject({ secret: 's', enabled: true });
-    expect(JSON.parse(calls[2]?.body ?? '{}')).toMatchObject({ sessionId: 's1', tier: 'chat' });
+    expect(JSON.parse(calls[3]?.body ?? '{}')).toMatchObject({ secret: 's', enabled: true });
+    expect(JSON.parse(calls[4]?.body ?? '{}')).toMatchObject({ sessionId: 's1', tier: 'chat' });
+    expect(JSON.parse(calls[6]?.body ?? '{}')).toMatchObject({ authorizedApps: ['b'], allowSystemInput: true });
   });
 });

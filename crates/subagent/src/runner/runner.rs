@@ -543,7 +543,14 @@ impl Runner {
         self.options.canceller.unregister(&out.id);
         watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
-        self.fire_subagent_stop(&out.id, if loop_error.is_some() { "aborted" } else { "completed" });
+        self.fire_subagent_stop(
+            &out.id,
+            if loop_error.is_some() {
+                "aborted"
+            } else {
+                "completed"
+            },
+        );
         if results.is_empty() {
             if let Some(error) = loop_error {
                 return Err(error);
@@ -1133,6 +1140,7 @@ impl Runner {
             parent,
             label,
             fork_history,
+            cancel,
             ..
         } = plan;
         let start_id = preallocated
@@ -1165,7 +1173,12 @@ impl Runner {
         if let Some(s) = &schema {
             request = request.with_schema(s.clone());
         }
-        let called = match backend.call(&request) {
+        let called = backend.call_with_cancel(&request, &cancel);
+        let stopped_cancelled = called
+            .as_ref()
+            .map(|outcome| outcome.stop_reason == Some(crate::backend::StopReason::Cancelled))
+            .unwrap_or(false);
+        let called = match called {
             Ok(outcome) => outcome.into_result(),
             Err(error) => Err(error),
         };
@@ -1175,7 +1188,13 @@ impl Runner {
             .unwrap_or_else(|_| start_id.clone());
         self.fire_subagent_stop(
             &stop_id,
-            if called.is_ok() { "completed" } else { "aborted" },
+            if called.is_ok() {
+                "completed"
+            } else if stopped_cancelled || cancel.is_cancelled() {
+                "cancelled"
+            } else {
+                "aborted"
+            },
         );
         let mut out = match called {
             Ok(mut out) => {
@@ -1369,11 +1388,7 @@ impl Runner {
         }
         self.options
             .hooks
-            .run_subagent_start(
-                child_id,
-                &self.options.parent_session_id,
-                SUBAGENT_TYPE,
-            )
+            .run_subagent_start(child_id, &self.options.parent_session_id, SUBAGENT_TYPE)
             .unwrap_or_default()
     }
 
@@ -1525,12 +1540,26 @@ impl Runner {
             if !model_override.trim().is_empty() {
                 request = request.with_model(model_override.trim().to_string());
             }
-            let called = backend.call(&request);
+            let call_cancel = Cancel::default();
+            self.options
+                .canceller
+                .register(child_id.to_string(), call_cancel.clone());
+            let called = backend.call_with_cancel(&request, &call_cancel);
+            self.options.canceller.unregister(child_id);
+            let stopped_cancelled = called
+                .as_ref()
+                .map(|outcome| outcome.stop_reason == Some(crate::backend::StopReason::Cancelled))
+                .unwrap_or(false);
+            let called = called.map(|outcome| outcome.into_result());
             self.fire_subagent_stop(
                 child_id,
-                if called.is_ok() { "completed" } else { "aborted" },
+                match &called {
+                    Ok(_) => "completed",
+                    Err(_) if stopped_cancelled || call_cancel.is_cancelled() => "cancelled",
+                    Err(_) => "aborted",
+                },
             );
-            return called?.into_result();
+            return called?;
         }
         // Door two: resume. The log is reopened first only because that is where
         // the id's shape is validated: an id that is not a child id must be
@@ -1568,7 +1597,14 @@ impl Runner {
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
         out.structured = read_structured(&store, floor);
-        self.fire_subagent_stop(&out.id, if out.error.is_some() { "aborted" } else { "completed" });
+        self.fire_subagent_stop(
+            &out.id,
+            if out.error.is_some() {
+                "aborted"
+            } else {
+                "completed"
+            },
+        );
         Ok(out)
     }
 

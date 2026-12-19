@@ -180,18 +180,12 @@ context/compressed, …
 
 | 类别 | DSH 包 / 子系统 | 说明 |
 | --- | --- | --- |
-| ACP | `packages/bundle/acp-app`、`packages/acp` | 自动化专用 ACP 服务器，独立 profile |
-| 持久终端 | `packages/terminal/*`（2 个）、`tool-terminal` | PTY 会话、按精确 owning Agent 授权、wait 原因区分 silence/timeout/session_exit |
+| ACP | `packages/bundle/acp-app`、`packages/acp` | 自动化专用 ACP 服务器，独立 profile（本树以 `h-agent sdk` stdio JSON-RPC 2.0 覆盖嵌入场景，未做 ACP 线协议） |
 | 后台作业 | `packages/jobs/*`（3 个）、`tool-jobs` | `job_*` 工具读/停后台任务 |
-| Web 自动化 | `packages/browser-use`、`packages/computer-use` | 浏览器与桌面控制 |
 | LSP | `packages/lsp/*`（3 个）、`tool-lsp` | 语言服务，跟文件系统共享执行世界 |
 | SSH | `packages/ssh/*`（5 个） | 远程连接 |
-| Workflow | `packages/workflow/*`（3 个） | 模型编写编排脚本，通过共享 Node PTC 进程运行 |
-| Webhook | DSH 仓库的 `docs/subsystems/webhook.md` | 外部事件启动 Session |
-| 文档办公 | `packages/document/*`、`office-kit` | Office 渲染与工具 |
 | 遥测 | `packages/telemetry`、`session-telemetry-otel` | OpenTelemetry |
-| 账户/凭证 | `packages/account/*`、`credentials/*`（5 个） | 登录、授权、凭证存储 |
-| Liveshare / 语音 | `liveshare`、`voice-input` | 协作与语音输入 |
+| 账户/凭证 | `packages/account/*`、`credentials/*`（5 个） | 登录、授权、凭证存储（连接器账号与固定版本校验已在本树外围实现） |
 | 翻译 / 反馈 | `translation`、`feedback` | i18n 与用户反馈 |
 | 会话查询 | `packages/session-query/*`（4 个） | 对日志的结构化查询 |
 | 插件市场 UI | `ui-plugin-manager`、`ui-plugin-market` | 浏览器里管理插件 |
@@ -216,6 +210,12 @@ context/compressed, …
 | present | `deliverables/tool-present` + `ui-deliverables` + git 工作树差异 | `present` 工具 + `GET /api/delivery/presents.ts` + 浏览器面板 |
 | worktree | `experimental/tool-worktree` + worktree service | `agent worktree` 工具，经 `h-agent-exec` |
 | Web UI | 62 个 `ui-*` 包 | 少量组件：transcript、能力面板、团队板、goal 药丸、交接面板、附件 |
+| 持久终端 | `packages/terminal/*`、`tool-terminal` | `pty` 工具：按 agent 所有权隔离、单活跃发送（`pty_send_active`）、等待原因 `ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`accepted`、kill 等待退出回收 |
+| 电脑控制治理 | `packages/computer-use` | `computer` 工具：观察/控制授权分离（`authorizedApps`）、系统输入默认关闭（`allowSystemInput`）、写前观察（`computer_observe_first`）、输入台账与取消释放（`action=release`） |
+| Workflow / PTC | `packages/workflow/*`（Node PTC 进程） | `run_script` 进程内 rquickjs：`phase`/`log` 进度（各 128 条 + `droppedProgress`）、`stopReason`、结构化 `value`、宿主取消/超时中断、`workflow/agent` + `workflow/run` 摘要 |
+| Webhook / 分享 / 语音 | DSH 的 webhook、liveshare、voice-input | 已实现通用 Webhook、Liveshare（view/chat）、`H_AGENT_ASR_CMD` 语音转写 |
+| 文档办公 | `packages/document/*`、`office-kit` | 原生 DOCX/XLSX/PPTX 读写 + `office_render`（LibreOffice 渲染 pdf/png 到临时目录）、`office_recalculate`（临时 profile 重算 xlsx 公式），不改输入文件 |
+| 嵌入接口 | ACP / SDK profile | `h-agent sdk`：stdio 换行分帧 JSON-RPC 2.0，会话新建/恢复/关闭、异步 prompt、delta/事件通知、取消、排队 |
 | 桌面壳 | Electron 应用 + Desktop Host | 无，只有 CLI + 本地 Web |
 
 ### agent 工具清单（当前二进制 14 个）

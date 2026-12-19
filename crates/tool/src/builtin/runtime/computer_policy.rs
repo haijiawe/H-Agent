@@ -29,6 +29,15 @@ pub struct ComputerPolicy {
     pub allowed_apps: Vec<String>,
     /// Window title patterns (case-insensitive, `*`/`?` wildcards).
     pub allowed_windows: Vec<String>,
+    /// Applications explicitly authorized for control (input actions). This is
+    /// separate from the operator's per-call tool approval: observation may be
+    /// allowed while control of an app still requires naming it here. Empty
+    /// means "same as allowedApps" for backwards compatibility.
+    pub authorized_apps: Vec<String>,
+    /// Whether the tool may synthesize system-wide mouse/keyboard input.
+    /// Closed by default: observation works, input is refused until the
+    /// operator turns this on.
+    pub allow_system_input: bool,
 }
 
 impl Default for ComputerPolicy {
@@ -37,6 +46,8 @@ impl Default for ComputerPolicy {
             mode: POLICY_MODE_ALLOW_ALL.to_string(),
             allowed_apps: Vec::new(),
             allowed_windows: Vec::new(),
+            authorized_apps: Vec::new(),
+            allow_system_input: false,
         }
     }
 }
@@ -83,6 +94,7 @@ pub fn normalize(mut policy: ComputerPolicy) -> Result<ComputerPolicy, String> {
     policy.mode = mode;
     policy.allowed_apps = clean_patterns(policy.allowed_apps);
     policy.allowed_windows = clean_patterns(policy.allowed_windows);
+    policy.authorized_apps = clean_patterns(policy.authorized_apps);
     Ok(policy)
 }
 
@@ -174,6 +186,30 @@ pub fn authorize(policy: &ComputerPolicy, title: &str, app: &str) -> Result<(), 
     }
 }
 
+/// Control (mutating input) authorization. Separate from the allowlist above:
+/// an app can be visible/allowed for observation while still not being
+/// authorized for pointer or keyboard control.
+pub fn authorize_control(policy: &ComputerPolicy, title: &str, app: &str) -> Result<(), String> {
+    authorize(policy, title, app)?;
+    let control_patterns: &[String] = if policy.authorized_apps.is_empty() {
+        &policy.allowed_apps
+    } else {
+        &policy.authorized_apps
+    };
+    if !control_patterns.is_empty() && (app.is_empty() || !app_matches(control_patterns, app)) {
+        return Err(format!(
+            "application {app:?} is not authorized for control; observation is allowed, but input requires adding it to authorizedApps in settings"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether system-wide synthetic input is enabled. Closed unless the operator
+/// explicitly turned it on in the policy file.
+pub fn system_input_allowed(policy: &ComputerPolicy) -> bool {
+    policy.allow_system_input
+}
+
 pub fn append_activity(data_dir: &Path, entry: &ComputerActivity) {
     let path = activity_path(data_dir);
     if let Some(parent) = path.parent() {
@@ -235,11 +271,34 @@ mod tests {
             mode: POLICY_MODE_ALLOWLIST.into(),
             allowed_apps: vec!["chrome.exe".into(), "C:/Tools/*".into()],
             allowed_windows: vec!["*Notepad*".into()],
+            ..ComputerPolicy::default()
         })
         .unwrap();
         assert!(authorize(&policy, "notes.txt - Notepad", "notepad.exe").is_ok());
-        assert!(authorize(&policy, "New Tab", r"C:\Program Files\Google\Chrome\chrome.exe").is_ok());
+        assert!(authorize(
+            &policy,
+            "New Tab",
+            r"C:\Program Files\Google\Chrome\chrome.exe"
+        )
+        .is_ok());
         assert!(authorize(&policy, "Terminal", "pwsh.exe").is_err());
+    }
+
+    #[test]
+    fn control_authorization_is_separate_from_observation() {
+        let policy = normalize(ComputerPolicy {
+            mode: POLICY_MODE_ALLOWLIST.into(),
+            allowed_apps: vec!["notepad.exe".into(), "chrome.exe".into()],
+            allowed_windows: vec![],
+            authorized_apps: vec!["notepad.exe".into()],
+            allow_system_input: true,
+        })
+        .unwrap();
+        assert!(authorize(&policy, "Chrome", "chrome.exe").is_ok());
+        assert!(authorize_control(&policy, "Chrome", "chrome.exe").is_err());
+        assert!(authorize_control(&policy, "notes - Notepad", "notepad.exe").is_ok());
+        assert!(!system_input_allowed(&ComputerPolicy::default()));
+        assert!(system_input_allowed(&policy));
     }
 
     #[test]

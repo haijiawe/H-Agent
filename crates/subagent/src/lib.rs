@@ -65,7 +65,8 @@ pub mod tool;
 pub use archive::{admit, is_archived};
 pub use authority::{ancestry, check, describe_ancestry, Caller, Verdict};
 pub use backend::{
-    Backend, BackendOutcome, BackendRequest, ProcessBackend, BACKEND_PROTOCOL_VERSION,
+    Backend, BackendClientInfo, BackendHandshake, BackendOutcome, BackendRequest, ProcessBackend,
+    SafeDiagnostic, StopReason, BACKEND_PROTOCOL_V1, BACKEND_PROTOCOL_VERSION, CANCEL_GRACE,
     DEFAULT_BACKEND_TIMEOUT,
 };
 pub use catalog::{CatalogEntry, CATALOG_META, SUBAGENT_CATALOG_VERSION};

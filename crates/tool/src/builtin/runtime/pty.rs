@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use h_agent_exec::{PtyOptions, PtySession};
 use serde_json::{json, Value};
@@ -27,23 +27,39 @@ const DEFAULT_OUTPUT_BYTES: usize = 64 << 10;
 const MAX_OUTPUT_BYTES: usize = 512 << 10;
 const MAX_SESSIONS: usize = 4;
 const MAX_ARGS: usize = 64;
+/// How long a write waits by default for the terminal to react before the
+/// tool reports `dispatched` without claiming success.
+const DEFAULT_WAIT_MS: u64 = 2_000;
+const MAX_WAIT_MS: u64 = 30_000;
+/// Output must be quiet this long before a write counts as settled.
+const DEFAULT_QUIET_MS: u64 = 120;
+const MAX_QUIET_MS: u64 = 5_000;
+const KILL_WAIT_MS: u64 = 1_000;
 const PTY_SCOPE_NOTE: &str =
-    "pty sessions are process-local: a harness restart loses this table; use kill before abandoning a session";
+    "pty sessions are process-local and owned by the agent that started them; a harness restart loses this table; use kill before abandoning a session";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 pub struct PtyTool {
     limits: Limits,
+    /// The agent identity this tool acts for. Sessions started by it are owned
+    /// by this string; another owner's id is refused rather than silently
+    /// driving someone else's terminal.
+    owner: String,
     sessions: Mutex<BTreeMap<String, SessionRecord>>,
 }
 
 struct SessionRecord {
     id: String,
+    owner: String,
     command: String,
     started: Instant,
     log: PathBuf,
     log_bytes: Arc<AtomicUsize>,
     log_truncated: Arc<AtomicBool>,
     session: Arc<Mutex<PtySession>>,
+    /// True while a write waits for the terminal to settle. A second send gets
+    /// `pty_send_active` instead of interleaving bytes with the first.
+    send_active: Arc<AtomicBool>,
     pid: u32,
     cols: u16,
     rows: u16,
@@ -52,9 +68,39 @@ struct SessionRecord {
 
 impl PtyTool {
     pub fn new(limits: Limits) -> Self {
+        Self::owned(limits, "root")
+    }
+
+    /// Build the tool for one agent. Subagent wiring passes the subagent id;
+    /// the default root tool owns sessions it starts.
+    pub fn owned(limits: Limits, owner: impl Into<String>) -> Self {
+        let owner = owner.into();
         Self {
             limits,
+            owner: if owner.trim().is_empty() {
+                "root".to_string()
+            } else {
+                owner
+            },
             sessions: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    fn authorize(&self, record: &SessionRecord, id: &str) -> std::result::Result<(), ToolResult> {
+        if authorize_owner(&self.owner, &record.owner) {
+            Ok(())
+        } else {
+            Err(ToolResult::error(
+                "pty_forbidden",
+                format!(
+                    "pty: session {id} is owned by agent {:?}, not {:?}",
+                    record.owner, self.owner
+                ),
+            ))
         }
     }
 
@@ -215,12 +261,14 @@ impl PtyTool {
             id.clone(),
             SessionRecord {
                 id: id.clone(),
+                owner: self.owner.clone(),
                 command: command.clone(),
                 started: Instant::now(),
                 log,
                 log_bytes,
                 log_truncated,
                 session: Arc::new(Mutex::new(session)),
+                send_active: Arc::new(AtomicBool::new(false)),
                 pid,
                 cols,
                 rows,
@@ -228,11 +276,13 @@ impl PtyTool {
             },
         );
         ToolResult::ok(format!(
-            "pty started: {id}\ncommand: {command} {}\npid: {pid}\nsize: {cols}x{rows}\nlog: {relative}\n{PTY_SCOPE_NOTE}\nuse action=read with id={id}",
-            argv.join(" ")
+            "pty started: {id}\ncommand: {command} {}\npid: {pid}\nowner: {}\nsize: {cols}x{rows}\nlog: {relative}\n{PTY_SCOPE_NOTE}\nuse action=read with id={id}",
+            argv.join(" "),
+            self.owner
         ))
         .with_meta("action", json!("start"))
         .with_meta("id", json!(id))
+        .with_meta("owner", json!(self.owner))
         .with_meta("pid", json!(pid))
         .with_meta("log", json!(relative))
         .with_meta("cols", json!(cols))
@@ -267,7 +317,7 @@ impl PtyTool {
     }
 
     fn status(&self, id: &str) -> ToolResult {
-        let (session, log_bytes, truncated, command, pid, cols, rows) = {
+        let (session, log_bytes, truncated, command, pid, cols, rows, owner) = {
             let sessions = match self.sessions.lock() {
                 Ok(sessions) => sessions,
                 Err(poisoned) => poisoned.into_inner(),
@@ -275,6 +325,9 @@ impl PtyTool {
             let Some(record) = sessions.get(id) else {
                 return not_found(id);
             };
+            if let Err(result) = self.authorize(record, id) {
+                return result;
+            }
             (
                 Arc::clone(&record.session),
                 record.log_bytes.load(Ordering::Relaxed),
@@ -283,6 +336,7 @@ impl PtyTool {
                 record.pid,
                 record.cols,
                 record.rows,
+                record.owner.clone(),
             )
         };
         let status = match session.lock() {
@@ -297,7 +351,7 @@ impl PtyTool {
             "unknown"
         };
         ToolResult::ok(format!(
-            "pty {id}: {state} (pid {pid}, exit {})\ncommand: {command}\nsize: {cols}x{rows}\nlog bytes: {log_bytes}{}\n{PTY_SCOPE_NOTE}\n",
+            "pty {id}: {state} (pid {pid}, exit {})\ncommand: {command}\nowner: {owner}\nsize: {cols}x{rows}\nlog bytes: {log_bytes}{}\n{PTY_SCOPE_NOTE}\n",
             status
                 .exit_code
                 .map(|code| code.to_string())
@@ -305,6 +359,7 @@ impl PtyTool {
             if truncated { " (log capped)" } else { "" }
         ))
         .with_meta("id", json!(id))
+        .with_meta("owner", json!(owner))
         .with_meta("pid", json!(pid))
         .with_meta("running", json!(status.running))
         .with_meta("exitCode", json!(status.exit_code))
@@ -312,8 +367,15 @@ impl PtyTool {
         .with_meta("logTruncated", json!(truncated))
     }
 
-    fn read(&self, id: &str, from: u64, max_bytes: u64, limits: Limits) -> ToolResult {
-        let (path, log_bytes, truncated, running, exit_code, pid) = {
+    fn read(
+        &self,
+        id: &str,
+        from: u64,
+        max_bytes: u64,
+        wait_ms: u64,
+        limits: Limits,
+    ) -> ToolResult {
+        let (path, session, log_bytes_counter, truncated, pid, owner) = {
             let sessions = match self.sessions.lock() {
                 Ok(sessions) => sessions,
                 Err(poisoned) => poisoned.into_inner(),
@@ -321,18 +383,56 @@ impl PtyTool {
             let Some(record) = sessions.get(id) else {
                 return not_found(id);
             };
-            let status = match record.session.lock() {
-                Ok(mut session) => session.status(),
-                Err(poisoned) => poisoned.into_inner().status(),
+            if let Err(result) = self.authorize(record, id) {
+                return result;
             };
             (
                 record.log.clone(),
-                record.log_bytes.load(Ordering::Relaxed),
+                Arc::clone(&record.session),
+                Arc::clone(&record.log_bytes),
                 record.log_truncated.load(Ordering::Relaxed),
-                status.running,
-                status.exit_code,
                 record.pid,
+                record.owner.clone(),
             )
+        };
+        // Optional long-poll: wait until new bytes appear at or after `from`,
+        // or the session exits, or the wait budget runs out. The reason is
+        // reported explicitly so "nothing yet" is never confused with "done".
+        let wait_ms = wait_ms.min(MAX_WAIT_MS);
+        let started = Instant::now();
+        let mut wait_reason = "ready";
+        let mut log_bytes = log_bytes_counter.load(Ordering::Relaxed) as u64;
+        if wait_ms > 0 && log_bytes <= from {
+            loop {
+                let running = match session.lock() {
+                    Ok(mut session) => session.status().running,
+                    Err(poisoned) => poisoned.into_inner().status().running,
+                };
+                log_bytes = log_bytes_counter.load(Ordering::Relaxed) as u64;
+                if log_bytes > from {
+                    wait_reason = "output";
+                    break;
+                }
+                if !running {
+                    wait_reason = "session_exit";
+                    break;
+                }
+                if started.elapsed() >= Duration::from_millis(wait_ms) {
+                    wait_reason = "timeout";
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+        let (running, exit_code) = match session.lock() {
+            Ok(mut session) => {
+                let status = session.status();
+                (status.running, status.exit_code)
+            }
+            Err(poisoned) => {
+                let status = poisoned.into_inner().status();
+                (status.running, status.exit_code)
+            }
         };
         let bytes = match read_log(&path) {
             Ok(bytes) => bytes,
@@ -380,6 +480,8 @@ impl PtyTool {
         meta.insert("running".into(), json!(running));
         meta.insert("exitCode".into(), json!(exit_code));
         meta.insert("logTruncated".into(), json!(truncated));
+        meta.insert("waitReason".into(), json!(wait_reason));
+        meta.insert("owner".into(), json!(owner));
         ToolResult {
             output: out,
             truncated: cut,
@@ -390,14 +492,49 @@ impl PtyTool {
         }
     }
 
-    fn write(&self, id: &str, text: &str, submit: bool) -> ToolResult {
-        let session = match self.session(id) {
-            Ok(session) => session,
-            Err(result) => return result,
-        };
+    fn write(&self, id: &str, text: &str, submit: bool, wait_ms: u64, quiet_ms: u64) -> ToolResult {
         if text.len() > 64 * 1024 {
             return ToolResult::error(ERR_BAD_ARGS, "pty: text is too long");
         }
+        let (session, send_active, log_bytes, owner) = {
+            let sessions = match self.sessions.lock() {
+                Ok(sessions) => sessions,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let Some(record) = sessions.get(id) else {
+                return not_found(id);
+            };
+            if let Err(result) = self.authorize(record, id) {
+                return result;
+            }
+            (
+                Arc::clone(&record.session),
+                Arc::clone(&record.send_active),
+                Arc::clone(&record.log_bytes),
+                record.owner.clone(),
+            )
+        };
+        // One active send per session. The guard clears the flag on every exit
+        // path, so a failed write or an early return cannot wedge the terminal.
+        if send_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return ToolResult::error(
+                "pty_send_active",
+                format!(
+                    "pty: session {id} already has a send in flight; SEND_ACTIVE refuses a second write until the first settles"
+                ),
+            );
+        }
+        struct SendGuard(Arc<AtomicBool>);
+        impl Drop for SendGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = SendGuard(Arc::clone(&send_active));
+        let before = log_bytes.load(Ordering::Relaxed) as u64;
         let mut bytes = text.as_bytes().to_vec();
         if submit {
             bytes.push(b'\r');
@@ -406,22 +543,78 @@ impl PtyTool {
             Ok(mut session) => session.write(&bytes),
             Err(poisoned) => poisoned.into_inner().write(&bytes),
         };
-        match outcome {
-            Ok(()) => ToolResult::ok(format!(
-                "pty {id}: wrote {} byte(s){}\n{PTY_SCOPE_NOTE}",
-                bytes.len(),
-                if submit { " and pressed Enter" } else { "" }
-            )),
-            Err(err) => {
-                ToolResult::error("pty_write_failed", format!("pty: {id}: {}", err.message()))
+        if let Err(err) = outcome {
+            return ToolResult::error("pty_write_failed", format!("pty: {id}: {}", err.message()));
+        }
+        // Dispatched is not success. Wait for evidence: new output and a quiet
+        // window, a session exit, or the wait budget running out. The result
+        // says which one happened; the model re-observes with `read`.
+        let wait_ms = wait_ms.min(MAX_WAIT_MS);
+        let quiet_ms = quiet_ms.min(MAX_QUIET_MS);
+        let started = Instant::now();
+        let mut wait_reason = "accepted";
+        let mut last_change: Option<Instant> = None;
+        if wait_ms > 0 {
+            let mut last_seen = before;
+            loop {
+                let running = match session.lock() {
+                    Ok(mut session) => session.status().running,
+                    Err(poisoned) => poisoned.into_inner().status().running,
+                };
+                let now_bytes = log_bytes.load(Ordering::Relaxed) as u64;
+                if now_bytes > last_seen {
+                    last_seen = now_bytes;
+                    last_change = Some(Instant::now());
+                }
+                if !running {
+                    wait_reason = "session_exit";
+                    break;
+                }
+                if let Some(changed) = last_change {
+                    if changed.elapsed() >= Duration::from_millis(quiet_ms) {
+                        wait_reason = "inferred_idle";
+                        break;
+                    }
+                }
+                if started.elapsed() >= Duration::from_millis(wait_ms) {
+                    wait_reason = "timeout";
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
         }
+        let now_bytes = log_bytes.load(Ordering::Relaxed) as u64;
+        let new_bytes = now_bytes.saturating_sub(before);
+        let mut result = ToolResult::ok(format!(
+            "pty {id}: dispatched {} byte(s){} to {owner}\nwait: {wait_reason} ({} new byte(s) observed)\n{PTY_SCOPE_NOTE}",
+            bytes.len(),
+            if submit { " and pressed Enter" } else { "" },
+            new_bytes,
+        ));
+        result.meta.insert("id".into(), json!(id));
+        result.meta.insert("owner".into(), json!(owner));
+        result.meta.insert("dispatched".into(), json!(true));
+        result
+            .meta
+            .insert("bytesWritten".into(), json!(bytes.len()));
+        result.meta.insert("newBytes".into(), json!(new_bytes));
+        result.meta.insert("waitReason".into(), json!(wait_reason));
+        result
     }
 
     fn resize(&self, id: &str, cols: u16, rows: u16) -> ToolResult {
-        let session = match self.session(id) {
-            Ok(session) => session,
-            Err(result) => return result,
+        let session = {
+            let sessions = match self.sessions.lock() {
+                Ok(sessions) => sessions,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let Some(record) = sessions.get(id) else {
+                return not_found(id);
+            };
+            if let Err(result) = self.authorize(record, id) {
+                return result;
+            }
+            Arc::clone(&record.session)
         };
         let outcome = match session.lock() {
             Ok(mut session) => session.resize(cols, rows),
@@ -444,9 +637,18 @@ impl PtyTool {
     }
 
     fn kill(&self, id: &str) -> ToolResult {
-        let session = match self.session(id) {
-            Ok(session) => session,
-            Err(result) => return result,
+        let (session, owner) = {
+            let sessions = match self.sessions.lock() {
+                Ok(sessions) => sessions,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let Some(record) = sessions.get(id) else {
+                return not_found(id);
+            };
+            if let Err(result) = self.authorize(record, id) {
+                return result;
+            }
+            (Arc::clone(&record.session), record.owner.clone())
         };
         let outcome = match session.lock() {
             Ok(mut session) => session.kill(),
@@ -454,28 +656,46 @@ impl PtyTool {
         };
         match outcome {
             Ok(()) => {
+                // Give the process a bounded moment to exit so the caller can
+                // tell "asked to terminate" from "reclaimed". The record stays
+                // until the next start prunes finished sessions, so a last read
+                // of the exit output is still possible.
+                let started = Instant::now();
+                let (exited, exit_code) = loop {
+                    let status = match session.lock() {
+                        Ok(mut session) => session.status(),
+                        Err(poisoned) => poisoned.into_inner().status(),
+                    };
+                    if !status.running {
+                        break (true, status.exit_code);
+                    }
+                    if started.elapsed() >= Duration::from_millis(KILL_WAIT_MS) {
+                        break (false, status.exit_code);
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                };
                 if let Ok(mut sessions) = self.sessions.lock() {
                     if let Some(record) = sessions.get_mut(id) {
                         record.killed = true;
                     }
                 }
-                ToolResult::ok(format!("pty {id}: killed\n{PTY_SCOPE_NOTE}"))
+                let mut result = ToolResult::ok(format!(
+                    "pty {id}: killed (owner {owner}, exited {exited}, exit {})\n{PTY_SCOPE_NOTE}",
+                    exit_code
+                        .map(|code| code.to_string())
+                        .unwrap_or_else(|| "-".into())
+                ));
+                result.meta.insert("id".into(), json!(id));
+                result.meta.insert("owner".into(), json!(owner));
+                result.meta.insert("killed".into(), json!(true));
+                result.meta.insert("exited".into(), json!(exited));
+                result.meta.insert("exitCode".into(), json!(exit_code));
+                result
             }
             Err(err) => {
                 ToolResult::error("pty_kill_failed", format!("pty: {id}: {}", err.message()))
             }
         }
-    }
-
-    fn session(&self, id: &str) -> std::result::Result<Arc<Mutex<PtySession>>, ToolResult> {
-        let sessions = match self.sessions.lock() {
-            Ok(sessions) => sessions,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        sessions
-            .get(id)
-            .map(|record| Arc::clone(&record.session))
-            .ok_or_else(|| not_found(id))
     }
 }
 
@@ -488,7 +708,7 @@ impl Tool for PtyTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "pty".into(),
-            description: "Run a real terminal (Windows ConPTY; POSIX pty on Linux/macOS) when a program needs a TTY instead of pipes. Actions: start, read, write, resize, kill, status, list. Output appends to a workspace log read by byte offset, so a chatty session cannot grow without bound. Sessions are process-local and capped, and only offered in full-access because the sandbox cannot install itself on a pseudoconsole process. Prefer shell for ordinary commands."
+            description: "Real TTY terminal (ConPTY on Windows, pty on POSIX) for interactive programs. Actions: start, read, write, resize, kill, status, list; output appends to a workspace log read by byte offset. Sessions are process-local and owned by the starting agent (others get pty_forbidden; concurrent sends get pty_send_active). write waits waitMs (default 2000) and returns dispatched plus waitReason (inferred_idle|session_exit|timeout|accepted), never success; read waitMs long-polls with waitReason (ready|output|session_exit|timeout); kill waits up to 1s and reports exited/exitCode. Full-access only; prefer shell for ordinary commands."
                 .into(),
             schema: json!({
                 "type": "object",
@@ -504,7 +724,9 @@ impl Tool for PtyTool {
                     "text": {"type": "string", "description": "Bytes to write."},
                     "submit": {"type": "boolean", "description": "Append Enter after text. Default: true."},
                     "from": {"type": "integer", "minimum": 0, "description": "Byte offset. Default 0."},
-                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": 524288, "description": "Read window. Default 65536."}
+                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": 524288, "description": "Read window. Default 65536."},
+                    "waitMs": {"type": "integer", "minimum": 0, "maximum": 30000, "description": "write: settle wait ms (default 2000; 0=accepted). read: long-poll ms (default 0)."},
+                    "quietForMs": {"type": "integer", "minimum": 0, "maximum": 5000, "description": "write: quiet window ms for inferred_idle (default 120)."}
                 }
             }),
         }
@@ -526,21 +748,48 @@ impl Tool for PtyTool {
             "start" => self.start(&call),
             "list" => self.list(),
             "status" if !id.is_empty() => self.status(id),
-            "read" if !id.is_empty() => self.read(
-                id,
-                call.args.get("from").and_then(Value::as_u64).unwrap_or(0),
-                call.args
-                    .get("maxBytes")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0),
-                self.limits,
-            ),
+            "read" if !id.is_empty() => {
+                let wait_ms = match millis(call.args.get("waitMs"), "waitMs", 0, MAX_WAIT_MS) {
+                    Ok(value) => value,
+                    Err(err) => return ToolResult::error(ERR_BAD_ARGS, format!("pty: {err}")),
+                };
+                self.read(
+                    id,
+                    call.args.get("from").and_then(Value::as_u64).unwrap_or(0),
+                    call.args
+                        .get("maxBytes")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    wait_ms,
+                    self.limits,
+                )
+            }
             "write" if !id.is_empty() => {
                 let text = call.args.get("text").and_then(Value::as_str).unwrap_or("");
+                let wait_ms = match millis(
+                    call.args.get("waitMs"),
+                    "waitMs",
+                    DEFAULT_WAIT_MS,
+                    MAX_WAIT_MS,
+                ) {
+                    Ok(value) => value,
+                    Err(err) => return ToolResult::error(ERR_BAD_ARGS, format!("pty: {err}")),
+                };
+                let quiet_ms = match millis(
+                    call.args.get("quietForMs"),
+                    "quietForMs",
+                    DEFAULT_QUIET_MS,
+                    MAX_QUIET_MS,
+                ) {
+                    Ok(value) => value,
+                    Err(err) => return ToolResult::error(ERR_BAD_ARGS, format!("pty: {err}")),
+                };
                 self.write(
                     id,
                     text,
                     call.args.get("submit").and_then(Value::as_bool).unwrap_or(true),
+                    wait_ms,
+                    quiet_ms,
                 )
             }
             "resize" if !id.is_empty() => {
@@ -575,6 +824,8 @@ fn row(record: &SessionRecord) -> Value {
     };
     json!({
         "id": record.id,
+        "owner": record.owner,
+        "sendActive": record.send_active.load(Ordering::Relaxed),
         "pid": record.pid,
         "command": record.command,
         "running": status.running,
@@ -679,6 +930,30 @@ fn default_shell() -> &'static str {
     }
 }
 
+/// Only the agent that started a session may observe or drive it. Kept as a
+/// pure function so ownership rules are testable without spawning a pty.
+fn authorize_owner(caller: &str, owner: &str) -> bool {
+    caller == owner
+}
+
+fn millis(
+    value: Option<&Value>,
+    name: &str,
+    default: u64,
+    max: u64,
+) -> std::result::Result<u64, String> {
+    let Some(value) = value else {
+        return Ok(default);
+    };
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{name} must be a non-negative integer"))?;
+    if number > max {
+        return Err(format!("{name} must be between 0 and {max}"));
+    }
+    Ok(number)
+}
+
 fn not_found(id: &str) -> ToolResult {
     ToolResult::error(
         "pty_not_found",
@@ -747,6 +1022,31 @@ mod tests {
         assert_eq!(result.code, crate::builtin::SHELL_CODE_BLOCKED);
         assert!(result.meta.contains_key("blocked"));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_ownership_is_exact_and_other_agents_are_refused() {
+        assert!(authorize_owner("agent-a", "agent-a"));
+        assert!(!authorize_owner("agent-b", "agent-a"));
+        assert!(!authorize_owner("root", "agent-a"));
+        let root = PtyTool::new(Limits::default());
+        assert_eq!(root.owner(), "root");
+        let child = PtyTool::owned(Limits::default(), "agent-a");
+        assert_eq!(child.owner(), "agent-a");
+    }
+
+    #[test]
+    fn wait_budgets_are_validated_and_clamped_by_the_schema_bounds() {
+        assert_eq!(
+            millis(None, "waitMs", DEFAULT_WAIT_MS, MAX_WAIT_MS).unwrap(),
+            DEFAULT_WAIT_MS
+        );
+        assert_eq!(
+            millis(Some(&json!(0)), "waitMs", DEFAULT_WAIT_MS, MAX_WAIT_MS).unwrap(),
+            0
+        );
+        assert!(millis(Some(&json!(MAX_WAIT_MS + 1)), "waitMs", 0, MAX_WAIT_MS).is_err());
+        assert!(millis(Some(&json!("soon")), "waitMs", 0, MAX_WAIT_MS).is_err());
     }
 
     #[test]

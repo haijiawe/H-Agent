@@ -57,11 +57,48 @@ export interface ConnectorTemplate {
 export interface ConnectorRow extends ConnectorTemplate {
   available: boolean;
   path?: string;
+  pinnedVersion?: string;
+  skillCommit?: string;
+  skillDigest?: string;
+  trustedHosts: string[];
+  skillPin: string;
 }
 
 export interface ConnectorReport {
   connectors: ConnectorRow[];
   templates: ConnectorTemplate[];
+}
+
+export interface ConnectorAccount {
+  id: string;
+  connector: string;
+  label: string;
+  authUrl?: string;
+  status: string;
+  lastError?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastRunAt?: number;
+  lastExitCode?: number;
+  busy: boolean;
+  installed: boolean;
+  trustedHosts: string[];
+}
+
+export interface ConnectorVerifyCheck {
+  name: string;
+  command: string;
+  pinnedVersion?: string;
+  actualVersion?: string;
+  versionOk: boolean;
+  versionError?: string;
+  skillPin: string;
+  ok: boolean;
+}
+
+export interface ConnectorVerifyReport {
+  checks: ConnectorVerifyCheck[];
+  ok: boolean;
 }
 
 function parseConnector(value: Record<string, unknown>): ConnectorTemplate {
@@ -78,14 +115,63 @@ function parseConnector(value: Record<string, unknown>): ConnectorTemplate {
   };
 }
 
+function parseSkillPin(value: unknown): string {
+  const state = text(asRecord(value)?.state);
+  return state === '' ? 'unpinned' : state;
+}
+
 export function parseConnectorReport(value: unknown): ConnectorReport {
   return {
     connectors: rows(value, 'connectors').map((row) => ({
       ...parseConnector(row),
       available: flag(row.available),
       ...(typeof row.path === 'string' ? { path: row.path } : {}),
+      ...(optionalText(row.pinnedVersion) ? { pinnedVersion: optionalText(row.pinnedVersion) } : {}),
+      ...(optionalText(row.skillCommit) ? { skillCommit: optionalText(row.skillCommit) } : {}),
+      ...(optionalText(row.skillDigest) ? { skillDigest: optionalText(row.skillDigest) } : {}),
+      trustedHosts: Array.isArray(row.trustedHosts)
+        ? row.trustedHosts.filter((host): host is string => typeof host === 'string')
+        : [],
+      skillPin: parseSkillPin(row.skillPin),
     })),
     templates: rows(value, 'templates').map(parseConnector),
+  };
+}
+
+export function parseConnectorAccounts(value: unknown): ConnectorAccount[] {
+  return rows(value, 'accounts').map((row) => ({
+    id: text(row.id),
+    connector: text(row.connector),
+    label: text(row.label),
+    ...(optionalText(row.authUrl) ? { authUrl: optionalText(row.authUrl) } : {}),
+    status: text(row.status) === 'linked' ? 'linked' : 'configured',
+    ...(optionalText(row.lastError) ? { lastError: optionalText(row.lastError) } : {}),
+    createdAt: count(row.createdAt),
+    updatedAt: count(row.updatedAt),
+    ...(typeof row.lastRunAt === 'number' ? { lastRunAt: count(row.lastRunAt) } : {}),
+    ...(typeof row.lastExitCode === 'number' ? { lastExitCode: count(row.lastExitCode) } : {}),
+    busy: flag(row.busy),
+    installed: flag(row.installed),
+    trustedHosts: Array.isArray(row.trustedHosts)
+      ? row.trustedHosts.filter((host): host is string => typeof host === 'string')
+      : [],
+  }));
+}
+
+export function parseConnectorVerifyReport(value: unknown): ConnectorVerifyReport {
+  const body = asRecord(value);
+  return {
+    ok: flag(body?.ok),
+    checks: rows(value, 'checks').map((row) => ({
+      name: text(row.name),
+      command: text(row.command),
+      ...(optionalText(row.pinnedVersion) ? { pinnedVersion: optionalText(row.pinnedVersion) } : {}),
+      ...(optionalText(row.actualVersion) ? { actualVersion: optionalText(row.actualVersion) } : {}),
+      versionOk: flag(row.versionOk),
+      ...(optionalText(row.versionError) ? { versionError: optionalText(row.versionError) } : {}),
+      skillPin: parseSkillPin(row.skillPin),
+      ok: flag(row.ok),
+    })),
   };
 }
 
@@ -108,6 +194,35 @@ export async function installConnector(
 
 export async function removeConnector(name: string, client?: AgentClient): Promise<void> {
   await http(client).deleteJson(`/api/periphery/connectors/${encodeURIComponent(name)}`);
+}
+
+export async function getConnectorAccounts(client?: AgentClient): Promise<ConnectorAccount[]> {
+  return parseConnectorAccounts(
+    await http(client).getJson<unknown>('/api/periphery/connectors/accounts'),
+  );
+}
+
+export async function connectConnectorAccount(
+  input: { id: string; connector: string; label?: string; authUrl?: string },
+  client?: AgentClient,
+): Promise<void> {
+  await http(client).postJson('/api/periphery/connectors/accounts', input);
+}
+
+export async function disconnectConnectorAccount(id: string, client?: AgentClient): Promise<void> {
+  await http(client).deleteJson(`/api/periphery/connectors/accounts/${encodeURIComponent(id)}`);
+}
+
+export async function verifyConnector(
+  name: string,
+  client?: AgentClient,
+): Promise<ConnectorVerifyReport> {
+  return parseConnectorVerifyReport(
+    await http(client).postJson<unknown>(
+      `/api/periphery/connectors/${encodeURIComponent(name)}/verify`,
+      {},
+    ),
+  );
 }
 
 // ---- webhooks -------------------------------------------------------------
@@ -570,6 +685,8 @@ export interface ComputerPolicy {
   mode: 'allow-all' | 'allowlist';
   allowedApps: string[];
   allowedWindows: string[];
+  authorizedApps: string[];
+  allowSystemInput: boolean;
 }
 
 export interface ComputerActivity {
@@ -595,6 +712,8 @@ function parsePolicy(value: unknown): ComputerPolicy {
     mode: text(row?.mode) === 'allowlist' ? 'allowlist' : 'allow-all',
     allowedApps: strings(row?.allowedApps),
     allowedWindows: strings(row?.allowedWindows),
+    authorizedApps: strings(row?.authorizedApps),
+    allowSystemInput: flag(row?.allowSystemInput, false),
   };
 }
 

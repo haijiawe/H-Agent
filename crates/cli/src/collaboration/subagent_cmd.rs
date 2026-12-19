@@ -8,7 +8,7 @@
 //! is what makes "out of process" real — a second copy of *our own binary* with
 //! its own memory and crash domain, not a call to any external service.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 const EXIT_OK: i32 = 0;
@@ -814,53 +814,297 @@ fn interrupt(
     }
 }
 
-/// Read one request line from stdin, run that child in this process, write one
-/// response line to stdout. A failure still writes a response line (with
-/// `ok:false`) so the caller gets a clean verdict instead of a bare EOF.
+/// Read JSON lines from stdin. Protocol 1 sends one request line and closes
+/// stdin; protocol 2 keeps stdin open for `cancel` and `shutdown` while a run
+/// is in flight.
 fn worker(stdout: &mut dyn Write) -> i32 {
-    let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {
-        let line =
-            h_agent_subagent::BackendOutcome::failure("io", "cannot read the request from stdin");
-        let _ = writeln!(
-            stdout,
-            "{}",
-            serde_json::to_string(&line).unwrap_or_default()
-        );
-        return EXIT_FAILURE;
+    let stdin = std::io::stdin();
+    let mut first = String::new();
+    let read = stdin.lock().read_line(&mut first);
+    match read {
+        Ok(0) => {
+            let line = h_agent_subagent::BackendOutcome::failure("usage", "empty request");
+            write_outcome(stdout, &line);
+            return EXIT_USAGE;
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let line = h_agent_subagent::BackendOutcome::failure(
+                "io",
+                "cannot read the request from stdin",
+            );
+            write_outcome(stdout, &line);
+            return EXIT_FAILURE;
+        }
     }
-    let Some(first) = input.lines().next() else {
-        let line = h_agent_subagent::BackendOutcome::failure("usage", "empty request");
-        let _ = writeln!(
-            stdout,
-            "{}",
-            serde_json::to_string(&line).unwrap_or_default()
-        );
-        return EXIT_USAGE;
-    };
-    let request: h_agent_subagent::BackendRequest = match serde_json::from_str(first) {
+    let request: h_agent_subagent::BackendRequest = match serde_json::from_str(first.trim_end()) {
         Ok(request) => request,
         Err(err) => {
             let line = h_agent_subagent::BackendOutcome::failure("bad_request", format!("{err}"));
-            let _ = writeln!(
-                stdout,
-                "{}",
-                serde_json::to_string(&line).unwrap_or_default()
-            );
+            write_outcome(stdout, &line);
             return EXIT_USAGE;
         }
     };
-
-    let outcome = run_worker(&request);
-    let _ = writeln!(
-        stdout,
-        "{}",
-        serde_json::to_string(&outcome).unwrap_or_default()
-    );
-    EXIT_OK
+    if request.v == h_agent_subagent::BACKEND_PROTOCOL_V1 {
+        let cancel = h_agent_agent::Cancel::default();
+        let canceller = h_agent_subagent::Canceller::default();
+        let outcome = run_worker(&request, &cancel, &canceller);
+        let mut outcome = outcome;
+        outcome.v = h_agent_subagent::BACKEND_PROTOCOL_V1;
+        write_outcome(stdout, &outcome);
+        return EXIT_OK;
+    }
+    worker_v2(first, stdout)
 }
 
-fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::BackendOutcome {
+fn write_outcome(stdout: &mut dyn Write, outcome: &h_agent_subagent::BackendOutcome) {
+    let text = serde_json::to_string(outcome).unwrap_or_else(|_| {
+        "{\"v\":2,\"ok\":false,\"stopReason\":\"error\",\"diagnostic\":{\"stage\":\"request\",\"category\":\"invalid-result\"}}".to_string()
+    });
+    let _ = writeln!(stdout, "{text}");
+    let _ = stdout.flush();
+}
+
+struct ActiveRun {
+    id: Option<String>,
+    cancel: h_agent_agent::Cancel,
+    canceller: h_agent_subagent::Canceller,
+}
+
+enum WorkerLine {
+    Line(String),
+    Eof,
+    Failed,
+}
+
+/// Protocol 2 worker loop. A run executes on its own thread while this loop
+/// keeps reading stdin, so `cancel` and `shutdown` arrive while work is in
+/// flight. Responses carry the request `id` so the parent can correlate them.
+fn worker_v2(first: String, stdout: &mut dyn Write) -> i32 {
+    use std::sync::mpsc;
+
+    let (line_tx, line_rx) = mpsc::channel::<WorkerLine>();
+    std::thread::spawn(move || {
+        // Use the global stdin buffer so no bytes read ahead by the first line
+        // are lost when the reader moves to this thread.
+        let stdin = std::io::stdin();
+        let mut reader = stdin.lock();
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = line_tx.send(WorkerLine::Eof);
+                    break;
+                }
+                Ok(_) => {
+                    if line_tx.send(WorkerLine::Line(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = line_tx.send(WorkerLine::Failed);
+                    break;
+                }
+            }
+        }
+    });
+
+    let (done_tx, done_rx) = mpsc::channel::<h_agent_subagent::BackendOutcome>();
+    let mut pending: Vec<String> = vec![first];
+    let mut initialized = false;
+    let mut active: Option<ActiveRun> = None;
+    let mut shutdown_id: Option<Option<String>> = None;
+    let mut io_failed = false;
+
+    loop {
+        // Anything already read from stdin is handled before waiting again.
+        while let Some(raw) = pending.pop() {
+            let request: h_agent_subagent::BackendRequest =
+                match serde_json::from_str(raw.trim_end()) {
+                    Ok(request) => request,
+                    Err(_) => {
+                        let mut out = h_agent_subagent::BackendOutcome::failure_safe(
+                            "request",
+                            "invalid-result",
+                            h_agent_subagent::StopReason::Error,
+                        );
+                        out.v = h_agent_subagent::BACKEND_PROTOCOL_VERSION;
+                        write_outcome(stdout, &out);
+                        continue;
+                    }
+                };
+            if request.v != h_agent_subagent::BACKEND_PROTOCOL_VERSION {
+                let out = h_agent_subagent::BackendOutcome::failure_safe(
+                    "request",
+                    "invalid-result",
+                    h_agent_subagent::StopReason::Refused,
+                )
+                .with_id(request.id.clone().unwrap_or_default());
+                write_outcome(stdout, &out);
+                continue;
+            }
+            let id = request.id.clone();
+            match request.op.as_str() {
+                "initialize" => {
+                    if initialized {
+                        let mut out = h_agent_subagent::BackendOutcome::failure_safe(
+                            "initialize",
+                            "invalid-result",
+                            h_agent_subagent::StopReason::Refused,
+                        );
+                        out.op = Some("initialize".to_string());
+                        out.id = id;
+                        write_outcome(stdout, &out);
+                    } else if request
+                        .handshake
+                        .as_ref()
+                        .map(|handshake| {
+                            handshake
+                                .protocols
+                                .contains(&h_agent_subagent::BACKEND_PROTOCOL_VERSION)
+                        })
+                        .unwrap_or(false)
+                    {
+                        initialized = true;
+                        let mut ack =
+                            h_agent_subagent::BackendOutcome::ready(id, Some(std::process::id()));
+                        ack.v = h_agent_subagent::BACKEND_PROTOCOL_VERSION;
+                        write_outcome(stdout, &ack);
+                    } else {
+                        let mut out = h_agent_subagent::BackendOutcome::failure_safe(
+                            "initialize",
+                            "invalid-result",
+                            h_agent_subagent::StopReason::Refused,
+                        );
+                        out.op = Some("initialize".to_string());
+                        out.id = id;
+                        write_outcome(stdout, &out);
+                    }
+                }
+                "run" | "resume" => {
+                    let op = request.op.clone();
+                    if !initialized || active.is_some() {
+                        let mut out = h_agent_subagent::BackendOutcome::failure_safe(
+                            &op,
+                            "invalid-result",
+                            h_agent_subagent::StopReason::Refused,
+                        );
+                        out.op = Some(op);
+                        out.id = id;
+                        write_outcome(stdout, &out);
+                    } else {
+                        let cancel = h_agent_agent::Cancel::default();
+                        let canceller = h_agent_subagent::Canceller::default();
+                        active = Some(ActiveRun {
+                            id: id.clone(),
+                            cancel: cancel.clone(),
+                            canceller: canceller.clone(),
+                        });
+                        let tx = done_tx.clone();
+                        std::thread::spawn(move || {
+                            let mut outcome = run_worker(&request, &cancel, &canceller);
+                            outcome.v = h_agent_subagent::BACKEND_PROTOCOL_VERSION;
+                            outcome.op = Some(op);
+                            outcome.id = id;
+                            let _ = tx.send(outcome);
+                        });
+                    }
+                }
+                "cancel" => {
+                    let accepted = match (&active, request.target_id.as_deref()) {
+                        (Some(run), Some(target)) if run.id.as_deref() == Some(target) => {
+                            run.cancel.cancel_with(h_agent_agent::Cause::User);
+                            run.canceller.cancel_all();
+                            true
+                        }
+                        (Some(run), None) => {
+                            run.cancel.cancel_with(h_agent_agent::Cause::User);
+                            run.canceller.cancel_all();
+                            true
+                        }
+                        _ => false,
+                    };
+                    let ack = h_agent_subagent::BackendOutcome::cancel_ack(id, accepted);
+                    write_outcome(stdout, &ack);
+                }
+                "shutdown" => {
+                    if let Some(run) = &active {
+                        run.cancel.cancel_with(h_agent_agent::Cause::Parent);
+                        run.canceller.cancel_all();
+                        shutdown_id = Some(id);
+                    } else {
+                        write_outcome(stdout, &h_agent_subagent::BackendOutcome::shutdown_ack(id));
+                        return EXIT_OK;
+                    }
+                }
+                _ => {
+                    let mut out = h_agent_subagent::BackendOutcome::failure_safe(
+                        "request",
+                        "invalid-result",
+                        h_agent_subagent::StopReason::Refused,
+                    );
+                    out.id = id;
+                    write_outcome(stdout, &out);
+                }
+            }
+        }
+
+        if let Ok(outcome) = done_rx.try_recv() {
+            write_outcome(stdout, &outcome);
+            active = None;
+            if let Some(id) = shutdown_id.take() {
+                write_outcome(stdout, &h_agent_subagent::BackendOutcome::shutdown_ack(id));
+                return EXIT_OK;
+            }
+        }
+
+        // While a run is active keep the loop responsive to control lines; when
+        // idle a short poll is enough to notice the run thread completing.
+        let timeout = if active.is_some() {
+            std::time::Duration::from_millis(10)
+        } else {
+            std::time::Duration::from_millis(50)
+        };
+        match line_rx.recv_timeout(timeout) {
+            Ok(WorkerLine::Line(line)) => pending.push(line),
+            Ok(WorkerLine::Eof) => {
+                if let Some(run) = &active {
+                    run.cancel.cancel_with(h_agent_agent::Cause::Parent);
+                    run.canceller.cancel_all();
+                    shutdown_id = Some(None);
+                } else {
+                    return EXIT_OK;
+                }
+            }
+            Ok(WorkerLine::Failed) => {
+                io_failed = true;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if active.is_none() {
+                    return if io_failed { EXIT_FAILURE } else { EXIT_OK };
+                }
+            }
+        }
+        if io_failed && active.is_none() {
+            return EXIT_FAILURE;
+        }
+    }
+}
+
+fn run_worker(
+    request: &h_agent_subagent::BackendRequest,
+    cancel: &h_agent_agent::Cancel,
+    canceller: &h_agent_subagent::Canceller,
+) -> h_agent_subagent::BackendOutcome {
+    let stage = if request.op == "resume" {
+        "resume"
+    } else {
+        "run"
+    };
+    if let Some(outcome) = cancelled_outcome(cancel, stage) {
+        return outcome;
+    }
     // What the child starts with. `fork` copies the parent's completed turns
     // from the parent log in `dataDir` (the parent and this worker share the
     // data directory), the same snapshot a local fork takes. An unknown value
@@ -868,10 +1112,11 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
     let inherit = match request.inherit.as_deref().map(str::trim) {
         None | Some("") | Some("fresh") => h_agent_subagent::Inherit::Fresh,
         Some("fork") => h_agent_subagent::Inherit::Fork,
-        Some(other) => {
-            return h_agent_subagent::BackendOutcome::failure(
-                "bad_request",
-                format!("inherit must be \"fresh\" or \"fork\", got {other:?}"),
+        Some(_) => {
+            return h_agent_subagent::BackendOutcome::failure_safe(
+                "initialize",
+                "invalid-result",
+                h_agent_subagent::StopReason::Refused,
             )
         }
     };
@@ -896,8 +1141,9 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
     };
     let mut sub = match runner_options(&opt, &workspace, &model) {
         Ok(sub) => sub,
-        Err(message) => return h_agent_subagent::BackendOutcome::failure("provider", message),
+        Err(message) => return provider_failure(stage, &message, cancel),
     };
+    sub.canceller = canceller.clone();
     if request.op != "resume" {
         if let Some(child_id) = &request.child_id {
             sub.child_id = child_id.trim().to_string();
@@ -908,14 +1154,15 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
     }
     let runner = match h_agent_subagent::Runner::new(sub) {
         Ok(runner) => runner,
-        Err(err) => return h_agent_subagent::BackendOutcome::failure("provider", err.message()),
+        Err(err) => return error_outcome(stage, err.message(), cancel),
     };
 
     if request.op == "resume" {
         let Some(child) = &request.child else {
-            return h_agent_subagent::BackendOutcome::failure(
-                "bad_request",
-                "resume needs a child id",
+            return h_agent_subagent::BackendOutcome::failure_safe(
+                "resume",
+                "invalid-result",
+                h_agent_subagent::StopReason::Refused,
             );
         };
         return match runner.resume(
@@ -924,17 +1171,8 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
             request.system.as_deref().unwrap_or(""),
             request.model.as_deref().unwrap_or(""),
         ) {
-            Ok(run) => {
-                let mut out = h_agent_subagent::BackendOutcome::success(
-                    &run.id, &run.text, run.turns, run.steps,
-                )
-                .with_usage(run.usage.clone());
-                if let Some(value) = run.structured {
-                    out = out.with_structured(value);
-                }
-                out
-            }
-            Err(err) => h_agent_subagent::BackendOutcome::failure("resume_failed", err.message()),
+            Ok(run) => success_outcome(&run),
+            Err(err) => error_outcome(stage, err.message(), cancel),
         };
     }
 
@@ -948,7 +1186,7 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
         .and_then(h_agent_subagent::Mode::parse)
         .unwrap_or(h_agent_subagent::Mode::OneShot);
     let ctx = h_agent_subagent::CallContext {
-        cancel: h_agent_agent::Cancel::default(),
+        cancel: cancel.clone(),
         parent_session_id: request.parent.clone().unwrap_or_default(),
         workspace: workspace.clone(),
         inherit,
@@ -963,17 +1201,91 @@ fn run_worker(request: &h_agent_subagent::BackendRequest) -> h_agent_subagent::B
         mode,
         request.label.as_deref(),
     ) {
-        Ok(run) => {
-            let mut out =
-                h_agent_subagent::BackendOutcome::success(&run.id, &run.text, run.turns, run.steps)
-                    .with_usage(run.usage.clone());
-            if let Some(value) = run.structured {
-                out = out.with_structured(value);
-            }
-            out
-        }
-        Err(err) => h_agent_subagent::BackendOutcome::failure("run_failed", err.message()),
+        Ok(run) => success_outcome(&run),
+        Err(err) => error_outcome(stage, err.message(), cancel),
     }
+}
+
+fn success_outcome(run: &h_agent_subagent::ChildRun) -> h_agent_subagent::BackendOutcome {
+    let mut out =
+        h_agent_subagent::BackendOutcome::success(&run.id, &run.text, run.turns, run.steps)
+            .with_usage(run.usage.clone());
+    if let Some(value) = &run.structured {
+        out = out.with_structured(value.clone());
+    }
+    out
+}
+
+fn cancelled_outcome(
+    cancel: &h_agent_agent::Cancel,
+    stage: &str,
+) -> Option<h_agent_subagent::BackendOutcome> {
+    if cancel.is_cancelled() {
+        Some(h_agent_subagent::BackendOutcome::failure_safe(
+            stage,
+            "cancelled",
+            h_agent_subagent::StopReason::Cancelled,
+        ))
+    } else {
+        None
+    }
+}
+
+fn error_outcome(
+    stage: &str,
+    message: &str,
+    cancel: &h_agent_agent::Cancel,
+) -> h_agent_subagent::BackendOutcome {
+    if let Some(outcome) = cancelled_outcome(cancel, stage) {
+        return outcome;
+    }
+    let lower = message.to_ascii_lowercase();
+    let category = if lower.contains("cancelled") || lower.contains("canceled") {
+        "cancelled"
+    } else if lower.contains("max_steps") || lower.contains("step limit") {
+        "limit"
+    } else if lower.contains("permission")
+        || lower.contains("denied")
+        || lower.contains("approval")
+        || lower.contains("policy")
+    {
+        "access-policy"
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        "service"
+    } else {
+        "product-error"
+    };
+    if category == "cancelled" {
+        return h_agent_subagent::BackendOutcome::failure_safe(
+            stage,
+            "cancelled",
+            h_agent_subagent::StopReason::Cancelled,
+        );
+    }
+    let mut outcome = h_agent_subagent::BackendOutcome::failure_safe(
+        stage,
+        category,
+        h_agent_subagent::StopReason::Error,
+    );
+    if lower.contains("max_steps") || lower.contains("step limit") {
+        outcome.stop_reason = Some(h_agent_subagent::StopReason::Limit);
+    }
+    outcome
+}
+
+fn provider_failure(
+    stage: &str,
+    _message: &str,
+    cancel: &h_agent_agent::Cancel,
+) -> h_agent_subagent::BackendOutcome {
+    if let Some(outcome) = cancelled_outcome(cancel, stage) {
+        return outcome;
+    }
+    h_agent_subagent::BackendOutcome::failure_safe(
+        stage,
+        "service",
+        h_agent_subagent::StopReason::Error,
+    )
 }
 
 #[cfg(test)]
@@ -1270,12 +1582,22 @@ mod tests {
         let request =
             h_agent_subagent::BackendRequest::run("do it", h_agent_subagent::Mode::OneShot, ".")
                 .with_inherit("sometimes");
-        let outcome = run_worker(&request);
+        let outcome = run_worker(
+            &request,
+            &h_agent_agent::Cancel::default(),
+            &h_agent_subagent::Canceller::default(),
+        );
         assert!(!outcome.ok, "{outcome:?}");
-        assert_eq!(outcome.code.as_deref(), Some("bad_request"));
+        assert_eq!(
+            outcome.stop_reason,
+            Some(h_agent_subagent::StopReason::Refused)
+        );
+        let diagnostic = outcome.diagnostic.expect("safe diagnostic");
+        assert_eq!(diagnostic.stage, "initialize");
+        assert_eq!(diagnostic.category, "invalid-result");
         assert!(
-            outcome.error.as_deref().unwrap_or("").contains("sometimes"),
-            "{outcome:?}"
+            outcome.error.is_none(),
+            "v2 failures must not carry raw text"
         );
     }
 }

@@ -55,6 +55,8 @@ pub mod memorycmd;
 pub mod office;
 #[path = "office/office_cmd.rs"]
 pub mod officecmd;
+#[path = "office/office_external.rs"]
+pub mod officeexternal;
 #[path = "office/office_fmt.rs"]
 pub mod officefmt;
 #[path = "office/office_tools.rs"]
@@ -135,6 +137,9 @@ pub mod prcmd;
 // voice input and dynamic UI plugins)
 #[path = "periphery/mod.rs"]
 pub mod periphery;
+// sdk: stdio JSON-RPC 2.0 server for embedding the kernel in another program
+#[path = "sdk/mod.rs"]
+pub mod sdk;
 #[path = "delivery/verify_cmd.rs"]
 pub mod verifycmd;
 
@@ -417,6 +422,7 @@ usage:
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
   h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -488,6 +494,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "office" => officecmd::run(&args[1..], stdout, stderr),
         "chat" => chat::run(&args[1..], stdout, stderr),
         "web" => web::run(&args[1..], stdout, stderr),
+        "sdk" => sdk::run(&args[1..], stdout, stderr),
         "daemon" => daemoncmd::run(&args[1..], stdout, stderr),
         "index" => indexcmd::run(&args[1..], stdout, stderr),
         "memory" => memorycmd::run(&args[1..], stdout, stderr),

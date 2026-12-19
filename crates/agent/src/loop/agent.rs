@@ -1058,6 +1058,9 @@ fn agent_rows(value: Option<&Value>, parent: &str) -> Vec<Value> {
 fn run_row(value: Option<&Value>, parent: &str) -> Option<Value> {
     let object = value?.as_object()?;
     let agents = object.get("agents").and_then(Value::as_u64)?;
+    if agents == 0 {
+        return None;
+    }
     let mut kept = Map::new();
     kept.insert("parent".into(), json!(parent));
     kept.insert("agents".into(), json!(agents));
@@ -1071,6 +1074,24 @@ fn run_row(value: Option<&Value>, parent: &str) -> Option<Value> {
     );
     if let Some(ms) = object.get("ms").and_then(Value::as_i64) {
         kept.insert("ms".into(), json!(ms.max(0)));
+    }
+    if let Some(reason) = object.get("stopReason").and_then(Value::as_str) {
+        kept.insert("stopReason".into(), json!(reason));
+    }
+    if let Some(phases) = object.get("phases").and_then(Value::as_array) {
+        kept.insert(
+            "phases".into(),
+            Value::Array(phases.iter().take(128).cloned().collect()),
+        );
+    }
+    if let Some(logs) = object.get("logs").and_then(Value::as_array) {
+        kept.insert(
+            "logs".into(),
+            Value::Array(logs.iter().take(128).cloned().collect()),
+        );
+    }
+    if let Some(dropped) = object.get("droppedProgress").and_then(Value::as_u64) {
+        kept.insert("droppedProgress".into(), json!(dropped));
     }
     Some(Value::Object(kept))
 }

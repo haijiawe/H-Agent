@@ -969,6 +969,22 @@ mod imp {
         outcome
     }
 
+    /// Release every mouse button, modifier key and the Windows key. Used by the
+    /// input ledger on cancellation so a cancelled gesture cannot leave the
+    /// desktop stuck with a held button or modifier.
+    pub fn release_inputs() -> Result<(), String> {
+        unsafe {
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0);
+            keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, 0);
+        }
+        Ok(())
+    }
+
     pub fn scroll(amount: i32) -> Result<(), String> {
         if amount == 0 {
             return Err("scroll amount must not be zero".into());
@@ -1170,8 +1186,8 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{
     capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
-    focus, foreground_window, move_to, press_key, process_name, screen_size, scroll, type_text,
-    window_by_handle, windows,
+    focus, foreground_window, move_to, press_key, process_name, release_inputs, screen_size,
+    scroll, type_text, window_by_handle, windows,
 };
 
 #[cfg(not(windows))]
@@ -1220,6 +1236,10 @@ mod fallback {
     }
 
     pub fn scroll(_amount: i32) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn release_inputs() -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
 

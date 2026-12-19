@@ -118,6 +118,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent share <command>` | — | a share link (view or chat), the share list, or a revoke result on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent forge <command>` | `--json` (list/refresh) | bound PR/MR rows, a bind/refresh result, or a remove result on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent voice <file>` | `--json` | the transcript on stdout (or JSON with `--json`); diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent sdk [flags]` | `--workspace`, `--data-dir`, `--model`, `--mode` | one JSON-RPC 2.0 frame per line on stdout and nothing else; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
@@ -194,6 +195,7 @@ usage:
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
   h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -2537,6 +2539,34 @@ h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
   bad `--group-by`, or a date that is not `YYYY-MM-DD`.
 - **Boundary**: this is a read-only projection, not a second ledger. It does
   not reconcile provider invoices and does not guess prices per model.
+
+---
+
+### 2.23 `h-agent sdk [flags]`
+
+A stdio JSON-RPC 2.0 embedding server for another program. One JSON object per
+line on stdin and stdout; stdout carries nothing but protocol frames, and
+diagnostics go to stderr.
+
+- **Flags**: `--workspace <dir>` (default cwd), `--data-dir <dir>`, `--model
+  <name>`, `--mode read-only|workspace-write|full-access` (default `read-only`),
+  `--help`. Unknown flags exit `2`.
+- **Methods**: `initialize`, `ping`, `session/new` (`workspace?`, `model?`,
+  `mode?`, `system?`, `sessionId?`), `session/resume` (`sessionId`), `session/list`,
+  `session/prompt` (`sessionId`, `text`, `system?`), `session/cancel`
+  (`sessionId`), `session/close` (`sessionId`), `shutdown`.
+- **Turn flow**: `session/prompt` returns `{accepted, queued}` immediately; the
+  turn reports through `session/turnStarted`, `session/event`, `session/delta`
+  and `session/turnFinished` (`ok`, `stopReason`, optional `finalAnswer`/`error`)
+  notifications. A prompt sent while a turn is running is queued on the same
+  session (`queued: true`); `session/cancel` cancels the running turn.
+- **Errors**: standard JSON-RPC codes (`-32700` parse, `-32600` invalid request,
+  `-32601` method not found, `-32602` invalid params, `-32000` server) plus
+  `409` for a duplicate live session and `404` for an unknown or missing
+  session log.
+- **Boundary**: one worker thread and one `Host` per session; closing the
+  session or `shutdown` cancels the turn and drops its runtime. The wire shape
+  is documented in `docs/guides/33-integrating-kernel.md`.
 
 ---
 

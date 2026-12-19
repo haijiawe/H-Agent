@@ -265,6 +265,35 @@ h-agent web --no-browser --addr 127.0.0.1:8420 `
 
 这条路同时自带 Web UI 静态资源，所以你的应用也可以直接打开 `h-agent web` 输出的 URL 作为内嵌控制台，而不自己写会话界面。
 
+### 4.1 零 HTTP：`h-agent sdk`（stdio JSON-RPC 2.0）
+
+如果宿主只需要“把一句话交给内核并把流式结果拿回来”，不想开端口、管 token 或处理 WebSocket，可以起 `h-agent sdk` 子进程：
+
+```powershell
+h-agent sdk --workspace <你的项目路径> --model <模型名> --mode read-only
+```
+
+协议是**每行一个 JSON 对象**的 JSON-RPC 2.0；stdout 只有协议帧，日志与诊断只走 stderr。典型流程（`->` 是宿主写入 stdin，`<-` 是内核写到 stdout）：
+
+```json
+-> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1"}}
+<- {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","serverInfo":{"name":"h-agent","version":"..."},"capabilities":{"sessions":true,"streaming":true,"cancel":true,"queue":true,"tools":true,"resume":true}}}
+-> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"workspace":"/path/to/project","model":"...","mode":"workspace-write"}}
+<- {"jsonrpc":"2.0","id":2,"result":{"sessionId":"sdk-20261219-...","workspace":"...","model":"...","mode":"workspace-write","tools":["..."],"resumed":false}}
+-> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sdk-20261219-...","text":"帮我看看这个项目"}}
+<- {"jsonrpc":"2.0","id":3,"result":{"accepted":true,"queued":false,"sessionId":"sdk-20261219-..."}}
+<- {"jsonrpc":"2.0","method":"session/turnStarted","params":{"sessionId":"...","requestId":3}}
+<- {"jsonrpc":"2.0","method":"session/delta","params":{"sessionId":"...","requestId":3,"text":"..."}}
+<- {"jsonrpc":"2.0","method":"session/event","params":{"sessionId":"...","event":{"type":"tool/call","turn":1,"step":1,"payload":{...}}}}
+<- {"jsonrpc":"2.0","method":"session/turnFinished","params":{"sessionId":"...","requestId":3,"ok":true,"stopReason":"completed","finalAnswer":"..."}}
+```
+
+- **回合是异步的**：`session/prompt` 立即确认，结果通过 `session/turnStarted`、`session/delta`、`session/event`、`session/turnFinished` 通知返回；`stopReason` 为 `completed`、`cancelled` 或 `error`。
+- **取消与排队**：回合进行中继续发 `session/prompt` 会进入该会话队列（响应 `queued: true`）；`session/cancel` 取消当前回合，下一轮开始前自动复位取消标记。
+- **会话恢复**：`session/resume` 打开 `<dataDir>/sessions/<sessionId>.jsonl` 已有日志继续对话；`session/list` 列出当前活动会话及可用工具；`session/close` 取消并释放该会话的 `Host` 与运行时。
+- **权限**：`mode` 走真实沙箱档位（`read-only` / `workspace-write` / `full-access`），默认 `read-only`；宿主传 `system` 可覆盖该会话提示词。
+- **关闭**：`shutdown` 取消全部会话、等 worker 收尾并退出；stdin 关闭同样触发清理。CLI 契约见 `docs/contracts/cli.md` §2.23。
+
 ## 5. 功能清单：内核这边有什么
 
 完整逐项清单见 `docs/guides/32-kernel-basics.md`；下面按接入视角压缩成一张表，并标出它在“按需选择”里的定位。
@@ -303,14 +332,17 @@ h-agent web --no-browser --addr 127.0.0.1:8420 `
 
 | 能力 | 配置/存储 | 入口 | 说明 |
 | --- | --- | --- | --- |
-| **连接器 connectors** | `<dataDir>/connectors/<name>/connector.json` | `h-agent connector catalog\|list\|install\|remove\|check\|run`；`GET/POST /api/periphery/connectors`、`DELETE /api/periphery/connectors/{name}` | 通用清单：登记第三方 CLI、技能名与提示词；`check` 只解析 PATH 绝对路径不执行，`run` 才带 60s 超时与 1 MiB 输出上限；内置 feishu/dingtalk/github/gitlab 模板，设置页可安装/卸载 |
+| **连接器 connectors** | `<dataDir>/connectors/<name>/connector.json` + `<dataDir>/connectors/accounts.json` | `h-agent connector catalog\|list\|install\|remove\|check\|run\|verify\|accounts\|connect\|disconnect\|run-account`；`GET/POST /api/periphery/connectors`、`DELETE /api/periphery/connectors/{name}`、`POST /api/periphery/connectors/{name}/verify`、`GET/POST /api/periphery/connectors/accounts`、`DELETE /api/periphery/connectors/accounts/{id}` | 通用清单：登记第三方 CLI、技能名与提示词；可固定版本（`--pinned-version`）、技能提交/摘要（`--skill-commit`/`--skill-digest`）和可信主机（`--trusted-host`），`verify` 精确校验 CLI `--version` 与 SKILL.md 摘要并报 `ok`；账号生命周期 `connect/disconnect/run-account` 持久化 label、授权链接（仅 https 且主机受信，否则 422 `untrusted_host`）、`configured/linked` 状态与最近运行结果；同一账号同一时刻只允许一个租约（冲突 `ACCOUNT_BUSY`/409）；`run` 前校验固定版本否则 `VERSION_MISMATCH`/409；注入 `H_AGENT_CONNECTOR`/`H_AGENT_ACCOUNT_ID`/`H_AGENT_ACCOUNT_HOME` 等环境变量。内置 feishu/dingtalk/github/gitlab 模板，设置页可安装、校验、管理账号 |
 | **Webhook** | `<dataDir>/webhooks.json` + 投递日志 `<dataDir>/webhooks/deliveries.jsonl` | `POST /api/webhooks/{source}`（无 Bearer）；`PUT/DELETE /api/periphery/webhooks/sources/{name}`、`GET /api/periphery/webhooks` | 通用签名入站，不绑定厂商：每个来源独立 `secret`、`header`（默认 `X-Hub-Signature-256`）、`enabled`、`deliveryHeader` 与工作区/模型/提示词；编辑时省略 secret 保留旧值；投递日志保留最近 200 条（含 `deliveryKey`）；`X-H-Agent-Delivery`/自定义头/正文哈希做幂等，同键重试沿用原会话并返回 `deduplicated`，不会重复建会话 |
 | **IM 桥** | `<dataDir>/im.json`（`connectors[]`）与 `<dataDir>/im/chats.json`（含 `lastDeliveredSeq` 游标） | `POST /api/im/{connector}/inbound`（无 Bearer）；`PUT/DELETE /api/periphery/im/connectors/{name}`、`POST /api/periphery/im/send\|poll`、`GET /api/periphery/im` | 通用可配置桥：`authMode` 支持 `secret`/`hmac`/`none`（HMAC 可配签名头、前缀、时间戳头与偏差上限）；字段路径支持点分与数组下标；`replyTemplate` 可自定义 JSON 出站模板；`autoReply` 由后台线程每 2s 轮询会话事件并回发最终 assistant 消息，失败保留游标下轮重试 |
 | **分享 Liveshare** | `<dataDir>/shares/<id>.json` | `h-agent share create\|list\|revoke [--tier view\|chat]`；`GET/POST/DELETE /api/periphery/shares*`；公开 `GET /api/shares/{token}` 与 `POST /api/shares/{token}/messages`（无 Bearer） | 两层分享：`view` 只读快照；`chat` 可发言（正文非空且 ≤16000 字符，按 share+messageId/正文哈希幂等，走宿主同一投递守卫）；TTL 默认 24h、上限 30 天，可撤销；`write` 仍返回 422；前端公开页为 `#/share/<token>`，每 2s 刷新，chat 层带输入框 |
 | **语音输入** | 环境变量 `H_AGENT_ASR_CMD`（命令模板必须含 `{input}`） | `h-agent voice <file> [--json]`；`GET /api/periphery/voice`、`POST /api/periphery/voice/transcribe`（`{audioBase64,mimeType?}`） | 状态接口返回是否已配置、上限与支持格式；浏览器录音经 `MediaRecorder` 上传，按 MIME 落临时文件后调用外部 ASR 命令，8 MiB 上限，**不写会话事件**；输入框右下/左侧语音按钮在未配置时禁用并显示提示 |
 | **动态 UI 插件** | `<dataDir>/ui-plugins/<name>/plugin.json` + 静态入口（如 `index.html`） | `GET /api/periphery/ui`；`GET /api/periphery/ui/{plugin}/{asset}`；设置 → 插件节 | 仅静态文件、拒绝路径逃逸，响应带严格 CSP；前端用 `sandbox="allow-scripts"`（无 `allow-same-origin`）的 iframe 渲染 |
 | **Forge 绑定与轮询** | `<dataDir>/forge/bindings.json`；token：环境变量 `GITHUB_PAT`/`GITHUB_TOKEN`/`GH_TOKEN` 或 `GITLAB_TOKEN`/`GL_TOKEN`、`H_AGENT_CREDENTIALS`、GitHub 凭据文件 | `h-agent forge list\|bind\|refresh\|remove`；`GET/POST /api/periphery/forge/bindings`、`POST /api/periphery/forge/bindings/{id}/refresh`、`POST /api/periphery/forge/refresh`、`DELETE /api/periphery/forge/bindings/{id}` | 通用 URL 解析：GitHub `/pull/<n>` 与 GitLab（含嵌套 group）`/-/merge_requests/<n>`，自动推导 GitHub/GitLab（含自托管）API 基址；轮询归一化 state/draft/branches/author/mergeable 并记录 `lastError`；后台线程每 60s 刷新全部绑定；`h-agent pr --publish` 仍保留 GitLab provider |
-| **CUA 策略与活动流** | `<dataDir>/computer-policy.json`、`<dataDir>/computer/activity.jsonl` | `computer` 工具；`GET /api/periphery/computer`、`PUT /api/periphery/computer/policy`、`DELETE /api/periphery/computer/activity` | 策略 `mode: allow-all\|allowlist`，`allowedApps`/`allowedWindows` 支持大小写不敏感 `*`/`?` 通配；窗口枚举按策略过滤，focus/screenshot/输入动作按前台窗口或目标句柄校验；拒绝返回 `computer_denied` 并写活动日志；设置页可编辑策略、查看/清空最近 100 条活动 |
+| **CUA 策略与活动流** | `<dataDir>/computer-policy.json`、`<dataDir>/computer/activity.jsonl` | `computer` 工具；`GET /api/periphery/computer`、`PUT /api/periphery/computer/policy`、`DELETE /api/periphery/computer/activity` | 策略 `mode: allow-all\|allowlist`，`allowedApps`/`allowedWindows` 支持大小写不敏感 `*`/`?` 通配；`authorizedApps` 单独授权允许控制（默认关闭 `allowSystemInput`，未授权时写类动作返回 `computer_input_disabled`）；写动作前必须先观察窗口（`computer_observe_first`），动作后标记待复观察，取消/出错会释放按住的鼠标键盘（`action=release` 也可手动释放）；拒绝返回 `computer_denied` 并写活动日志；设置页可编辑全部策略字段、查看/清空最近 100 条活动 |
+| **SDK stdio 入口** | 无额外文件（复用 `<dataDir>/sessions/*.jsonl`） | `h-agent sdk [--workspace --data-dir --model --mode]` | 每行一个 JSON-RPC 2.0 帧的嵌入接口；会话新建/恢复/关闭、异步 prompt、流式 delta/事件通知、取消、排队、工具清单；默认 `read-only`，宿主无需 HTTP/WebSocket |
+| **PTC 脚本语义** | 会话日志 `workflow/run` 与工具 `meta.scriptRun` | `run_script` 内的 `phase(name, detail?)`、`log(message, level?)` | 脚本结果带 `stopReason`（`completed`/`cancelled`/`timeout`/`error`/`limit`）与结构化 `value`；进度 `phases`/`logs` 各保留至多 128 条并报告 `droppedProgress`；宿主取消通过 `Context::interrupt` 中止脚本；脚本上限按并发/总量/结果大小收口 |
+| **桌面/终端/Office 补充工具** | 无额外存储 | `computer`、`pty`、`office_render`、`office_recalculate` | `computer` 见上；`pty` 按 agent 所有权隔离会话、单活跃发送（`pty_send_active`）并报告等待原因（`ready`/`output`/`session_exit`/`timeout`/`inferred_idle`/`accepted`）；`office_render` 用本机 LibreOffice 把 docx/xlsx/pptx 渲染为 pdf/png 到临时目录并报告缺失字体，绝不修改输入；`office_recalculate` 在临时 profile 中重算 xlsx 公式并输出可读副本 |
 | **前端与安装向导** | 同一次安装写入 `<target>/.h-agent/integration.json`，可另写 `.h-agent/connectors.json` | 设置 → 插件/能力 → 「扩展与集成」；`install-agent.mjs --features periphery --connectors feishu,github` | 所有外围面板都在设置页内：连接器、Webhook（含投递日志）、IM（认证/字段路径/模板/自动回发/测试发送）、分享（view/chat/复制/撤销）、Forge、桌面策略、语音状态；安装向导把 `periphery` 作为可选功能，选中后会询问要登记的连接器并生成 `h-agent connector install` 命令 |
 
 ## 相关文档

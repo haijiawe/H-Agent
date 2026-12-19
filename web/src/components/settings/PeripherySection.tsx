@@ -8,8 +8,11 @@ import { t as ui } from '../../i18n';
 import {
   bindForge,
   clearComputerActivity,
+  connectConnectorAccount,
   createShare,
+  disconnectConnectorAccount,
   getComputer,
+  getConnectorAccounts,
   getConnectors,
   getForge,
   getIm,
@@ -30,8 +33,10 @@ import {
   sharePageUrl,
   upsertImConnector,
   upsertWebhook,
+  verifyConnector,
   type ComputerPolicy,
   type ComputerReport,
+  type ConnectorAccount,
   type ConnectorReport,
   type ForgeBinding,
   type ForgeReport,
@@ -90,19 +95,32 @@ function Card({
 
 function ConnectorsPanel() {
   const [report, setReport] = useState<ConnectorReport>({ connectors: [], templates: [] });
+  const [accounts, setAccounts] = useState<ConnectorAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [command, setCommand] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [accountLabel, setAccountLabel] = useState('');
+  const [accountAuthUrl, setAccountAuthUrl] = useState('');
+  const [accountConnector, setAccountConnector] = useState('');
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(() => {
     getConnectors().then(
       (next) => {
         setReport(next);
+        setAccountConnector((current) => {
+          if (current !== '' && next.connectors.some((row) => row.name === current)) return current;
+          return next.connectors[0]?.name ?? '';
+        });
         setError(null);
       },
       (err: unknown) => setError(errorText(err)),
+    );
+    getConnectorAccounts().then(
+      (next) => setAccounts(next),
+      () => setAccounts([]),
     );
   }, []);
 
@@ -136,6 +154,22 @@ function ConnectorsPanel() {
     );
   };
 
+  const submitAccount = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmedId = accountId.trim();
+    if (trimmedId === '' || accountConnector === '') return;
+    run(
+      () =>
+        connectConnectorAccount({
+          id: trimmedId,
+          connector: accountConnector,
+          ...(accountLabel.trim() !== '' ? { label: accountLabel.trim() } : {}),
+          ...(accountAuthUrl.trim() !== '' ? { authUrl: accountAuthUrl.trim() } : {}),
+        }),
+      ui('settings.periphery.connectors.connected'),
+    );
+  };
+
   const installed = new Set(report.connectors.map((row) => row.name));
 
   return (
@@ -157,14 +191,38 @@ function ConnectorsPanel() {
               </span>
             </div>
             {row.description ? <p>{row.description}</p> : null}
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() => run(() => removeConnector(row.name), ui('settings.periphery.connectors.removed'))}
-            >
-              {ui('settings.periphery.remove')}
-            </button>
+            <p className="settings-note">
+              {ui('settings.periphery.connectors.pin', {
+                v1: row.pinnedVersion ?? '—',
+                v2: row.skillPin === 'unpinned' ? ui('settings.periphery.connectors.unpinned') : row.skillPin,
+              })}
+            </p>
+            <div className="settings-row settings-row-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    () =>
+                      verifyConnector(row.name).then((check) => {
+                        if (!check.ok) throw new Error(ui('settings.periphery.connectors.verifyFailed'));
+                      }),
+                    ui('settings.periphery.connectors.verified'),
+                  )
+                }
+              >
+                {ui('settings.periphery.connectors.verify')}
+              </button>
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() => run(() => removeConnector(row.name), ui('settings.periphery.connectors.removed'))}
+              >
+                {ui('settings.periphery.remove')}
+              </button>
+            </div>
           </li>
         ))}
         {report.connectors.length === 0 ? (
@@ -225,6 +283,98 @@ function ConnectorsPanel() {
           </button>
         </div>
       </form>
+      <div className="settings-row" data-testid="periphery-connector-accounts">
+        <strong className="settings-label">{ui('settings.periphery.connectors.accounts')}</strong>
+        <ul className="settings-list">
+          {accounts.map((account) => (
+            <li key={account.id} className="settings-list-item" data-testid="periphery-connector-account">
+              <div className="settings-list-item-head">
+                <code className="settings-pack-code">{account.id}</code>
+                <strong>{account.connector}</strong>
+                <span className="settings-note">
+                  {ui('settings.periphery.connectors.accountRow', {
+                    v1: account.label || '—',
+                    v2:
+                      account.status === 'linked'
+                        ? ui('settings.periphery.connectors.accountLinked')
+                        : ui('settings.periphery.connectors.accountConfigured'),
+                    v3: account.busy
+                      ? ui('settings.periphery.connectors.accountBusy')
+                      : account.trustedHosts.join(', ') || '—',
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    () => disconnectConnectorAccount(account.id),
+                    ui('settings.periphery.connectors.disconnected'),
+                  )
+                }
+              >
+                {ui('settings.periphery.connectors.disconnect')}
+              </button>
+            </li>
+          ))}
+          {accounts.length === 0 ? (
+            <li className="settings-note">{ui('settings.periphery.connectors.accountsEmpty')}</li>
+          ) : null}
+        </ul>
+        <form className="settings-provider-defaults-grid" onSubmit={submitAccount}>
+          <label className="settings-provider-field">
+            <span>{ui('settings.periphery.connectors.accountId')}</span>
+            <input
+              className="settings-input settings-provider-text"
+              value={accountId}
+              onChange={(event) => setAccountId(event.target.value)}
+              aria-label={ui('settings.periphery.connectors.accountId')}
+            />
+          </label>
+          <label className="settings-provider-field">
+            <span>{ui('settings.periphery.connectors.accountLabel')}</span>
+            <input
+              className="settings-input settings-provider-text"
+              value={accountLabel}
+              onChange={(event) => setAccountLabel(event.target.value)}
+              aria-label={ui('settings.periphery.connectors.accountLabel')}
+            />
+          </label>
+          <label className="settings-provider-field">
+            <span>{ui('settings.periphery.connectors.authUrl')}</span>
+            <input
+              className="settings-input settings-provider-text"
+              value={accountAuthUrl}
+              onChange={(event) => setAccountAuthUrl(event.target.value)}
+              aria-label={ui('settings.periphery.connectors.authUrl')}
+            />
+          </label>
+          <div className="settings-provider-field">
+            <span>{ui('settings.periphery.connectors.accountConnector')}</span>
+            <select
+              className="settings-input settings-provider-text"
+              value={accountConnector}
+              onChange={(event) => setAccountConnector(event.target.value)}
+              aria-label={ui('settings.periphery.connectors.accountConnector')}
+            >
+              {report.connectors.map((row) => (
+                <option key={row.name} value={row.name}>{row.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="settings-row settings-row-actions">
+            <button
+              type="submit"
+              className="button"
+              disabled={busy || accountId.trim() === '' || accountConnector === ''}
+            >
+              {ui('settings.periphery.connectors.connect')}
+            </button>
+          </div>
+        </form>
+      </div>
     </Card>
   );
 }
@@ -1237,6 +1387,8 @@ function ComputerPanel() {
   const [mode, setMode] = useState<'allow-all' | 'allowlist'>('allow-all');
   const [apps, setApps] = useState('');
   const [windows, setWindows] = useState('');
+  const [authorizedApps, setAuthorizedApps] = useState('');
+  const [allowSystemInput, setAllowSystemInput] = useState(false);
 
   const reload = useCallback(() => {
     getComputer().then(
@@ -1245,6 +1397,8 @@ function ComputerPanel() {
         setMode(next.policy.mode);
         setApps(next.policy.allowedApps.join('\n'));
         setWindows(next.policy.allowedWindows.join('\n'));
+        setAuthorizedApps(next.policy.authorizedApps.join('\n'));
+        setAllowSystemInput(next.policy.allowSystemInput);
         setError(null);
       },
       (err: unknown) => setError(errorText(err)),
@@ -1261,6 +1415,8 @@ function ComputerPanel() {
       mode,
       allowedApps: lines(apps),
       allowedWindows: lines(windows),
+      authorizedApps: lines(authorizedApps),
+      allowSystemInput,
     };
     saveComputerPolicy(policy).then(
       () => {
@@ -1316,7 +1472,27 @@ function ComputerPanel() {
               aria-label={ui('settings.periphery.computer.allowedWindows')}
             />
           </label>
+          <label className="settings-provider-field">
+            <span>{ui('settings.periphery.computer.authorizedApps')}</span>
+            <textarea
+              className="settings-input settings-provider-text"
+              rows={3}
+              value={authorizedApps}
+              placeholder={'chrome.exe\nnotepad.exe'}
+              onChange={(event) => setAuthorizedApps(event.target.value)}
+              aria-label={ui('settings.periphery.computer.authorizedApps')}
+            />
+          </label>
         </div>
+        <label className="settings-row">
+          <input
+            type="checkbox"
+            checked={allowSystemInput}
+            onChange={(event) => setAllowSystemInput(event.target.checked)}
+          />
+          <span>{ui('settings.periphery.computer.allowSystemInput')}</span>
+        </label>
+        <p className="settings-note">{ui('settings.periphery.computer.allowSystemInputHint')}</p>
         <p className="settings-note">{ui('settings.periphery.computer.allowlistHint')}</p>
         <div className="settings-provider-defaults-actions">
           <button type="submit" className="button">{ui('settings.periphery.save')}</button>

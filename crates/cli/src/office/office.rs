@@ -230,6 +230,23 @@ fn probe_convert(deadline: Instant) -> Capability {
     }
 }
 
+/// Find a working `soffice` binary without starting a GUI. Mirrors the probe
+/// order (`PATH` first, then conventional install locations); a candidate that
+/// does not answer `--version` is skipped. Used by the `office_render` and
+/// `office_recalculate` tools.
+pub fn find_soffice() -> Option<PathBuf> {
+    for candidate in soffice_candidates() {
+        let mut command = Command::new(&candidate);
+        command.arg("--version");
+        if let Run::Exited(text) = run_capped(command, PER_PROBE) {
+            if text.lines().any(|line| !line.trim().is_empty()) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 /// `soffice` on `PATH`, then the conventional install locations on platforms
 /// whose installers do not add it there.
 ///

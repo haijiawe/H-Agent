@@ -216,7 +216,7 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `H-
 | `progress/update` | the model reported how far a long task has got (§4.0.19) | `text` (one line, at most 512 bytes), optional `percent` (0–100) |
 | `image/offload` | the loop withheld one image from a request because the image budget was exhausted (§4.0.26) | `seq` (source record), `part` (index inside its parts list), `mediaType`, `bytes`, `reason` (`image_budget`) |
 | `workflow/agent` | one agent a `run_script` script started finished (§4.0.31) | `parent` (the `run_script` call), `index` (its position in the batch, 0 based), `name`, `ok` (bool), optional `ms`, optional `bytes`, optional `note` |
-| `workflow/run` | a `run_script` script that started at least one agent closed (§4.0.32) | `parent` (the `run_script` call), `agents` (how many it started), `failed` (how many came back not ok), `ok` (bool), optional `ms` |
+| `workflow/run` | a `run_script` script that started at least one agent closed (§4.0.32) | `parent` (the `run_script` call), `agents` (how many it started), `failed` (how many came back not ok), `ok` (bool), optional `ms`, optional `stopReason` (`completed`/`cancelled`/`timeout`/`error`/`limit`), optional `phases` (`[{name, detail?}]`, at most 128), optional `logs` (`[{level, message}]`, at most 128), optional `droppedProgress` (number of progress events over the cap) |
 | `system/message` | a run used a system body other than the configured prompt (§4.0.33) | `message` (the body, clipped to 128 KiB), `bytes` (its length before clipping), `truncated` (bool) |
 | `developer/message` | the tool set moved between two requests (§4.0.34) | `added` (names that entered, in request order), `removed` (names that left, in the previous order) |
 | `model/selection` | the session now runs a different model (§4.0.35) | `model`, optional `from` (the model it left) |
@@ -1493,6 +1493,10 @@ tell them apart by the event type.
 | `failed` | number | always — how many came back not `ok` |
 | `ok` | bool | always — whether all of them were `ok` |
 | `ms` | number | when the tool timed the batch |
+| `stopReason` | string | when the script bridge reported one — `completed`, `cancelled`, `timeout`, `error` or `limit` |
+| `phases` | array of `{name, detail?}` | when the script called `phase(...)`; at most 128 entries, oldest kept |
+| `logs` | array of `{level, message}` | when the script called `log(...)`; at most 128 entries, oldest kept |
+| `droppedProgress` | number | when progress events beyond the 128 cap were dropped |
 
 1. **One closing row, only when agents ran.** A script that started none writes
    neither this row nor a `workflow/agent`, so "no row" means "no orchestration"
@@ -1505,6 +1509,11 @@ tell them apart by the event type.
    started" and "the batch ended" would land at the same instant with the same
    facts; this contract writes only what it can tell apart — each agent's row, and
    one row for the batch.
+4. **Script progress is additive.** `stopReason`, `phases`, `logs` and
+   `droppedProgress` are optional members introduced by the PTC script bridge;
+   older logs omit them and a reader that does not know them ignores them. The
+   same information is on the tool result's `meta.scriptRun` even when no agent
+   started, because the tool row is where a script without fan-out is described.
 
 ### 4.0.33 `system/message`: the prompt a run actually used
 

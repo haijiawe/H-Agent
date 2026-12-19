@@ -67,10 +67,7 @@ pub fn spawn_background(data_dir: PathBuf, server_slot: Arc<Mutex<Option<Arc<Ser
             loop {
                 std::thread::sleep(Duration::from_secs(2));
                 ticks = ticks.wrapping_add(1);
-                let server = server_slot
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.clone());
+                let server = server_slot.lock().ok().and_then(|guard| guard.clone());
                 let Some(server) = server else {
                     continue;
                 };
@@ -154,6 +151,21 @@ impl Admin for AdminHandle {
             ("DELETE", ["periphery", "connectors", name]) => {
                 connector::handle_remove(&self.data_dir, name)
             }
+            ("POST", ["periphery", "connectors", name, "verify"]) => {
+                match connector::verify_report(&self.data_dir, Some(name)) {
+                    Ok(report) => Response::json(200, &report),
+                    Err(message) => Response::error(404, "not_found", message),
+                }
+            }
+            ("GET", ["periphery", "connectors", "accounts"]) => {
+                Response::json(200, &connector::accounts_report(&self.data_dir))
+            }
+            ("POST", ["periphery", "connectors", "accounts"]) => {
+                connector::handle_account_connect(&self.data_dir, &request.body)
+            }
+            ("DELETE", ["periphery", "connectors", "accounts", id]) => {
+                connector::handle_account_disconnect(&self.data_dir, id)
+            }
             ("GET", ["periphery", "webhooks"]) => {
                 Response::json(200, &webhook::list_report(&self.data_dir))
             }
@@ -198,9 +210,7 @@ impl Admin for AdminHandle {
             ("POST", ["periphery", "voice", "transcribe"]) => {
                 voice::handle_transcribe(&self.data_dir, &request.body)
             }
-            ("GET", ["periphery", "forge", "bindings"]) => {
-                forge::handle_list(&self.data_dir)
-            }
+            ("GET", ["periphery", "forge", "bindings"]) => forge::handle_list(&self.data_dir),
             ("POST", ["periphery", "forge", "bindings"]) => {
                 forge::handle_bind(&self.data_dir, &request.body)
             }

@@ -111,6 +111,7 @@ agent <command> [flags]
 | `h-agent share <command>` | — | stdout 上的分享链接（view 或 chat）、分享列表或撤销结果；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent forge <command>` | `--json`（list/refresh） | stdout 上的 PR/MR 绑定行、绑定/刷新结果或解绑结果；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent voice <file>` | `--json` | stdout 上的转写文本（`--json` 时为 JSON）；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent sdk [flags]` | `--workspace`、`--data-dir`、`--model`、`--mode` | stdout 每行一个 JSON-RPC 2.0 帧，不输出其他内容；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent help` | `-h`, `--help`、完全不带参数 | stdout 上的用法文本 | `0` |
@@ -184,6 +185,7 @@ usage:
   h-agent share <command>        create, list or revoke share links (view or chat)
   h-agent forge <command>        bind and refresh GitHub/GitLab PR and MR state
   h-agent voice <file> [flags]   transcribe audio with H_AGENT_ASR_CMD
+  h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
   h-agent help                   this message
 
@@ -2116,6 +2118,30 @@ h-agent cost [--data-dir <dir>] [--group-by session|model|provider|day]
   格式坏了或版本未知；stderr 点名文件。**`2`**：未知 flag、缺值、`--group-by` 不合法，
   或日期不是 `YYYY-MM-DD`。
 - **边界**：这是只读投影，不是第二份账本。它不对账 provider 发票，也不按模型猜价格。
+
+---
+
+### 2.23 `h-agent sdk [flags]`
+
+供其他程序嵌入的 stdio JSON-RPC 2.0 服务。stdin 与 stdout 每行一个 JSON 对象；
+stdout 只输出协议帧，诊断信息写到 stderr。
+
+- **参数**：`--workspace <dir>`（默认当前目录）、`--data-dir <dir>`、`--model
+  <name>`、`--mode read-only|workspace-write|full-access`（默认 `read-only`）、
+  `--help`。未知参数以 `2` 退出。
+- **方法**：`initialize`、`ping`、`session/new`（`workspace?`、`model?`、`mode?`、
+  `system?`、`sessionId?`）、`session/resume`（`sessionId`）、`session/list`、
+  `session/prompt`（`sessionId`、`text`、`system?`）、`session/cancel`
+  （`sessionId`）、`session/close`（`sessionId`）、`shutdown`。
+- **回合流程**：`session/prompt` 立即返回 `{accepted, queued}`；回合通过
+  `session/turnStarted`、`session/event`、`session/delta` 与 `session/turnFinished`
+  （`ok`、`stopReason`、可选 `finalAnswer`/`error`）通知回报。回合进行中再次发送的
+  prompt 会在同一会话排队（`queued: true`）；`session/cancel` 取消当前回合。
+- **错误**：标准 JSON-RPC 错误码（`-32700` 解析失败、`-32600` 非法请求、`-32601`
+  方法不存在、`-32602` 参数非法、`-32000` 服务端错误），另有重复活动会话 `409`
+  与会话日志不存在 `404`。
+- **边界**：每个会话一条 worker 线程和一个 `Host`；关闭会话或 `shutdown` 会取消
+  当前回合并释放运行时。线上格式见 `docs/guides/33-integrating-kernel.md`。
 
 ---
 

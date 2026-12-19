@@ -201,7 +201,7 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 | `progress/update` | 模型报告了一件长任务干到哪了（§4.0.19） | `text`（一行，至多 512 字节）、可选 `percent`（0–100） |
 | `image/offload` | 循环因为图片预算用尽，从一次请求里扣下了一张图（§4.0.26） | `seq`（来源记录）、`part`（其 parts 列表内的下标）、`mediaType`、`bytes`、`reason`（`image_budget`） |
 | `workflow/agent` | `run_script` 脚本启的一个 agent 跑完了（§4.0.31） | `parent`（那次 `run_script` 调用）、`index`（它在批次里的位置，从 0 起）、`name`、`ok`（布尔）、可选的 `ms`、可选的 `bytes`、可选的 `note` |
-| `workflow/run` | 一个启过至少一个 agent 的 `run_script` 脚本收尾了（§4.0.32） | `parent`（那次 `run_script` 调用）、`agents`（启了几个）、`failed`（几个没 `ok`）、`ok`（布尔）、可选的 `ms` |
+| `workflow/run` | 一个启过至少一个 agent 的 `run_script` 脚本收尾了（§4.0.32） | `parent`（那次 `run_script` 调用）、`agents`（启了几个）、`failed`（几个没 `ok`）、`ok`（布尔）、可选的 `ms`、可选的 `stopReason`（`completed`/`cancelled`/`timeout`/`error`/`limit`）、可选的 `phases`（`[{name, detail?}]`，至多 128 条）、可选的 `logs`（`[{level, message}]`，至多 128 条）、可选的 `droppedProgress`（超出上限被丢弃的进度事件数） |
 | `system/message` | 某一次运行用了配置提示词以外的 system 正文（§4.0.33） | `message`（正文，截到 128 KiB）、`bytes`（截断前的长度）、`truncated`（布尔） |
 | `developer/message` | 两次请求之间工具集动了（§4.0.34） | `added`（进来的名字，请求顺序）、`removed`（出去的名字，上一份顺序） |
 | `model/selection` | 会话从此跑另一个模型（§4.0.35） | `model`、可选的 `from`（离开的那个模型） |
@@ -1294,6 +1294,10 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 | `failed` | number | 总是——几个回来时不是 `ok` |
 | `ok` | bool | 总是——是否全部 `ok` |
 | `ms` | number | 工具给这批计了时的时候 |
+| `stopReason` | string | 脚本桥报告了停止原因时——`completed`、`cancelled`、`timeout`、`error` 或 `limit` |
+| `phases` | `{name, detail?}` 数组 | 脚本调用 `phase(...)` 时；至多 128 条，保留最早的 |
+| `logs` | `{level, message}` 数组 | 脚本调用 `log(...)` 时；至多 128 条，保留最早的 |
+| `droppedProgress` | number | 超出 128 条上限而被丢弃的进度事件数 |
 
 1. **只在一行收尾，且只在启过 agent 时写。** 一个 agent 都没启的脚本既不写这一行，也不写
    `workflow/agent`，所以"没有行"表示"没有编排"，而不是"零个 agent"。想要数量的读者取
@@ -1303,6 +1307,10 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
    "这个脚本有没有扇出"的客户端不必走一遍孩子。
 3. **两行，不是四行。** 脚本跑在一次工具调用里，"这批开始了"和"这批结束了"会落在同一
    瞬间、带同样的事实；本契约只写它能分辨的东西——每个 agent 一行，以及这批一行。
+4. **脚本进度是增量字段。** `stopReason`、`phases`、`logs` 与 `droppedProgress` 是 PTC
+   脚本桥引入的可选成员；旧日志不含它们，不认识它们的读者直接忽略。同样的信息也写在
+   工具结果的 `meta.scriptRun` 里，即使没有启动任何 agent 也存在，因为无扇出的脚本由
+   那条工具行描述。
 
 ### 4.0.33 `system/message`：某次运行真正用的提示词
 

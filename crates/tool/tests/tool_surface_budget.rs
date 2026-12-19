@@ -52,6 +52,10 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// - 2026-12-12: `shell` gains `extraWrite` for the approved one-call writable
 ///   roots (7939 estimated over 28 tools). The parameter is a capability and
 ///   the per-tool ceiling below moves with it; the surface ceiling moves to 8000.
+/// - 2026-12-19: `pty` gains agent ownership, single-active-send, and
+///   wait-reason semantics (`pty_forbidden`/`pty_send_active`, `waitMs`,
+///   `quietForMs`, `waitReason`) so a model does not mistake dispatch for
+///   success. Those are capabilities, not prose; the surface moves to 8200.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -59,7 +63,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 8_000;
+const SURFACE_TOKEN_CEILING: usize = 8_200;
 
 /// Ceiling for one tool's name + description + schema.
 ///

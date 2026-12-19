@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use h_agent_llm::ToolSpec;
 use serde_json::{json, Map, Value};
 
-use crate::contract::{Call, Result, Tool, ERR_BAD_ARGS};
+use crate::contract::{Call, Result, Tool, CODE_CANCELLED, CODE_TIMEOUT, ERR_BAD_ARGS};
 use crate::executor::Executor;
 use crate::ptc::agents::{installed_agents, AgentRun, AgentSlot, AgentSpec, ScriptAgents};
 use crate::ptc::{self, Bridge, Budget};
@@ -93,6 +93,19 @@ pub const DEFAULT_WALL: Duration = Duration::from_secs(20);
 /// The one-shot slot the wiring fills once it has an executor.
 pub type Slot = Arc<Mutex<Option<Arc<Executor>>>>;
 
+/// Where the host publishes the cancellation probe for the script currently
+/// running. The tool is long-lived across turns while the cancellation token is
+/// per turn, so the probe lives behind a slot rather than being fixed at build
+/// time. An unset slot means "nothing asks this script to stop early".
+pub type CancelSlot = Arc<Mutex<Option<ptc::CancelProbe>>>;
+
+fn installed_cancel(slot: &CancelSlot) -> Option<ptc::CancelProbe> {
+    match slot.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
 /// Give the script tool the executor its inner calls run on.
 ///
 /// Every build installs its own executor: the executor carries this turn's
@@ -117,6 +130,7 @@ fn installed(slot: &Slot) -> Option<Arc<Executor>> {
 pub struct RunScriptTool {
     slot: Slot,
     agents: AgentSlot,
+    cancel: CancelSlot,
     limits: ptc::Limits,
 }
 
@@ -125,8 +139,24 @@ impl RunScriptTool {
         Self {
             slot: Arc::new(Mutex::new(None)),
             agents: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(Mutex::new(None)),
             limits: ptc::Limits { memory_bytes, wall },
         }
+    }
+
+    /// Publish (or clear) the cancellation probe the engine polls between
+    /// bytecode instructions. A host that has no token can simply leave it
+    /// unset; a script then ends on its own deadline or normal completion.
+    pub fn set_cancel(&self, probe: Option<ptc::CancelProbe>) {
+        match self.cancel.lock() {
+            Ok(mut guard) => *guard = probe,
+            Err(poisoned) => *poisoned.into_inner() = probe,
+        }
+    }
+
+    /// The slot form, for wiring that fills it once at build time.
+    pub fn cancel_slot(&self) -> CancelSlot {
+        Arc::clone(&self.cancel)
     }
 
     /// The slot the wiring fills after the executor exists.
@@ -172,7 +202,11 @@ impl Tool for RunScriptTool {
                 "{ok, name, text, note}, and agents([...]) runs up to 4 at once and answers ",
                 "one result per spec (at most 64 agents per script); a script may not start a background agent, because it ",
                 "may not outlive this call. The value of the last expression is the tool ",
-                "result; past 64 KiB it is cut. A script may not call run_script."
+                "result; past 64 KiB it is cut. A script may not call run_script. ",
+                "Use phase(name, detail) and log(message, level) to expose progress; ",
+                "they are recorded with the call (at most 128 events, text clipped). ",
+                "The run settles with a stop reason: completed, cancelled, timeout, ",
+                "error, or limit."
             )
             .to_string(),
             schema: json!({
@@ -260,14 +294,17 @@ impl Tool for RunScriptTool {
             agent_rows: Arc::clone(&agent_rows),
             agents_started: 0,
             agents_failed: 0,
+            cancel: installed_cancel(&self.cancel),
         };
-        let outcome = ptc::run(
+        let cancel = installed_cancel(&self.cancel);
+        let outcome = ptc::run_controlled(
             &script,
             Box::new(bridge),
             ptc::Limits {
                 memory_bytes: self.limits.memory_bytes,
                 wall,
             },
+            cancel,
         );
         let recorded = match rows.lock() {
             Ok(guard) => guard.clone(),
@@ -277,7 +314,9 @@ impl Tool for RunScriptTool {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        let mut result = match outcome {
+        let stop_reason = outcome.stop_reason;
+        let progress = outcome.progress.clone();
+        let mut result = match outcome.into_result() {
             Ok(text) => {
                 let (kept, cut) = head_at(&text, MAX_RESULT_BYTES);
                 if cut {
@@ -293,7 +332,14 @@ impl Tool for RunScriptTool {
                     Result::ok(kept.to_string())
                 }
             }
-            Err(message) => Result::error(CODE_SCRIPT_FAILED, format!("{SCRIPT_TOOL}: {message}")),
+            Err(message) => {
+                let code = match stop_reason {
+                    ptc::StopReason::Cancelled => CODE_CANCELLED,
+                    ptc::StopReason::Timeout => CODE_TIMEOUT,
+                    _ => CODE_SCRIPT_FAILED,
+                };
+                Result::error(code, format!("{SCRIPT_TOOL}: {message}"))
+            }
         };
         // A script that died half way still made the calls it made; the rows
         // are attached either way so the log never loses a side effect.
@@ -312,28 +358,50 @@ impl Tool for RunScriptTool {
             "scriptWallMs".to_string(),
             json!(started.elapsed().as_millis() as i64),
         );
+        // The run row is always attached, even when no agent started: the stop
+        // reason and the progress a script reported are facts about this call.
+        let failed_agents = recorded_agents
+            .iter()
+            .filter(|row| row.get("ok").and_then(Value::as_bool) != Some(true))
+            .count();
+        let phases: Vec<Value> = progress
+            .phases
+            .iter()
+            .map(|phase| match &phase.detail {
+                Some(detail) => json!({"name": phase.name, "detail": detail}),
+                None => json!({"name": phase.name}),
+            })
+            .collect();
+        let logs: Vec<Value> = progress
+            .logs
+            .iter()
+            .map(|line| json!({"level": line.level, "message": line.message}))
+            .collect();
+        let mut run_row = json!({
+            "parent": call.id,
+            "agents": recorded_agents.len(),
+            "failed": failed_agents,
+            "ok": stop_reason == ptc::StopReason::Completed && failed_agents == 0,
+            "ms": started.elapsed().as_millis() as i64,
+            "stopReason": stop_reason.as_str(),
+        });
+        if !phases.is_empty() {
+            run_row["phases"] = Value::Array(phases);
+        }
+        if !logs.is_empty() {
+            run_row["logs"] = Value::Array(logs);
+        }
+        if progress.dropped > 0 {
+            run_row["droppedProgress"] = json!(progress.dropped);
+        }
+        result.meta.insert(SCRIPT_RUN_META.to_string(), run_row);
         // The agents a script started are facts about this call, and the loop is
         // still the only writer: the rows go back with the result and the loop
         // turns each into a `workflow/agent`, then closes the run.
         if !recorded_agents.is_empty() {
-            let failed = recorded_agents
-                .iter()
-                .filter(|row| row.get("ok").and_then(Value::as_bool) != Some(true))
-                .count();
-            let agents = recorded_agents.len();
             result.meta.insert(
                 SCRIPT_AGENTS_META.to_string(),
                 Value::Array(recorded_agents),
-            );
-            result.meta.insert(
-                SCRIPT_RUN_META.to_string(),
-                json!({
-                    "parent": call.id,
-                    "agents": agents,
-                    "failed": failed,
-                    "ok": failed == 0,
-                    "ms": started.elapsed().as_millis() as i64,
-                }),
             );
         }
         result
@@ -366,6 +434,8 @@ struct Script {
     /// row gets.
     agents_started: usize,
     agents_failed: usize,
+    /// Probe the host published when this script started, if any.
+    cancel: Option<ptc::CancelProbe>,
 }
 
 /// One agent as a script wrote it.
@@ -527,6 +597,10 @@ impl Bridge for Script {
                 .as_millis() as u64,
             calls: self.calls,
         }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|probe| probe())
     }
 
     /// One agent, waited for.
@@ -1497,6 +1571,43 @@ mod tests {
             "the refusal names what to do instead: {}",
             result.output
         );
+    }
+
+    #[test]
+    fn a_completed_script_reports_its_stop_reason_and_progress_in_meta() {
+        let (executor, _slot) = executor_with(vec![], "/ws");
+        let result = run_script(
+            &executor,
+            "c-progress",
+            json!({"script": "phase('collect', 'one file'); log('working', 'warn'); 'ok'"}),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.output, "ok");
+        let run = result
+            .meta
+            .get(SCRIPT_RUN_META)
+            .expect("scriptRun is always present");
+        assert_eq!(run.get("stopReason"), Some(&json!("completed")));
+        assert_eq!(run.get("ok"), Some(&json!(true)));
+        assert_eq!(run.pointer("/phases/0/name"), Some(&json!("collect")));
+        assert_eq!(run.pointer("/phases/0/detail"), Some(&json!("one file")));
+        assert_eq!(run.pointer("/logs/0/level"), Some(&json!("warn")));
+        assert_eq!(run.pointer("/logs/0/message"), Some(&json!("working")));
+    }
+
+    #[test]
+    fn a_failed_script_reports_an_error_stop_reason() {
+        let (executor, _slot) = executor_with(vec![], "/ws");
+        let result = run_script(
+            &executor,
+            "c-fail",
+            json!({"script": "throw new Error('boom')"}),
+        );
+        assert!(result.is_error, "{}", result.output);
+        assert_eq!(result.code, CODE_SCRIPT_FAILED);
+        let run = result.meta.get(SCRIPT_RUN_META).expect("scriptRun");
+        assert_eq!(run.get("stopReason"), Some(&json!("error")));
+        assert_eq!(run.get("ok"), Some(&json!(false)));
     }
 
     #[test]
