@@ -133,6 +133,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
                         total,
                         tasks: &reports,
                         metrics: metrics.clone(),
+                        stats: pass_stats(&reports),
                         baseline: None,
                         gate: None,
                     };
@@ -170,6 +171,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
         total,
         tasks: &reports,
         metrics,
+        stats: pass_stats(&reports),
         baseline,
         gate: gate_report,
     };
@@ -620,6 +622,25 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
     } else {
         let _ = writeln!(stdout, "{passed}/{total} live tasks passed; model={model}");
     }
+    let stats = &doc.stats;
+    let _ = writeln!(
+        stdout,
+        "pass rate: {}/{} ({:.1}%), Wilson 95% CI [{:.1}%, {:.1}%]",
+        stats.passed,
+        stats.total,
+        stats.rate * 100.0,
+        stats.wilson95_low * 100.0,
+        stats.wilson95_high * 100.0
+    );
+    if !stats.flaky_cards.is_empty() {
+        let flaky = stats
+            .flaky_cards
+            .iter()
+            .map(|card| format!("{} {}/{}", card.id, card.passed, card.total))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(stdout, "flaky cards: {flaky}");
+    }
     if let Some(metrics) = doc.metrics.as_ref() {
         let _ = writeln!(
             stdout,
@@ -689,6 +710,17 @@ pub(super) fn render_live_human(stdout: &mut dyn Write, doc: &LiveRunReport<'_>)
             }
         } else {
             let _ = writeln!(stdout, "gate: pass");
+        }
+        for jitter in &gate.jitter {
+            let _ = writeln!(
+                stdout,
+                "  - jitter (not gated): {} {}/{} vs baseline {}/{}",
+                jitter.id,
+                jitter.current_passed,
+                jitter.current_total,
+                jitter.baseline_passed,
+                jitter.baseline_total
+            );
         }
     }
 }

@@ -1180,6 +1180,7 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 `<dir>/<时间戳>-<进程 id>-<序号>/` 目录，里面有 `index.md` 和每张失败卡一份 Markdown。
 卡简报含失败检查、最终答复、token 与工具计数、带 `--keep` 时保留的工作区、复现命令，以及
 “不要为了让运行变绿而改期望值”的约束。即使没有失败，也写 `index.md`，让空结果同样留痕。
+`index.md` 还会记下这次运行的通过率及其 Wilson 95% 区间，以及抖动卡。
 `--brief` 必须与卡套件及 `--live` 同用，不能与 `--list` 同用；它不改变运行本身，也不改变
 退出码。
 
@@ -1189,9 +1190,12 @@ fixture 与检查器彼此一致，不是 agent 能做这个任务。标了 `liv
 运行时，退出 `1`。
 
 `--gate` 把 baseline 比较变成回归门禁。它需要卡套件、`--live` 与 `--baseline <file>`，且
-baseline 必须已经存在：先跑一次通过、不带 `--gate` 的 `--baseline` 运行把它录下来。只要某
-张选中卡的通过率低于已保存 baseline，命令就打印回归并以 `1` 退出；持平或更好则通过。不带
-`--gate` 时，baseline 比较既不改变退出码，也不改变报告里的成功状态。
+baseline 必须已经存在：先跑一次通过、不带 `--gate` 的 `--baseline` 运行把它录下来。当某张
+卡的通过率低于已保存 baseline，且它处于失败状态——尝试中通过不到一半，包括零次通过——才
+算回归。通过了一半及以上、但不是全部的卡算抖动：它打印为 `jitter (not gated)`，不让门禁
+失败，因为相对 1/1 baseline 的一次抖动尝试并不是已证实的回归。不带 `--repeat` 时每张卡
+只有一次尝试，通过翻成失败仍是硬回归。门禁失败会打印回归并以 `1` 退出；持平或更好则通过。
+不带 `--gate` 时，baseline 比较既不改变退出码，也不改变报告里的成功状态。
 
 ```text
 h-agent eval [flags]
@@ -1272,6 +1276,7 @@ PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2
 PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=14174 model=18500ms tools=4000ms other=549ms wall=23049ms
 ...
 8/8 live tasks passed; correctness 8/8, latency probes 0/0; model=auto/deepseek-v4.1-flash
+pass rate: 8/8 (100.0%), Wilson 95% CI [67.6%, 100.0%]
 ```
 
 带 `--repeat 3` 时，每行在 `live` 后面标 `#<attempt>/3`，汇总统计的是尝试次数而不是
@@ -1282,7 +1287,13 @@ PASS live #1/3 G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tok
 ...
 24/24 live attempts passed (repeat=3); model=auto/deepseek-v4.1-flash
 per card: G1 3/3, G2 3/3, G3 3/3, G4 3/3, G5 3/3, G6 3/3, G7 3/3, G8 3/3
+pass rate: 24/24 (100.0%), Wilson 95% CI [86.2%, 100.0%]
 ```
+
+`pass rate:` 行总是跟在汇总后面。它重复 `passed/total`、百分比，以及对尝试次数计算的
+95% 双侧 Wilson 得分区间（`z = 1.96`），这样小套件不会被读成精确的比率：9/9 的 95% 区间
+是 `[70.1%, 100.0%]`，8/9 是 `[56.5%, 98.0%]`。`--repeat` 运行中若有卡通过了一部分尝试
+但不是全部，还会打印 `flaky cards: <id> <passed>/<total>, ...`。
 
 `tools` 是工具调用次数，不是模型步数；多轮卡是各轮之和。失败的卡打印失败项，带
 `--keep` 时还会打印保留下来的工作区。
@@ -1306,11 +1317,14 @@ history: .h-agent/eval-history (2 runs)
   2026-12-04T10:30:00Z  auto/deepseek-v4.1-flash  repeat=3  23/24
 ```
 
-带 `--gate` 时，回归会打在 baseline 行后面，并把退出码改成 `1`：
+带 `--gate` 时，回归会打在 baseline 行后面，并把退出码改成 `1`；掉下来但仍通过了一半
+及以上尝试的卡改为打印成抖动，不改变退出码：
 
 ```text
 gate: FAIL
-  - G6 2/3 is below baseline 1/1
+  - G6 1/3 is below baseline 1/1
+gate: pass
+  - jitter (not gated): G6 2/3 vs baseline 1/1
 ```
 
 `--list` 每个任务打印一行（任务名、补齐空格、说明）。`--list --live` 改为列出 live
@@ -1337,8 +1351,10 @@ gate: FAIL
 `--kernel --list --json` 使用同样的形状，mode 分别是 `kernel-offline` 与 `kernel`。
 
 `--general --live --json` 是一个对象，含 `mode`（`general-live`）、`agentRan`（`true`）、
-`model`、`recordedAt`、`repeat`、`passed`、`total`、`tasks`，以及可选的 `baseline` 与
-`gate`。每个任务报告含 `id`、`title`、`attempt`、`passed`、`checks`、`steps`、
+`model`、`recordedAt`、`repeat`、`passed`、`total`、`tasks`、`stats`，以及可选的 `baseline` 与
+`gate`。`stats` 含 `passed`、`total`、`rate`、`wilson95Low`、`wilson95High`、`stableCards`
+（每次尝试都通过的卡数）与 `flakyCards`（通过了一部分尝试但不是全部的卡，对象含 `id`、
+`passed`、`total`）。每个任务报告含 `id`、`title`、`attempt`、`passed`、`checks`、`steps`、
 `modelCalls`、`toolCalls`、`toolErrors`、`inputTokens`、`outputTokens`、`cacheReadTokens`、
 `cacheWriteTokens`、`cacheReadCalls`、`uncachedInputTokens`、`firstTokenMs`、
 `totalFirstTokenMs`、`firstTokenCalls`、`humanInterventions`、`modelMs`、`toolMs`、`otherMs`、
@@ -1353,9 +1369,10 @@ gate: FAIL
 `meta.durationMs` 之和，`otherMs` 是 wall 减去这两项。带 `--baseline` 时，`baseline` 含 `path`、`recorded`（这次运行写了文件
 时为 true）、`model`、`repeat` 与 `tasks`；每个 baseline 任务含 `id`、`passed`、`total`、
 `currentPassed`、`currentTotal`，其中 `passed`/`total` 是保存的那次，
-`currentPassed`/`currentTotal` 是本次。带 `--gate` 时，`gate` 含 `failed` 与
-`regressions`；每条回归含 `id`、`baselinePassed`、`baselineTotal`、`currentPassed`、
-`currentTotal`。`--general --live --list` 保持上面的列表形状，不加载 provider。
+`currentPassed`/`currentTotal` 是本次。带 `--gate` 时，`gate` 含 `failed`、`regressions` 与
+`jitter`；每条回归与每条抖动项都含 `id`、`baselinePassed`、`baselineTotal`、
+`currentPassed`、`currentTotal`。`regressions` 是门禁失败项；`jitter` 是低于 baseline、
+但仍通过了一半及以上尝试的卡。`--general --live --list` 保持上面的列表形状，不加载 provider。
 
 `--trend --json` 是一个对象，含 `mode`（`general-history` 或 `kernel-history`）、`dir`、
 `total`、`skipped` 与 `runs`；每次运行含 `file`、可选的 `recordedAt`、`model`、`repeat`、

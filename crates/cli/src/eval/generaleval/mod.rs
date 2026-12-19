@@ -32,6 +32,7 @@ mod cards;
 mod fixture;
 mod live;
 mod report;
+mod stats;
 mod suite;
 mod types;
 
@@ -40,6 +41,7 @@ use fixture::*;
 #[cfg(test)]
 use live::*;
 use report::*;
+use stats::*;
 use types::*;
 
 pub use fixture::run;

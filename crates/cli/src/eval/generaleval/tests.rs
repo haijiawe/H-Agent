@@ -57,7 +57,7 @@ fn a_command_check_parses_as_a_live_only_check() {
     assert_eq!(check.path(), "office read --sheet");
 }
 
-fn fake_live_report(id: &str, attempt: usize, passed: bool) -> LiveTaskReport {
+pub(super) fn fake_live_report(id: &str, attempt: usize, passed: bool) -> LiveTaskReport {
     LiveTaskReport {
         id: id.to_string(),
         title: id.to_string(),
@@ -111,6 +111,7 @@ fn an_improvement_brief_keeps_the_failure_answer_and_repro() {
         total: 2,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: None,
         gate: None,
     };
@@ -118,6 +119,10 @@ fn an_improvement_brief_keeps_the_failure_answer_and_repro() {
     let run = write_briefs(&base, &doc).expect("briefs");
     let index = fs::read_to_string(run.join("index.md")).expect("index");
     assert!(index.contains("- Result: 1/2"), "{index}");
+    assert!(
+        index.contains("Wilson 95% CI"),
+        "the brief must carry the interval, not just 1/2: {index}"
+    );
     assert!(index.contains("G6 attempt 1"), "{index}");
 
     let task = fs::read_to_string(run.join("01-G6-a1.md")).expect("task brief");
@@ -146,6 +151,7 @@ fn an_improvement_brief_without_failures_says_so() {
         total: 1,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: None,
         gate: None,
     };
@@ -175,6 +181,7 @@ fn a_gate_regression_is_called_out_even_without_a_failed_card() {
         total: 2,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: None,
         gate: Some(GateReport {
             failed: true,
@@ -185,6 +192,7 @@ fn a_gate_regression_is_called_out_even_without_a_failed_card() {
                 current_passed: 1,
                 current_total: 2,
             }],
+            jitter: Vec::new(),
         }),
     };
 
@@ -221,6 +229,7 @@ fn a_baseline_records_only_passing_runs_and_rejects_another_model() {
         total: 2,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: Some(record),
         gate: None,
     };
@@ -273,48 +282,74 @@ fn a_baseline_marks_a_lower_pass_rate_as_down() {
         total: 3,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: Some(baseline),
         gate: None,
     };
     render_live_human(&mut out, &doc);
     let text = String::from_utf8(out).expect("utf-8");
     assert!(text.contains("G1 1/1 -> 2/3 (down)"), "{text}");
+    assert!(
+        text.contains("pass rate: 2/3 (66.7%), Wilson 95% CI [20.8%, 93.9%]"),
+        "{text}"
+    );
+    assert!(text.contains("flaky cards: G1 2/3"), "{text}");
+}
+
+fn baseline_with(saved: (usize, usize), current: (usize, usize)) -> BaselineReport {
+    BaselineReport {
+        path: "base.json".to_string(),
+        recorded: false,
+        model: "m".to_string(),
+        repeat: 1,
+        tasks: vec![BaselineCard {
+            id: "G1".to_string(),
+            passed: saved.0,
+            total: saved.1,
+            current_passed: current.0,
+            current_total: current.1,
+        }],
+    }
 }
 
 #[test]
-fn the_gate_fails_only_when_a_card_rate_drops() {
-    let dropped = BaselineReport {
-        path: "base.json".to_string(),
-        recorded: false,
-        model: "m".to_string(),
-        repeat: 1,
-        tasks: vec![BaselineCard {
-            id: "G1".to_string(),
-            passed: 1,
-            total: 1,
-            current_passed: 2,
-            current_total: 3,
-        }],
-    };
-    let gate = gate_report(Some(&dropped));
+fn a_single_run_flip_still_fails_the_gate() {
+    let gate = gate_report(Some(&baseline_with((1, 1), (0, 1))));
     assert!(gate.failed);
     assert_eq!(gate.regressions.len(), 1);
     assert_eq!(gate.regressions[0].id, "G1");
+    assert!(gate.jitter.is_empty());
+}
 
-    let equal = BaselineReport {
-        path: "base.json".to_string(),
-        recorded: false,
-        model: "m".to_string(),
-        repeat: 1,
-        tasks: vec![BaselineCard {
-            id: "G1".to_string(),
-            passed: 1,
-            total: 1,
-            current_passed: 3,
-            current_total: 3,
-        }],
-    };
-    assert!(!gate_report(Some(&equal)).failed);
+#[test]
+fn the_gate_treats_one_flaky_attempt_as_jitter_not_regression() {
+    // The roadmap's G6 case: 1/1 baseline, 2/3 on a repeat run. One miss in
+    // three attempts is jitter and must not be gated as a regression.
+    let gate = gate_report(Some(&baseline_with((1, 1), (2, 3))));
+    assert!(!gate.failed, "2/3 against 1/1 is jitter, not a regression");
+    assert!(gate.regressions.is_empty());
+    assert_eq!(gate.jitter.len(), 1);
+    assert_eq!(gate.jitter[0].id, "G1");
+    assert_eq!(
+        (gate.jitter[0].current_passed, gate.jitter[0].current_total),
+        (2, 3)
+    );
+
+    // Below half is no longer jitter: 1/3 against 1/1 fails the gate.
+    let gate = gate_report(Some(&baseline_with((1, 1), (1, 3))));
+    assert!(gate.failed);
+    assert_eq!(gate.regressions.len(), 1);
+    assert!(gate.jitter.is_empty());
+
+    // A stable baseline degrading to one-in-three is a regression too.
+    let gate = gate_report(Some(&baseline_with((3, 3), (1, 3))));
+    assert!(gate.failed);
+
+    // Equal or better rates pass with nothing reported.
+    let gate = gate_report(Some(&baseline_with((1, 1), (3, 3))));
+    assert!(!gate.failed);
+    assert!(gate.regressions.is_empty());
+    assert!(gate.jitter.is_empty());
 }
 
 #[test]
@@ -332,6 +367,7 @@ fn history_archives_a_run_and_trend_reads_it_back() {
         total: 1,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: None,
         gate: None,
     };
@@ -364,6 +400,7 @@ fn history_archives_a_failing_run() {
         total: 1,
         tasks: &reports,
         metrics: None,
+        stats: pass_stats(&reports),
         baseline: None,
         gate: None,
     };

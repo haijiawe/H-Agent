@@ -19,3 +19,4 @@
 | [32-adr-healthz-liveness.md](32-adr-healthz-liveness.md) | `/healthz` 匿名只回存活信息，带 token 才回版本与运行时长 |
 | [33-adr-approval-deadline-hold.md](33-adr-approval-deadline-hold.md) | 审批/提问的截止时间归 Host，hold 取消定时器而不写事件 |
 | [34-adr-skill-discovery-and-attachments.md](34-adr-skill-discovery-and-attachments.md) | `general` 的 `skill` 常驻、附件有界递归清单与加载结果里的技能目录 |
+| [35-adr-eval-stats-and-recall-fusion.md](35-adr-eval-stats-and-recall-fusion.md) | eval 的 Wilson 区间、抖动单列与稳定率门禁；记忆召回的 RRF 融合与轻度新近加权 |

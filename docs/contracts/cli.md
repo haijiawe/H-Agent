@@ -1400,7 +1400,8 @@ with `index.md` and one Markdown file per failed card. A card brief carries the
 failing checks, the final answer, token and tool counts, the retained workspace
 when `--keep` was set, a repro command, and the rule against editing an
 expectation just to turn a run green. The index is written even when nothing
-failed, so an empty result is still recorded. `--brief` needs a card suite and
+failed, so an empty result is still recorded. The index also records the run's
+pass rate with its Wilson 95% interval and any flaky cards. `--brief` needs a card suite and
 `--live`, and cannot be combined with `--list`; it does not change the run
 itself or its exit code.
 
@@ -1412,11 +1413,16 @@ and reported on stderr; a directory with files but no readable runs exits `1`.
 
 `--gate` turns the baseline comparison into a regression gate. It requires a
 card suite, `--live` and `--baseline <file>`, and that baseline must already
-exist: bootstrap one with a passing `--baseline` run before using `--gate`. If
-any selected card's pass rate is lower than the saved baseline, the command
-prints the regression and exits `1`; equal or better rates pass. Without
-`--gate`, baseline comparison changes neither the exit code nor the report's
-success.
+exist: bootstrap one with a passing `--baseline` run before using `--gate`. A
+card is a regression when its pass rate is lower than the saved baseline and
+it is failing: fewer than half of its attempts passed, including zero. A card
+that passed at least half of its attempts but not all is jitter: it is printed
+as `jitter (not gated)` and does not fail the gate, because one flaky attempt
+against a 1/1 baseline is not a demonstrated regression. Without `--repeat`
+every card has one attempt, so a pass-to-fail flip is still a hard regression.
+A gate failure prints the regression and exits `1`; equal or better rates
+pass. Without `--gate`, baseline comparison changes neither the exit code nor
+the report's success.
 
 ```text
 h-agent eval [flags]
@@ -1508,7 +1514,15 @@ PASS live G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tokens=2
 PASS live G2 DOCX with a table checks=4 steps=7 tools=7 errors=0 tokens=14174/1419 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=14174 model=18500ms tools=4000ms other=549ms wall=23049ms
 ...
 8/8 live tasks passed; correctness 8/8, latency probes 0/0; model=auto/deepseek-v4.1-flash
+pass rate: 8/8 (100.0%), Wilson 95% CI [67.6%, 100.0%]
 ```
+
+The `pass rate:` line always follows the summary. It repeats `passed/total`
+with its percentage and the two-sided Wilson score interval at 95% (`z = 1.96`)
+over attempts, so a small suite is not read as a precise rate: 9/9 has a 95%
+interval of `[70.1%, 100.0%]` and 8/9 of `[56.5%, 98.0%]`. A `--repeat` run
+also prints `flaky cards: <id> <passed>/<total>, ...` when any card passed
+some attempts but not all of them.
 
 With `--repeat 3`, each line is tagged `#<attempt>/3` after `live` and the
 summary counts attempts rather than cards:
@@ -1518,6 +1532,7 @@ PASS live #1/3 G1 Two-source research note checks=4 steps=3 tools=3 errors=0 tok
 ...
 24/24 live attempts passed (repeat=3); model=auto/deepseek-v4.1-flash
 per card: G1 3/3, G2 3/3, G3 3/3, G4 3/3, G5 3/3, G6 3/3, G7 3/3, G8 3/3
+pass rate: 24/24 (100.0%), Wilson 95% CI [86.2%, 100.0%]
 ```
 
 `tools` is the number of tool calls, not model steps; for a multi-turn card it
@@ -1546,11 +1561,14 @@ history: .h-agent/eval-history (2 runs)
 ```
 
 With `--gate`, a regression is printed after the baseline lines and changes the
-exit code to `1`:
+exit code to `1`; a card that dropped but still passed at least half of its
+attempts is printed as jitter instead and leaves the exit code alone:
 
 ```text
 gate: FAIL
-  - G6 2/3 is below baseline 1/1
+  - G6 1/3 is below baseline 1/1
+gate: pass
+  - jitter (not gated): G6 2/3 vs baseline 1/1
 ```
 
 `--list` prints one line per task (`name`, padded, then description).
@@ -1580,8 +1598,11 @@ and `toolCalls`. `--kernel --json` and `--kernel --list --json` use the same
 shapes with modes `kernel-offline` and `kernel`.
 
 `--general --live --json` is one object with `mode` (`general-live`), `agentRan`
-(`true`), `model`, `recordedAt`, `repeat`, `passed`, `total`, `tasks`, and
-optional `baseline` and `gate`. Each task report has `id`, `title`, `attempt`,
+(`true`), `model`, `recordedAt`, `repeat`, `passed`, `total`, `tasks`, `stats`,
+and optional `baseline` and `gate`. `stats` carries `passed`, `total`, `rate`,
+`wilson95Low`, `wilson95High`, `stableCards` (cards that passed every attempt),
+and `flakyCards` (objects with `id`, `passed`, `total` for cards that passed
+some attempts but not all). Each task report has `id`, `title`, `attempt`,
 `passed`, `checks`, `steps`, `modelCalls`, `toolCalls`, `toolErrors`, `inputTokens`,
 `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `cacheReadCalls`,
 `uncachedInputTokens`, `firstTokenMs`, `totalFirstTokenMs`, `firstTokenCalls`,
@@ -1600,9 +1621,11 @@ with `mode` (`kernel-live`) and an `metrics` object carrying `passed`, `total`,
 `recorded` (true when this run wrote the file), `model`, `repeat`, and `tasks`;
 each baseline task has `id`, `passed`, `total`, `currentPassed`, and
 `currentTotal`, where `passed`/`total` are the saved run and
-`currentPassed`/`currentTotal` are this run. With `--gate`, `gate` has `failed`
-and `regressions`; each regression has `id`, `baselinePassed`,
-`baselineTotal`, `currentPassed`, and `currentTotal`. `--general --live
+`currentPassed`/`currentTotal` are this run. With `--gate`, `gate` has `failed`,
+`regressions`, and `jitter`; each regression and each jitter entry has `id`,
+`baselinePassed`, `baselineTotal`, `currentPassed`, and `currentTotal`.
+`regressions` are the gate failures; `jitter` are the below-baseline cards
+that still passed at least half of their attempts. `--general --live
 --list` keeps the list shape above and does not load a provider.
 
 `--trend --json` is one object with `mode` (`general-history` or

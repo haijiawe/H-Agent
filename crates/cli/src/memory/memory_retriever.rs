@@ -3,10 +3,11 @@
 //! The default is the lexical scorer that shipped with the notebook: Latin
 //! words plus CJK bigrams, no network, the same answer on every machine. An
 //! operator who wants semantic recall can point `memory.embedding` at an
-//! OpenAI-compatible `/embeddings` endpoint. That path is deliberately a seam,
-//! not a second storage format: entries stay in `memory.jsonl`, and a failed
-//! embedding request falls back to lexical ranking instead of making recall
-//! unavailable.
+//! OpenAI-compatible `/embeddings` endpoint. When that section is configured,
+//! the two rankings are fused with Reciprocal Rank Fusion (RRF): an entry that
+//! both scorers place near the top outranks an entry only one of them found.
+//! A failed embedding request falls back to lexical ranking instead of making
+//! recall unavailable.
 //!
 //! The split matters for the same reason `docs/planning/agent-gaps.md` keeps the event
 //! log as the only truth: a hidden vector store would be a second place where
@@ -65,12 +66,107 @@ pub fn from_config(cfg: &Config) -> (Arc<dyn Retriever>, Option<String>) {
         return (Arc::new(LexicalRetriever), None);
     }
     match EmbeddingRetriever::new(cfg) {
-        Ok(retriever) => (Arc::new(retriever), None),
+        Ok(embedding) => (Arc::new(HybridRetriever { embedding }), None),
         Err(error) => (
             Arc::new(LexicalRetriever),
             Some(format!("memory embedding disabled: {error}")),
         ),
     }
+}
+
+/// Reciprocal Rank Fusion constant. 60 is the value from the original RRF
+/// paper and a common default; it is a tunable product parameter, not a truth.
+/// A larger `k` flattens the gap between the first and later ranks.
+pub const RRF_K: f64 = 60.0;
+
+/// How much the newest entry in the candidate set can gain over the oldest
+/// when the two rankings disagree: `0.05` is at most +5%. It is a light
+/// recency preference that leans on near-tied fused scores; it is not a
+/// separate ranking signal and does not replace rank agreement.
+pub const RECENCY_BOOST: f64 = 0.05;
+
+/// Fuses the lexical and embedding rankings when `memory.embedding` is set.
+///
+/// RRF needs only the ranks from each list, never a comparable score:
+/// `score(d) = Σ 1/(k + rank_i(d))`, multiplied by a small recency factor so
+/// that when the two lists disagree, the newer entry wins the tie. The
+/// embedding call is still the only network step; a failure is returned to
+/// the caller, which falls back to pure lexical ranking.
+pub struct HybridRetriever {
+    embedding: EmbeddingRetriever,
+}
+
+impl Retriever for HybridRetriever {
+    fn rank(&self, entries: &mut [MemoryEntry], query: &str) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut semantic = entries.to_vec();
+        self.embedding.rank(&mut semantic, query)?;
+        let mut lexical = entries.to_vec();
+        rank(&mut lexical, query);
+        let ordered = rrf_fuse(entries, &lexical, &semantic, RRF_K, RECENCY_BOOST);
+        entries.clone_from_slice(&ordered);
+        Ok(())
+    }
+
+    fn label(&self) -> &'static str {
+        "hybrid-rrf"
+    }
+}
+
+fn rank_by_id(ordered: &[MemoryEntry]) -> HashMap<&str, usize> {
+    ordered
+        .iter()
+        .enumerate()
+        .map(|(position, entry)| (entry.id.as_str(), position + 1))
+        .collect()
+}
+
+/// Fuse two full permutations of the same entries by rank.
+///
+/// `lexical` and `semantic` are the same entries in two orders. Each entry's
+/// fused score is the sum of `1 / (k + rank)` over the lists that contain it,
+/// times `1 + recency_boost * normalized_seq`. Ties fall back to the newer
+/// entry and then to the id, so the order is total and deterministic.
+fn rrf_fuse(
+    original: &[MemoryEntry],
+    lexical: &[MemoryEntry],
+    semantic: &[MemoryEntry],
+    k: f64,
+    recency_boost: f64,
+) -> Vec<MemoryEntry> {
+    let lexical_rank = rank_by_id(lexical);
+    let semantic_rank = rank_by_id(semantic);
+    let min_seq = original.iter().map(|entry| entry.seq).min().unwrap_or(0);
+    let max_seq = original.iter().map(|entry| entry.seq).max().unwrap_or(0);
+    let span = max_seq.saturating_sub(min_seq) as f64;
+    let mut scored: Vec<(f64, &MemoryEntry)> = original
+        .iter()
+        .map(|entry| {
+            let mut score = 0.0;
+            if let Some(rank) = lexical_rank.get(entry.id.as_str()) {
+                score += 1.0 / (k + *rank as f64);
+            }
+            if let Some(rank) = semantic_rank.get(entry.id.as_str()) {
+                score += 1.0 / (k + *rank as f64);
+            }
+            if span > 0.0 && recency_boost != 0.0 {
+                let recency = entry.seq.saturating_sub(min_seq) as f64 / span;
+                score *= 1.0 + recency_boost * recency;
+            }
+            (score, entry)
+        })
+        .collect();
+    scored.sort_by(|left, right| {
+        right
+            .0
+            .partial_cmp(&left.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| right.1.seq.cmp(&left.1.seq))
+            .then_with(|| left.1.id.cmp(&right.1.id))
+    });
+    scored.into_iter().map(|(_, entry)| entry.clone()).collect()
 }
 
 /// One OpenAI-compatible embeddings endpoint.
@@ -465,6 +561,144 @@ mod tests {
         assert_eq!(cosine(&[0.0, 0.0], &[1.0, 0.0]).expect("zero"), 0.0);
         let score = cosine(&[1.0, 0.0], &[1.0, 0.0]).expect("same direction");
         assert!((score - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn rrf_fusion_prefers_entries_both_rankings_agree_on() {
+        // A and B each win one list and sit last in the other; C, D and E sit
+        // in the middle of both. With k = 60 the consensus entry wins:
+        // 2/62 = 0.032258 > 1/61 + 1/65 = 0.031778 for A or B.
+        let entries = vec![
+            entry("A", 1, "a"),
+            entry("C", 2, "c"),
+            entry("D", 3, "d"),
+            entry("E", 4, "e"),
+            entry("B", 5, "b"),
+        ];
+        let lexical = vec![
+            entries[0].clone(), // A
+            entries[1].clone(), // C
+            entries[2].clone(), // D
+            entries[3].clone(), // E
+            entries[4].clone(), // B
+        ];
+        let semantic = vec![
+            entries[4].clone(), // B
+            entries[1].clone(), // C
+            entries[2].clone(), // D
+            entries[3].clone(), // E
+            entries[0].clone(), // A
+        ];
+        let fused = rrf_fuse(&entries, &lexical, &semantic, RRF_K, 0.0);
+        let ids: Vec<&str> = fused.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["C", "B", "A", "D", "E"],
+            "the consensus entry wins; A and B tie and the newer B comes first"
+        );
+    }
+
+    #[test]
+    fn recency_boost_reorders_but_cannot_lift_the_oldest_bottom_ranked_entry() {
+        let entries = vec![
+            entry("A", 1, "a"),
+            entry("C", 2, "c"),
+            entry("D", 3, "d"),
+            entry("E", 4, "e"),
+            entry("B", 5, "b"),
+        ];
+        let lexical = vec![
+            entries[0].clone(),
+            entries[1].clone(),
+            entries[2].clone(),
+            entries[3].clone(),
+            entries[4].clone(),
+        ];
+        let semantic = vec![
+            entries[4].clone(),
+            entries[1].clone(),
+            entries[2].clone(),
+            entries[3].clone(),
+            entries[0].clone(),
+        ];
+        // With the default 5% boost the newest near-tied entry (B, seq 5) wins,
+        // C falls to second, and the oldest entry (A) stays last.
+        let fused = rrf_fuse(&entries, &lexical, &semantic, RRF_K, RECENCY_BOOST);
+        let ids: Vec<&str> = fused.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, vec!["B", "C", "D", "E", "A"]);
+    }
+
+    #[test]
+    fn configured_embedding_uses_the_hybrid_retriever_and_falls_back_on_error() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+        let address = listener.local_addr().expect("address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let body_start = loop {
+                let read = stream.read(&mut chunk).expect("read");
+                assert!(read > 0, "the client closed before sending a request");
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buffer[..body_start]).to_string();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    lower
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .expect("content-length");
+            while buffer.len() < body_start + length {
+                let read = stream.read(&mut chunk).expect("read body");
+                assert!(read > 0, "the client closed before sending the body");
+                buffer.extend_from_slice(&chunk[..read]);
+            }
+            let response_body = r#"{"data":[{"index":0,"embedding":[1.0,0.0]},{"index":1,"embedding":[0.0,1.0]},{"index":2,"embedding":[1.0,0.0]}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream.write_all(response.as_bytes()).expect("write");
+        });
+
+        let mut cfg = Config::defaults();
+        cfg.memory.embedding.endpoint = format!("http://{address}/v1/embeddings");
+        cfg.memory.embedding.model = "test-embedding".to_string();
+        cfg.memory.embedding.api_key_env.clear();
+        let (retriever, note) = from_config(&cfg);
+        assert_eq!(retriever.label(), "hybrid-rrf");
+        assert!(note.is_none(), "{note:?}");
+        let mut entries = vec![
+            entry("lexical-winner", 1, "the build uses MSVC"),
+            entry("semantic-winner", 2, "deploy on Fridays is forbidden"),
+        ];
+        retriever
+            .rank(&mut entries, "compiler")
+            .expect("hybrid rank");
+        assert_eq!(entries[0].id, "semantic-winner");
+        server.join().expect("server");
+
+        // A dead endpoint is still an error from the hybrid path; the tool
+        // layer turns it into the lexical fallback and records why.
+        let mut broken = Config::defaults();
+        broken.memory.embedding.endpoint = "http://127.0.0.1:9/v1/embeddings".to_string();
+        broken.memory.embedding.model = "test-embedding".to_string();
+        broken.memory.embedding.api_key_env.clear();
+        broken.memory.embedding.timeout_secs = 2;
+        let (retriever, _) = from_config(&broken);
+        assert_eq!(retriever.label(), "hybrid-rrf");
+        let mut entries = vec![entry("a", 1, "the build uses MSVC")];
+        assert!(retriever.rank(&mut entries, "compiler").is_err());
     }
 
     #[test]

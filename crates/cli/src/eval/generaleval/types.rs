@@ -242,6 +242,9 @@ pub(super) struct LiveRunReport<'a> {
     pub(super) tasks: &'a [LiveTaskReport],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) metrics: Option<KernelMetrics>,
+    /// Pass rate with its Wilson 95% interval, stable-card count and flaky
+    /// cards. Always present on a live report; older reports do not have it.
+    pub(super) stats: PassStats,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) baseline: Option<BaselineReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,6 +256,9 @@ pub(super) struct LiveRunReport<'a> {
 pub(super) struct GateReport {
     pub(super) failed: bool,
     pub(super) regressions: Vec<GateRegression>,
+    /// Cards whose pass rate dropped below the baseline but still passed at
+    /// least half of their attempts. They are reported, not gated.
+    pub(super) jitter: Vec<GateRegression>,
 }
 
 #[derive(Debug, Serialize)]

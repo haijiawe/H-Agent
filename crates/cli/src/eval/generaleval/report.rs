@@ -80,32 +80,58 @@ pub(super) fn current_card_counts(reports: &[LiveTaskReport]) -> Vec<CardCount> 
         .collect()
 }
 
-pub(super) fn is_regression(card: &BaselineCard) -> bool {
+/// Did this card's pass rate drop below the saved baseline?
+fn rate_dropped(card: &BaselineCard) -> bool {
     let saved_rate = card.passed as u64 * card.current_total as u64;
     let current_rate = card.current_passed as u64 * card.total as u64;
     current_rate < saved_rate
 }
 
+/// A drop that is still jitter: the card passed some, but not all, of its
+/// attempts and at least half of them. With `--repeat 1` this is never true
+/// (an attempt is either all or none), so single-run semantics are unchanged.
+fn is_jitter(card: &BaselineCard) -> bool {
+    CardStability::of(card.current_passed, card.current_total) == CardStability::Flaky
+}
+
+/// The gate fires on a hard regression: the pass rate dropped and the card is
+/// failing (fewer than half of its attempts passed, including zero). A card
+/// that passed most attempts but not all is jitter: it is listed separately
+/// and does not fail the gate, because one flaky attempt is not a regression.
+pub(super) fn is_regression(card: &BaselineCard) -> bool {
+    rate_dropped(card) && !is_jitter(card)
+}
+
+/// A drop that is reported as jitter rather than treated as a regression.
+pub(super) fn is_gate_jitter(card: &BaselineCard) -> bool {
+    rate_dropped(card) && is_jitter(card)
+}
+
 pub(super) fn gate_report(baseline: Option<&BaselineReport>) -> GateReport {
-    let regressions = baseline
-        .map(|baseline| {
-            baseline
-                .tasks
-                .iter()
-                .filter(|card| is_regression(card))
-                .map(|card| GateRegression {
-                    id: card.id.clone(),
-                    baseline_passed: card.passed,
-                    baseline_total: card.total,
-                    current_passed: card.current_passed,
-                    current_total: card.current_total,
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let to_regression = |card: &BaselineCard| GateRegression {
+        id: card.id.clone(),
+        baseline_passed: card.passed,
+        baseline_total: card.total,
+        current_passed: card.current_passed,
+        current_total: card.current_total,
+    };
+    let cards: &[BaselineCard] = baseline
+        .map(|baseline| baseline.tasks.as_slice())
+        .unwrap_or(&[]);
+    let regressions: Vec<GateRegression> = cards
+        .iter()
+        .filter(|card| is_regression(card))
+        .map(to_regression)
+        .collect();
+    let jitter: Vec<GateRegression> = cards
+        .iter()
+        .filter(|card| is_gate_jitter(card))
+        .map(to_regression)
+        .collect();
     GateReport {
         failed: !regressions.is_empty(),
         regressions,
+        jitter,
     }
 }
 
@@ -157,6 +183,24 @@ pub(super) fn write_briefs(dir: &Path, doc: &LiveRunReport<'_>) -> Result<PathBu
     ));
     index.push_str(&format!("- Repeat: {}\n", doc.repeat));
     index.push_str(&format!("- Result: {}/{}\n", doc.passed, doc.total));
+    index.push_str(&format!(
+        "- Pass rate: {}/{} ({:.1}%), Wilson 95% CI [{:.1}%, {:.1}%]\n",
+        doc.stats.passed,
+        doc.stats.total,
+        doc.stats.rate * 100.0,
+        doc.stats.wilson95_low * 100.0,
+        doc.stats.wilson95_high * 100.0
+    ));
+    if !doc.stats.flaky_cards.is_empty() {
+        let flaky = doc
+            .stats
+            .flaky_cards
+            .iter()
+            .map(|card| format!("{} {}/{}", card.id, card.passed, card.total))
+            .collect::<Vec<_>>()
+            .join(", ");
+        index.push_str(&format!("- Flaky cards: {flaky}\n"));
+    }
     let gate_state = match &doc.gate {
         Some(gate) if gate.failed => "failed",
         Some(_) => "passed",
@@ -202,6 +246,23 @@ pub(super) fn write_briefs(dir: &Path, doc: &LiveRunReport<'_>) -> Result<PathBu
             index.push_str(
                 "\nA gate regression with no failed card is a signal to check for flakiness \
                  or a reporting bug before changing the task.\n",
+            );
+        }
+        if !gate.jitter.is_empty() {
+            index.push_str("\n## Gate jitter (reported, not gated)\n\n");
+            for card in &gate.jitter {
+                index.push_str(&format!(
+                    "- {}: {}/{} -> {}/{}\n",
+                    card.id,
+                    card.baseline_passed,
+                    card.baseline_total,
+                    card.current_passed,
+                    card.current_total
+                ));
+            }
+            index.push_str(
+                "\nThese cards passed at least half of their attempts; rerun them with \
+                 `--repeat` before treating the drop as a regression.\n",
             );
         }
     }
