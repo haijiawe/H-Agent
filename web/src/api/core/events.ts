@@ -213,6 +213,10 @@ export interface ApprovalRequestPayload {
   timeoutMs?: number;
   /** `question` when the tool is `ask_user`; the answer is the decision's note. */
   kind?: 'question' | string;
+  /** True for a question that stays answerable after its foreground wait. */
+  timed?: boolean;
+  /** The foreground wait in milliseconds, for timed questions. */
+  waitMs?: number;
 }
 
 export interface ApprovalDecisionPayload {

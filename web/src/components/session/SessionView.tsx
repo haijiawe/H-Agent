@@ -20,6 +20,7 @@ import type { WorkbenchesStore } from '../../state/workspace/workbenches';
 import { visibleWorkbenches } from '../../state/workspace/workbenchPolicy';
 import type { SessionUtilityPanel } from './SessionUtilities';
 import { ApprovalDialog } from './approvals/ApprovalDialog';
+import { PendingQuestions } from './approvals/PendingQuestions';
 import { CapabilityPanel } from './panels/CapabilityPanel';
 import { Composer } from './Composer';
 import { QueueDock } from './QueueDock';
@@ -490,6 +491,18 @@ export function SessionView({
     (approvalId: string) => store.holdApproval(approvalId),
     [store],
   );
+  const answerPendingQuestion = useCallback(
+    async (approvalId: string, text: string): Promise<void> => {
+      await store.decide('allow', text, approvalId);
+    },
+    [store],
+  );
+  const dismissPendingQuestion = useCallback(
+    async (approvalId: string): Promise<void> => {
+      await store.decide('deny', undefined, approvalId);
+    },
+    [store],
+  );
   const dismiss = useCallback(() => store.clearActionError(), [store]);
 
   const running = state.status === 'running';
@@ -744,6 +757,14 @@ export function SessionView({
         <ApprovalDialog pending={state.pendingApproval} onDecide={decide} onHold={holdApproval} />
       )}
 
+      {(state.session?.pendingQuestions ?? []).length > 0 && (
+        <PendingQuestions
+          questions={state.session?.pendingQuestions ?? []}
+          onAnswer={answerPendingQuestion}
+          onDismiss={dismissPendingQuestion}
+        />
+      )}
+
       {/* The newest turn failed, or the operator stopped it: offer the three
           honest choices and only when no turn is open. Continue sends a new
           instruction, retry re-sends the logged prompt, abandon only hides
@@ -928,6 +949,7 @@ export function SessionView({
         onToggleRight={onToggleRight}
         onSwitch={switchPack}
         onRename={(title) => void store.rename(title)}
+        onRegenerateTitle={() => void store.regenerateTitle()}
         onOpenSearch={() => setUtility('search')}
         onOpenHost={onOpenHost}
         onOpenDetails={onOpenDetails}

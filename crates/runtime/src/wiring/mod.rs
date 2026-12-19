@@ -238,6 +238,9 @@ pub struct WiredTools {
     /// because the pack and the final registry are both in scope, and a host
     /// should not have to name the `Workbench` type to get its own prompt.
     workbench_prompt: Option<String>,
+    /// `tools.spillBytes` / `tools.spillPreviewBytes` resolved at build time.
+    spill_bytes: usize,
+    spill_preview_bytes: usize,
 }
 
 impl WiredTools {
@@ -252,7 +255,8 @@ impl WiredTools {
                 approver: self.approver.clone(),
                 limits: self.limits,
                 workspace: self.workspace.clone(),
-                spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
+                spill_bytes: self.spill_bytes,
+                spill_preview_bytes: self.spill_preview_bytes,
                 batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
                 middleware: self.middleware.clone(),
             },
@@ -1551,7 +1555,8 @@ fn subagent_options(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
+                spill_bytes: options.cfg.tools.spill_bytes,
+                spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
                 batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },
@@ -1948,6 +1953,8 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         auto_verify,
         search_core,
         workbench_prompt,
+        spill_bytes: options.cfg.tools.spill_bytes,
+        spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
     })
 }
 
@@ -1993,7 +2000,8 @@ fn build_worker_runner(
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
-                spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
+                spill_bytes: options.cfg.tools.spill_bytes,
+                spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
                 batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },

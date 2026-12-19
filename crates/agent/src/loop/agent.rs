@@ -766,6 +766,13 @@ pub struct Agent {
     /// Hook-provided context waiting for the next model step: SessionStart and
     /// SubagentStart both inject through this one queue.
     hook_contexts: Mutex<Vec<String>>,
+    /// Monotonic counter for title generations. A title written with a lower
+    /// revision than the projection's is dropped, so a slow older request can
+    /// never overwrite the title a newer one produced.
+    title_request: std::sync::atomic::AtomicU64,
+    /// Serialises the final "check rename/revision + append session/titled"
+    /// window so two concurrent distill passes cannot both believe they won.
+    title_write: Mutex<()>,
 }
 
 /// A resident fold cursor over `agent/inbox` rows.
@@ -865,7 +872,7 @@ pub fn pending_from_log(log: &dyn EventLog) -> Result<Inbox> {
 #[path = "agent/distill.rs"]
 mod distill;
 
-pub use distill::{DistillError, DistillReport, Distiller, Wanted};
+pub use distill::{DistillError, DistillReport, Distiller, TitleRefresh, Wanted};
 #[path = "agent/history.rs"]
 mod history;
 #[path = "agent/lifecycle.rs"]

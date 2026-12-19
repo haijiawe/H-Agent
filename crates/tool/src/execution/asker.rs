@@ -22,6 +22,17 @@ pub struct AskRequest {
     pub question: String,
 }
 
+/// What a timed question produced before the caller gives up waiting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskOutcome {
+    /// The person answered before the wait elapsed.
+    Answered(String),
+    /// The question is still pending in the session. The turn may continue;
+    /// a later answer arrives as a new user message, not as a rewritten tool
+    /// result.
+    Pending,
+}
+
 /// Somewhere a question can be delivered. Implementations block until the
 /// person answers, declines, or the surface gives up.
 pub trait Asker: Send + Sync {
@@ -31,4 +42,16 @@ pub trait Asker: Send + Sync {
     /// "the user declined to answer", "stdin is not a terminal" — because the
     /// model reads it and can only act on a concrete reason.
     fn ask(&self, request: AskRequest) -> std::result::Result<String, String>;
+
+    /// Deliver the question and wait at most `wait_ms` for an answer.
+    ///
+    /// The default keeps the blocking contract for surfaces with no way to
+    /// keep a question pending (stdin): they simply answer when they answer.
+    fn ask_timed(
+        &self,
+        request: AskRequest,
+        _wait_ms: u64,
+    ) -> std::result::Result<AskOutcome, String> {
+        self.ask(request).map(AskOutcome::Answered)
+    }
 }

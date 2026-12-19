@@ -28,6 +28,8 @@ export interface SessionHeaderProps {
   onToggleRight(): void;
   onSwitch(slug: string): void;
   onRename?(title: string): void;
+  /** Ask the model for a fresh title from all prompts so far. */
+  onRegenerateTitle?(): void;
   onOpenSearch?(): void;
   /** 打开可停靠工作台宿主（#/host，保留当前会话）。 */
   onOpenHost?(): void;
@@ -56,6 +58,7 @@ export function SessionHeader({
   onToggleRight,
   onSwitch,
   onRename,
+  onRegenerateTitle,
   onOpenSearch,
   onOpenHost,
   onOpenDetails,
@@ -72,6 +75,7 @@ export function SessionHeader({
   const rightLabel = ui(rightOpen ? 'header.collapseRight' : 'header.expandRight');
   const backLabel = ui('ui.dcdc8dd239');
   const renameLabel = ui('重命名');
+  const regenerateLabel = ui('重新生成标题');
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(title);
   useEffect(() => setDraft(title), [title]);
@@ -120,6 +124,18 @@ export function SessionHeader({
             />
           ) : (
             <h1 className="hs-title" data-testid="session-header-title" title={title}>{title}</h1>
+          )}
+          {onRegenerateTitle && !renaming && (
+            <button
+              type="button"
+              className="button button-ghost hs-regenerate"
+              data-testid="session-regenerate-title"
+              title={regenerateLabel}
+              aria-label={regenerateLabel}
+              onClick={onRegenerateTitle}
+            >
+              <span aria-hidden="true">↻</span>
+            </button>
           )}
           {onRename && !renaming && (
             <button

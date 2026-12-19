@@ -27,6 +27,7 @@ export interface SessionSummary {
 
 export interface SessionDetail extends SessionSummary {
   pendingApproval?: PendingApproval;
+  pendingQuestions?: PendingApproval[];
   workbench?: string;
   approve?: string;
   sandbox?: string;
@@ -40,6 +41,9 @@ export interface PendingApproval {
   reason?: string;
   requestedAt: number;
   timeoutMs?: number;
+  kind?: string;
+  timed?: boolean;
+  waitMs?: number;
 }
 
 export interface SessionList {
@@ -191,6 +195,12 @@ export interface RenameSessionRequest {
 }
 
 export interface RenameSessionResponse {
+  sessionId: string;
+  title: string;
+  seq: number;
+}
+
+export interface RegenerateTitleResponse {
   sessionId: string;
   title: string;
   seq: number;

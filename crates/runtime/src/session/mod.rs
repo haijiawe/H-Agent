@@ -90,7 +90,10 @@ impl HostProjection {
         h_agent_session::status(
             self.meta.ended,
             &self.meta.end_reason,
-            !self.approvals.pending.is_empty(),
+            self.approvals
+                .pending
+                .values()
+                .any(|approval| !approval.timed),
             self.turns.turn_open,
         )
     }

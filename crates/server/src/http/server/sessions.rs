@@ -928,7 +928,7 @@ impl Server {
             | "checkpoints" | "files" | "diff" | "search" | "stream" | "guard" => Some("GET"),
             "delete" | "fork" | "messages" | "retry" | "cancel" | "steer" | "workbench"
             | "approve" | "permission" | "rename" | "archive" | "command" | "compact"
-            | "feedback" | "revert" => Some("POST"),
+            | "feedback" | "revert" | "title" => Some("POST"),
             "goal" | "subagents" | "worktrees" => Some("GET, POST"),
             "file" => Some("GET, PUT"),
             _ => None,
@@ -978,6 +978,7 @@ impl Server {
             "approve" => self.handle_set_approve(request, segments[1]),
             "permission" => self.handle_set_permission(request, segments[1]),
             "rename" => self.handle_rename(request, segments[1]),
+            "title" => self.handle_regenerate_title(request, segments[1]),
             "archive" => self.handle_archive(request, segments[1]),
             "command" => self.handle_command(request, segments[1]),
             "compact" => self.handle_compact(request, segments[1]),

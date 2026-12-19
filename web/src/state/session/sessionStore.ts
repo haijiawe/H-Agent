@@ -665,6 +665,23 @@ export class SessionStore {
     }
   }
 
+  /** Ask the model for a fresh title from all human prompts so far. */
+  async regenerateTitle(): Promise<boolean> {
+    const regenerate = this.options.api.regenerateTitle;
+    if (typeof regenerate !== 'function') {
+      this.setActionError(ui('当前客户端没有标题生成入口'));
+      return false;
+    }
+    try {
+      await regenerate.call(this.options.api, this.options.sessionId);
+      this.reload();
+      return true;
+    } catch (error) {
+      this.setActionError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
   /** POST a user message. The transcript updates when the event arrives. */
   async sendMessage(
     text: string,
@@ -777,13 +794,13 @@ export class SessionStore {
   }
 
   /** POST an approval decision. The event clears the pending approval. */
-  async decide(decision: ApprovalDecision, note?: string): Promise<boolean> {
-    const pending = this.state.pendingApproval;
-    if (pending === null) return false;
+  async decide(decision: ApprovalDecision, note?: string, approvalId?: string): Promise<boolean> {
+    const id = approvalId ?? this.state.pendingApproval?.approvalId;
+    if (id === undefined || id === '') return false;
     try {
       await this.options.api.decide(
         this.options.sessionId,
-        pending.approvalId,
+        id,
         decision,
         note,
       );

@@ -224,6 +224,7 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
     todos: vi.fn(async () => ({ todos: [], updatedAtSeq: 0 })),
     activity: vi.fn(async () => ({ calls: [] })),
     renameSession: vi.fn(async (id: string, title: string) => ({ sessionId: id, title, seq: 1 })),
+    regenerateTitle: vi.fn(async (id: string) => ({ sessionId: id, title: 'New title', seq: 2 })),
     archiveSession: vi.fn(async (id: string) => ({ sessionId: id, archived: true, seq: 1 })),
     deleteSession: vi.fn(async (id: string) => ({ sessionId: id, deleted: true })),
     subagents: vi.fn(async () => ({ session: '', count: 0, subagents: [] })),

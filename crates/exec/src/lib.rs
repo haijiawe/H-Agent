@@ -58,6 +58,12 @@ pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 1 << 20;
 /// user variable and silently widen the child's environment.
 pub const ENV_INHERIT: &str = "\0forge:inherit";
 
+/// The isolated baseline environment (PATH, HOME, TEMP, ...) plus extra
+/// markers, in the `NAME=value` form [`Command::env`] expects.
+pub fn minimal_env_with(extra: &[(&str, String)]) -> Vec<String> {
+    env::minimal_with(extra)
+}
+
 /// Stable error text for an empty `Command::path`.
 pub const ERR_EMPTY_PATH: &str = "exec: empty command path";
 /// Stable error text for a timeout.

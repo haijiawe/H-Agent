@@ -287,6 +287,10 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     if let Some(session) = &receipt_session {
         shell = shell.with_receipts(options.data_dir.join("receipts").join("shell"), session);
     }
+    // Trusted environment markers: every model-started local command can tell
+    // which session/workspace/data directory it belongs to without guessing,
+    // while the child still receives only the isolated baseline plus these.
+    shell = shell.with_trusted_env(options.data_dir.clone(), receipt_session.clone());
     if let Some(sandbox) = &options.sandbox {
         shell = shell.with_sandbox(Arc::clone(sandbox));
     }

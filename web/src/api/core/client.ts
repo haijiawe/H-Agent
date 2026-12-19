@@ -107,6 +107,7 @@ import type {
   ArchiveSessionResponse,
   DeleteSessionResponse,
   RenameSessionRequest,
+  RegenerateTitleResponse,
   RenameSessionResponse,
 } from './protocol';
 import { parseSchedules, type ScheduleReport } from '../delivery/schedules';
@@ -508,6 +509,7 @@ export interface AgentApi {
     note?: string,
   ): Promise<FeedbackResponse>;
   renameSession(id: string, title: string): Promise<RenameSessionResponse>;
+  regenerateTitle(id: string): Promise<RegenerateTitleResponse>;
   archiveSession(id: string, reason?: string): Promise<ArchiveSessionResponse>;
   deleteSession(id: string): Promise<DeleteSessionResponse>;
   decide(
@@ -1997,6 +1999,19 @@ export class AgentClient implements AgentApi {
         headers: { [IdempotencyKeyHeader]: newIdempotencyKey() },
         body: JSON.stringify(body),
       },
+    );
+  }
+
+  /**
+   * Ask the model for a fresh title from all human prompts so far.
+   *
+   * Refused with 409 when the operator renamed the session or no user message
+   * exists yet; the previous title stays in force.
+   */
+  regenerateTitle(id: string): Promise<RegenerateTitleResponse> {
+    return this.request<RegenerateTitleResponse>(
+      '/api/sessions/' + encodeURIComponent(id) + '/title',
+      { method: 'POST' },
     );
   }
 

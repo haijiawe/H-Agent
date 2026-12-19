@@ -594,3 +594,17 @@ DSH 脚本钩子契约按本树“工作流是文档、脚本是 PTC”的设计
 | 浏览器完整终端模拟 | `web/src/components/ide/TerminalPanel.tsx`、`web/src/state/workspace/pty.ts`、`@xterm/xterm` + `@xterm/addon-fit` | 已实现：真实布局下按需加载 xterm 完整 VT（颜色、光标/备用屏幕、TUI、鼠标选择、5000 行回滚），FitAddon 发送真实 `resize`，`PtyStore` 保留 256 KiB 原始输出用于重放并在清屏/重启时通知 reset；零尺寸/jsdom 或 chunk 加载失败回退轻量行缓冲。边界：无鼠标上报扩展协议开关 UI、无 sixel/图片协议 |
 | 事件检查器服务端筛选与推送 | `GET /api/sessions/{id}/events` 的 `q`/`type`/`types`、`web/src/api/core/eventStream.ts`、`SessionInspector.tsx` | 已实现：`q` 大小写不敏感匹配原样事件（≤256 字符），`type` 精确匹配（≤128 字符），`before`/`after` 分页均支持筛选，响应带不受筛选影响的 `types` 候选；筛选短页/空页推进 `nextAfter` 到 `lastSeq`。前端用会话事件流 WebSocket 推送替代 2 秒轮询（复用 `SessionStream` 重连与游标），暂停时只累加“有新事件”徽标，恢复跟随时追平；搜索 220ms 防抖 |
 | 真实 PTY 验收与门禁 | `crates/exec/tests/pty.rs`、全量 Rust/前端/脚本门禁 | 验收范围与结果见本轮提交说明；Windows 非控制台进程无法创建 ConPTY（`HRESULT 0x80070006`）时真实 PTY 需要桌面终端或 Linux 主机 |
+
+## 2026-12-19 DSH 通用功能盘点后的 5 项收口
+
+按“DSH 是逻辑行为基准，本树走通用路子”补齐执行层剩余 5 个通用缺口。不新增事件类型，事件类型清单不变；不照搬 DSH 产品包。
+
+| 能力 | 承载符号 | 状态与边界 |
+|---|---|---|
+| 会话日志语义检查点 | `crates/agent/src/loop/agent/log.rs` `durability_checkpoint`；`step.rs` 的 `step` / `model-request` 边界；`tools.rs` 的 `tool-call` 边界 | 已实现：步开始、模型请求发出前、工具组执行前各强制 `sync`；失败 fail-closed——不发 provider 请求、不启动工具，并为整组调用写出 `tool_not_started` 错误结果保持 call/result 配对，回合以 error 收口。边界：检查点是日志落盘屏障，不是工作区文件 checkpoint；`sync` 失败后的诊断/收尾写入仍尽力而为 |
+| Shell 可信环境标识 | `crates/exec/src/process/env.rs` `minimal_with` / `minimal_env_with`；`crates/tool/src/builtin/runtime/shell.rs` `TrustedEnv` / `with_trusted_env`；`crates/tool/src/builtin/mod.rs` 接线 | 已实现：本地 shell（含内置工具装配路径）使用最小环境变量集并注入 `H_AGENT_SHELL=1`、`H_AGENT_WORKSPACE`、非空 `H_AGENT_HOME`、非空 `H_AGENT_SESSION_ID`；子进程可信任这些变量识别自己处于 H-Agent 会话。边界：远端 shell 与未配置 `trusted_env` 的直接调用不注入 |
+| 工具大输出预算可配置 + 头尾预览 | `crates/config/src/types.rs` `ToolsConfig`；`crates/tool/src/execution/executor.rs` `spill`；`crates/runtime/src/wiring/mod.rs` `WiredTools` | 已实现：`tools.spillBytes`（默认 32768，0 关闭）与 `tools.spillPreviewBytes`（默认 4096，0 用默认，上限 clamp 到阈值）；落盘后 inline 预览按头/尾各半预算截取且 Unicode 边界安全，中间标省略字节数，meta 带 `spillPath`/`spillBytes`/`spillPreviewBytes`；运行时装配、子代理与 worker 执行器都读配置。边界：文件仍完整写在 `<workspace>/.h-agent/spill/` |
+| 非阻塞提问 `askTimed` | `crates/tool/src/execution/asker.rs` `AskOutcome` / `ask_timed`；`crates/tool/src/builtin/session/ask.rs` `waitMs`；`crates/cli/src/web/approvals.rs` `WebAsker`；`crates/session/src/history/fold/{approval,decode}.rs`；`crates/server/src/http/server/{session_state,writes}.rs`；`web/src/components/session/approvals/PendingQuestions.tsx` | 已实现：`ask_user_question` 可选 `waitMs`（≤600000ms），超时返回正常待答结果；timed 问题不自动超时拒绝、活过回合清理、不计入 `awaiting_approval`，协议列在 `pendingQuestions`，前端「待回答问题」卡片可回答/忽略；工具已返回后回答会以 `Answer to your earlier question: …` 新用户消息（`question-reply`）入 inbox 下一回合投递，仍在前台等待时由调用直接取走回答，不重复投递。边界：只实现 `Asker` 阻塞接口的宿主通过默认 `ask_timed` 退化为阻塞等待 |
+| 会话标题刷新与重新生成 | `crates/agent/src/loop/agent/distill.rs` `TitleRefresh` / `regenerate_title`；`crates/session/src/history/meta.rs` `titled_revision`；`crates/cli/src/web/runner.rs`；`crates/server/src/http/server/writes.rs`；`POST /api/sessions/{id}/title`；`SessionHeader` 重新生成按钮 | 已实现：`session/titled` 带会话内单调 `revision`，折叠只接受更高 revision，旧行（无 revision）保持最后写入者生效并推进下限；`session.titleRefresh` 每回合用迄今全部人类提示词刷新标题，并发 CAS 防慢请求覆盖新标题；改过名的会话不写生成标题；Web 手动重新生成（无改名/有提示词）返回新标题，否则 409；无法生成/失败区分。边界：标题仍默认关闭（`session.titles`），每次刷新多一次模型调用 |
+
+**验证**：新增区分性测试覆盖检查点（模型请求前 provider 无请求；工具前工具未启动且配对）、shell 可信环境、配置解析与头尾预览/关闭、`waitMs` 待答/超时/回退、timed 审批折叠与状态、标题 revision 与旧行兼容、前端待答卡片。

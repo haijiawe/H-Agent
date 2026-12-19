@@ -57,7 +57,7 @@ pub use agent::{
     PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook, CODE_BATCH_WITH_HOOKS,
     CODE_PLAN_READ_ONLY, CODE_PLAN_REVIEW, CODE_SCRIPT_WITH_HOOKS, EXIT_PLAN_TOOL, PLAN_TOOLS,
 };
-pub use agent::{DistillError, DistillReport, Distiller, Wanted};
+pub use agent::{DistillError, DistillReport, Distiller, TitleRefresh, Wanted};
 pub use cancel::{Cancel, Cause};
 pub use consumed::{
     fold_consumed_work, is_empty_completion, ConsumedWork, TurnConsumption, TurnWork,

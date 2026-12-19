@@ -260,6 +260,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 110 | `POST` | `/api/shutdown` | Ask the resident host to stop after in-flight turns end | `202` |
 | 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket: one persistent interactive shell (full-access hosts only) | `101` |
 | 112 | `GET` | `/api/sessions/{id}/guard` | Read-only auto-review, external hook and terminal posture | `200` |
+| 113 | `POST` | `/api/sessions/{id}/title` | Regenerate a generated session title from the prompts so far | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -391,6 +392,12 @@ Same object as one element of §4.2, plus derived detail:
 `approval/decision`. For a `running` session the same request may also be
 answered from a cache while the log catches up; the `seq` values in the response
 must never run ahead of the log.
+
+Timed questions (`kind: "question"` with `timed: true`) are not blocking approvals:
+they never enter `pendingApproval` and do not make the status `awaiting_approval`.
+They are listed in `pendingQuestions` (oldest first, same item shape plus `kind`,
+`timed` and `waitMs`), which is omitted when empty; each stays answerable through
+§4.7 after its turn ends until answered or denied.
 
 `title` follows the same fold as §4.2: it comes from the first `user/message`
 with non-empty text in this session's log, and the key is absent until one exists.
@@ -590,6 +597,13 @@ endpoint is the only way to release a blocked tool call; when a request's
 with `decidedBy: "timeout"`. Holding cancels that timer permanently; the timer
 never fires after a hold, even if it had not been armed yet when the hold
 arrived.
+
+Answering a timed question (`approval/request.timed: true`, `timeoutMs` absent or zero) with
+`allow` and a non-empty `note` also delivers the text as a new user message on the next turn
+(`Answer to your earlier question: …`, inbox source `question-reply`) when the asking tool call
+has already returned; while that tool is still waiting in the foreground the call resumes with
+the note and no extra message is queued. Such a question has no server timeout: it stays
+pending across turns until answered or denied.
 
 ### 4.8 `GET /api/sessions/{id}/stream` (WebSocket)
 
@@ -1629,6 +1643,16 @@ were kept. `422` for an empty or whitespace-only title, with nothing appended. R
 
 A rename is a label, not a turn: it is accepted while a turn runs and after the session
 ended, because neither is what it describes.
+
+### 4.28.1 `POST /api/sessions/{id}/title`
+
+Asks the model for a fresh session title from every human prompt so far (plus the
+latest assistant answer), as a new `session/titled` row with a higher `revision`
+(events-v1 §4.0.28). The body is empty or `{}`; the answer is `200` with
+`{sessionId, title, seq}`. A session whose operator renamed it answers `409 conflict`
+(a rename always outranks generated titles, so there is nothing to regenerate), and a
+session with no human prompt answers `409 conflict` as well; provider or log failures
+answer `502`. This route appends no `approval/decision` and needs no `Idempotency-Key`.
 
 ### 4.29 `POST /api/sessions/{id}/archive`
 

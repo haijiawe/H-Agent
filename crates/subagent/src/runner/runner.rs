@@ -2531,6 +2531,7 @@ impl ChildToolRunner {
                 limits: self.limits,
                 workspace: self.workspace.clone(),
                 spill_bytes: h_agent_tool::executor::DEFAULT_SPILL_BYTES,
+                spill_preview_bytes: 0,
                 batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
                 middleware: None,
             },

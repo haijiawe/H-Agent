@@ -1,6 +1,6 @@
 //! Construction, the inbox, plan mode, and the idle/phase flags.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 use h_agent_core::{Error, ErrorKind, EventType, Result};
@@ -62,6 +62,8 @@ impl Agent {
             last_system: Mutex::new(String::new()),
             session_started: AtomicBool::new(false),
             hook_contexts: Mutex::new(Vec::new()),
+            title_request: AtomicU64::new(0),
+            title_write: Mutex::new(()),
         })
     }
 
@@ -91,7 +93,11 @@ impl Agent {
         } else {
             "resume"
         };
-        if let Ok(contexts) = self.opt.hooks.run_session_start(&self.opt.session_id, source) {
+        if let Ok(contexts) = self
+            .opt
+            .hooks
+            .run_session_start(&self.opt.session_id, source)
+        {
             for text in contexts {
                 self.inject_context(text);
             }

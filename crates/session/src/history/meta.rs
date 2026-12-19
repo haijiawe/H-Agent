@@ -42,6 +42,9 @@ pub struct SessionMeta {
     pub renamed_to: String,
     /// Last model-proposed title, empty when none was written.
     pub titled: String,
+    /// Revision of the title currently in [`SessionMeta::titled`]. A
+    /// `session/titled` row at or below this revision is stale and ignored.
+    pub titled_revision: u64,
     /// Workspace recorded by `session/start`.
     pub workspace: String,
     pub ended: bool,
@@ -112,8 +115,15 @@ impl SessionMeta {
             }
             "session/titled" => {
                 let payload: SessionTitledPayload = decode(event)?;
-                if !payload.title.is_empty() {
+                if !payload.title.is_empty() && payload.revision > self.titled_revision {
                     self.titled = payload.title;
+                    self.titled_revision = payload.revision;
+                } else if !payload.title.is_empty() && payload.revision == 0 {
+                    // Legacy rows carry no revision: keep the historical
+                    // last-write-wins reading and advance past them so a later
+                    // revisioned row still wins.
+                    self.titled = payload.title;
+                    self.titled_revision += 1;
                 }
             }
             "workbench/switch" => {
@@ -219,6 +229,7 @@ struct SessionRenamedPayload {
 #[serde(default)]
 struct SessionTitledPayload {
     title: String,
+    revision: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -242,5 +253,51 @@ pub(super) fn decode<T: DeserializeOwned + Default>(event: &Event) -> Result<T> 
             )
             .with_source(e)
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn titled(seq: u64, title: &str, revision: Option<u64>) -> Event {
+        let mut event = Event::new(
+            "s1",
+            h_agent_core::EventType::SESSION_TITLED,
+            Some(match revision {
+                Some(revision) => json!({"title": title, "revision": revision}),
+                None => json!({"title": title}),
+            }),
+        );
+        event.seq = seq;
+        event
+    }
+
+    #[test]
+    fn a_stale_title_revision_never_overwrites_a_newer_one() {
+        let mut meta = SessionMeta::default();
+        assert!(meta.apply(&titled(1, "first", Some(2))).expect("observe"));
+        assert!(meta.apply(&titled(2, "older", Some(1))).expect("observe"));
+        assert_eq!(meta.titled, "first");
+        assert_eq!(meta.titled_revision, 2);
+        assert!(meta.apply(&titled(3, "newer", Some(3))).expect("observe"));
+        assert_eq!(meta.titled, "newer");
+        assert_eq!(meta.titled_revision, 3);
+    }
+
+    #[test]
+    fn legacy_titles_keep_last_write_wins_and_advance_the_revision_floor() {
+        let mut meta = SessionMeta::default();
+        meta.apply(&titled(1, "legacy one", None)).expect("observe");
+        meta.apply(&titled(2, "legacy two", None)).expect("observe");
+        assert_eq!(meta.titled, "legacy two");
+        assert_eq!(meta.titled_revision, 2);
+        meta.apply(&titled(3, "stale revision", Some(1)))
+            .expect("observe");
+        assert_eq!(meta.titled, "legacy two");
+        meta.apply(&titled(4, "next revision", Some(3)))
+            .expect("observe");
+        assert_eq!(meta.titled, "next revision");
     }
 }

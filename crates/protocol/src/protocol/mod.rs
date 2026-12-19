@@ -155,6 +155,15 @@ pub struct SessionDetail {
     pub summary: SessionSummary,
     #[serde(rename = "pendingApproval", skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<PendingApproval>,
+    /// Questions asked with a bounded wait (`ask_user_question` + `waitMs`)
+    /// that are still answerable after the turn moved on. They never block the
+    /// session; answering one delivers the answer as a new user message.
+    #[serde(
+        rename = "pendingQuestions",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub pending_questions: Vec<PendingApproval>,
     /// The capability pack in force, folded from the log. Omitted when the log
     /// recorded none: a client must not read an absent member as "general",
     /// because the default belongs to the process (events-v1 §4.0.14).
@@ -188,6 +197,15 @@ pub struct PendingApproval {
     pub requested_at: i64,
     #[serde(rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<i64>,
+    /// `"question"` when this approval is a question rather than a permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// True for a question that stays answerable after its foreground wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed: bool,
+    /// The foreground wait in milliseconds, for timed questions.
+    #[serde(rename = "waitMs", default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<i64>,
 }
 
 /// `GET /api/sessions`. `next_cursor` absent (not null) means the last page.
@@ -486,6 +504,18 @@ pub struct RenameSessionResponse {
     /// client that sent 200 characters is told which 60 were kept.
     pub title: String,
     /// The seq of the appended `session/renamed` row.
+    pub seq: u64,
+}
+
+/// `POST /api/sessions/{id}/title`: ask the model for a fresh title from all
+/// human prompts so far. Refused when the operator renamed the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegenerateTitleResponse {
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+    pub title: String,
+    /// Seq of the appended `session/titled` row, or 0 when the response was
+    /// superseded by a newer title before it could be written.
     pub seq: u64,
 }
 
@@ -1263,6 +1293,7 @@ mod tests {
                 archived: false,
             },
             pending_approval: None,
+            pending_questions: Vec::new(),
             workbench: String::new(),
             approve: String::new(),
             sandbox: "workspace-write".into(),
@@ -1293,6 +1324,7 @@ mod tests {
                 archived: false,
             },
             pending_approval: None,
+            pending_questions: Vec::new(),
             workbench: String::new(),
             approve: String::new(),
             sandbox: "workspace-write".into(),

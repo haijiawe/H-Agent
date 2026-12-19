@@ -102,6 +102,9 @@ pub struct ApprovalRequestFields {
     pub arguments: Option<Value>,
     #[serde(rename = "timeoutMs")]
     pub timeout_ms: i64,
+    pub timed: bool,
+    #[serde(rename = "waitMs")]
+    pub wait_ms: i64,
 }
 
 impl ApprovalRequestFields {
@@ -163,6 +166,8 @@ impl ApprovalRequestFields {
             args,
             reason,
             timeout_ms: self.timeout_ms,
+            timed: self.timed,
+            wait_ms: self.wait_ms,
             target,
         }
     }

@@ -200,6 +200,8 @@ export interface SessionSummary {
  */
 export interface SessionDetail extends SessionSummary {
   pendingApproval?: PendingApproval;
+  /** Questions asked with a bounded wait that remain answerable after the turn moved on. */
+  pendingQuestions?: PendingApproval[];
   /**
    * The capability pack in force, folded from the log. Absent when the log
    * recorded none — do not read that as "general": the default belongs to the
@@ -232,6 +234,12 @@ export interface PendingApproval {
   reason?: string;
   requestedAt: number;
   timeoutMs?: number;
+  /** `"question"` when this approval is a question rather than a permission. */
+  kind?: string;
+  /** True for a question that stays answerable after its foreground wait. */
+  timed?: boolean;
+  /** The foreground wait in milliseconds, for timed questions. */
+  waitMs?: number;
 }
 
 /**
@@ -460,6 +468,14 @@ export interface RenameSessionRequest {
  * the server — so a client that sent 200 characters learns which 60 were kept.
  */
 export interface RenameSessionResponse {
+  sessionId: string;
+  title: string;
+  /** Values above 2^53 lose precision in JavaScript (Number.MAX_SAFE_INTEGER). */
+  seq: number;
+}
+
+/** RegenerateTitleResponse is POST /api/sessions/{id}/title. */
+export interface RegenerateTitleResponse {
   sessionId: string;
   title: string;
   /** Values above 2^53 lose precision in JavaScript (Number.MAX_SAFE_INTEGER). */

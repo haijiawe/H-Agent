@@ -1772,6 +1772,134 @@ impl EventLog for RewindableLog {
     }
 }
 
+/// A store whose next `sync` fails once the log's last row has `fail_on`.
+/// The sync failure is independent of the append path, so a test can prove
+/// the loop refuses to send a request or start a tool without a durable log.
+struct FlakySyncLog {
+    inner: h_agent_session::Store,
+    fail_on: &'static str,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl FlakySyncLog {
+    fn new(inner: h_agent_session::Store, fail_on: &'static str) -> Self {
+        Self {
+            inner,
+            fail_on,
+            failed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl EventLog for FlakySyncLog {
+    fn append(&self, event: &Event) -> CoreResult<u64> {
+        EventLog::append(&self.inner, event)
+    }
+
+    fn last_seq(&self) -> u64 {
+        EventLog::last_seq(&self.inner)
+    }
+
+    fn sync(&self) -> CoreResult<()> {
+        if !self.failed.load(Ordering::SeqCst) {
+            let events = EventLog::read_all(&self.inner)?;
+            if events.last().is_some_and(|event| event.typ == self.fail_on) {
+                self.failed.store(true, Ordering::SeqCst);
+                return Err(h_agent_core::Error::new(
+                    h_agent_core::ErrorKind::Io,
+                    "device rejected the flush",
+                ));
+            }
+        }
+        EventLog::sync(&self.inner)
+    }
+
+    fn read_all(&self) -> CoreResult<Vec<Event>> {
+        EventLog::read_all(&self.inner)
+    }
+
+    fn read_after(
+        &self,
+        offset: u64,
+        visit: &mut dyn FnMut(&Event) -> CoreResult<()>,
+    ) -> CoreResult<Option<u64>> {
+        EventLog::read_after(&self.inner, offset, visit)
+    }
+
+    fn tail_offset(&self) -> CoreResult<Option<u64>> {
+        EventLog::tail_offset(&self.inner)
+    }
+}
+
+#[test]
+fn a_failed_model_request_checkpoint_stops_before_the_provider_call() {
+    let path = temp_log("checkpoint-model");
+    let log = Arc::new(FlakySyncLog::new(open_store(&path), "llm/call"));
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(final_step(
+        "never streamed",
+    ))]));
+    let mut opt = Options::new(provider.clone(), log, MODEL, SESSION, WORKSPACE);
+    opt.clock = fixed_clock();
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("hello");
+    assert!(error.is_some(), "a failed barrier must fail the turn");
+    assert_eq!(result.reason, TURN_ERROR);
+    assert!(
+        provider.requests().is_empty(),
+        "no provider request may be sent after a failed durability barrier"
+    );
+    let events = read_all(&open_store(&path));
+    assert!(events.iter().any(|event| {
+        event.typ == h_agent_core::EventType::ERROR.as_str()
+            && event
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.get("message"))
+                .and_then(|value| value.as_str())
+                .is_some_and(|message| message.contains("before model-request failed"))
+    }));
+}
+
+#[test]
+fn a_failed_tool_call_checkpoint_skips_the_tool_and_pairs_every_call() {
+    let path = temp_log("checkpoint-tool");
+    let log = Arc::new(FlakySyncLog::new(open_store(&path), "step/end"));
+    let provider = Arc::new(ScriptedProvider::new(vec![Response::Deltas(
+        tool_call_step(),
+    )]));
+    let tools = Arc::new(EchoTool::new());
+    let mut opt = Options::new(provider.clone(), log, MODEL, SESSION, WORKSPACE);
+    opt.clock = fixed_clock();
+    opt.tools = Some(tools.clone());
+    let agent = Agent::new(opt).expect("new agent");
+
+    let (result, error) = agent.run("use echo");
+    assert!(error.is_some(), "a failed barrier must fail the turn");
+    assert_eq!(result.reason, TURN_ERROR);
+    assert_eq!(
+        tools.call_count(),
+        0,
+        "the tool body must not start without a durable barrier"
+    );
+    let events = read_all(&open_store(&path));
+    assert!(events
+        .iter()
+        .any(|event| event.typ == h_agent_core::EventType::TOOL_CALL.as_str()));
+    let result_event = events
+        .iter()
+        .find(|event| event.typ == h_agent_core::EventType::TOOL_RESULT.as_str())
+        .expect("a skipped call must still have a result row");
+    let payload = result_event.payload.as_ref().expect("payload");
+    assert_eq!(payload.get("callId"), Some(&json!("call_1")));
+    assert_eq!(payload.get("ok"), Some(&json!(false)));
+    assert_eq!(payload.get("code"), Some(&json!("tool_not_started")));
+    assert!(payload
+        .get("output")
+        .and_then(|value| value.as_str())
+        .is_some_and(|output| output.starts_with("not started:")));
+}
+
 #[test]
 fn a_truncated_log_drops_the_cached_inbox_and_replays_the_new_prefix() {
     let first = Msg::new("only survivor").expect("first id");

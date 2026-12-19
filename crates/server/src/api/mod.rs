@@ -117,6 +117,15 @@ pub trait TurnRunner: Send + Sync {
     fn wake_inbox(&self, _session_id: &str) -> Result<()> {
         Ok(())
     }
+    /// Ask the model for a fresh session title from all human prompts so far.
+    /// Returns `(title, seq)`; the default refuses because a runner without a
+    /// model provider cannot generate one.
+    fn regenerate_title(&self, _session_id: &str) -> Result<(String, u64)> {
+        Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            "title regeneration is not supported by this runner",
+        ))
+    }
 }
 
 /// One command a person typed into the browser terminal.

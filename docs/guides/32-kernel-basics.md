@@ -24,6 +24,8 @@
 | --- | --- | --- |
 | 事件信封与契约 | 统一事件 id、时间、会话、turn/step、payload；未知事件类型按数据跳过并计数，未知版本拒绝文件 | `crates/core` |
 | 只追加 JSONL 日志 | 每个会话一份 `<dataDir>/sessions/<id>.jsonl`，追加写入，重启可完整重放 | `crates/session` |
+| 写盘语义检查点 | 每步开始、模型请求发出前、工具组执行前各做一次日志 `sync`；失败即 fail-closed：不发请求、不启动工具，并为配对写出 `tool_not_started` 结果 | `crates/agent` |
+| 标题刷新与版本 | `session/titled` 带单调 `revision` 防止慢刷新覆盖新标题，改名胜出；`session.titleRefresh` 每回合按全部人类提示词重写，支持手动重新生成 | `crates/session`、`crates/agent` |
 | 完整历史投影（Session Snapshot） | 从事件流恢复完整 transcript（消息、工具调用、审批、压缩摘要）与会话元数据；`SessionMeta` 统一折叠标题、模型、工作台、沙箱、计划模式等会话级字段 | `crates/session` |
 | 投影注册表（`ProjectionRegistry`） | 一个事件只分发一次给多个独立投影单元；每个单元记录 `observedSeq` 跳过重复并收到 `on_duplicate` 通知，单单元失败隔离并记入 `ProjectionStats`，`TurnState`/审批/usage/计划折叠/`SessionMeta` 已接入 | `crates/session`（`history/registry.rs`） |
 | 压缩与裁剪 | 上下文压缩块、请求级工具结果修剪（`PruneOptions`），并保留原始事件不变 | `crates/session`、`crates/context` |
@@ -67,7 +69,9 @@
 | 工具注册与目录 | `Registry`、`Tool`、`ToolSpec` 描述与执行入口 | `crates/tool`（`boundary/`、`execution/`） |
 | 内置工具 | 文件读写/搜索、Shell、网络读取、图片/PDF、present、worktree、LSP、浏览器会话等 | `crates/tool`（`builtin/`） |
 | 策略与审批 | `Policy` / `Rule` / `Approver` / `ApprovalRequest`，危险调用先策略后审批 | `crates/tool`（`safety/`、`execution/`） |
-| 追问通道 | `Asker` / `ask_user`，复用 `approval/request` 与 `approval/decision` 链路 | `crates/tool` |
+| 追问通道 | `Asker` / `ask_user`，复用 `approval/request` 与 `approval/decision` 链路；`waitMs` 超时后返回待答并保留可回答状态，迟到回答作为新用户消息到达 | `crates/tool` |
+| 工具输出预算与落盘 | 超过 `tools.spillBytes`（默认 32 KiB，0 关闭）的输出写到工作区 `.h-agent/spill/`，回复只留头尾等分预算的预览（`tools.spillPreviewBytes`，默认 4 KiB，Unicode 安全），meta 带 `spillPath`/`spillBytes`/`spillPreviewBytes` | `crates/tool`（`execution/executor.rs`）、`crates/config` |
+| Shell 可信环境 | 注入 `H_AGENT_SHELL=1`、`H_AGENT_WORKSPACE`、`H_AGENT_HOME`、`H_AGENT_SESSION_ID` 并走最小环境变量集合 | `crates/tool`、`crates/exec` |
 | 批量与脚本调用 | `batch`、`run_script`（PTC，进程内 QuickJS），并在 hook 共存时 fail closed | `crates/tool`（`execution/`、`ptc/`） |
 | 进程与沙箱 | 起进程、杀进程树、超时、PTY、受限执行环境 | `crates/exec`、`crates/sandbox` |
 | 网络访问 | HTTP GET/POST、TLS 根证书、HTML 转文本 | `crates/net` |

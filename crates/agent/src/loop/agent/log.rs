@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use h_agent_core::{Error, Event, EventType, Result};
+use h_agent_core::{Error, ErrorKind, Event, EventType, Result};
 use h_agent_llm::ToolCall;
 use h_agent_session::{Projection, Snapshot};
 use serde_json::{json, Map, Value};
@@ -13,6 +13,22 @@ use crate::payload::{clip_system, error_event, MAX_SYSTEM_BYTES};
 use super::*;
 
 impl Agent {
+    /// Durability barrier before an externally visible step: the model request,
+    /// a top-level tool body, or the next step. Everything already appended must
+    /// reach the device before the next side effect begins; a failed barrier is
+    /// fail-closed and the caller must not send the request or run the tools.
+    pub(super) fn durability_checkpoint(&self, boundary: &str) -> Result<()> {
+        self.opt.log.sync().map_err(|err| {
+            Error::new(
+                ErrorKind::Io,
+                format!(
+                    "durability checkpoint before {boundary} failed: {}",
+                    err.message()
+                ),
+            )
+        })
+    }
+
     pub(super) fn ensure_session(&self) -> Result<()> {
         if self.opt.log.last_seq() > 0 {
             return self.ensure_system_logged();

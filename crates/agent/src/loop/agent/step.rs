@@ -43,6 +43,19 @@ impl Agent {
                     error: Some(cancelled_error()),
                 };
             }
+            // Pre-step barrier: every record the preceding step committed must
+            // survive a crash before the next request is derived from it.
+            if let Err(err) = self.durability_checkpoint("step") {
+                self.record_error(err.message(), "durability_checkpoint", false);
+                return StepsOut {
+                    count: index,
+                    stop: STOP_ERROR,
+                    text,
+                    last_text,
+                    final_answer: None,
+                    error: Some(err),
+                };
+            }
             // Steering, two ways, in that order.
             //
             // First the durable queue: a `next-step` row was written by someone
@@ -748,6 +761,23 @@ impl Agent {
                 step_no,
                 llm_call(&selection.model, req.messages.len(), &names),
             );
+
+            // Request barrier: the request rows and the history they describe
+            // are on the device before the provider can act on them. A failed
+            // write stops here instead of spending a request the log cannot
+            // account for.
+            if let Err(err) = self.durability_checkpoint("model-request") {
+                self.record_error(err.message(), "durability_checkpoint", false);
+                let _ = self.emit(turn, step_no, step_end(index, STOP_ERROR));
+                return StepOut {
+                    text: String::new(),
+                    stop: STOP_ERROR,
+                    calls: Vec::new(),
+                    error: Some(err),
+                    admission: None,
+                    opened_step: step_started,
+                };
+            }
 
             let started = (self.opt.clock)();
             // The first visible output delta is what makes a decode speed

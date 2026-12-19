@@ -216,6 +216,10 @@ pub struct Snapshot {
     /// existed keeps its bytes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub titled: String,
+    /// Revision of [`Snapshot::titled`]; a generated title with a lower or equal
+    /// revision is stale and must not be written over a newer one.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub titled_revision: u64,
     /// What the model said each turn amounted to, one entry per turn, folded
     /// from `turn/outline` rows (events-v1 §4.0.29).
     ///
@@ -836,6 +840,7 @@ impl Projection {
             plan: self.meta.plan,
             renamed_to: self.meta.renamed_to.clone(),
             titled: self.meta.titled.clone(),
+            titled_revision: self.meta.titled_revision,
             outlines: self.outlines.clone(),
             cwd: self.meta.workspace.clone(),
             ended: self.meta.ended,
@@ -869,6 +874,7 @@ impl Projection {
             plan: self.meta.plan,
             renamed_to: self.meta.renamed_to,
             titled: self.meta.titled,
+            titled_revision: self.meta.titled_revision,
             outlines: self.outlines,
             cwd: self.meta.workspace,
             ended: self.meta.ended,

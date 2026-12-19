@@ -121,6 +121,9 @@ pub struct ExecutorOptions {
     /// referenced instead of pasted. Zero means off, which is what `Default`
     /// gives: a caller that wants spilling asks for it.
     pub spill_bytes: usize,
+    /// How many bytes of a spilled output stay inline, split between its head
+    /// and tail. Zero means [`SPILL_PREVIEW_BYTES`].
+    pub spill_preview_bytes: usize,
     /// How many nested calls one `batch` may carry. Zero means this executor
     /// does not offer the tool at all — a tool that always refuses is a lie.
     pub batch_max: usize,
@@ -181,7 +184,7 @@ impl Policy for PreapprovedAsks {
 /// On failure the result keeps its full output and gains a `spillError` note:
 /// claiming a file exists when the write failed would send the model to a path
 /// that is not there.
-fn spill(call: &Call, mut result: Result, threshold: usize) -> Result {
+fn spill(call: &Call, mut result: Result, threshold: usize, preview_bytes: usize) -> Result {
     let dir = PathBuf::from(&call.workspace).join(SPILL_DIR);
     let name = format!(
         "{}-{}.txt",
@@ -200,14 +203,23 @@ fn spill(call: &Call, mut result: Result, threshold: usize) -> Result {
             .insert("spillError".to_string(), json!(err.to_string()));
         return result;
     }
-    let preview = head(&result.output, SPILL_PREVIEW_BYTES.min(threshold));
-    let preview_bytes = preview.len();
+    let budget = preview_bytes.min(threshold).max(1).min(result.output.len());
+    let head_budget = budget / 2;
+    let tail_budget = budget - head_budget;
+    let head_preview = head(&result.output, head_budget).to_string();
+    let tail_preview = tail(&result.output, tail_budget).to_string();
+    let head_bytes = head_preview.len();
+    let tail_bytes = tail_preview.len();
+    let omitted = bytes.saturating_sub(head_bytes + tail_bytes);
     let relative = format!("{SPILL_DIR}/{name}");
     result.output = format!(
-        "{preview}\n\n[spilled] this tool returned {bytes} bytes; the {preview_bytes} above are only the start. The whole output is at `{relative}` in the workspace — read it with fs_read (offset and limit page through it)."
+        "{head_preview}\n\n[... {omitted} bytes omitted from the middle ...]\n\n{tail_preview}\n\n[spilled] this tool returned {bytes} bytes; the preview shows its first {head_bytes} and last {tail_bytes} bytes. The whole output is at `{relative}` in the workspace — read it with fs_read (offset and limit page through it)."
     );
     result.meta.insert("spillPath".to_string(), json!(relative));
     result.meta.insert("spillBytes".to_string(), json!(bytes));
+    result
+        .meta
+        .insert("spillPreviewBytes".to_string(), json!(budget));
     result
 }
 
@@ -247,6 +259,24 @@ fn head(text: &str, limit: usize) -> &str {
         end = next;
     }
     &text[..end]
+}
+
+/// The longest suffix of `text` under `limit` bytes, starting on a character
+/// boundary. Spilled output keeps the tail too: errors and summaries are often
+/// at the end of a long listing, where a head-only preview loses them.
+fn tail(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut start = text.len();
+    for (idx, ch) in text.char_indices().rev() {
+        if text.len() - idx > limit {
+            break;
+        }
+        start = idx;
+        let _ = ch;
+    }
+    &text[start..]
 }
 
 impl Executor {
@@ -379,7 +409,16 @@ impl Executor {
             && !result.is_error
             && result.output.len() > self.options.spill_bytes
         {
-            result = spill(&call, result, self.options.spill_bytes);
+            result = spill(
+                &call,
+                result,
+                self.options.spill_bytes,
+                if self.options.spill_preview_bytes == 0 {
+                    SPILL_PREVIEW_BYTES
+                } else {
+                    self.options.spill_preview_bytes
+                },
+            );
         }
 
         let (output, cut) = truncate(&result.output, limits);

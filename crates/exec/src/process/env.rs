@@ -45,6 +45,28 @@ const WINDOWS_LOADER: &[&str] = &[
     "LOCALAPPDATA",
 ];
 
+/// The baseline child environment plus caller-supplied markers.
+///
+/// Used by tools that must add facts (session, workspace, data directory) to
+/// the isolated set without inheriting the harness's own environment.
+pub(crate) fn minimal_with(extra: &[(&str, String)]) -> Vec<String> {
+    let mut entries: Vec<(String, String)> = BASELINE
+        .iter()
+        .filter_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|value| ((*name).to_string(), value))
+        })
+        .collect();
+    for (name, value) in extra {
+        set(&mut entries, name, value.clone());
+    }
+    entries
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect()
+}
+
 pub(crate) fn apply(command: &mut Command, explicit: Option<&[String]>) {
     let entries = build(explicit);
     // `env_clear` first: if we only overlaid variables, every variable the

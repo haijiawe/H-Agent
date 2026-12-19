@@ -1228,10 +1228,18 @@ fn distill_turn(
         .final_answer
         .as_deref()
         .unwrap_or(result.last_text.as_str());
-    match host
-        .agent()
-        .distill(result.turn, inputs.prompt, answer, wanted)
-    {
+    let refresh = if inputs.cfg.session.title_refresh {
+        h_agent_agent::TitleRefresh::EveryTurn
+    } else {
+        h_agent_agent::TitleRefresh::Once
+    };
+    match host.agent().distill_with_title_refresh(
+        result.turn,
+        inputs.prompt,
+        answer,
+        wanted,
+        refresh,
+    ) {
         Ok(report) => {
             if let Some(seq) = report.titled {
                 let _ = writeln!(

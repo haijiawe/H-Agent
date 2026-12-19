@@ -144,6 +144,9 @@ function pendingApprovalFromEvent(event: EventEnvelope): PendingApproval | null 
     ...(payload.reason === undefined ? {} : { reason: payload.reason }),
     requestedAt: event.ts,
     ...(payload.timeoutMs === undefined ? {} : { timeoutMs: payload.timeoutMs }),
+    ...(payload.kind === undefined ? {} : { kind: payload.kind }),
+    ...(payload.timed === true ? { timed: true } : {}),
+    ...(payload.waitMs === undefined ? {} : { waitMs: payload.waitMs }),
   };
 }
 
@@ -254,13 +257,27 @@ export class StreamMachine {
 
     const pending = pendingApprovalFromEvent(event);
     if (pending !== null && state.session !== null) {
-      state.session = { ...state.session, pendingApproval: pending };
-      state.status = 'awaiting_approval';
+      if (pending.timed === true) {
+        // A timed question never blocks the turn: it sits in the session as an
+        // answerable question while the agent keeps working.
+        const existing = state.session.pendingQuestions ?? [];
+        if (!existing.some((item) => item.approvalId === pending.approvalId)) {
+          state.session = { ...state.session, pendingQuestions: [...existing, pending] };
+        }
+      } else {
+        state.session = { ...state.session, pendingApproval: pending };
+        state.status = 'awaiting_approval';
+      }
     }
     const decided = decidedApprovalId(event);
     if (decided !== null && state.session?.pendingApproval?.approvalId === decided) {
       state.session = { ...state.session, pendingApproval: undefined };
       state.status = 'running';
+    } else if (decided !== null && state.session?.pendingQuestions?.some((item) => item.approvalId === decided)) {
+      state.session = {
+        ...state.session,
+        pendingQuestions: (state.session.pendingQuestions ?? []).filter((item) => item.approvalId !== decided),
+      };
     }
     if (event.type === 'turn/start') {
       const turn = event.turn;

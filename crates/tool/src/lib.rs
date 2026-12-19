@@ -44,7 +44,7 @@ pub use approval::{
     call_target, AllowAll, ApprovalRequest, Approver, Decision, DecisionRecorder, Policy,
     PolicyFunc,
 };
-pub use asker::{AskRequest, Asker};
+pub use asker::{AskOutcome, AskRequest, Asker};
 pub use batch::{BatchCall, BATCH_MAX_CALLS, BATCH_TOOL, CODE_BATCH_NESTED, DEFAULT_BATCH_MAX};
 pub use builtin::{
     all, dangerous, job_daemon_status, names, prune_jobs, serve_job_daemon, stop_job_daemon,
@@ -665,6 +665,86 @@ mod tests {
             crate::executor::DEFAULT_SPILL_BYTES < crate::truncate::DEFAULT_MAX_BYTES as usize,
             "a spilled file can only rescue bytes a tool has not dropped yet"
         );
+    }
+
+    struct Mixed {
+        text: String,
+    }
+
+    impl Tool for Mixed {
+        fn spec(&self) -> h_agent_llm::ToolSpec {
+            h_agent_llm::ToolSpec {
+                name: "big".into(),
+                description: "Return mixed-width text".into(),
+                schema: json!({"type":"object","properties":{}}),
+            }
+        }
+
+        fn call(&self, _call: Call) -> Result {
+            Result::ok(self.text.clone())
+        }
+    }
+
+    #[test]
+    fn a_spilled_preview_keeps_head_and_tail_at_the_configured_unicode_safe_budget() {
+        let text = format!("HEAD{}-TAIL", "中".repeat(1_000));
+        let workspace = temp_workspace("head-tail");
+        let executor = Executor::from_registry(
+            Registry::new(vec![Arc::new(Mixed { text: text.clone() }) as Arc<dyn Tool>]),
+            ExecutorOptions {
+                workspace: workspace.clone(),
+                spill_bytes: 1_000,
+                spill_preview_bytes: 240,
+                ..Default::default()
+            },
+        );
+        let result = executor.run(Call::new("c1", "big", json!({}), workspace.clone()));
+        assert_eq!(
+            result
+                .meta
+                .get("spillPreviewBytes")
+                .and_then(|v| v.as_u64()),
+            Some(240)
+        );
+        assert_eq!(
+            result.meta.get("spillBytes").and_then(|v| v.as_u64()),
+            Some(text.len() as u64)
+        );
+        assert!(result.output.starts_with("HEAD"), "{}", result.output);
+        assert!(result.output.contains("-TAIL"), "{}", result.output);
+        assert!(
+            result.output.contains("bytes omitted from the middle"),
+            "{}",
+            result.output
+        );
+        let relative = result
+            .meta
+            .get("spillPath")
+            .and_then(|v| v.as_str())
+            .expect("spillPath");
+        let on_disk = std::fs::read_to_string(std::path::Path::new(&workspace).join(relative))
+            .expect("spill file");
+        assert_eq!(on_disk, text, "the file keeps every original character");
+    }
+
+    #[test]
+    fn zero_spill_bytes_disables_spilling_even_with_a_preview_budget() {
+        let workspace = temp_workspace("disabled");
+        let executor = Executor::from_registry(
+            Registry::new(vec![Arc::new(Big { bytes: 5_000 }) as Arc<dyn Tool>]),
+            ExecutorOptions {
+                workspace: workspace.clone(),
+                spill_bytes: 0,
+                spill_preview_bytes: 240,
+                ..Default::default()
+            },
+        );
+        let result = executor.run(Call::new("c1", "big", json!({}), workspace.clone()));
+        assert!(result.meta.get("spillPath").is_none());
+        assert_eq!(result.output.len(), 5_000);
+        assert!(!std::path::Path::new(&workspace)
+            .join(crate::executor::SPILL_DIR)
+            .exists());
     }
 
     #[test]

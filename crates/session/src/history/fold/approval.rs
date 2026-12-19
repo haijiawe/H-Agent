@@ -38,6 +38,13 @@ pub struct Approval {
     pub reason: Option<String>,
     #[serde(skip)]
     pub timeout_ms: i64,
+    /// A question that may outlive its foreground wait and stay answerable in
+    /// the session after the turn continues.
+    #[serde(skip)]
+    pub timed: bool,
+    /// How long the foreground waited, for surfaces that describe the card.
+    #[serde(skip)]
+    pub wait_ms: i64,
     /// The one argument a person sees: payload `target`, else the same
     /// preview `turn_facts` used to extract from `args`.
     #[serde(skip)]
@@ -129,7 +136,10 @@ impl ApprovalProjection {
 
     pub fn clear_pending_for_turn(&mut self, turn: u32) {
         if turn != 0 {
-            self.pending.retain(|_, approval| approval.turn != turn);
+            // Timed questions stay answerable after the turn that asked them
+            // ends; that is the whole point of not blocking on them.
+            self.pending
+                .retain(|_, approval| approval.turn != turn || approval.timed);
         }
     }
 
@@ -253,5 +263,36 @@ mod tests {
 
         approvals.clear_pending_for_turn(2);
         assert!(approvals.pending.is_empty());
+    }
+
+    #[test]
+    fn a_timed_question_survives_turn_clearing_and_carries_its_wait() {
+        let mut approvals = ApprovalProjection::default();
+        approvals.observe(&event(
+            1,
+            EventType::APPROVAL_REQUEST,
+            1,
+            json!(
+                {"approvalId": "q1", "callId": "c1", "tool": "ask_user_question",
+                 "timed": true, "waitMs": 30000}
+            ),
+        ));
+        approvals.observe(&event(
+            2,
+            EventType::APPROVAL_REQUEST,
+            1,
+            json!({"approvalId": "a1", "callId": "c2", "tool": "shell"}),
+        ));
+        let timed = approvals.pending.get("q1").expect("timed question");
+        assert!(timed.timed);
+        assert_eq!(timed.wait_ms, 30000);
+        assert!(!approvals.pending.get("a1").expect("approval").timed);
+
+        approvals.clear_pending_for_turn(1);
+        assert!(
+            approvals.pending.contains_key("q1"),
+            "an outliving question stays pending after its turn ends"
+        );
+        assert!(!approvals.pending.contains_key("a1"));
     }
 }

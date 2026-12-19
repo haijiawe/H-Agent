@@ -50,23 +50,40 @@ impl SessionProtocolView for SessionState {
             .approvals
             .pending
             .values()
+            .filter(|item| !item.timed)
             .min_by_key(|item| item.seq)
-            .map(|item| PendingApproval {
-                approval_id: item.id.clone(),
-                call_id: item.call_id.clone(),
-                tool: item.tool.clone(),
-                args: item.args.clone(),
-                reason: item.reason.clone(),
-                requested_at: item.ts,
-                timeout_ms: (item.timeout_ms > 0).then_some(item.timeout_ms),
-            });
+            .map(pending_view);
+        let mut pending_questions: Vec<&h_agent_session::Approval> = self
+            .approvals
+            .pending
+            .values()
+            .filter(|item| item.timed)
+            .collect();
+        pending_questions.sort_by_key(|item| item.seq);
+        let pending_questions = pending_questions.into_iter().map(pending_view).collect();
         SessionDetail {
             summary: self.summary(),
             pending_approval: pending,
+            pending_questions,
             workbench: self.workbench.clone(),
             approve: self.approve.clone(),
             sandbox: self.sandbox.clone(),
         }
+    }
+}
+
+pub(super) fn pending_view(item: &h_agent_session::Approval) -> PendingApproval {
+    PendingApproval {
+        approval_id: item.id.clone(),
+        call_id: item.call_id.clone(),
+        tool: item.tool.clone(),
+        args: item.args.clone(),
+        reason: item.reason.clone(),
+        requested_at: item.ts,
+        timeout_ms: (item.timeout_ms > 0).then_some(item.timeout_ms),
+        kind: (!item.kind.is_empty()).then(|| item.kind.clone()),
+        timed: item.timed,
+        wait_ms: (item.wait_ms > 0).then_some(item.wait_ms),
     }
 }
 

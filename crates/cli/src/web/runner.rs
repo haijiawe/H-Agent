@@ -429,6 +429,10 @@ pub(super) struct ResidentHost {
     /// The post-turn extractor, built with the same provider and model as the
     /// turn. `None` means the operator turned automatic extraction off.
     pub(super) memory_extract: Option<crate::memory_extract::MemoryExtractor>,
+    /// `session.titles`: ask the model for a title after a completed turn.
+    pub(super) titles: bool,
+    /// `session.titleRefresh`: re-title every turn from all human prompts.
+    pub(super) title_refresh: bool,
     /// Number of turns holding a lease on this host. The cache must not evict
     /// a host between `host_for` returning it and `turn` taking its lock: the
     /// Arc would keep the turn alive while the next turn built a second agent
@@ -620,6 +624,32 @@ impl ResidentHost {
         // A stop leaves the cancel flag set; queued next-turn work that is
         // about to drain must not inherit that cancellation.
         self.cancel.reset();
+        if run_error.is_none() && run.reason == h_agent_agent::TURN_COMPLETED && self.titles {
+            let answer = run
+                .final_answer
+                .as_deref()
+                .unwrap_or(run.last_text.as_str());
+            let refresh = if self.title_refresh {
+                h_agent_agent::TitleRefresh::EveryTurn
+            } else {
+                h_agent_agent::TitleRefresh::Once
+            };
+            if let Err(error) = self.agent().distill_with_title_refresh(
+                run.turn,
+                text,
+                answer,
+                h_agent_agent::Wanted {
+                    title: true,
+                    outline: false,
+                },
+                refresh,
+            ) {
+                note_diagnostics(
+                    data_dir,
+                    &[format!("session title skipped: {}", error.message())],
+                );
+            }
+        }
         // A session can accumulate work while this turn ran: a background
         // subagent's answer is a `next-turn` message, another process's steer is
         // a `next-step` one, and a second POST is accepted while the first turn
@@ -1117,6 +1147,8 @@ impl WebRunner {
                 self.env.cfg.as_ref(),
             )
             .map(|extractor| extractor.with_source_session(session_id)),
+            titles: self.env.cfg.session.titles,
+            title_refresh: self.env.cfg.session.title_refresh,
             in_flight: AtomicUsize::new(0),
             has_turned: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
@@ -1189,6 +1221,22 @@ impl TurnRunner for WebRunner {
         host.lease.ensure_current()?;
         host.has_turned.store(true, Ordering::Release);
         Ok(())
+    }
+
+    fn regenerate_title(&self, session_id: &str) -> Result<(String, u64)> {
+        let host = self.host_for(session_id)?;
+        host.lease.ensure_current()?;
+        let _turn_guard = host.lock.lock().expect("web: host lock poisoned");
+        let report = host.agent().regenerate_title(None).map_err(|error| {
+            h_agent_core::Error::new(h_agent_core::ErrorKind::Invalid, error.message())
+        })?;
+        let title = report.title.ok_or_else(|| {
+            h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Invalid,
+                "the model returned no title",
+            )
+        })?;
+        Ok((title, report.titled.unwrap_or(0)))
     }
 }
 

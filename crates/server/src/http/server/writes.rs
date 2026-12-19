@@ -2056,6 +2056,43 @@ impl Server {
         ))
     }
 
+    /// Record a fresh model-generated title from all human prompts so far.
+    ///
+    /// A model call, so it is not idempotent-keyed: each explicit click asks
+    /// once. Renamed sessions and sessions with no user message are conflicts,
+    /// not server errors; the old title stays in force.
+    pub(super) fn handle_regenerate_title(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let factory = self.runner_factory()?;
+        let (title, seq) = factory(id).regenerate_title(id).map_err(|error| {
+            let message = error.message().to_string();
+            if message.contains("renamed by the user") || message.contains("no user message") {
+                ApiFailure::new(409, code::CONFLICT, message)
+            } else {
+                ApiFailure::new(
+                    502,
+                    code::INTERNAL,
+                    format!("title generation failed: {message}"),
+                )
+            }
+        })?;
+        Ok(Response::json(
+            200,
+            &h_agent_protocol::RegenerateTitleResponse {
+                session_id: id.to_string(),
+                title,
+                seq,
+            },
+        ))
+    }
+
     pub(super) fn handle_approval(
         &self,
         request: &Request,
@@ -2223,16 +2260,26 @@ impl Server {
         decided_by: &str,
         note: Option<&str>,
     ) -> std::result::Result<u64, DecisionProblem> {
-        let _slot = self.session_lock(session_id);
-        let _guard = lock_slot(&_slot);
-        let seq =
-            self.decide_approval_locked(session_id, approval_id, decision, decided_by, note)?;
+        let (seq, wake) = {
+            let _slot = self.session_lock(session_id);
+            let _guard = lock_slot(&_slot);
+            self.decide_approval_locked(session_id, approval_id, decision, decided_by, note)?
+        };
         self.cancel_approval_timer(session_id, approval_id);
+        if wake {
+            // The question outlived its turn: its answer is new user input,
+            // not a rewrite of a finished tool result. Wake the resident host
+            // so the durable inbox row is claimed and run.
+            if let Ok(factory) = self.runner_factory() {
+                let _ = factory(session_id).wake_inbox(session_id);
+            }
+        }
         Ok(seq)
     }
 
     /// Caller holds the session lock. Split out so the timer can check its hold
-    /// flag and append the deny in one critical section.
+    /// flag and append the deny in one critical section. Returns the decision
+    /// seq and whether a late answer was queued as a next-turn user message.
     fn decide_approval_locked(
         &self,
         session_id: &str,
@@ -2240,7 +2287,7 @@ impl Server {
         decision: &str,
         decided_by: &str,
         note: Option<&str>,
-    ) -> std::result::Result<u64, DecisionProblem> {
+    ) -> std::result::Result<(u64, bool), DecisionProblem> {
         let state = self
             .fold_session(session_id)
             .map_err(DecisionProblem::Lookup)?;
@@ -2263,8 +2310,45 @@ impl Server {
             payload["note"] = json!(note);
         }
         let event = session_app::approval_decision_event(session_id, pending.turn, 0, payload);
-        self.append_locked(session_id, &event)
-            .map_err(|_| DecisionProblem::Write)
+        let seq = self
+            .append_locked(session_id, &event)
+            .map_err(|_| DecisionProblem::Write)?;
+        // A timed question whose tool call already returned (the foreground
+        // wait elapsed) is answered by delivering the text as a fresh user
+        // message. While the call is still blocked in the foreground, the
+        // waiting tool picks the decision up itself and must not also receive
+        // a duplicate message.
+        let delivered = note.map(str::trim).unwrap_or("").to_string();
+        let already_returned = read_raw_events(&state.path, pending.seq, 4096)
+            .map(|rows| {
+                rows.iter().any(|(_, row)| {
+                    row.get("type").and_then(Value::as_str) == Some("tool/result")
+                        && row
+                            .get("payload")
+                            .and_then(|payload| {
+                                payload.get("callId").or_else(|| payload.get("call_id"))
+                            })
+                            .and_then(Value::as_str)
+                            == Some(pending.call_id.as_str())
+                })
+            })
+            .unwrap_or(false);
+        let deliver_later = pending.timed && decision == decision::ALLOW && already_returned;
+        let mut queued = false;
+        if deliver_later && !delivered.is_empty() {
+            let text = format!("Answer to your earlier question: {delivered}");
+            if let Ok(mut msg) = h_agent_agent::inbox::Msg::new(&text) {
+                msg.source = Some("question-reply".to_string());
+                let event = h_agent_agent::inbox::enqueue(
+                    session_id,
+                    h_agent_agent::inbox::Target::NextTurn,
+                    &state.inbox,
+                    &msg,
+                );
+                queued = self.append_locked(session_id, &event).is_ok();
+            }
+        }
+        Ok((seq, queued))
     }
 }
 

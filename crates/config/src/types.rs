@@ -712,6 +712,8 @@ pub struct Config {
     /// Local filesystem write protection. Off by default to preserve the
     /// historical unconditional mutation behaviour.
     pub files: FilesConfig,
+    /// Tool output spill threshold and inline preview budget.
+    pub tools: ToolsConfig,
     /// Web search endpoint. Absent means `web_search` is not registered at all.
     pub search: SearchConfig,
     /// Cross-session memory recall. Empty embedding endpoint keeps the
@@ -787,6 +789,28 @@ pub struct FilesConfig {
     /// Require a prior read before overwriting an existing file, and reject
     /// writes/edits whose bytes changed after the last observation.
     pub read_before_write: bool,
+}
+
+/// The `"tools"` object: how tool output is bounded before it reaches the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolsConfig {
+    /// Outputs larger than this many bytes are written under
+    /// `<workspace>/.h-agent/spill/` and replaced with a head/tail preview.
+    /// Zero turns spilling off; an untouched install uses 32 KiB.
+    pub spill_bytes: usize,
+    /// How many bytes of the spilled output stay inline, split between the
+    /// beginning and the end. Zero uses 4096. Clamped to `spill_bytes`.
+    pub spill_preview_bytes: usize,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            spill_bytes: 32 * 1024,
+            spill_preview_bytes: 4096,
+        }
+    }
 }
 
 impl Default for PtcConfig {
@@ -989,6 +1013,10 @@ pub struct SessionConfig {
     pub titles: bool,
     /// Ask the model for up to three lines describing what the turn did.
     pub outlines: bool,
+    /// With `titles` enabled, re-title after every completed turn from all
+    /// human prompts so far. Off keeps the first-title-only behaviour. An
+    /// operator rename always wins over a generated title.
+    pub title_refresh: bool,
 }
 
 /// OAuth 2.0 client settings for a provider that accepts a bearer access token.

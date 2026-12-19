@@ -300,6 +300,7 @@ impl Agent {
         let hooks_in_executor = tools.hooks_in_executor();
         let mut outcomes: Vec<Option<Result<ToolResult>>> =
             (0..calls.len()).map(|_| None).collect();
+        let mut checkpoint_failure: Option<Error> = None;
         // Which call ended the turn, if any. Kept as an index so the leftover
         // records can name the call that did it instead of a bare "skipped".
         let mut concluded_by: Option<usize> = None;
@@ -395,6 +396,27 @@ impl Agent {
             }
             let group_calls: Vec<ToolCall> =
                 allowed.iter().map(|index| calls[*index].clone()).collect();
+            // Tool boundary: every call row in this group is on the device
+            // before any tool body runs. A failed barrier means zero tools
+            // start; the remaining calls still get recorded results so the
+            // tail preserves call/result pairing, then the turn errors.
+            if !group_calls.is_empty() {
+                if let Err(err) = self.durability_checkpoint("tool-call") {
+                    for slot in outcomes.iter_mut().skip(next) {
+                        *slot = Some(Ok(ToolResult {
+                            output: format!(
+                                "not started: durable checkpoint failed before tool execution: {}",
+                                err.message()
+                            ),
+                            is_error: true,
+                            code: CODE_TOOL_NOT_STARTED.to_string(),
+                            ..ToolResult::default()
+                        }));
+                    }
+                    checkpoint_failure = Some(err);
+                    break;
+                }
+            }
             let group = if group_calls.is_empty() {
                 Vec::new()
             } else {
@@ -497,7 +519,7 @@ impl Agent {
         let mut msgs = Vec::with_capacity(calls.len());
         let mut parts: Vec<ContentPart> = Vec::new();
         let mut additional: Vec<String> = Vec::new();
-        let mut first_failure: Option<Error> = None;
+        let mut first_failure: Option<Error> = checkpoint_failure;
         for (index, (call, slot)) in calls.iter().zip(outcomes).enumerate() {
             let res = match slot {
                 Some(Ok(result)) => result,

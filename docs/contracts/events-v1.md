@@ -173,7 +173,7 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `H-
 | `session/end` | a **terminal** session finishes (a child session has one; a resumable one does not — see below) | `reason` (`completed` \| `aborted`), `turns` |
 | `session/archived` | the operator declared that this session starts no new work | optional `reason` |
 | `session/renamed` | the operator renamed the session | `title` (§4.0.18) |
-| `session/titled` | the model proposed a title for the session, after a completed turn | `title`, optional `model`, optional `usage` (§4.0.28) |
+| `session/titled` | the model proposed a title for the session, after a completed turn | `title`, optional `model`, optional `usage`, optional `revision` (§4.0.28) |
 | `turn/start` | a user turn begins | `number` (the 1 based turn number; absent in older logs, where a reader falls back to arrival order), optional `attempt` (1 based; absent means the first attempt), optional `retryOf` (the earlier turn this one repeats) |
 | `turn/end` | a turn finishes | `reason` (`completed` \| `cancelled` \| `blocked` \| `error` \| `interrupted`), `steps`, optional `cancelledBy` (free form; the loop writes a cause word, imported logs carry the old implementation's words) |
 | `turn/outline` | the model said what a finished turn amounted to | `turn`, `points` (one to three strings), optional `model`, optional `usage` (§4.0.29) |
@@ -184,7 +184,7 @@ The v1 type catalogue is **open**. These fifty-three types have producers in `H-
 | `assistant/message` | model output for a step | `text`, `stopReason` (`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`), optional `partial`, optional `interrupted` (`true` when a cancelled stream left partial content), optional `reasoning` (§4.0.15), optional `stream` (§4.0.25), `usage` (`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`, optional `uncachedInputTokens` — §4.0.15), `durationMs`, optional `firstTokenMs` (§4.0.20) |
 | `tool/call` | a tool is about to run | `callId`, `tool`, `args` (object), optional `parent` (the `run_script` call whose script made this one — §4.0.27) |
 | `tool/result` | a tool finished | `callId`, `tool`, `ok` (bool), `output`, optional `code` (when `ok` is false), `truncated`, `meta` (free form tool facts: `exitCode`, `bytes`, `durationMs`, …; `read_image` puts `imagePath`/`mediaType`/`bytes` here — §4.0.2), optional `parent` (§4.0.27) |
-| `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs` (host deadline; the HTTP host appends a `timeout` deny unless held, api.md §4.7), optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`) |
+| `approval/request` | a tool needs consent | `approvalId`, `callId`, `tool`, `args`, `reason`, optional `timeoutMs` (host deadline; the HTTP host appends a `timeout` deny unless held, api.md §4.7), optional `kind` (`question` when the tool is `ask_user` and the answer is the decision's `note`), optional `timed` (`true` for a question that outlives its foreground wait), optional `waitMs` (how long the foreground waited before returning pending) |
 | `approval/decision` | the user answered | `approvalId`, `callId`, `decision` (`allow` \| `deny`), `decidedBy`, optional `note` |
 | `compaction/summary` | history is compacted | `summary`, `replaces` (`{from,to}` seq range), optional `regions` (bounded map of the folded range — §5.1), optional `meta` (`{model?, usage?}`) |
 | `error` | the harness failed a step | `message`, optional `code`, `retryable`, `category` (`retryable` \| `configuration` \| `terminal`), `nextAction` |
@@ -316,7 +316,7 @@ version it stops at, and `fold` never lets the value go backwards.
 
 `timeoutMs` on `approval/request` names a host-owned deadline. The HTTP host arms a timer when the request is appended; if the deadline passes with no decision and no hold, it appends the same `deny` with `decidedBy: "timeout"`. `POST /api/sessions/{id}/approvals/{approvalId}` with `decision: "hold"` (api.md §4.7) raises a hold flag and cancels that timer without appending an event; the request stays pending and can still be answered later. A hold that arrives before the arm leaves its flag raised, so the timer never starts. Interacting with the approval card holds a timed request once.
 
-A question is a consent request that is waiting for words instead of a yes or no: `ask_user` writes `approval/request` with `kind: "question"`, and the answer travels back in the decision's `note`. The dialog, the routing and the exactly-one-decision rule are therefore the same machinery — a second pair of events would only be the same block under another name. A decision with `decision: "allow"` and no note answers nothing, which is why the surfaces refuse to submit an empty answer.
+A question is a consent request that is waiting for words instead of a yes or no: `ask_user` writes `approval/request` with `kind: "question"`, and the answer travels back in the decision's `note`. The dialog, the routing and the exactly-one-decision rule are therefore the same machinery — a second pair of events would only be the same block under another name. A decision with `decision: "allow"` and no note answers nothing, which is why the surfaces refuse to submit an empty answer. A `timed: true` question also carries `waitMs`: the tool waits that long, then returns a normal pending result while the request stays answerable (it is not auto-denied by `timeoutMs` and survives its turn ending). Answering it after the tool returned delivers the note as a new user message (`source: "question-reply"`) on the next turn; answering while the tool is still waiting resumes that call instead, never both.
 
 `decidedBy` names **who** answered, not which binary wrote the record: `user` when a human answered at the HTTP surface (the browser is the user, not the process), the approver's own `Name()` for CLI approvers (`flag:  approve=always`, `prompt`), and one of `timeout` | `cancelled` | `error` when nobody answered and the loop recorded the deny. A reader that needs provenance ("was this a human or the default?") reads this field; a reader that needs the code path reads the event's neighbours.
 
@@ -1386,6 +1386,7 @@ completed turn. It is a **guess**, and the contract keeps it apart from
 | `model` | string | when the writer knows which model was asked |
 | `usage` | object | when the provider reported usage for the call (§3) |
 | `from` | array of u64 | when the turn has rows to read; the seqs it was written from, in order |
+| `revision` | u64 | when the writer supports title refresh; monotonically increasing per session |
 
 1. **A rename outranks a title.** Resolution order is: the last `session/renamed`,
    then the last `session/titled`, then the first non-empty `user/message` text.
@@ -1394,10 +1395,16 @@ completed turn. It is a **guess**, and the contract keeps it apart from
 2. **One call, no tools, no retries.** A second call for a label costs the same
    and can disagree with the first. A refusal writes no row at all: a session
    with no title is honest, a session with an empty one is not.
-3. **The last row wins.** A later title replaces an earlier one, exactly like a
-   rename; an empty `title` is refused by the writer, so it cannot erase a name.
+3. **The highest revision wins.** A `session/titled` row carries `revision`
+   (incrementing per session); a row at or below the revision already folded is
+   stale and ignored, so a slow refresh cannot overwrite a newer title. Rows
+   without `revision` are legacy and keep last-write-wins while advancing the
+   revision floor. A rename always outranks any generated title.
 4. **Off by default.** A turn that spends a second request on a label is the
-   operator's decision (`session.titles`), not the loop's.
+   operator's decision (`session.titles`), not the loop's. `session.titleRefresh`
+   re-titles after every completed turn from all human prompts so far; a manual
+   regeneration (`POST /api/sessions/{id}/title`) asks again until a rename
+   exists (409) or there is nothing to title.
 5. **It says what it read.** `from` names the seqs the title is a reading of:
    the turn's first `user/message` and the last `assistant/message` of that turn,
    in that order, with an absent member simply left out (a cancelled turn that

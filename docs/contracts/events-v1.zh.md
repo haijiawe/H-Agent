@@ -158,7 +158,7 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 | `session/end` | 一个**终结性**会话结束时（子会话有；可续的会话没有——见下文） | `reason`（`completed` \| `aborted`）、`turns` |
 | `session/archived` | 操作者声明该会话不再开始新工作 | 可选的 `reason` |
 | `session/renamed` | 操作者给会话改了名 | `title`（§4.0.18） |
-| `session/titled` | 模型在一个已完成的回合之后为会话提出了标题 | `title`，可选 `model`，可选 `usage`（§4.0.28） |
+| `session/titled` | 模型在一个已完成的回合之后为会话提出了标题 | `title`，可选 `model`，可选 `usage`，可选 `revision`（§4.0.28） |
 | `turn/start` | 用户轮次开始时 | `number`（从 1 开始的轮次号；旧日志里没有，此时读者回退到到达顺序）、可选 `attempt`（从 1 开始；缺失表示第一次尝试）、可选 `retryOf`（本次重试的较早轮次号） |
 | `turn/end` | 轮次结束时 | `reason`（`completed` \| `cancelled` \| `blocked` \| `error` \| `interrupted`）、`steps`，可选的 `cancelledBy`（自由形式；循环写一个原因词，导入的日志带旧实现的词） |
 | `turn/outline` | 模型说出了这个已结束的回合做出了什么 | `turn`、`points`（一到三条字符串），可选 `model`，可选 `usage`（§4.0.29） |
@@ -169,7 +169,7 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 | `assistant/message` | 某一步的模型输出 | `text`、`stopReason`（`end_turn` \| `tool_use` \| `cancelled` \| `max_tokens` \| `error`），可选的 `partial`、可选的 `interrupted`（取消的流留下了部分内容时为 `true`）、可选的 `reasoning`（§4.0.15）、可选的 `stream`（§4.0.25）、`usage`（`inputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`，可选的 `uncachedInputTokens`——§4.0.15）、`durationMs`、可选的 `firstTokenMs`（§4.0.20） |
 | `tool/call` | 工具即将运行时 | `callId`、`tool`、`args`（对象），可选的 `parent`（发起它的那次 `run_script` 调用的 `callId`——§4.0.27） |
 | `tool/result` | 工具结束时 | `callId`、`tool`、`ok`（布尔）、`output`，可选的 `code`（当 `ok` 为 false 时）、`truncated`、`meta`（自由形式的工具事实：`exitCode`、`bytes`、`durationMs`、……；`read_image` 把 `imagePath`/`mediaType`/`bytes` 放在这里——§4.0.2），可选的 `parent`（§4.0.27） |
-| `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`（宿主截止时间；HTTP 宿主在未被 hold 时追加 `timeout` 拒绝，api.md §4.7），可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`） |
+| `approval/request` | 一个工具需要同意 | `approvalId`、`callId`、`tool`、`args`、`reason`，可选的 `timeoutMs`（宿主截止时间；HTTP 宿主在未被 hold 时追加 `timeout` 拒绝，api.md §4.7），可选的 `kind`（工具是 `ask_user`、答案就是 decision 的 `note` 时写 `question`），可选的 `timed`（问题活过前台等待时为 `true`），可选的 `waitMs`（前台等待多久后返回待答） |
 | `approval/decision` | 用户答复了 | `approvalId`、`callId`、`decision`（`allow` \| `deny`）、`decidedBy`，可选的 `note` |
 | `compaction/summary` | 历史被压缩时 | `summary`、`replaces`（`{from,to}` 的 seq 范围），可选的 `regions`（被折叠范围的有限地图 — §5.1），可选的 `meta`（`{model?, usage?}`） |
 | `error` | 框架让某一步失败了 | `message`，可选的 `code`、`retryable`、`category`（`retryable` \| `configuration` \| `terminal`）、`nextAction` |
@@ -307,7 +307,7 @@ v1 的类型目录是**开放的**。今天 `H-Agent` 里这五十三种类型�
 回答。hold 在定时器武装之前到达时同样会留下已立起的标志，因此定时器根本不会启动。与审批
 卡片的交互会 hold 一次定时请求。
 
-提问是一种同意请求，只不过它等的不是「是/否」而是文字：`ask_user` 写的 `approval/request` 带 `kind: "question"`，答案沿 decision 的 `note` 回来。于是弹窗、路由以及「每个 approvalId 恰好一条 decision」都沿用同一套机制——另起一对事件只会是同一种阻塞的另一个名字。只有 `decision: "allow"` 而没有 `note` 等于什么都没答，所以各个界面都拒绝提交空回答。
+提问是一种同意请求，只不过它等的不是「是/否」而是文字：`ask_user` 写的 `approval/request` 带 `kind: "question"`，答案沿 decision 的 `note` 回来。于是弹窗、路由以及「每个 approvalId 恰好一条 decision」都沿用同一套机制——另起一对事件只会是同一种阻塞的另一个名字。只有 `decision: "allow"` 而没有 `note` 等于什么都没答，所以各个界面都拒绝提交空回答。`timed: true` 的问题还带 `waitMs`：工具等到这么久就返回正常的待答结果，而请求本身保持可回答（不会被 `timeoutMs` 自动拒绝，也活过回合结束）。工具已返回后再回答，note 会作为新的用户消息（`source: "question-reply"`）在下一回合投递；工具仍在前台等待时回答则恢复那次调用，二者绝不重复。
 
 `decidedBy` 指明**谁**答复了，而不是哪个二进制写了这条记录：人在 HTTP 界面答复时是
 `user`（浏览器就是用户，不是进程），CLI 审批者用它自己的 `Name()`（`flag:  approve=always`、
@@ -1209,15 +1209,19 @@ HTTP 服务端只接受进程启动时开放的模式，所以创建会话只能
 | `model` | string | 写者知道问的是哪个模型时 |
 | `usage` | object | provider 为这次调用报了用量时（§3） |
 | `from` | u64 数组 | 该回合有行可读时；它据以写出的 seq，按顺序 |
+| `revision` | u64 | 写者支持标题刷新时；按会话单调递增 |
 
 1. **改名压过标题。** 解析顺序是：最后一条 `session/renamed`，然后最后一条
    `session/titled`，然后第一条非空 `user/message` 文本。读者只在一处解析；把标题折进
    `renamed_to` 的投影会抹掉"这是谁决定的"。
 2. **一次调用，不带工具，不重试。** 为标签再调一次成本相同，还可能和第一次说法不一。
    被拒绝时一行都不写：没有标题的会话是诚实的，空标题的会话不是。
-3. **最后一行说了算。** 后一条标题替换前一条，与改名同规则；空 `title` 由写者拒绝，
-   所以它抹不掉已有的名字。
+3. **revision 最高的一行说了算。** `session/titled` 带 `revision`（按会话递增）；不大于已折叠
+   revision 的行是过期行，直接忽略，所以慢的刷新不会覆盖更新的标题。没有 `revision` 的旧行
+   保持最后写入者生效，并把 revision 下限往上推。改名永远压过任何生成的标题。
 4. **默认关闭。** 为一个标签多花一次请求是操作者的决定（`session.titles`），不是循环的。
+   `session.titleRefresh` 在每个已完成回合后按迄今全部人类提示词重新起标题；手动重新生成
+   （`POST /api/sessions/{id}/title`）在存在改名（409）或没有可起标题的内容时拒绝，否则再问一次。
 5. **它说出自己读了什么。** `from` 给出这个标题据以写出的 seq：该回合第一条
    `user/message`，然后是同一回合最后一条 `assistant/message`，按此顺序；缺席的一方直接
    不写（被取消、从未回答的回合，就是只读 prompt 写的标题）。读者可以拿输入核对这个

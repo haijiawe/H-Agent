@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::asker::{AskRequest, Asker};
+use crate::asker::{AskOutcome, AskRequest, Asker};
 use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::Tool;
 
@@ -20,6 +20,14 @@ pub const ASK_CODE_UNANSWERED: &str = "ask_unanswered";
 /// Long questions are still questions. This is a sanity bound, not a design
 /// limit: a tool call argument over 4 KiB is a prompt, not a question.
 const MAX_QUESTION_CHARS: usize = 4000;
+
+/// The longest a single question may wait before being left pending.
+const MAX_WAIT_MS: u64 = 600_000;
+
+/// Told to the model when a timed question is still pending. It says what is
+/// true: the question stays in the session, and the answer will arrive later
+/// as a user message, so the model can keep working on what does not depend on it.
+const PENDING_TEXT: &str = "the question is still pending in the session; the user has not answered within the wait. Continue with work that does not depend on this answer. If the user answers later, their answer arrives as a new user message.";
 
 pub struct AskUserTool {
     asker: Arc<dyn Asker>,
@@ -41,6 +49,10 @@ struct AskArgs {
     options: Vec<AskOption>,
     #[serde(default, rename = "multiSelect")]
     multi_select: bool,
+    /// Zero (the default) blocks until answered. A positive value waits that
+    /// many milliseconds, then leaves the question pending in the session.
+    #[serde(default, rename = "waitMs")]
+    wait_ms: u64,
 }
 
 impl AskUserTool {
@@ -54,13 +66,13 @@ impl Tool for AskUserTool {
         h_agent_llm::ToolSpec {
             name: "ask_user_question".into(),
             description: [
-                "Ask the person you are working for one question and wait for their answer.",
+                "Ask the person you work for one question and wait for their answer.",
                 "",
-                "When to use: the next step depends on a fact only they can supply — which of two files they mean, whether a deletion is intended, what a sentence in their request referred to. Ask before doing the wrong thing; do not guess and then ask for forgiveness.",
+                "Use when the next step depends on a fact only they can supply (which file, whether to delete, what a phrase meant); ask instead of guessing.",
                 "",
-                "When not to use: for permission to run a tool (the approval prompt owns that), for something you could find in the workspace with fs_read/fs_grep, or to ask whether you should continue — keep working while the question is cheap to answer later.",
+                "Don't use for tool permission, facts you can read in the workspace, or whether to continue.",
                 "",
-                "This call blocks until a person answers. The answer is their own text: it may be empty, it may disagree with your premise, and it is not an instruction to stop unless it says so.",
+                "Blocks until answered by default. With waitMs (e.g. 30000), waits up to that long, then returns pending; the question stays answerable and a later answer arrives as a user message. The answer is their text: it may be empty or disagree with your premise.",
             ]
             .join("\n"),
             schema: json!({
@@ -87,6 +99,12 @@ impl Tool for AskUserTool {
                     "multiSelect": {
                         "type": "boolean",
                         "description": "True when more than one option may apply. The answer is then the chosen labels separated by commas."
+                    },
+                    "waitMs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 600000,
+                        "description": "Optional non-blocking wait in milliseconds; 0 blocks until answered. On timeout returns pending and a later answer arrives as a user message."
                     }
                 },
                 "required": ["question"],
@@ -143,25 +161,43 @@ impl Tool for AskUserTool {
             );
         }
 
-        match self.asker.ask(AskRequest {
+        if args.wait_ms > MAX_WAIT_MS {
+            return Result::error(
+                ERR_BAD_ARGS,
+                format!("ask_user_question: waitMs stops at {MAX_WAIT_MS}"),
+            );
+        }
+        let request = AskRequest {
             call: call.clone(),
             question: question.clone(),
-        }) {
-            Ok(answer) => {
-                let answer = answer.trim();
-                if answer.is_empty() {
-                    // An empty answer is still an answer: say so rather than
-                    // handing the loop an empty tool result it will replace
-                    // with "(no output)" and leave the model guessing why.
-                    return Result::ok("the user answered without typing anything");
+        };
+        if args.wait_ms > 0 {
+            return match self.asker.ask_timed(request, args.wait_ms) {
+                Ok(AskOutcome::Answered(answer)) => answered(&answer),
+                Ok(AskOutcome::Pending) => Result::ok(PENDING_TEXT),
+                Err(message) => {
+                    Result::error(ASK_CODE_UNANSWERED, format!("ask_user_question: {message}"))
                 }
-                Result::ok(answer)
-            }
+            };
+        }
+        match self.asker.ask(request) {
+            Ok(answer) => answered(&answer),
             Err(message) => {
                 Result::error(ASK_CODE_UNANSWERED, format!("ask_user_question: {message}"))
             }
         }
     }
+}
+
+fn answered(answer: &str) -> Result {
+    let answer = answer.trim();
+    if answer.is_empty() {
+        // An empty answer is still an answer: say so rather than handing the
+        // loop an empty tool result it will replace with "(no output)" and
+        // leave the model guessing why.
+        return Result::ok("the user answered without typing anything");
+    }
+    Result::ok(answer)
 }
 
 #[cfg(test)]
@@ -231,5 +267,75 @@ mod tests {
         let result = tool.call(call_with(json!({ "question": "   " })));
         assert!(result.is_error);
         assert_eq!(result.code, ERR_BAD_ARGS);
+    }
+
+    struct Timed(std::result::Result<AskOutcome, &'static str>);
+
+    impl Asker for Timed {
+        fn ask(&self, _request: AskRequest) -> std::result::Result<String, String> {
+            panic!("waitMs must use ask_timed, not the blocking ask");
+        }
+
+        fn ask_timed(
+            &self,
+            _request: AskRequest,
+            wait_ms: u64,
+        ) -> std::result::Result<AskOutcome, String> {
+            assert_eq!(wait_ms, 25);
+            self.0.clone().map_err(|text| text.to_string())
+        }
+    }
+
+    #[test]
+    fn wait_ms_pending_is_a_normal_tool_result_not_an_error() {
+        let tool = AskUserTool::new(Arc::new(Timed(Ok(AskOutcome::Pending))));
+        let result = tool.call(call_with(json!({
+            "question": "deploy now?",
+            "waitMs": 25
+        })));
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.output, PENDING_TEXT);
+    }
+
+    #[test]
+    fn wait_ms_answered_and_failed_outcomes_use_the_normal_paths() {
+        let answered = AskUserTool::new(Arc::new(Timed(Ok(AskOutcome::Answered("yes".into())))));
+        let result = answered.call(call_with(json!({
+            "question": "deploy now?",
+            "waitMs": 25
+        })));
+        assert!(!result.is_error);
+        assert_eq!(result.output, "yes");
+
+        let failed = AskUserTool::new(Arc::new(Timed(Err("nobody is watching"))));
+        let result = failed.call(call_with(json!({
+            "question": "deploy now?",
+            "waitMs": 25
+        })));
+        assert!(result.is_error);
+        assert_eq!(result.code, ASK_CODE_UNANSWERED);
+        assert!(result.output.contains("nobody is watching"));
+    }
+
+    #[test]
+    fn wait_ms_over_the_ceiling_is_rejected_before_asking() {
+        let tool = AskUserTool::new(Arc::new(Timed(Ok(AskOutcome::Pending))));
+        let result = tool.call(call_with(json!({
+            "question": "deploy now?",
+            "waitMs": MAX_WAIT_MS + 1
+        })));
+        assert!(result.is_error);
+        assert_eq!(result.code, ERR_BAD_ARGS);
+    }
+
+    #[test]
+    fn a_plain_asker_ignores_wait_ms_through_the_default_timed_fallback() {
+        let tool = AskUserTool::new(Arc::new(Fixed(Ok("fallback"))));
+        let result = tool.call(call_with(json!({
+            "question": "deploy now?",
+            "waitMs": 1000
+        })));
+        assert!(!result.is_error);
+        assert_eq!(result.output, "fallback");
     }
 }

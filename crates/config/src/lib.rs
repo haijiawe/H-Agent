@@ -105,6 +105,7 @@ impl Config {
             subagent: SubagentConfig::default(),
             sandbox_access: SandboxAccessConfig::default(),
             files: FilesConfig::default(),
+            tools: ToolsConfig::default(),
             search: SearchConfig::default(),
             memory: MemoryConfig::default(),
             session: SessionConfig::default(),
@@ -244,6 +245,9 @@ impl Config {
             raw.team,
         );
         self.apply_web_store(raw.web, raw.store);
+        if let Some(tools) = raw.tools {
+            self.tools = tools;
+        }
         self.apply_runtime(
             raw.cache,
             raw.verify,
@@ -1769,6 +1773,7 @@ struct RawConfig {
     subagent: Option<RawSubagentConfig>,
     sandbox_access: Option<RawSandboxAccessConfig>,
     files: Option<RawFilesConfig>,
+    tools: Option<ToolsConfig>,
     search: Option<SearchConfig>,
     memory: Option<MemoryConfig>,
     session: Option<SessionConfig>,
@@ -1877,4 +1882,35 @@ struct RawWebConfig {
     resident_idle_secs: Option<u64>,
     auto_resume: Option<bool>,
     auto_resume_settle_secs: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_and_title_refresh_parse_from_config_and_keep_defaults() {
+        let path =
+            std::env::temp_dir().join(format!("agent-config-tools-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"{
+                "tools": {"spillBytes": 8192, "spillPreviewBytes": 1024},
+                "session": {"titles": true, "titleRefresh": true}
+            }"#,
+        )
+        .expect("write config");
+        let cfg = Config::load(&path).expect("load config");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(cfg.tools.spill_bytes, 8192);
+        assert_eq!(cfg.tools.spill_preview_bytes, 1024);
+        assert!(cfg.session.titles);
+        assert!(cfg.session.title_refresh);
+
+        let defaults = Config::defaults();
+        assert_eq!(defaults.tools, ToolsConfig::default());
+        assert_eq!(defaults.tools.spill_bytes, 32 * 1024);
+        assert_eq!(defaults.tools.spill_preview_bytes, 4096);
+        assert!(!defaults.session.title_refresh);
+    }
 }

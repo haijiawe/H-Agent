@@ -143,8 +143,14 @@ pub(super) struct WebAsker {
     pub(super) calls: crate::chat::CallLocator,
 }
 
-impl h_agent_tool::Asker for WebAsker {
-    fn ask(&self, request: h_agent_tool::AskRequest) -> std::result::Result<String, String> {
+impl WebAsker {
+    /// Write the question card and return its id plus a watcher opened before
+    /// the append, so a click that lands immediately cannot be missed.
+    fn deliver(
+        &self,
+        request: &h_agent_tool::AskRequest,
+        timed: Option<u64>,
+    ) -> std::result::Result<(String, DecisionWatcher), String> {
         let id = crate::chat::approval_id()?;
         let (turn, step) = self.calls.locate(&request.call.id);
         let args = if request.call.args.is_null() {
@@ -152,41 +158,57 @@ impl h_agent_tool::Asker for WebAsker {
         } else {
             request.call.args.clone()
         };
-        // "kind": "question" is what tells the browser to render a text answer
-        // rather than allow/deny. An approval that is a question and an approval
-        // that is a permission differ in what the human is being asked, and that
-        // difference has to survive the log.
+        let mut payload = json!({
+            "approvalId": id,
+            "callId": request.call.id,
+            "tool": request.call.name,
+            "args": args,
+            "reason": request.question,
+            "kind": "question",
+        });
+        match timed {
+            // A timed question is never auto-denied by the server: it stays
+            // pending until the person answers, and the foreground wait gives
+            // up on its own schedule (waitMs) while the card remains.
+            Some(wait_ms) => {
+                payload["timed"] = json!(true);
+                payload["waitMs"] = json!(wait_ms);
+                payload["timeoutMs"] = json!(0);
+            }
+            None => {
+                payload["timeoutMs"] = json!(APPROVAL_TIMEOUT.as_millis() as u64);
+            }
+        }
         let event = crate::chat::step_event(
             &self.session,
             turn,
             step,
             EventType::APPROVAL_REQUEST,
-            json!({
-                "approvalId": id,
-                "callId": request.call.id,
-                "tool": request.call.name,
-                "args": args,
-                "reason": request.question,
-                "kind": "question",
-                "timeoutMs": APPROVAL_TIMEOUT.as_millis() as u64,
-            }),
+            payload,
         );
+        let watcher = DecisionWatcher::new(&self.path);
         self.log
             .append(&event)
             .map_err(|e| e.message().to_string())?;
+        Ok((id, watcher))
+    }
 
-        let mut watcher = DecisionWatcher::new(&self.path);
-        // The server owns the deadline from `timeoutMs`: when it passes, the
-        // server appends a deny with `decidedBy: "timeout"` and this loop sees
-        // it like any other decision. Holding the card cancels that timer.
+    fn poll_answer(
+        &self,
+        id: &str,
+        watcher: &mut DecisionWatcher,
+        deadline: Option<std::time::Instant>,
+    ) -> std::result::Result<h_agent_tool::AskOutcome, String> {
         loop {
             if self.cancel.is_cancelled() {
                 return Err("cancelled: the question was not answered".to_string());
             }
-            match watcher.poll_approval(&id) {
+            match watcher.poll_approval(id) {
                 Ok(Some(decision)) => {
                     if decision.decision == decision::ALLOW {
-                        return Ok(decision.note.unwrap_or_default());
+                        return Ok(h_agent_tool::AskOutcome::Answered(
+                            decision.note.unwrap_or_default(),
+                        ));
                     }
                     return Err(match decision.note {
                         Some(note) if !note.trim().is_empty() => {
@@ -198,7 +220,35 @@ impl h_agent_tool::Asker for WebAsker {
                 Ok(None) => {}
                 Err(e) => return Err(format!("error: {e}")),
             }
+            if let Some(deadline) = deadline {
+                if std::time::Instant::now() >= deadline {
+                    return Ok(h_agent_tool::AskOutcome::Pending);
+                }
+            }
             thread::sleep(APPROVAL_POLL);
         }
+    }
+}
+
+impl h_agent_tool::Asker for WebAsker {
+    fn ask(&self, request: h_agent_tool::AskRequest) -> std::result::Result<String, String> {
+        let (id, mut watcher) = self.deliver(&request, None)?;
+        // The server owns the deadline from `timeoutMs`: when it passes, the
+        // server appends a deny with `decidedBy: "timeout"` and this loop sees
+        // it like any other decision. Holding the card cancels that timer.
+        match self.poll_answer(&id, &mut watcher, None)? {
+            h_agent_tool::AskOutcome::Answered(answer) => Ok(answer),
+            h_agent_tool::AskOutcome::Pending => Err("the question is still pending".to_string()),
+        }
+    }
+
+    fn ask_timed(
+        &self,
+        request: h_agent_tool::AskRequest,
+        wait_ms: u64,
+    ) -> std::result::Result<h_agent_tool::AskOutcome, String> {
+        let (id, mut watcher) = self.deliver(&request, Some(wait_ms))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+        self.poll_answer(&id, &mut watcher, Some(deadline))
     }
 }

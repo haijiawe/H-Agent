@@ -1,6 +1,6 @@
 //! The shell builtin. All process creation goes through `h-agent-exec`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +36,13 @@ const DEFAULT_TIMEOUT_MS: i64 = 120_000;
 const MAX_TIMEOUT_MS: i64 = 600_000;
 const STDERR_MARKER: &str = "[stderr]";
 
+/// Stable facts the harness tells its own shell commands about the session.
+#[derive(Clone, Debug, Default)]
+struct TrustedEnv {
+    home: PathBuf,
+    session_id: Option<String>,
+}
+
 /// One command line in, one bounded result out.
 pub struct ShellTool {
     limits: Limits,
@@ -44,6 +51,7 @@ pub struct ShellTool {
     cancelled: Option<Arc<AtomicBool>>,
     remote: Option<RemoteShell>,
     receipts: Option<Receipts>,
+    trusted_env: Option<TrustedEnv>,
 }
 
 #[derive(Deserialize)]
@@ -78,7 +86,16 @@ impl ShellTool {
             cancelled: None,
             remote: None,
             receipts: None,
+            trusted_env: None,
         }
+    }
+
+    /// Tell local shell commands which session and data directory they belong
+    /// to through `H_AGENT_*` markers. The child environment stays the isolated
+    /// baseline; no harness credentials are inherited.
+    pub fn with_trusted_env(mut self, home: PathBuf, session_id: Option<String>) -> Self {
+        self.trusted_env = Some(TrustedEnv { home, session_id });
+        self
     }
 
     /// Record keyed calls under `<root>/<session-hash>/<workspace-hash>/<key-hash>.json`.
@@ -161,7 +178,7 @@ impl Tool for ShellTool {
             ""
         };
         let description = format!(
-            "Run a command line in the workspace shell and return its combined output.\n\nWhen to use: builds, tests, package managers, git, or any job that exists only as a CLI. Read and edit files with fs_* instead: structured arguments, workspace containment, an auditable effect.\n\n{shell_line} Windows: quotes work as in a terminal, a line break does not — cmd.exe stops at the first one and runs only that line, so chain with && or use a .cmd file.\n\nExit status is data: a non-zero exit returns normally with the code on the first line and Meta.exitCode set. Only a timeout, a cancellation, or a shell that could not start is an error.\n\n{escalation_line}\n\n{containment}\n\nEnvironment: a minimal set (PATH, HOME, TEMP, SystemRoot, ...), never the harness's credentials; over SSH, OpenSSH also gets SSH_AUTH_SOCK.{idempotency_line}"
+            "Run a command line in the workspace shell and return its combined output.\n\nWhen to use: builds, tests, package managers, git, or any CLI-only job. Read and edit files with fs_* instead: structured arguments, workspace containment, an auditable effect.\n\n{shell_line} Windows: cmd.exe stops at the first line break; chain with && or use a .cmd file.\n\nExit status is data: a non-zero exit returns normally with the code on the first line and Meta.exitCode set. Only a timeout, cancellation, or a shell that could not start is an error.\n\n{escalation_line}\n\n{containment}\n\nEnvironment: minimal (PATH, HOME, TEMP, SystemRoot, ...), never harness credentials; over SSH also SSH_AUTH_SOCK. Local commands add H_AGENT_SHELL=1, H_AGENT_WORKSPACE, H_AGENT_HOME, and H_AGENT_SESSION_ID when present.{idempotency_line}"
         );
         let mut properties = serde_json::Map::new();
         properties.insert(
@@ -397,6 +414,19 @@ impl ShellTool {
             .timeout(Duration::from_millis(timeout_ms as u64));
         if let Some(line) = cmd_line {
             local = local.cmd_line(line);
+        }
+        if let Some(trusted) = &self.trusted_env {
+            let mut markers = vec![
+                ("H_AGENT_SHELL", "1".to_string()),
+                ("H_AGENT_WORKSPACE", workspace.to_string()),
+            ];
+            if !trusted.home.as_os_str().is_empty() {
+                markers.push(("H_AGENT_HOME", trusted.home.to_string_lossy().into_owned()));
+            }
+            if let Some(session) = trusted.session_id.as_deref().filter(|id| !id.is_empty()) {
+                markers.push(("H_AGENT_SESSION_ID", session.to_string()));
+            }
+            local = local.env(h_agent_exec::minimal_env_with(&markers));
         }
         Ok(local)
     }
@@ -1132,6 +1162,27 @@ mod tests {
             approved_escalation: false,
             deadline: None,
         }
+    }
+
+    #[test]
+    fn trusted_env_marks_a_real_shell_child_with_identity_and_home() {
+        let home = std::env::temp_dir().join("h-agent-trusted-home");
+        let tool = ShellTool::new(Limits::default())
+            .with_trusted_env(home.clone(), Some("sess-42".into()));
+        #[cfg(windows)]
+        let command =
+            "echo %H_AGENT_SHELL%_%H_AGENT_SESSION_ID%_%H_AGENT_HOME%_%H_AGENT_WORKSPACE%";
+        #[cfg(not(windows))]
+        let command =
+            "echo \"${H_AGENT_SHELL}_${H_AGENT_SESSION_ID}_${H_AGENT_HOME}_${H_AGENT_WORKSPACE}\"";
+        let result = tool.call(call(command));
+        assert!(!result.is_error, "{}", result.output);
+        let expected = format!("1_sess-42_{}_.", home.to_string_lossy());
+        assert!(
+            result.output.contains(&expected),
+            "expected {expected:?} in {:?}",
+            result.output
+        );
     }
 
     #[test]

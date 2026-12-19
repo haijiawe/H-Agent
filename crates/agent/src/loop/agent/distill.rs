@@ -79,6 +79,15 @@ impl Wanted {
     }
 }
 
+/// When a model-generated title is refreshed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleRefresh {
+    /// Only until a title exists (the original behaviour, and the default).
+    Once,
+    /// Re-title after every completed turn from all human prompts so far.
+    EveryTurn,
+}
+
 /// What the call produced, before anything is written.
 #[derive(Debug, Clone, Default)]
 pub struct Distilled {
@@ -101,6 +110,10 @@ pub enum DistillError {
     Truncated,
     /// The provider or the transport failed.
     Provider(Error),
+    /// The operator renamed the session, so a generated title must not replace it.
+    Renamed,
+    /// Manual regeneration was asked for before any human message existed.
+    NothingToTitle,
 }
 
 impl DistillError {
@@ -112,6 +125,10 @@ impl DistillError {
             }
             Self::Truncated => "the reply stopped at the token ceiling, so it is cut".into(),
             Self::Provider(e) => e.message().to_string(),
+            Self::Renamed => {
+                "the session was renamed by the user; the generated title was not applied".into()
+            }
+            Self::NothingToTitle => "there is no user message to title yet".into(),
         }
     }
 }
@@ -342,6 +359,10 @@ pub struct DistillReport {
     pub outlined: Option<u64>,
     pub title: Option<String>,
     pub points: usize,
+    /// Revision assigned to a title attempt, or 0 when no title was attempted.
+    pub revision: u64,
+    /// Set when a newer title revision (or a rename) won before this one wrote.
+    pub superseded: bool,
 }
 
 /// The seqs a title was written from: the turn's first request and the last
@@ -369,12 +390,81 @@ fn source_seqs(messages: &[h_agent_session::Message], turn: u32) -> Vec<u64> {
     from
 }
 
-/// `session/titled`'s payload: what was said, by whom, and what it read.
-fn titled_payload(title: &str, meta: &Map<String, Value>, from: &[u64]) -> Value {
+/// Seqs a refreshed title read: every human prompt in the session plus the
+/// latest assistant answer. Older revisions are kept in the log, so a reader
+/// can compare one title with the prompts that existed when it was written.
+fn source_seqs_all(messages: &[h_agent_session::Message]) -> Vec<u64> {
+    let mut from: Vec<u64> = messages
+        .iter()
+        .filter(|m| m.kind == h_agent_session::projection::MESSAGE_USER)
+        .map(|m| m.seq)
+        .collect();
+    if let Some(last) = messages
+        .iter()
+        .rev()
+        .find(|m| m.kind == h_agent_session::projection::MESSAGE_ASSISTANT)
+    {
+        from.push(last.seq);
+    }
+    from
+}
+
+/// The prompt a refresh reads: every human prompt up to the budget, oldest
+/// first, keeping the newest prompts when the session is long.
+fn title_question(
+    messages: &[h_agent_session::Message],
+    current: &str,
+    refresh: TitleRefresh,
+) -> String {
+    if refresh == TitleRefresh::Once {
+        return current.to_string();
+    }
+    const PER_PROMPT_CHARS: usize = 500;
+    let reserve = current.chars().take(PER_PROMPT_CHARS).count() + 8;
+    let mut budget = DISTILL_INPUT_CHARS.saturating_sub(reserve + 48);
+    let mut lines: Vec<String> = Vec::new();
+    for message in messages
+        .iter()
+        .rev()
+        .filter(|m| m.kind == h_agent_session::projection::MESSAGE_USER)
+    {
+        let text: String = message.text.trim().chars().take(PER_PROMPT_CHARS).collect();
+        if text.is_empty() {
+            continue;
+        }
+        let cost = text.chars().count() + 2;
+        if cost > budget {
+            break;
+        }
+        budget -= cost;
+        if !lines.contains(&text) {
+            lines.push(text);
+        }
+    }
+    let current_clipped: String = current.trim().chars().take(PER_PROMPT_CHARS).collect();
+    if !current_clipped.is_empty() && !lines.iter().any(|l| l == &current_clipped) {
+        lines.insert(0, current_clipped);
+    }
+    lines.reverse();
+    let mut question = String::from("User prompts in this session, oldest first:\n");
+    for line in lines {
+        question.push_str("- ");
+        question.push_str(&line);
+        question.push('\n');
+    }
+    question
+}
+
+/// `session/titled`'s payload: what was said, by whom, what it read, and which
+/// generation of the title it is.
+fn titled_payload(title: &str, meta: &Map<String, Value>, from: &[u64], revision: u64) -> Value {
     let mut payload = meta.clone();
     payload.insert("title".into(), Value::String(title.to_string()));
     if !from.is_empty() {
         payload.insert("from".into(), json!(from));
+    }
+    if revision > 0 {
+        payload.insert("revision".into(), json!(revision));
     }
     Value::Object(payload)
 }
@@ -393,6 +483,61 @@ impl Agent {
         answer: &str,
         wanted: Wanted,
     ) -> std::result::Result<DistillReport, DistillError> {
+        self.distill_with_title_refresh(turn, question, answer, wanted, TitleRefresh::Once)
+    }
+
+    /// Ask the model to title the session again, from all prompts in the log.
+    ///
+    /// Explicit user action: works when a model title already exists, but never
+    /// overrides an operator rename.
+    pub fn regenerate_title(
+        &self,
+        turn_hint: Option<u32>,
+    ) -> std::result::Result<DistillReport, DistillError> {
+        let snapshot = self.snapshot().map_err(DistillError::Provider)?;
+        if !snapshot.renamed_to.trim().is_empty() {
+            return Err(DistillError::Renamed);
+        }
+        let user = snapshot
+            .messages
+            .iter()
+            .rev()
+            .find(|m| {
+                m.kind == h_agent_session::projection::MESSAGE_USER && !m.text.trim().is_empty()
+            })
+            .ok_or(DistillError::NothingToTitle)?;
+        let answer = snapshot
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.kind == h_agent_session::projection::MESSAGE_ASSISTANT)
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let turn = turn_hint
+            .unwrap_or(user.turn)
+            .max(snapshot.messages.iter().map(|m| m.turn).max().unwrap_or(0));
+        self.distill_with_title_refresh(
+            turn,
+            &user.text,
+            &answer,
+            Wanted {
+                title: true,
+                outline: false,
+            },
+            TitleRefresh::EveryTurn,
+        )
+    }
+
+    /// Like [`Agent::distill`], with an explicit title-refresh policy. The
+    /// outline still belongs to the turn that just ended.
+    pub fn distill_with_title_refresh(
+        &self,
+        turn: u32,
+        question: &str,
+        answer: &str,
+        wanted: Wanted,
+        refresh: TitleRefresh,
+    ) -> std::result::Result<DistillReport, DistillError> {
         let mut report = DistillReport::default();
         if turn == 0 || (!wanted.title && !wanted.outline) {
             return Ok(report);
@@ -400,9 +545,11 @@ impl Agent {
         // A rename is an operator's decision. Asking for a title over it would
         // spend tokens to produce a row that the fold then ignores.
         let snapshot = self.snapshot().map_err(DistillError::Provider)?;
-        let need_title = wanted.title
-            && snapshot.titled.trim().is_empty()
-            && snapshot.renamed_to.trim().is_empty();
+        let can_title = wanted.title && snapshot.renamed_to.trim().is_empty();
+        let need_title = match refresh {
+            TitleRefresh::Once => can_title && snapshot.titled.trim().is_empty(),
+            TitleRefresh::EveryTurn => can_title,
+        };
         let wanted = Wanted {
             title: need_title,
             outline: wanted.outline,
@@ -410,6 +557,29 @@ impl Agent {
         if !wanted.title && !wanted.outline {
             return Ok(report);
         }
+
+        // Claim a revision before the request goes out. Two concurrent passes
+        // get different numbers, and the higher one is the only one allowed to
+        // land after both return.
+        let revision = if need_title {
+            let base = snapshot.titled_revision;
+            let mut current = self.title_request.load(std::sync::atomic::Ordering::SeqCst);
+            loop {
+                let next = current.max(base) + 1;
+                match self.title_request.compare_exchange_weak(
+                    current,
+                    next,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                ) {
+                    Ok(_) => break next,
+                    Err(actual) => current = actual,
+                }
+            }
+        } else {
+            0
+        };
+        report.revision = revision;
 
         let distiller =
             Distiller::new(Some(Arc::clone(&self.opt.provider)), self.opt.model.clone())
@@ -431,13 +601,17 @@ impl Agent {
         )
         .map_err(DistillError::Provider)?;
 
-        let distilled = distiller.ask(question, answer, wanted)?;
+        let title_source = title_question(&snapshot.messages, question, refresh);
+        let distilled = distiller.ask(&title_source, answer, wanted)?;
 
         // Which rows the title is a reading of. A title is a sentence about a
         // conversation, and the conversation is the prompt plus what the turn
         // answered; recording the seqs is what lets a later reader check the
         // guess against its input instead of trusting it.
-        let from = source_seqs(&snapshot.messages, turn);
+        let from = match refresh {
+            TitleRefresh::Once => source_seqs(&snapshot.messages, turn),
+            TitleRefresh::EveryTurn => source_seqs_all(&snapshot.messages),
+        };
 
         let mut meta = Map::new();
         if !self.opt.model.is_empty() {
@@ -450,12 +624,22 @@ impl Agent {
             );
         }
         if let Some(title) = &distilled.title {
-            let payload = titled_payload(title, &meta, &from);
-            let seq = self
-                .emit(turn, 0, (h_agent_core::EventType::SESSION_TITLED, payload))
-                .map_err(DistillError::Provider)?;
-            report.titled = Some(seq);
-            report.title = Some(title.clone());
+            // Serialise the final "still mine to write?" check with the append.
+            let _guard = self
+                .title_write
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let current = self.snapshot().map_err(DistillError::Provider)?;
+            if !current.renamed_to.trim().is_empty() || revision <= current.titled_revision {
+                report.superseded = true;
+            } else {
+                let payload = titled_payload(title, &meta, &from, revision);
+                let seq = self
+                    .emit(turn, 0, (h_agent_core::EventType::SESSION_TITLED, payload))
+                    .map_err(DistillError::Provider)?;
+                report.titled = Some(seq);
+                report.title = Some(title.clone());
+            }
         }
         if !distilled.points.is_empty() {
             let mut payload = meta;
@@ -556,14 +740,34 @@ mod tests {
 
     #[test]
     fn a_title_without_sources_does_not_claim_seq_zero() {
-        let payload = titled_payload("gate is green", &Map::new(), &[]);
+        let payload = titled_payload("gate is green", &Map::new(), &[], 0);
         assert_eq!(payload["title"], json!("gate is green"));
         assert!(payload.get("from").is_none(), "{payload}");
+        assert!(payload.get("revision").is_none(), "{payload}");
 
         let mut meta = Map::new();
         meta.insert("model".into(), json!("m"));
-        let payload = titled_payload("gate is green", &meta, &[2, 9]);
+        let payload = titled_payload("gate is green", &meta, &[2, 9], 4);
         assert_eq!(payload["from"], json!([2, 9]));
         assert_eq!(payload["model"], json!("m"));
+        assert_eq!(payload["revision"], json!(4));
+    }
+
+    #[test]
+    fn a_refresh_reads_all_human_prompts_oldest_first() {
+        let messages = vec![
+            message(json!({"kind": "user", "turn": 1, "seq": 1, "ts": 0, "text": "first ask"})),
+            message(json!({"kind": "assistant", "turn": 1, "seq": 2, "ts": 0, "text": "ok"})),
+            message(json!({"kind": "user", "turn": 2, "seq": 3, "ts": 0, "text": "second ask"})),
+        ];
+        let question = title_question(&messages, "second ask", TitleRefresh::EveryTurn);
+        let first = question.find("first ask").expect("first prompt");
+        let second = question.find("second ask").expect("second prompt");
+        assert!(first < second, "{question}");
+        assert_eq!(
+            title_question(&messages, "only this", TitleRefresh::Once),
+            "only this"
+        );
+        assert_eq!(source_seqs_all(&messages), vec![1, 3, 2]);
     }
 }

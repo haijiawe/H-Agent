@@ -577,6 +577,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "删除一条定时任务；返回删除后的完整注册表报告",
     },
     Route {
+        method: "POST",
+        path: "/api/sessions/{id}/title",
+        purpose: "请模型根据全部人类提示重新生成会话标题（人工改名优先，不改写）",
+    },
+    Route {
         method: "PATCH",
         path: "/api/schedules/{id}",
         purpose: "修改一条定时任务的规则、提示词、起始时刻或暂停状态；返回完整报告",

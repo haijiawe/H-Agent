@@ -239,6 +239,7 @@ the Rust signatures live in the crates' README.md files.
 | 110 | `POST` | `/api/shutdown` | 请求常驻宿主在在飞回合结束后停止 | `202` |
 | 111 | `GET` | `/api/sessions/{id}/pty` | WebSocket：一条常驻交互 shell（仅完全访问宿主） | `101` |
 | 112 | `GET` | `/api/sessions/{id}/guard` | 只读的自动审查、外部 Hook 与终端姿态 | `200` |
+| 113 | `POST` | `/api/sessions/{id}/title` | 按迄今的提示词重新生成会话标题 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -356,6 +357,11 @@ the Rust signatures live in the crates' README.md files.
 除非有一个 `approval/request` 没有匹配的 `approval/decision`，否则省略 `pendingApproval`。
 对一个 `running` 会话，在日志追赶期间，同一个请求也可能由缓存回答；响应里的 `seq` 值绝不能
 跑在日志前面。
+
+定时提问（`kind: "question"` 且 `timed: true`）不是阻塞审批：它们不进 `pendingApproval`，
+也不会把状态变成 `awaiting_approval`。它们按 seq 升序列在 `pendingQuestions`（条目形状相同，
+另带 `kind`、`timed`、`waitMs`），为空时省略；每条在回合结束后仍可通过 §4.7 回答，直到被回答
+或拒绝。
 
 `title` 与 §4.2 同一条折叠口径：来自本会话日志里第一条文本非空的 `user/message`，
 在出现这样一条用户消息之前整个键缺席。
@@ -525,6 +531,12 @@ runner 已经消失却仍在运行的轮次。已经发出的 `202` 响应不会
 `400`。这个路由是释放一个被阻塞的工具调用的唯一途径；当请求的 `timeoutMs` 到期且没人
 回答、也没有被 hold 时，服务器追加一个 `deny` 决定，带 `decidedBy: "timeout"`。hold
 会永久取消该定时器；即使 hold 到达时定时器还没有武装，它之后也不会再触发。
+
+用 `allow` 加非空 `note` 回答定时提问（`approval/request.timed: true`，`timeoutMs` 缺省或为 0）
+时，如果发起提问的工具调用已经返回，这段文字还会作为新的用户消息在下一回合投递
+（`Answer to your earlier question: …`，inbox source 为 `question-reply`）；若该工具仍在前台
+等待，则由这次调用直接取走 note，不会再多排队一条消息。这种提问没有服务端超时：跨回合保持待答，
+直到被回答或拒绝。
 
 ### 4.8 `GET /api/sessions/{id}/stream` (WebSocket)
 
@@ -1388,6 +1400,14 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 
 改名是标签，不是回合：回合运行中可以改，会话结束之后也可以改，因为这两件事都不是
 它描述的对象。
+
+### 4.28.1 `POST /api/sessions/{id}/title`
+
+按迄今全部人类提示词（加最近的助手回答）让模型重新生成会话标题，写成一条 revision 更高的
+`session/titled`（events-v1 §4.0.28）。请求体为空或 `{}`；响应 `200`，内容
+`{sessionId, title, seq}`。操作者改过名的会话返回 `409 conflict`（改名永远压过生成的标题，
+没有可重新生成的）；没有任何人类提示词的会话同样返回 `409 conflict`；provider 或日志失败
+返回 `502`。这个路由不追加 `approval/decision`，也不需要 `Idempotency-Key`。
 
 ### 4.29 `POST /api/sessions/{id}/archive`
 
