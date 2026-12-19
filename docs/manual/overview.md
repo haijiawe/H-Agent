@@ -315,9 +315,9 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   （`rusqlite 0.43` 要 1.89、`libsqlite3-sys 0.40` 要 1.88）；这次是把整个工作区主动统一到当前
   stable 1.100.1，不再把依赖的旧下限当成项目下限。整套测试在 1.100.1 上通过
   （`cargo test --workspace --offline`）。
-- **Web 构建用 Node 26.14.0 LTS**，写在 `web/package.json` 的 `engines`、根目录 `.nvmrc` 和
-  `ci.yml` 的 `web` job 里。浏览器工具的运行时下限仍是 Node 22：`browser_helper.mjs` 只需要
-  Node 22 的全局 `WebSocket`，不需要 26。
+- **Web 构建用 Node 26.14.0 LTS**，写在根目录 `.nvmrc` 和 `ci.yml` / `release.yml` 的
+  Node 版本里；`web/package.json` 的 `engines` 保留 22.12.0+ 作为兼容下限。浏览器工具的
+  运行时下限仍是 Node 22：`browser_helper.mjs` 只需要 Node 22 的全局 `WebSocket`，不需要 26。
 - **target 目录必须是全 ASCII 路径，而且它由环境决定，不写在树里。** 当 target 落在
   `D:\魔改版Agent框架\...` 这类路径里时，每个要编 C 的 crate 都会死在 `cl.exe` 的
   `D8050 ... 未能将命令行放入调试记录中`。曾经提交过一个

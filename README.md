@@ -75,8 +75,8 @@
 ### 环境
 
 - Windows 10/11 + MSVC（当前主开发平台）
-- Rust 2021，MSRV **1.100.1**
-- Node.js **22.12.0+**（构建 Web UI；CI 用 26.14.0）
+- Rust 2021，MSRV **1.100.1**（当前 stable 同步）
+- Node.js **26.14.0 LTS**（`.nvmrc`、CI 与发布构建；`engines` 兼容下限 22.12.0+）
 - Git
 
 源仓库路径可以包含中文，但 cargo 的 **target 目录**必须是 ASCII；如果 checkout 路径含中文，把 `CARGO_TARGET_DIR` 指到一个 ASCII 目录（`check.ps1` 会自动设置；本机暖缓存可用 `C:\h-agent-target\rust-target`）。构建必须使用 MSVC 与 `--offline`。
