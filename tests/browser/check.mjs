@@ -963,6 +963,20 @@ async function submitComposer(cdp, text, timeoutMs) {
     timeoutMs,
     'an enabled composer',
   );
+  // While a turn is still winding down the primary button turns into
+  // queue/steer (or stop), even though the reply text has already rendered.
+  // Every prompt here starts a fresh turn, so wait for the idle send action
+  // before typing; otherwise the prompt can be queued or steered into the
+  // previous turn and the next approval dialog never appears.
+  await waitForExpression(
+    cdp,
+    `(() => {
+      const el = document.querySelector('form.composer button[data-testid="composer-primary"]');
+      return el !== null && el.getAttribute('aria-label') === '发送消息';
+    })()`,
+    timeoutMs,
+    'the composer to return to its idle send action',
+  );
 
   const typed = await cdp.evaluate(`(() => {
     const input = document.querySelector('.composer-input');

@@ -1637,6 +1637,7 @@ mod tests {
     fn fake_v2_worker(directory: &std::path::Path) -> (PathBuf, Vec<String>) {
         let script = directory.join("fake-v2-worker.ps1");
         let body = r#"
+param([string]$Marker = '')
 function Emit($obj) {
   [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 6))
   [Console]::Out.Flush()
@@ -1652,6 +1653,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     'run' {
       if (-not $initialized) { Emit @{v=2; ok=$false; op='run'; id=$req.id; stopReason='refused'; diagnostic=@{stage='run'; category='invalid-result'}}; continue }
       if ($req.prompt -eq 'cancel-me') {
+        if ($Marker -ne '') { [System.IO.File]::WriteAllText($Marker, 'started') }
         while ($null -ne ($next = [Console]::In.ReadLine())) {
           $r = $next | ConvertFrom-Json
           if ($r.op -eq 'cancel') {
@@ -1672,6 +1674,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 }
 "#;
         std::fs::write(&script, body).unwrap();
+        let marker = directory.join("run-started");
         (
             PathBuf::from("powershell.exe"),
             vec![
@@ -1680,6 +1683,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 "Bypass".to_string(),
                 "-File".to_string(),
                 script.to_string_lossy().into_owned(),
+                marker.to_string_lossy().into_owned(),
             ],
         )
     }
@@ -1689,6 +1693,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         use std::os::unix::fs::PermissionsExt;
         let script = directory.join("fake-v2-worker.sh");
         let body = r#"#!/bin/sh
+marker="$1"
 while IFS= read -r line; do
   case "$line" in
     *'"op":"initialize"'*)
@@ -1699,6 +1704,7 @@ while IFS= read -r line; do
       id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
       case "$line" in
         *cancel-me*)
+          if [ -n "$marker" ]; then : > "$marker"; fi
           while IFS= read -r next; do
             case "$next" in
               *'"op":"cancel"'*)
@@ -1730,9 +1736,13 @@ done
         let mut perms = std::fs::metadata(&script).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms).unwrap();
+        let marker = directory.join("run-started");
         (
             PathBuf::from("sh"),
-            vec![script.to_string_lossy().into_owned()],
+            vec![
+                script.to_string_lossy().into_owned(),
+                marker.to_string_lossy().into_owned(),
+            ],
         )
     }
 
@@ -1745,7 +1755,9 @@ done
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let (program, args) = fake_v2_worker(&dir);
-        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_secs(10));
+        // PowerShell's first cold start can be slow on loaded CI runners, so
+        // give the worker handshake more room than a warm process needs.
+        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_secs(30));
         let out = backend
             .call(&BackendRequest::run("hello", Mode::OneShot, "/w"))
             .unwrap();
@@ -1764,12 +1776,24 @@ done
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let (program, args) = fake_v2_worker(&dir);
-        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_secs(10));
+        let marker = dir.join("run-started");
+        let backend = ProcessBackend::new(program, args).with_timeout(Duration::from_secs(30));
         let cancel = Cancel::default();
         let signal = cancel.clone();
-        let started = Instant::now();
+        let cancel_started = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
+        let cancel_probe = cancel_started.clone();
         let worker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
+            // Measure cancellation latency after the fake worker has actually
+            // entered the run, not while PowerShell is still starting up.
+            let deadline = Instant::now() + Duration::from_secs(25);
+            while !marker.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                marker.exists(),
+                "fake worker never entered the cancel-me run"
+            );
+            *cancel_probe.lock().unwrap() = Some(Instant::now());
             signal.cancel();
         });
         let outcome = backend
@@ -1788,10 +1812,14 @@ done
             "expected cancellation sentinel, got: {}",
             error.message()
         );
+        let cancel_latency = cancel_started
+            .lock()
+            .unwrap()
+            .expect("cancel was signalled")
+            .elapsed();
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "cancel took {:?}",
-            started.elapsed()
+            cancel_latency < Duration::from_secs(5),
+            "cancel took {cancel_latency:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

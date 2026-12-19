@@ -961,6 +961,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_reports_the_desktop_without_focusing_anything() {
         let tool = ComputerTool::new(Limits::default());
