@@ -1,10 +1,16 @@
 // Raw session-log inspector: pages through `GET /api/sessions/{id}/events`, keeps
-// the verbatim event objects, and lets the reader filter by type or text. It
-// never rewrites history into a view model, so what is shown here is exactly
-// what `events-v1` put on disk.
+// the verbatim event objects, and filters by type or text. Filtering happens on
+// the server (`type` / `q` query parameters), so the browser only holds the
+// matching window instead of scanning a truncated local page. Live updates are
+// pushed over the session event stream instead of polled.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import type { AgentApi } from '../../../api/core/client';
+import type { AgentApi, EventsFilter } from '../../../api/core/client';
+import {
+  subscribeSessionEvents,
+  type EventStreamState,
+  type SubscribeSessionEvents,
+} from '../../../api/core/eventStream';
 import { t as ui } from '../../../i18n';
 import './inspector-panel.css';
 
@@ -12,6 +18,8 @@ export interface SessionInspectorProps {
   api: AgentApi;
   sessionId: string;
   onClose(): void;
+  /** Test seam: replace the WebSocket-backed push subscription. */
+  subscribeEvents?: SubscribeSessionEvents;
 }
 
 interface InspectorEvent {
@@ -23,21 +31,22 @@ interface InspectorEvent {
 }
 
 const PAGE = 200;
-const FOLLOW_MS = 2000;
+const SEARCH_DEBOUNCE_MS = 220;
+const CATCH_UP_PAGES = 20;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
 
-function normalizeEvent(raw: unknown, index: number): InspectorEvent {
+function normalizeEvent(raw: unknown): InspectorEvent {
   const row = asRecord(raw) ?? {};
   const seqNumber = typeof row.seq === 'number' ? row.seq : Number(row.seq);
   const tsNumber = typeof row.ts === 'number' ? row.ts : Number(row.ts);
-  const seq = Number.isFinite(seqNumber) ? seqNumber : index + 1;
+  const seq = Number.isFinite(seqNumber) ? seqNumber : 0;
   const ts = Number.isFinite(tsNumber) ? tsNumber : 0;
   const type = typeof row.type === 'string' ? row.type : '';
   const id = typeof row.id === 'string' ? row.id : '';
-  return { key: id !== '' ? `${String(seq)}:${id}` : `${String(seq)}:${String(index)}`, seq, type, ts, raw };
+  return { key: id !== '' ? `${String(seq)}:${id}` : String(seq), seq, type, ts, raw };
 }
 
 function mergeEvents(existing: readonly InspectorEvent[], incoming: readonly InspectorEvent[]): InspectorEvent[] {
@@ -50,6 +59,31 @@ function mergeEvents(existing: readonly InspectorEvent[], incoming: readonly Ins
   }
   next.sort((left, right) => left.seq - right.seq);
   return next;
+}
+
+function filterOf(type: string, query: string): EventsFilter | undefined {
+  const filter: EventsFilter = {};
+  if (type !== 'all') filter.type = type;
+  const trimmed = query.trim();
+  if (trimmed !== '') filter.q = trimmed;
+  return filter.type === undefined && filter.q === undefined ? undefined : filter;
+}
+
+function matchesFilter(row: InspectorEvent, type: string, query: string): boolean {
+  if (type !== 'all' && row.type !== type) return false;
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return true;
+  if (String(row.seq).includes(needle)) return true;
+  if (row.type.toLowerCase().includes(needle)) return true;
+  return searchText(row).toLowerCase().includes(needle);
+}
+
+function deriveTypes(rows: readonly InspectorEvent[]): string[] {
+  const unique = new Set<string>();
+  for (const row of rows) {
+    if (row.type !== '') unique.add(row.type);
+  }
+  return [...unique].sort();
 }
 
 function failureText(failure: unknown): string {
@@ -74,12 +108,25 @@ function searchText(row: InspectorEvent): string {
   }
 }
 
-export function SessionInspector({ api, sessionId, onClose }: SessionInspectorProps): JSX.Element {
+interface LastLoad {
+  sessionId: string;
+  type: string;
+  query: string;
+}
+
+export function SessionInspector({
+  api,
+  sessionId,
+  onClose,
+  subscribeEvents,
+}: SessionInspectorProps): JSX.Element {
   const [events, setEvents] = useState<InspectorEvent[]>([]);
+  const [allTypes, setAllTypes] = useState<string[]>([]);
   const [logLastSeq, setLogLastSeq] = useState(0);
   const [loadedUpTo, setLoadedUpTo] = useState(0);
   const [hasOlder, setHasOlder] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [olderLoading, setOlderLoading] = useState(false);
   const [newerLoading, setNewerLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,14 +134,26 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
   const [reloadKey, setReloadKey] = useState(0);
   const [filterType, setFilterType] = useState('all');
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [streamKey, setStreamKey] = useState(0);
+  const [streamState, setStreamState] = useState<EventStreamState | 'idle'>('idle');
 
   const aliveRef = useRef(true);
   const loadedUpToRef = useRef(0);
+  const logLastSeqRef = useRef(0);
+  const cursorRef = useRef(0);
+  const requestGenRef = useRef(0);
   const olderBusyRef = useRef(false);
   const newerBusyRef = useRef(false);
+  const followRef = useRef(false);
+  const filterRef = useRef({ type: 'all', query: '' });
+  const lastLoadRef = useRef<LastLoad | null>(null);
+
+  followRef.current = follow;
+  filterRef.current = { type: filterType, query: debouncedQuery };
 
   useEffect(() => {
     aliveRef.current = true;
@@ -103,126 +162,286 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
     };
   }, []);
 
-  // Latest page: `before` with a ceiling beyond any real seq returns the tail
-  // of the log in ascending order, which is what an inspector opens on.
+  const loadLatest = useCallback(
+    async (type: string, appliedQuery: string, initial: boolean): Promise<void> => {
+      const gen = ++requestGenRef.current;
+      if (initial) {
+        setLoading(true);
+        setEvents([]);
+        setSelectedKey(null);
+        setHasOlder(false);
+        setAllTypes([]);
+        setFollow(false);
+        setStreamKey(0);
+        setStreamState('idle');
+        setTailError(null);
+      } else {
+        setRefreshing(true);
+      }
+      setError(null);
+      setTailError(null);
+      try {
+        const page = await api.events(
+          sessionId,
+          0,
+          PAGE,
+          Number.MAX_SAFE_INTEGER,
+          filterOf(type, appliedQuery),
+        );
+        if (!aliveRef.current || gen !== requestGenRef.current) return;
+        const rows = page.events
+          .map(normalizeEvent)
+          .filter((row) => row.seq > 0)
+          .sort((left, right) => left.seq - right.seq);
+        setEvents(rows);
+        // The server sends every type in the log regardless of the active
+        // filter; an older server without `types` falls back to a local union.
+        if (page.types !== undefined) {
+          setAllTypes(page.types.slice().sort());
+        } else {
+          setAllTypes((previous) => {
+            const merged = new Set<string>(previous);
+            for (const typeName of deriveTypes(rows)) merged.add(typeName);
+            return [...merged].sort();
+          });
+        }
+        setLogLastSeq(page.lastSeq);
+        logLastSeqRef.current = page.lastSeq;
+        // Opening a filtered page lands on the log tail: every matching event up
+        // to `lastSeq` is in this page (or available via the older button).
+        setLoadedUpTo(page.lastSeq);
+        loadedUpToRef.current = page.lastSeq;
+        cursorRef.current = page.lastSeq;
+        // A filtered page returns every matching row up to `lastSeq`; when the
+        // page is not full there cannot be an earlier matching row, so `from`
+        // (the first *matching* seq) must not be used to offer paging.
+        const filtered = type !== 'all' || appliedQuery.trim() !== '';
+        setHasOlder(rows.length > 0 && (filtered ? rows.length >= PAGE : page.from > 1));
+        setSelectedKey(rows.length > 0 ? rows[rows.length - 1]!.key : null);
+        lastLoadRef.current = { sessionId, type, query: appliedQuery };
+        setStreamKey((value) => value + 1);
+      } catch (failure: unknown) {
+        if (!aliveRef.current || gen !== requestGenRef.current) return;
+        if (initial) setError(failureText(failure));
+        else setTailError(failureText(failure));
+      } finally {
+        if (gen === requestGenRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [api, sessionId],
+  );
+
+  // Reset the panel and open on the newest page whenever the session or the
+  // explicit refresh button changes.
   useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setError(null);
-    setTailError(null);
-    setEvents([]);
-    setSelectedKey(null);
-    setHasOlder(false);
-    setFilterType('all');
-    setQuery('');
-    setFollow(false);
+    requestGenRef.current += 1;
     olderBusyRef.current = false;
     newerBusyRef.current = false;
     loadedUpToRef.current = 0;
-    api.events(sessionId, 0, PAGE, Number.MAX_SAFE_INTEGER).then(
-      (page) => {
-        if (!live || !aliveRef.current) return;
-        const rows = page.events.map(normalizeEvent).sort((left, right) => left.seq - right.seq);
-        setEvents(rows);
-        setLogLastSeq(page.lastSeq);
-        const maxSeq = rows.length > 0 ? rows[rows.length - 1]!.seq : 0;
-        setLoadedUpTo(maxSeq);
-        loadedUpToRef.current = maxSeq;
-        setHasOlder(page.from > 1);
-        setSelectedKey(rows.length > 0 ? rows[rows.length - 1]!.key : null);
-        setLoading(false);
-      },
-      (failure: unknown) => {
-        if (!live || !aliveRef.current) return;
-        setError(failureText(failure));
-        setLoading(false);
-      },
-    );
+    logLastSeqRef.current = 0;
+    cursorRef.current = 0;
+    lastLoadRef.current = null;
+    setFilterType('all');
+    setQuery('');
+    setDebouncedQuery('');
+    void loadLatest('all', '', true);
     return () => {
-      live = false;
+      requestGenRef.current += 1;
     };
-  }, [api, sessionId, reloadKey]);
+  }, [reloadKey, sessionId, loadLatest]);
+
+  // Debounce free-text search before asking the server; type changes are
+  // immediate and share the same filtered reload path below.
+  useEffect(() => {
+    const next = query.trim();
+    if (next === debouncedQuery) return;
+    const timer = window.setTimeout(() => setDebouncedQuery(next), SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [query, debouncedQuery]);
+
+  useEffect(() => {
+    if (loading) return;
+    const last = lastLoadRef.current;
+    if (last === null) return;
+    if (
+      last.sessionId === sessionId &&
+      last.type === filterType &&
+      last.query === debouncedQuery
+    ) {
+      return;
+    }
+    void loadLatest(filterType, debouncedQuery, false);
+  }, [filterType, debouncedQuery, loading, loadLatest, sessionId]);
 
   const loadOlder = useCallback(async (): Promise<void> => {
     if (olderBusyRef.current) return;
     const before = events[0]?.seq;
     if (before === undefined) return;
+    const gen = requestGenRef.current;
     olderBusyRef.current = true;
     setOlderLoading(true);
     setTailError(null);
     try {
-      const page = await api.events(sessionId, 0, PAGE, before);
-      if (!aliveRef.current) return;
-      const incoming = page.events.map(normalizeEvent);
+      const page = await api.events(
+        sessionId,
+        0,
+        PAGE,
+        before,
+        filterOf(filterType, debouncedQuery),
+      );
+      if (!aliveRef.current || gen !== requestGenRef.current) return;
+      const incoming = page.events
+        .map(normalizeEvent)
+        .filter((row) => row.seq > 0);
+      if (page.types !== undefined) setAllTypes(page.types.slice().sort());
       setEvents((previous) => mergeEvents(previous, incoming));
       setHasOlder(page.from > 1 && incoming.length > 0);
     } catch (failure: unknown) {
-      if (aliveRef.current) setTailError(failureText(failure));
+      if (aliveRef.current && gen === requestGenRef.current) setTailError(failureText(failure));
     } finally {
       olderBusyRef.current = false;
       if (aliveRef.current) setOlderLoading(false);
     }
-  }, [api, events, sessionId]);
+  }, [api, debouncedQuery, events, filterType, sessionId]);
 
-  const loadNewer = useCallback(async (silent: boolean): Promise<void> => {
+  const loadNewer = useCallback(async (): Promise<void> => {
     if (newerBusyRef.current) return;
     const after = loadedUpToRef.current;
+    const gen = requestGenRef.current;
     newerBusyRef.current = true;
-    if (!silent) setNewerLoading(true);
-    if (!silent) setTailError(null);
+    setNewerLoading(true);
+    setTailError(null);
     try {
-      const page = await api.events(sessionId, after, PAGE);
-      if (!aliveRef.current) return;
-      setLogLastSeq(page.lastSeq);
-      const incoming = page.events.map(normalizeEvent);
+      const page = await api.events(
+        sessionId,
+        after,
+        PAGE,
+        undefined,
+        filterOf(filterType, debouncedQuery),
+      );
+      if (!aliveRef.current || gen !== requestGenRef.current) return;
+      const nextTail = Math.max(logLastSeqRef.current, page.lastSeq);
+      logLastSeqRef.current = nextTail;
+      setLogLastSeq(nextTail);
+      const incoming = page.events
+        .map(normalizeEvent)
+        .filter((row) => row.seq > 0);
       if (incoming.length > 0) {
         setEvents((previous) => mergeEvents(previous, incoming));
-        const maxSeq = Math.max(after, ...incoming.map((row) => row.seq));
-        loadedUpToRef.current = maxSeq;
-        setLoadedUpTo(maxSeq);
-        // A newly opened session has no selection yet: land on the newest event.
         setSelectedKey((previous) => previous ?? incoming[incoming.length - 1]!.key);
       }
-      if (!silent) setTailError(null);
+      const lastIncoming = incoming.length > 0 ? incoming[incoming.length - 1]!.seq : 0;
+      const next = Math.max(after, page.nextAfter, lastIncoming);
+      loadedUpToRef.current = next;
+      setLoadedUpTo(next);
+      cursorRef.current = Math.max(cursorRef.current, next);
+      setTailError(null);
     } catch (failure: unknown) {
-      if (aliveRef.current) setTailError(failureText(failure));
+      if (aliveRef.current && gen === requestGenRef.current) setTailError(failureText(failure));
     } finally {
       newerBusyRef.current = false;
-      if (aliveRef.current && !silent) setNewerLoading(false);
+      if (aliveRef.current) setNewerLoading(false);
     }
-  }, [api, sessionId]);
+  }, [api, debouncedQuery, filterType, sessionId]);
 
+  // When follow is switched on after a pause, pull any matching events the
+  // stream saw while paused before letting live appends take over.
   useEffect(() => {
     if (!follow || loading) return;
-    void loadNewer(true);
-    const timer = window.setInterval(() => {
-      void loadNewer(true);
-    }, FOLLOW_MS);
+    let cancelled = false;
+    const gen = requestGenRef.current;
+    void (async () => {
+      for (let pageIndex = 0; pageIndex < CATCH_UP_PAGES; pageIndex += 1) {
+        const after = loadedUpToRef.current;
+        const tail = logLastSeqRef.current;
+        if (after >= tail) return;
+        let page;
+        try {
+          page = await api.events(
+            sessionId,
+            after,
+            PAGE,
+            undefined,
+            filterOf(filterType, debouncedQuery),
+          );
+        } catch (failure: unknown) {
+          if (!cancelled && aliveRef.current && gen === requestGenRef.current) {
+            setTailError(failureText(failure));
+          }
+          return;
+        }
+        if (cancelled || !aliveRef.current || gen !== requestGenRef.current) return;
+        const incoming = page.events.map(normalizeEvent).filter((row) => row.seq > 0);
+        if (incoming.length > 0) {
+          setEvents((previous) => mergeEvents(previous, incoming));
+          setSelectedKey((previous) => previous ?? incoming[incoming.length - 1]!.key);
+        }
+        const nextTail = Math.max(logLastSeqRef.current, page.lastSeq);
+        logLastSeqRef.current = nextTail;
+        setLogLastSeq(nextTail);
+        const lastIncoming = incoming.length > 0 ? incoming[incoming.length - 1]!.seq : 0;
+        const next = Math.max(after, page.nextAfter, lastIncoming);
+        if (next <= after) return;
+        const advanced = Math.max(loadedUpToRef.current, next);
+        loadedUpToRef.current = advanced;
+        setLoadedUpTo(advanced);
+        cursorRef.current = Math.max(cursorRef.current, advanced);
+        if (next >= nextTail) return;
+      }
+    })();
     return () => {
-      window.clearInterval(timer);
+      cancelled = true;
     };
-  }, [follow, loading, loadNewer]);
+  }, [follow, loading, api, sessionId, filterType, debouncedQuery]);
+
+  // Push subscription. Reconnects after every reload/filter change from the new
+  // tail cursor so events appended while the page request was in flight are
+  // replayed by the server backlog instead of being lost.
+  useEffect(() => {
+    if (loading || error !== null || streamKey === 0) return;
+    const subscribe = subscribeEvents ?? subscribeSessionEvents;
+    let disposed = false;
+    setStreamState('connecting');
+    const close = subscribe(
+      sessionId,
+      () => cursorRef.current,
+      (raw) => {
+        if (disposed) return;
+        const row = normalizeEvent(raw);
+        if (row.seq <= 0 || row.seq <= cursorRef.current) return;
+        cursorRef.current = row.seq;
+        if (row.seq > logLastSeqRef.current) {
+          logLastSeqRef.current = row.seq;
+          setLogLastSeq(row.seq);
+        }
+        if (!followRef.current) return;
+        loadedUpToRef.current = Math.max(loadedUpToRef.current, row.seq);
+        setLoadedUpTo(loadedUpToRef.current);
+        if (!matchesFilter(row, filterRef.current.type, filterRef.current.query)) return;
+        setEvents((previous) => mergeEvents(previous, [row]));
+        setSelectedKey((previous) => previous ?? row.key);
+      },
+      (state) => {
+        if (!disposed) setStreamState(state);
+      },
+    );
+    return () => {
+      disposed = true;
+      close();
+    };
+  }, [subscribeEvents, sessionId, loading, error, streamKey]);
 
   const hasNewer = logLastSeq > loadedUpTo;
 
   const types = useMemo(() => {
-    const unique = new Set<string>();
-    for (const row of events) {
-      if (row.type !== '') unique.add(row.type);
-    }
-    return [...unique].sort();
-  }, [events]);
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return events.filter((row) => {
-      if (filterType !== 'all' && row.type !== filterType) return false;
-      if (needle === '') return true;
-      if (String(row.seq).includes(needle)) return true;
-      if (row.type.toLowerCase().includes(needle)) return true;
-      return searchText(row).toLowerCase().includes(needle);
-    });
-  }, [events, filterType, query]);
+    if (allTypes.length > 0) return allTypes;
+    return deriveTypes(events);
+  }, [allTypes, events]);
 
   const selected = useMemo(
     () => events.find((row) => row.key === selectedKey) ?? null,
@@ -252,6 +471,8 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
     setReloadKey((value) => value + 1);
   }
 
+  const hasFilter = filterType !== 'all' || debouncedQuery !== '';
+
   return (
     <section className="hs-insp" aria-label={ui('会话检查器')} data-testid="inspector-panel">
       <header className="hs-insp-head">
@@ -263,7 +484,7 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
           data-testid="inspector-follow"
           disabled={loading || error !== null}
           onClick={() => setFollow((value) => !value)}
-          title={ui('每 2 秒拉取新事件')}
+          title={ui('通过会话事件流实时推送')}
         >
           {follow ? ui('实时跟随中') : ui('实时跟随')}
         </button>
@@ -293,7 +514,7 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
         <div className="hs-insp-body">
           <p className="hs-insp-idle">{ui('读取事件日志…')}</p>
         </div>
-      ) : events.length === 0 ? (
+      ) : logLastSeq === 0 && events.length === 0 ? (
         <div className="hs-insp-body">
           <p className="hs-insp-idle" data-testid="inspector-empty">{ui('这个会话还没有事件。')}</p>
         </div>
@@ -320,17 +541,26 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
               ))}
             </select>
             <span className="hs-insp-count" data-testid="inspector-count">
-              {ui('显示 {shown} / {total} 条 · 最新 seq {seq}', {
-                shown: String(filtered.length),
-                total: String(events.length),
-                seq: String(logLastSeq),
-              })}
+              {refreshing
+                ? ui('读取中…')
+                : ui('显示 {shown} 条 · 最新 seq {seq}', {
+                    shown: String(events.length),
+                    seq: String(logLastSeq),
+                  })}
             </span>
           </div>
           {tailError === null ? null : (
             <p className="hs-insp-warning" role="alert">{ui('读取失败：{v1}', { v1: tailError })}</p>
           )}
-          {follow ? <p className="hs-insp-follow-note">{ui('每 2 秒自动拉取新事件。')}</p> : null}
+          {follow ? (
+            <p className="hs-insp-follow-note" data-testid="inspector-stream-state">
+              {streamState === 'live'
+                ? ui('实时推送中：新事件到达时自动追加。')
+                : streamState === 'offline'
+                  ? ui('实时连接已断开，正在重连…')
+                  : ui('正在连接实时推送…')}
+            </p>
+          ) : null}
           <div className="hs-insp-main">
             <div className="hs-insp-list" role="listbox" aria-label={ui('事件列表')} data-testid="inspector-list">
               {hasOlder ? (
@@ -338,16 +568,18 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
                   type="button"
                   className="hs-insp-more"
                   data-testid="inspector-older"
-                  disabled={olderLoading}
+                  disabled={olderLoading || refreshing}
                   onClick={() => void loadOlder()}
                 >
                   {olderLoading ? ui('加载中…') : ui('加载更早的事件')}
                 </button>
               ) : null}
-              {filtered.length === 0 ? (
-                <p className="hs-insp-idle" data-testid="inspector-no-match">{ui('没有匹配的事件。')}</p>
+              {events.length === 0 ? (
+                <p className="hs-insp-idle" data-testid="inspector-no-match">
+                  {hasFilter ? ui('没有匹配的事件。') : ui('这个会话还没有事件。')}
+                </p>
               ) : (
-                filtered.map((row) => (
+                events.map((row) => (
                   <button
                     key={row.key}
                     type="button"
@@ -372,7 +604,7 @@ export function SessionInspector({ api, sessionId, onClose }: SessionInspectorPr
                   className="hs-insp-more is-new"
                   data-testid="inspector-newer"
                   disabled={newerLoading}
-                  onClick={() => void loadNewer(false)}
+                  onClick={() => void loadNewer()}
                 >
                   {newerLoading ? ui('加载中…') : ui('有新事件 · 加载新事件')}
                 </button>

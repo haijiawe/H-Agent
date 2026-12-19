@@ -906,6 +906,15 @@ impl WebRunner {
             None
         };
 
+        // Claude Code / Codex command hooks configured in the workspace run on the
+        // loop's existing seams; a broken config is a note, never a failed turn.
+        // Loaded before wiring so delegated children inherit the same lifecycle
+        // hooks, then appended to the parent after plugin hooks.
+        let external_hooks =
+            h_agent_runtime::wiring::external_hooks::load(Path::new(&self.workspace));
+        if !external_hooks.notes.is_empty() {
+            note_diagnostics(&self.env.data_dir, &external_hooks.notes);
+        }
         // A no-tool workbench must not install the executor adapter: its
         // `batch` wrapper would still be advertised as a one-tool schema.
         let tool_less = pack.tools.is_empty();
@@ -938,6 +947,7 @@ impl WebRunner {
             .system(self.env.system.clone())
             .parent_session(session_id.to_string())
             .workbench(Some(&pack))
+            .hooks(external_hooks.hooks.clone())
             .tool(
                 Arc::new(session_message::SessionMessageTool::new(
                     Arc::clone(&self.server),
@@ -1066,14 +1076,8 @@ impl WebRunner {
             tooling,
         );
         opts.workbench = slug.clone();
-        // Claude Code / Codex command hooks configured in the workspace run on
-        // the loop's existing seams; a broken config is a note, never a failed
-        // turn. Host::from_runtime appends these after the plugin hooks.
-        let external_hooks =
-            h_agent_runtime::wiring::external_hooks::load(Path::new(&self.workspace));
-        if !external_hooks.notes.is_empty() {
-            note_diagnostics(&self.env.data_dir, &external_hooks.notes);
-        }
+        // External hooks were loaded before wiring so children inherited them;
+        // Host::from_runtime appends this set after plugin hooks.
         opts.hooks.extend(&external_hooks.hooks);
 
         let host = match h_agent_runtime::Host::from_runtime_without_default_runner(runtime, opts) {

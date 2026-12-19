@@ -766,7 +766,20 @@ fn build_agent(
             ),
         )
     })?;
-    let runtime = build_runtime(inputs, setup, pack, stderr)?;
+    // Same external hook bridge as `h-agent web`: `.claude/hooks.json` and
+    // friends run on the loop's seams; a broken config is a note, never a
+    // failed turn. Loaded before wiring so delegated children inherit the same
+    // lifecycle hooks, then appended to the parent after plugin hooks.
+    let external_hooks =
+        h_agent_runtime::wiring::external_hooks::load(std::path::Path::new(inputs.workspace));
+    if !external_hooks.notes.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "h-agent chat: hooks: {}",
+            external_hooks.notes.join("; ")
+        );
+    }
+    let runtime = build_runtime(inputs, setup, pack, stderr, &external_hooks.hooks)?;
     for note in runtime.notes() {
         let _ = writeln!(stderr, "h-agent chat: {note}");
     }
@@ -840,18 +853,8 @@ fn build_agent(
             "h-agent: runtime carries no captured defaults",
         ));
     }
-    // Same external hook bridge as `h-agent web`: `.claude/hooks.json` and
-    // friends run on the loop's seams; a broken config is a note, never a
-    // failed turn. Host::from_runtime appends these after plugin hooks.
-    let external_hooks =
-        h_agent_runtime::wiring::external_hooks::load(std::path::Path::new(inputs.workspace));
-    if !external_hooks.notes.is_empty() {
-        let _ = writeln!(
-            stderr,
-            "h-agent chat: hooks: {}",
-            external_hooks.notes.join("; ")
-        );
-    }
+    // External hooks were loaded before wiring so children inherited them;
+    // Host::from_runtime appends this set after plugin hooks.
     options.hooks.extend(&external_hooks.hooks);
     // `Host::from_runtime` treats `None` as "install the runtime executor";
     // a tool-less turn means the opposite. Using the default here would put the
@@ -876,6 +879,7 @@ fn build_runtime(
     setup: &TurnSetup,
     pack: &h_agent_workbench::Workbench,
     stderr: &mut dyn Write,
+    child_hooks: &h_agent_agent::Hooks,
 ) -> std::result::Result<h_agent_runtime::Runtime, i32> {
     // The registry, the policy and the external bridges (MCP servers, skills,
     // subagent) are assembled in one place so `h-agent chat` and `h-agent web` cannot
@@ -928,6 +932,7 @@ fn build_runtime(
         h_agent_tool::Class::Write,
     )
     .asker(setup.asker.clone())
+    .hooks(child_hooks.clone())
     .build();
     let runtime = h_agent_runtime::Runtime::build(runtime)
         .map_err(|e| runtime_error_str(stderr, &format!("wiring: {}", e.message())))?;

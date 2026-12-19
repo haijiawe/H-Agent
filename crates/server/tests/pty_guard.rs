@@ -709,15 +709,8 @@ fn guard_reports_auto_review_hooks_and_terminal_capabilities() {
         .iter()
         .find(|row| row["event"] == "SessionStart")
         .expect("SessionStart row");
-    assert_eq!(start["active"], false);
-    assert!(
-        guard["externalHooks"]["notes"]
-            .as_array()
-            .expect("notes")
-            .iter()
-            .any(|note| note.as_str().unwrap_or("").contains("SessionStart")),
-        "{guard}"
-    );
+    assert_eq!(start["active"], true);
+    assert_eq!(guard["externalHooks"]["notes"], json!([]), "{guard}");
 
     // Recording the auto approval mode flips auto-review on for this session.
     let (status, changed) = fixture.api_json(

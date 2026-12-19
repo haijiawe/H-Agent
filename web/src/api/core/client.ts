@@ -462,11 +462,18 @@ export function parseWorkspaceSearch(value: unknown): WorkspaceSearch {
   };
 }
 
+export interface EventsFilter {
+  /** Case-insensitive substring over the verbatim event (seq, type, payload). */
+  q?: string;
+  /** Exact event `type` match. */
+  type?: string;
+}
+
 /** The subset of the client the session screen needs, so tests can fake it. */
 export interface AgentApi {
   listSessions(options?: ListSessionsOptions): Promise<SessionList>;
   getSession(id: string): Promise<SessionDetail>;
-  events(id: string, after: number, limit?: number, before?: number): Promise<EventsPage>;
+  events(id: string, after: number, limit?: number, before?: number, filter?: EventsFilter): Promise<EventsPage>;
   /** Read-only guard posture: auto-review, external hooks and terminal modes. */
   guard?(id: string): Promise<SessionGuardReport>;
   /** The session's raw JSONL log, for the `/download-log` command. */
@@ -889,9 +896,13 @@ export class AgentClient implements AgentApi {
     return this.request<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
   }
 
-  events(id: string, after: number, limit = 200, before?: number): Promise<EventsPage> {
+  events(id: string, after: number, limit = 200, before?: number, filter?: EventsFilter): Promise<EventsPage> {
     const query = new URLSearchParams({ after: String(after), limit: String(limit) });
     if (before !== undefined) query.set('before', String(before));
+    const q = filter?.q?.trim();
+    if (q !== undefined && q !== '') query.set('q', q);
+    const type = filter?.type?.trim();
+    if (type !== undefined && type !== '') query.set('type', type);
     return this.request<EventsPage>(`/api/sessions/${encodeURIComponent(id)}/events?${query.toString()}`);
   }
 

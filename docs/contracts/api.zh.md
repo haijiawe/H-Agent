@@ -370,7 +370,14 @@ the Rust signatures live in the crates' README.md files.
 
 ### 4.5 `GET /api/sessions/{id}/events`
 
-查询参数：`after`（排他的 `seq`，默认 `0`）、`limit`（默认 100，最大 1000）。
+查询参数：`after`（排他的 `seq`，默认 `0`）、`limit`（默认 100，最大 1000）、`before`
+（排他的 `seq`，可选；`after > 0` 时必须为 `0`/缺省）、`type`（可选，精确事件类型，最多 128
+字符）、`q`（可选，对原样事件——seq、类型与载荷——的大小写不敏感子串，最多 256 字符）。
+`type`/`q` 为空或纯空白视同缺省。
+
+向前与向后是同一个路由：不带 `before` 时从 `after` 往上读（重新同步路径）；带 `before`
+时读该 seq 之前最后 `limit` 条匹配事件，仍按升序，方便客户端把更早一页 prepend 到前面。
+有筛选条件时页里只放匹配事件；`from > 1` 表示前面可能还有更早的匹配页。
 
 ```json
 {
@@ -379,7 +386,8 @@ the Rust signatures live in the crates' README.md files.
   "to": 8,
   "lastSeq": 15,
   "events": [ { "v": 1, "seq": 4, "id": "…", "ts": 1794787202098, "session": "…", "turn": 1, "step": 1, "type": "assistant/message", "payload": {"text":"…"} } ],
-  "nextAfter": 8
+  "nextAfter": 8,
+  "types": ["assistant/message", "session/start", "tool/call", "turn/end"]
 }
 ```
 
@@ -387,10 +395,17 @@ the Rust signatures live in the crates' README.md files.
   （`docs/contracts/events-v1.md` §2）。
 - 当 `after >= lastSeq` 时 `events` 可以是空的；那是 `200`，不是 `404`。
 - `from` 是返回的第一个 `seq`，`to` 是最后一个；页为空时两者都是 `0`。`nextAfter` 是客户端
-  继续翻页时要作为 `after` 传的值；它等于 `to`（空页时则是不变的 `after`）。
-- 超过上限的 `limit` 被截断到上限，而不是被拒绝。不是正整数的 `limit`，或不是非负整数的
-  `after`，是 `400 bad_request`（`"limit must be a positive integer"` /
-  `"after must be a non-negative integer"`）。
+  继续翻页时要作为 `after` 传的值：返回满页时它等于 `to`；筛选后的短页推进到
+  `lastSeq`；空的前向页在 `after < lastSeq` 时把 `nextAfter` 设为 `lastSeq`，否则保持
+  `after` 不变，让轮询者不再反复询问同一段空区间。向后页设为 `to`（空页时为 `lastSeq`）。
+- `types` 是整个日志里出现过的全部事件类型的排序列表，不受当前 `type`/`q` 筛选影响，
+  保证筛选后的客户端仍能展示完整的类型选择器。该字段在线上协议里是可选的，以兼容旧服务端。
+- 超过上限的 `limit` 被截断到上限，而不是被拒绝。不是正整数的 `limit`，不是非负整数的
+  `after`/`before`，`after > 0` 与 `before` 并用，或超长的 `type`/`q`，都是
+  `400 bad_request`（`"limit must be a positive integer"` /
+  `"after must be a non-negative integer"` / `"before must be a non-negative integer"` /
+  `"after and before cannot be combined"` / `"q must be at most 256 characters"` /
+  `"type must be at most 128 characters"`）。
 - 未知类型的事件原样返回（前向兼容）。
 
 ### 4.6 `POST /api/sessions/{id}/messages`
@@ -2892,9 +2907,11 @@ Sec-WebSocket-Protocol: h-agent.v1
 ```
 
 `ready` 在进程存在后发送一次。`output.data` 是合并后 PTY 字节流的带填充 base64，客户端
-必须先解码字节，再解释 UTF-8 或终端控制序列。监控线程观察到进程退出时发送 `exit`。关闭
-浏览器 socket 会杀掉 shell（`kill` 幂等），因此关掉的标签页不会留下看不见的 shell。PTY
-不写会话事件；要检查历史的客户端使用 §4.23 命令终端或事件日志。
+必须先解码字节，再解释 UTF-8 或终端控制序列。Web UI 把这条流交给按需加载的 xterm.js
+做完整 VT 模拟（颜色、光标定位、备用屏幕、鼠标选择与回滚），并保留有上限的原始回放记录，
+切换标签页回来时重放屏幕；轻量行缓冲仍作为零尺寸/回退渲染器。监控线程观察到进程退出时发送
+`exit`。关闭浏览器 socket 会杀掉 shell（`kill` 幂等），因此关掉的标签页不会留下看不见的
+shell。PTY 不写会话事件；要检查历史的客户端使用 §4.23 命令终端或事件日志。
 
 ### 4.101 `GET /api/sessions/{id}/guard`
 
@@ -2913,9 +2930,9 @@ Sec-WebSocket-Protocol: h-agent.v1
     "files": ["…/.claude/hooks.json"],
     "hooks": [
       {"event":"PreToolUse","command":"echo pre","matcher":"shell","timeoutSec":12,"active":true},
-      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":false}
+      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":true}
     ],
-    "notes": ["external hooks: SessionStart has no matching seam in this runtime yet; its hooks are skipped"]
+    "notes": []
   },
   "terminal": {"command": true, "interactive": true}
 }
@@ -2927,9 +2944,11 @@ Sec-WebSocket-Protocol: h-agent.v1
 - `externalHooks` 由 `h_agent_runtime::wiring::external_hooks::report` 生成：`files` 列出
   `.claude/hooks.json`、`.claude/settings.json`、`.claude/settings.local.json` 与
   `.codex/hooks.json` 中存在的文件（或单一的 `H_AGENT_HOOKS_CONFIG` 路径）。`hooks` 按
-  `event` 再按 `command` 排序；没有 matcher 时省略；`SessionStart`/`SubagentStart`/
-  `SubagentStop` 标记 `active: false`（尚无接缝）；`notes` 携带解析/读取警告与跳过说明，
-  排序并去重。
+  `event` 再按 `command` 排序；没有 matcher 时省略。七个事件均已接入：`PreToolUse`、
+  `PostToolUse`、`UserPromptSubmit`、`Stop`、`SessionStart`、`SubagentStart`、
+  `SubagentStop` 都报告 `active: true`；三个生命周期事件的 command hook 可注入额外上下文
+  （`SessionStart`/`SubagentStart`）或观察子代理结束（`SubagentStop`）。`notes` 只携带
+  解析/读取警告，排序并去重。
 - `terminal.command` 表示 §4.23 命令终端是否接入；`terminal.interactive` 表示 §4.100
   是否接入。两者都不表示当前会话一定能用 —— 只读会话的拒绝仍按路由生效。
 - 未知会话返回 `404 not_found`。该路由不写入任何内容，只接受 `GET`。

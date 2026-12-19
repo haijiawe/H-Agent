@@ -22,10 +22,10 @@ function report(overrides: Partial<SessionGuardReport> = {}): SessionGuardReport
           event: 'SubagentStart',
           command: 'node scripts/on-subagent.mjs',
           timeoutSec: 600,
-          active: false,
+          active: true,
         },
       ],
-      notes: ['2 hooks skipped: this kernel does not fire those events'],
+      notes: [],
     },
     terminal: { command: true, interactive: true },
     ...overrides,
@@ -77,8 +77,9 @@ describe('GuardPanel', () => {
     expect(view.container.textContent).toContain('匹配：fs_*');
     expect(view.container.textContent).toContain('超时 30 秒');
     expect(view.container.textContent).toContain('超时 600 秒');
-    expect(view.container.textContent).toContain('已跳过');
-    expect(view.container.textContent).toContain('2 hooks skipped');
+    expect(view.container.textContent).toContain('SubagentStart');
+    expect(view.container.textContent).toContain('node scripts/on-subagent.mjs');
+    expect(view.container.textContent).not.toContain('已跳过');
     expect(view.container.querySelectorAll('[data-testid="guard-hook-row"]')).toHaveLength(2);
     const pills = Array.from(view.container.querySelectorAll('[data-testid="guard-terminal-pill"]')).map(
       (pill) => pill.textContent,

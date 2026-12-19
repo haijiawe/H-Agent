@@ -761,6 +761,7 @@ export const EN_BY_ZH_CHROME: Record<string, string> = {
   "交互 PTY": "Interactive PTY",
   "结束": "Stop",
   "重启": "Restart",
+  "终端已就绪，可直接输入；支持全屏程序、颜色与鼠标选择。": "Terminal ready. Type directly; full-screen apps, colors, and mouse selection are supported.",
   "交互终端连接已断开；全权限本机会话才提供持久 PTY。": "The interactive terminal disconnected; a persistent PTY is only offered by full-access local sessions.",
 };
 export const EN_EXTRA_CHROME: Record<string, string> = {

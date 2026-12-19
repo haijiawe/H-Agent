@@ -109,6 +109,99 @@ pub(super) fn decode_cursor(text: &str) -> Option<(i64, String)> {
     Some((updated_at, id))
 }
 
+/// Server-side event filter for `GET /api/sessions/{id}/events`.
+///
+/// `kind` is an exact `type` match; `query` is a case-insensitive substring
+/// match over the verbatim serialized event (which includes seq, type and
+/// payload), mirroring what the inspector used to do in the browser.
+pub(super) struct EventFilter {
+    pub(super) kind: Option<String>,
+    pub(super) query: Option<String>,
+}
+
+impl EventFilter {
+    fn matches(&self, value: &Value) -> bool {
+        if let Some(kind) = self.kind.as_deref() {
+            let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
+            if event_type != kind {
+                return false;
+            }
+        }
+        if let Some(query) = self.query.as_deref() {
+            let needle = query.to_lowercase();
+            if !needle.is_empty() {
+                let matched = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|event_type| event_type.to_lowercase().contains(&needle))
+                    || value
+                        .get("seq")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|seq| seq.to_string().contains(&needle))
+                    || value.to_string().to_lowercase().contains(&needle);
+                if !matched {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// One filtered window plus the distinct event types across the whole log.
+///
+/// The log is scanned once either way (`visit_values` must see every record so
+/// an unknown version cannot hide behind a filtered page), so collecting the
+/// type list here costs no extra file pass.
+pub(super) fn read_event_window(
+    path: &Path,
+    after: Option<u64>,
+    before: Option<u64>,
+    limit: usize,
+    filter: &EventFilter,
+) -> Result<(Vec<(u64, Value)>, Vec<String>)> {
+    let mut types = std::collections::BTreeSet::new();
+    if let Some(before) = before {
+        let mut out: std::collections::VecDeque<(u64, Value)> =
+            std::collections::VecDeque::with_capacity(limit.min(1024));
+        visit_values(path, |value| {
+            if let Some(kind) = value.get("type").and_then(Value::as_str) {
+                types.insert(kind.to_string());
+            }
+            let Some(seq) = value.get("seq").and_then(Value::as_u64) else {
+                return Ok(());
+            };
+            if limit == 0 || seq >= before || !filter.matches(&value) {
+                return Ok(());
+            }
+            if out.len() == limit {
+                out.pop_front();
+            }
+            out.push_back((seq, value));
+            Ok(())
+        })?;
+        return Ok((out.into(), types.into_iter().collect()));
+    }
+    let after = after.unwrap_or(0);
+    let mut out = Vec::new();
+    visit_values(path, |value| {
+        if let Some(kind) = value.get("type").and_then(Value::as_str) {
+            types.insert(kind.to_string());
+        }
+        if out.len() >= limit {
+            return Ok(());
+        }
+        let Some(seq) = value.get("seq").and_then(Value::as_u64) else {
+            return Ok(());
+        };
+        if seq > after && filter.matches(&value) {
+            out.push((seq, value));
+        }
+        Ok(())
+    })?;
+    Ok((out, types.into_iter().collect()))
+}
+
 pub(super) fn read_raw_events(path: &Path, after: u64, limit: usize) -> Result<Vec<(u64, Value)>> {
     let values = read_values_after(path, after, limit)?;
     let mut out = Vec::new();
@@ -121,21 +214,6 @@ pub(super) fn read_raw_events(path: &Path, after: u64, limit: usize) -> Result<V
     Ok(out)
 }
 
-pub(super) fn read_raw_events_before(
-    path: &Path,
-    before: u64,
-    limit: usize,
-) -> Result<Vec<(u64, Value)>> {
-    let values = read_values_before(path, before, limit)?;
-    let mut out = Vec::new();
-    for value in values {
-        let Some(seq) = value.get("seq").and_then(Value::as_u64) else {
-            continue;
-        };
-        out.push((seq, value));
-    }
-    Ok(out)
-}
 
 // ---------------------------------------------------------------------------
 // Mutations. Every one appends through its session's write lock; nothing about a

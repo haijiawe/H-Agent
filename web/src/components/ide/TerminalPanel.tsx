@@ -13,6 +13,9 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   MutableRefObject,
 } from 'react';
+import type { Terminal as XTerminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
 import { TerminalStore } from '../../state/workspace/terminal';
 import type { TerminalConnect, TerminalState } from '../../state/workspace/terminal';
 import { PtyStore } from '../../state/workspace/pty';
@@ -164,9 +167,16 @@ function PtyScreen({ store }: { store: PtyStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const screenRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const xtermHostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<XTerminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const stickRef = useRef(true);
   const composingRef = useRef(false);
+  /** Real browsers get the full VT emulator; jsdom and zero-size mounts keep
+   * the lightweight line renderer so the panel still shows output. */
+  const [native, setNative] = useState(false);
+  const nativeFailedRef = useRef(false);
 
   useEffect(() => {
     store.start();
@@ -174,23 +184,34 @@ function PtyScreen({ store }: { store: PtyStore }) {
 
   useEffect(() => {
     scrollToTail(screenRef.current, stickRef);
-  }, [state.lines, state.cursorRow, state.cursorCol]);
+  }, [native, state.lines, state.cursorRow, state.cursorCol]);
 
   useEffect(() => {
-    if (state.status === 'ready') inputRef.current?.focus();
-  }, [state.status]);
+    if (state.status !== 'ready') return;
+    if (native) termRef.current?.focus();
+    else inputRef.current?.focus();
+  }, [native, state.status]);
 
-  // The pseudoconsole gets the panel's real character grid when the browser
-  // can measure it; jsdom returns a zero rect and skips this path.
+  // Measure first: a zero rect (jsdom, hidden tab) keeps the fallback renderer
+  // and skips both xterm and resize frames until the panel is actually visible.
   useEffect(() => {
     const node = bodyRef.current;
     if (node === null || typeof ResizeObserver === 'undefined') return;
     const update = (): void => {
       const rect = node.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const cols = Math.floor((rect.width - 20) / 7.8);
-      const rows = Math.floor((rect.height - 16) / 18);
-      store.resize(cols, rows);
+      if (xtermHostRef.current === null) {
+        if (!nativeFailedRef.current) setNative(true);
+        return;
+      }
+      try {
+        fitRef.current?.fit();
+        const term = termRef.current;
+        if (term !== null) store.resize(term.cols, term.rows);
+      } catch {
+        // A hidden or detached host has no geometry to fit; the next observer
+        // callback retries when it becomes visible.
+      }
     };
     update();
     const observer = new ResizeObserver(update);
@@ -198,13 +219,101 @@ function PtyScreen({ store }: { store: PtyStore }) {
     return () => {
       observer.disconnect();
     };
-  }, [store]);
+  }, [store, native]);
+
+  // Mount the VT emulator once the host has geometry. Output arrives as raw
+  // decoded text (colors, alternate screen, cursor moves and mouse reports all
+  // intact); a bounded replay transcript restores output when the tab returns.
+  // xterm is loaded on demand so the fallback path and initial bundle stay
+  // small; if the chunk cannot load the line renderer keeps working.
+  useEffect(() => {
+    if (!native) return;
+    const host = xtermHostRef.current;
+    if (host === null) return;
+    let disposed = false;
+    let cleanup: (() => void) | null = null;
+    void (async () => {
+      try {
+        const [xtermMod, fitMod] = await Promise.all([
+          import('@xterm/xterm'),
+          import('@xterm/addon-fit'),
+        ]);
+        if (disposed) return;
+        const styles = window.getComputedStyle(host);
+        const color = (name: string, fallback: string): string =>
+          styles.getPropertyValue(name).trim() || fallback;
+        const term = new xtermMod.Terminal({
+          cursorBlink: true,
+          convertEol: false,
+          scrollback: 5000,
+          fontSize: 13,
+          lineHeight: 1.2,
+          fontFamily:
+            styles.fontFamily ||
+            '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+          theme: {
+            background: color('--bg-sunken', '#111418'),
+            foreground: color('--text', '#e6e8ec'),
+            cursor: color('--accent', '#7aa2f7'),
+            cursorAccent: color('--bg-sunken', '#111418'),
+            selectionBackground: 'rgba(122, 162, 247, 0.35)',
+          },
+        });
+        const fit = new fitMod.FitAddon();
+        term.loadAddon(fit);
+        term.open(host);
+        termRef.current = term;
+        fitRef.current = fit;
+        const replay = store.snapshotOutput();
+        if (replay !== '') term.write(replay);
+        const offOutput = store.onOutput((data) => term.write(data));
+        const offReset = store.onReset(() => {
+          term.reset();
+          term.clear();
+        });
+        const dataSub = term.onData((data) => {
+          store.sendInput(data);
+        });
+        const fitNow = (): void => {
+          try {
+            fit.fit();
+            store.resize(term.cols, term.rows);
+          } catch {
+            // Zero geometry: the observer fits again once the panel is visible.
+          }
+        };
+        fitNow();
+        const observer =
+          typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fitNow);
+        observer?.observe(host);
+        if (store.getSnapshot().status === 'ready') term.focus();
+        cleanup = () => {
+          offOutput();
+          offReset();
+          dataSub.dispose();
+          observer?.disconnect();
+          fitRef.current = null;
+          termRef.current = null;
+          term.dispose();
+        };
+      } catch {
+        if (disposed) return;
+        nativeFailedRef.current = true;
+        setNative(false);
+      }
+    })();
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
+  }, [native, store]);
 
   // The parent owns the store's lifetime: leaving the interactive tab keeps the
   // shell alive so switching back resumes the same transcript.
 
   function focusInput(): void {
-    inputRef.current?.focus();
+    if (native) termRef.current?.focus();
+    else inputRef.current?.focus();
   }
 
   function onScreenScroll(): void {
@@ -234,7 +343,7 @@ function PtyScreen({ store }: { store: PtyStore }) {
   return (
     <div className="wb-pty" ref={bodyRef}>
       <div
-        className="wb-pty-screen"
+        className={'wb-pty-screen' + (native ? ' is-native' : '')}
         ref={screenRef}
         onScroll={onScreenScroll}
         onMouseDown={focusInput}
@@ -242,7 +351,10 @@ function PtyScreen({ store }: { store: PtyStore }) {
         aria-label={ui('terminal.pty.screen')}
         data-testid="pty-screen"
       >
-        {state.lines.map((line, index) => {
+        {native ? (
+          <div className="wb-pty-xterm" ref={xtermHostRef} data-testid="pty-xterm" />
+        ) : null}
+        {!native && state.lines.map((line, index) => {
           const cursorHere =
             state.status === 'ready' &&
             state.cursorVisible &&
@@ -267,7 +379,7 @@ function PtyScreen({ store }: { store: PtyStore }) {
             </div>
           );
         })}
-        {!hasOutput && state.status !== 'exited' ? (
+        {!native && !hasOutput && state.status !== 'exited' ? (
           <p className={state.status === 'dead' ? 'wb-term-hint is-dead' : 'wb-term-hint'}>
             {state.status === 'dead'
               ? state.notice ?? ui('terminal.pty.unavailableHint')
@@ -282,6 +394,7 @@ function PtyScreen({ store }: { store: PtyStore }) {
           {state.notice}
         </p>
       ) : null}
+      {!native ? (
       <div className="wb-pty-inputrow">
         <span className="wb-term-prompt" aria-hidden="true">
           ›
@@ -317,6 +430,12 @@ function PtyScreen({ store }: { store: PtyStore }) {
           }}
         />
       </div>
+      ) : null}
+      {native && state.status === 'ready' ? (
+        <p className="wb-pty-native-hint" aria-hidden="true">
+          {ui('terminal.pty.nativeHint')}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -96,6 +96,10 @@ pub struct BuildOptions<'a> {
     /// from the model's side. Naming the class makes the host say what the tool
     /// does, and the policy derives the rest.
     pub extra: Vec<(Arc<dyn Tool>, Class)>,
+    /// Host-level hooks that also travel into delegated children (the external
+    /// command-hook bridge is loaded here by the CLI and web hosts). Plugin
+    /// hooks are appended by wiring before children inherit the set.
+    pub hooks: h_agent_agent::Hooks,
 }
 
 impl<'a> BuildOptions<'a> {
@@ -136,6 +140,7 @@ impl<'a> BuildOptions<'a> {
                 asker: None,
                 middleware: None,
                 extra: Vec::new(),
+                hooks: h_agent_agent::Hooks::none(),
             },
         }
     }
@@ -240,6 +245,12 @@ impl<'a> BuildOptionsBuilder<'a> {
     /// order they are registered in, which only matters for error messages.
     pub fn tool(mut self, tool: Arc<dyn Tool>, class: Class) -> Self {
         self.options.extra.push((tool, class));
+        self
+    }
+
+    /// Host-level hooks inherited by delegated children.
+    pub fn hooks(mut self, hooks: h_agent_agent::Hooks) -> Self {
+        self.options.hooks = hooks;
         self
     }
 

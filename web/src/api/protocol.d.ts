@@ -236,6 +236,7 @@ export interface EventsPage {
   lastSeq: number;
   events: unknown[];
   nextAfter: number;
+  types?: string[];
 }
 
 export interface Attachment {

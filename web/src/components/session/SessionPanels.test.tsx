@@ -88,7 +88,7 @@ describe('session guard and inspector entry points', () => {
     );
     await waitFor(() => view.container.querySelector('[data-testid="inspector-list"]') !== null);
     expect(view.container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('会话检查器');
-    expect(api.events).toHaveBeenCalledWith('s-1', 0, 200, Number.MAX_SAFE_INTEGER);
+    expect(api.events).toHaveBeenCalledWith('s-1', 0, 200, Number.MAX_SAFE_INTEGER, undefined);
     view.unmount();
   });
 });

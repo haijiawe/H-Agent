@@ -407,12 +407,16 @@ and a reader must not invent `never` or `always`.
 ### 4.5 `GET /api/sessions/{id}/events`
 
 Query: `after` (exclusive `seq`, default `0`), `limit` (default 100, max 1000),
-`before` (exclusive `seq`, optional; must be `0`/absent when `after > 0`).
+`before` (exclusive `seq`, optional; must be `0`/absent when `after > 0`),
+`type` (optional exact event type, max 128 chars), and `q` (optional
+case-insensitive substring over the verbatim event — seq, type and payload —
+max 256 chars). Empty or whitespace-only `type`/`q` are treated as absent.
 
 Forward and backward are the same route: without `before` it reads from `after`
-upward (the resync path); with `before` it reads the last `limit` events below
-that seq, still ascending, so a reader can prepend an older page. `from > 1`
-means an older page exists.
+upward (the resync path); with `before` it reads the last `limit` matching
+events below that seq, still ascending, so a reader can prepend an older page.
+When a filter is active only matching events occupy the page; `from > 1` means
+an older matching page may exist.
 
 ```json
 {
@@ -421,7 +425,8 @@ means an older page exists.
   "to": 8,
   "lastSeq": 15,
   "events": [ { "v": 1, "seq": 4, "id": "…", "ts": 1794787202098, "session": "…", "turn": 1, "step": 1, "type": "assistant/message", "payload": {"text":"…"} } ],
-  "nextAfter": 8
+  "nextAfter": 8,
+  "types": ["assistant/message", "session/start", "tool/call", "turn/end"]
 }
 ```
 
@@ -430,13 +435,20 @@ means an older page exists.
 - `events` may be empty when `after >= lastSeq`; that is `200`, not `404`.
 - `from` is the first returned `seq`, `to` the last; both `0` when the page is
   empty. `nextAfter` is what the client passes as `after` to continue; it equals
-  `to` (or `after`, unchanged, for an empty page).
+  `to` when a full page was returned. A short filtered page advances to
+  `lastSeq`, and an empty forward page sets `nextAfter` to `lastSeq` (when
+  `after < lastSeq`) or keeps `after` unchanged, so a poller stops asking the
+  same empty range. Backward pages set it to `to` (or `lastSeq` when empty).
+- `types` is the sorted list of every event type present in the whole log,
+  independent of the active `type`/`q` filter, so a filtered client keeps a full
+  type picker. It is optional on the wire for compatibility with older servers.
 - `limit` above the maximum is clamped, not rejected. A `limit` that is not a
   positive integer, an `after` or `before` that is not a non-negative integer,
-  or `after > 0` combined with `before`, is `400 bad_request` (`"limit must be a
-  positive integer"` / `"after must be a non-negative integer"` /
-  `"before must be a non-negative integer"` / `"after and before cannot be
-  combined"`).
+  `after > 0` combined with `before`, or an over-long `type`/`q`, is
+  `400 bad_request` (`"limit must be a positive integer"` / `"after must be a
+  non-negative integer"` / `"before must be a non-negative integer"` /
+  `"after and before cannot be combined"` / `"q must be at most 256 characters"`
+  / `"type must be at most 128 characters"`).
 - Events of unknown types are returned unchanged (forward compatibility).
 
 ### 4.6 `POST /api/sessions/{id}/messages`
@@ -3392,7 +3404,11 @@ Server to client frames, all carrying `"protocol": 1`:
 
 `ready` is sent once, after the process exists. `output.data` is padded base64
 of the merged PTY byte stream, so the client decodes bytes before interpreting
-UTF-8 or terminal control sequences. `exit` is sent when the monitor observes
+UTF-8 or terminal control sequences. The Web UI feeds that stream to xterm.js
+(loaded on demand) for full VT emulation — colors, cursor addressing, alternate
+screen, mouse selection and scrollback — and keeps a bounded raw transcript so
+switching tabs replays the screen; a lightweight line buffer remains as the
+zero-size/fallback renderer. `exit` is sent when the monitor observes
 the process exit. Closing the browser socket kills the shell (`kill` is
 idempotent), so a closed tab cannot leave an unseen shell behind. The PTY writes
 no session events; a client inspecting history uses the command terminal §4.23
@@ -3416,9 +3432,9 @@ session inspector:
     "files": ["…/.claude/hooks.json"],
     "hooks": [
       {"event":"PreToolUse","command":"echo pre","matcher":"shell","timeoutSec":12,"active":true},
-      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":false}
+      {"event":"SessionStart","command":"echo start","timeoutSec":600,"active":true}
     ],
-    "notes": ["external hooks: SessionStart has no matching seam in this runtime yet; its hooks are skipped"]
+    "notes": []
   },
   "terminal": {"command": true, "interactive": true}
 }
@@ -3431,9 +3447,12 @@ session inspector:
   `files` lists the existing files among `.claude/hooks.json`,
   `.claude/settings.json`, `.claude/settings.local.json` and
   `.codex/hooks.json` (or the single `H_AGENT_HOOKS_CONFIG` path). `hooks` is
-  sorted by `event` then `command`, with `matcher` omitted when absent and
-  `active: false` for `SessionStart`/`SubagentStart`/`SubagentStop` (no seam
-  yet); `notes` carries parse/read warnings and skip notes, sorted and
+  sorted by `event` then `command`, with `matcher` omitted when absent. All
+  seven events are live: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`,
+  `Stop`, `SessionStart`, `SubagentStart` and `SubagentStop` report
+  `active: true`; command hooks in the three lifecycle events may inject
+  additional context (`SessionStart`/`SubagentStart`) or observe child stops
+  (`SubagentStop`). `notes` carries parse/read warnings only, sorted and
   deduplicated.
 - `terminal.command` reports whether the §4.23 command terminal is wired;
   `terminal.interactive` reports whether §4.100 is wired. Neither says the

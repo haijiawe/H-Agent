@@ -23,7 +23,7 @@ use h_agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, ba
 use h_agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
 use h_agent_protocol::*;
 use h_agent_session::{
-    read_values_after, read_values_before, title_from_text, visit_values, Blobs, Store, Tail,
+    read_values_after, title_from_text, visit_values, Blobs, Store, Tail,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;

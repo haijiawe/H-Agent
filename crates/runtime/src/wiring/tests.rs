@@ -845,6 +845,7 @@ fn build_options<'a>(cfg: &'a Config, data_dir: &Path, workspace: &str) -> Build
         // These tests describe the built-in set; a test that wants an extra
         // pushes it here and says so.
         extra: Vec::new(),
+        hooks: h_agent_agent::Hooks::none(),
     }
 }
 

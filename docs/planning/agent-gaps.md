@@ -572,3 +572,15 @@ DSH 脚本钩子契约按本树“工作流是文档、脚本是 PTC”的设计
 | 测试 | `crates/subagent/tests/fork.rs`、`crates/team/tests/board.rs`、`crates/team/tests/run.rs`、`crates/cli/src/collaboration/team_cmd.rs`、`runtime/src/bridges/mod.rs` tests | 已覆盖：fork 只复制已完成轮次、一次性快照、缺父日志拒绝、空父轮次、父 structured_output/usage 不泄漏、子回合/文本/timing 不含复制父回合、父压缩摘要复制及 replaces 映射；团队两个 Board 实例并发写不丢更新、独立 Board 并发认领只有一个赢家、租约过期回收/stale complete 拒绝/续租只碰指定 owner 且不动 revision、Plan 回收过期认领、长任务心跳防回收；动态认领/作用域告警、pull 与 leaseMs schema、CLI `--pull`/`--lease-ms` 解析 |
 
 **产品默认值（已落地）**：`subagent.maxDepth` 默认 2、`subagent.maxActive` 默认 1、`team.maxParallel` 默认 4；显式设为 0 仍分别关闭 `subagent` 工具、退回子代理包默认（一次一个）、关闭 `team` 工具。非零默认值会写入序列化结果，显式 0 也会写出并原样读回，避免“关掉后在重新保存时变回默认”。同时把子代理/团队子执行器的注册表句柄改为 `Weak`（`Executor::new_weak`），避免工具注册表与子执行器互相持有形成环、在默认开启后让宿主和会话租约无法释放。本轮未新增事件类型、未改契约用例。
+
+
+## 2026-12-19 四项通用能力收口
+
+按“DSH 是逻辑行为基准，本树走通用路子”的口径补齐任何宿主都需要的通用能力；不照搬 DSH 产品包。
+
+| 能力 | 承载符号 | 状态与边界 |
+|---|---|---|
+| 外部 Hook 生命周期 | `crates/agent/src/events/hooks.rs` `SessionStart`/`SubagentStart`/`SubagentStop` + `HookOutcome::Context`、`crates/runtime/src/wiring/external_hooks.rs`、`crates/subagent/src/runner/runner.rs`、`crates/agent/src/loop/agent/{lifecycle,step,turn}.rs` | 已实现：七个外部 Hook 事件全部 `active:true`；`SessionStart` 按 `turns` 空/非空区分 `startup`/`resume`，`SubagentStart`/`SubagentStop` 覆盖执行、续跑、唤醒与外部 ProcessBackend 子代理；`SessionStart`/`SubagentStart` 的 `additionalContext` 作为临时 `[hook context]` 注入下一次请求（不写会话日志），`SubagentStop` 仅观察；生命周期 fail-open。边界：插件 hooks 在这三个阶段 inert，只有外部 command hooks 生效 |
+| 浏览器完整终端模拟 | `web/src/components/ide/TerminalPanel.tsx`、`web/src/state/workspace/pty.ts`、`@xterm/xterm` + `@xterm/addon-fit` | 已实现：真实布局下按需加载 xterm 完整 VT（颜色、光标/备用屏幕、TUI、鼠标选择、5000 行回滚），FitAddon 发送真实 `resize`，`PtyStore` 保留 256 KiB 原始输出用于重放并在清屏/重启时通知 reset；零尺寸/jsdom 或 chunk 加载失败回退轻量行缓冲。边界：无鼠标上报扩展协议开关 UI、无 sixel/图片协议 |
+| 事件检查器服务端筛选与推送 | `GET /api/sessions/{id}/events` 的 `q`/`type`/`types`、`web/src/api/core/eventStream.ts`、`SessionInspector.tsx` | 已实现：`q` 大小写不敏感匹配原样事件（≤256 字符），`type` 精确匹配（≤128 字符），`before`/`after` 分页均支持筛选，响应带不受筛选影响的 `types` 候选；筛选短页/空页推进 `nextAfter` 到 `lastSeq`。前端用会话事件流 WebSocket 推送替代 2 秒轮询（复用 `SessionStream` 重连与游标），暂停时只累加“有新事件”徽标，恢复跟随时追平；搜索 220ms 防抖 |
+| 真实 PTY 验收与门禁 | `crates/exec/tests/pty.rs`、全量 Rust/前端/脚本门禁 | 验收范围与结果见本轮提交说明；Windows 非控制台进程无法创建 ConPTY（`HRESULT 0x80070006`）时真实 PTY 需要桌面终端或 Linux 主机 |

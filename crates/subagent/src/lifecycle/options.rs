@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use h_agent_agent::{Cancel, RunCoordinator, ToolRunner};
+use h_agent_agent::{Cancel, Hooks, RunCoordinator, ToolRunner};
 use h_agent_core::{Error, ErrorKind, Result};
 use h_agent_llm::{Provider, ToolSpec};
 use h_agent_tool::{Approver, Limits, Policy};
@@ -213,6 +213,10 @@ pub struct Options {
     /// A pre-minted child id, used when a control surface has already recorded
     /// the catalog row before the child starts. Empty means "mint one now".
     pub child_id: String,
+    /// Agent hooks inherited by children (plugin hooks plus the host's
+    /// external-hook bridge). The runner also fires the subagent-start/stop
+    /// lifecycle edges on this set around each child run.
+    pub hooks: Hooks,
 }
 
 impl Options {
@@ -254,6 +258,7 @@ impl Options {
             providers: crate::providers::Providers::new(),
             backend_name: None,
             child_id: String::new(),
+            hooks: Hooks::none(),
         }
     }
 

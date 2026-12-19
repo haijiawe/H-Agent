@@ -131,6 +131,7 @@ impl Agent {
             Ok(s) => s,
             Err(e) => return (RunResult::default(), Some(e)),
         };
+        self.ensure_session_start_hook(&snap);
         // The model boundary, written before anything this turn appends. A
         // session-scoped fact (turn 0): which model was in force is not a
         // property of a turn, and a host rebuilt against another model must be

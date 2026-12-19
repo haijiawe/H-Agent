@@ -17,7 +17,8 @@ function run(mutator) {
   const rust = path.join(dir, 'protocol.rs');
   const ts = path.join(dir, 'protocol.ts');
   fs.copyFileSync(rustPath, rust);
-  fs.writeFileSync(ts, mutator(fs.readFileSync(tsPath, 'utf8')));
+  // Normalize CRLF so the mutation patterns match on Windows checkouts too.
+  fs.writeFileSync(ts, mutator(fs.readFileSync(tsPath, 'utf8').replace(/\r\n/g, '\n')));
   try {
     return spawnSync(process.execPath, [script], {
       cwd: root,

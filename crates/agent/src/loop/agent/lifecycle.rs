@@ -60,7 +60,51 @@ impl Agent {
             system_checked: AtomicBool::new(false),
             image_offloads: Mutex::new(None),
             last_system: Mutex::new(String::new()),
+            session_started: AtomicBool::new(false),
+            hook_contexts: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Queue hook context (or any host-provided context) to be sent once as a
+    /// user message at the start of the next model step.
+    pub fn inject_context(&self, text: impl Into<String>) {
+        let text = text.into();
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut queue = self
+            .hook_contexts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.push(text);
+    }
+
+    /// Fire `session-start` once per Agent instance, after the session log has
+    /// been ensured. Errors stay fail-open, matching the external hook bridge:
+    /// a broken observability script must not make a session unusable.
+    pub(super) fn ensure_session_start_hook(&self, snap: &h_agent_session::projection::Snapshot) {
+        if self.opt.hooks.is_empty() || self.session_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let source = if snap.turns.is_empty() {
+            "startup"
+        } else {
+            "resume"
+        };
+        if let Ok(contexts) = self.opt.hooks.run_session_start(&self.opt.session_id, source) {
+            for text in contexts {
+                self.inject_context(text);
+            }
+        }
+    }
+
+    /// Take queued hook context for the first step of a turn.
+    pub(super) fn take_hook_contexts(&self) -> Vec<String> {
+        let mut queue = self
+            .hook_contexts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *queue)
     }
 
     /// A handle callers use to cancel an in-flight turn.

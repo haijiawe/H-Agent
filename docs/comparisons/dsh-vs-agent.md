@@ -277,7 +277,7 @@ agent 自己的六项 bench（`bench -strict` 三平台全绿）记录：`fsync`
 
 **选 agent**：需要单文件分发、毫秒启动、可预测的内存、编译期可验证的边界、契约驱动的行为一致性（同一份 conformance 语料锁住事件与 HTTP 形状）、或者要把 harness 嵌进别的系统里当库用。
 
-agent 刻意不买的东西写在 `docs/decisions/09-platform-tier.md` §6：桌面壳、xterm 终端、ACP agent 协议、Office 渲染、图片生成模型——这些是 DSH 的**表面**，不是能力。Office 已改成原生 Rust CLI（DOCX/XLSX 读写、PPTX 标题/要点；图片、模板、备注、PDF 转换仍明确拒绝），不再是 Python skill + 程序探测。
+agent 刻意不买的东西写在 `docs/decisions/09-platform-tier.md` §6：桌面壳、独立终端应用包装、ACP agent 协议、Office 渲染、图片生成模型——这些是 DSH 的**表面**，不是能力；浏览器工作台内的 PTY 已配完整 VT 模拟（按需加载 xterm.js），但不会做成独立终端产品。Office 已改成原生 Rust CLI（DOCX/XLSX 读写、PPTX 标题/要点；图片、模板、备注、PDF 转换仍明确拒绝），不再是 Python skill + 程序探测。
 
 ## 12. 证据索引
 

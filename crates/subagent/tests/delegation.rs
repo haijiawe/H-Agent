@@ -790,3 +790,65 @@ fn wait_until<F: Fn() -> bool>(f: F) {
     }
     panic!("condition never became true");
 }
+
+#[test]
+fn lifecycle_hooks_fire_and_inject_context_into_the_child() {
+    let dir = TempDir::new("hooks-lifecycle");
+    let provider = Arc::new(ScriptedProvider::new(vec![text_response("done")]));
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut hooks = h_agent_agent::Hooks::none();
+    let log = Arc::clone(&seen);
+    hooks.push(h_agent_agent::Hook::new("probe", move |call| match call {
+        h_agent_agent::HookCall::SessionStart { source, .. } => {
+            log.lock().unwrap().push(format!("session:{source}"));
+            Ok(h_agent_agent::HookOutcome::Context("session brief".into()))
+        }
+        h_agent_agent::HookCall::SubagentStart { session, parent, .. } => {
+            log.lock()
+                .unwrap()
+                .push(format!("child-start:{parent}->{session}"));
+            Ok(h_agent_agent::HookOutcome::Context("child brief".into()))
+        }
+        h_agent_agent::HookCall::SubagentStop {
+            session, reason, ..
+        } => {
+            log.lock().unwrap().push(format!("child-stop:{session}:{reason}"));
+            Ok(h_agent_agent::HookOutcome::Unchanged)
+        }
+        _ => Ok(h_agent_agent::HookOutcome::Unchanged),
+    }));
+    let mut opt = Options::new(
+        provider.clone(),
+        dir.path(),
+        dir.path().join("workspace").to_string_lossy().into_owned(),
+        "test-model",
+    );
+    opt.now = Arc::new(|| FIXED_NOW_MS);
+    opt.clock = Arc::new(|| FIXED_NOW_MS);
+    opt.parent_session_id = "parent-1".to_string();
+    opt.hooks = hooks;
+    let runner = Arc::new(Runner::new(opt).expect("runner"));
+
+    let res = call_tool(&runner, "call-hooks", json!({"prompt": "do the task"}));
+    assert!(res.is_ok(), "{res:?}");
+    let id = only_child(&dir);
+    let events = seen.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        vec![
+            format!("child-start:parent-1->{id}"),
+            "session:startup".to_string(),
+            format!("child-stop:{id}:completed"),
+        ],
+        "{events:?}"
+    );
+    let request = &provider.requests()[0];
+    let joined = request
+        .messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("child brief"), "{joined}");
+    assert!(joined.contains("session brief"), "{joined}");
+}

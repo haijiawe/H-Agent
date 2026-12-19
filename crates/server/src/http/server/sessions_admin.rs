@@ -896,6 +896,33 @@ impl Server {
             1000,
             "limit must be a positive integer",
         )?;
+        let q = match request.query("q") {
+            None => None,
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.chars().count() > 256 {
+                    return Err(ApiFailure::bad("q must be at most 256 characters"));
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+        };
+        let kind = match request.query("type") {
+            None => None,
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.chars().count() > 128 {
+                    return Err(ApiFailure::bad("type must be at most 128 characters"));
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+        };
+        let filter = EventFilter { kind, query: q };
         let mut page = EventsPage {
             session_id: id.to_string(),
             from: 0,
@@ -903,12 +930,14 @@ impl Server {
             last_seq: state.last_seq,
             events: Vec::new(),
             next_after: after,
+            types: None,
         };
         if let Some(before) = before {
-            // 向前读：取 before 之前最后 limit 条，按 seq 升序，让客户端能
-            // prepend 到已有事件前面。`from > 1` 就是还有更早一页的判据。
-            let records = read_raw_events_before(&state.path, before, limit)
+            // 向前读：取 before 之前最后 limit 条匹配事件，按 seq 升序，让客户端能
+            // prepend 到已有事件前面。`from > 1` 就是可能还有更早一页的判据。
+            let (records, types) = read_event_window(&state.path, None, Some(before), limit, &filter)
                 .map_err(|_| fold_failure(FoldError::Read))?;
+            page.types = Some(types);
             if records.is_empty() {
                 page.next_after = state.last_seq;
                 return Ok(Response::json(200, &page));
@@ -920,17 +949,27 @@ impl Server {
             return Ok(Response::json(200, &page));
         }
         if after >= state.last_seq {
+            let (_, types) = read_event_window(&state.path, Some(after), None, 0, &filter)
+                .map_err(|_| fold_failure(FoldError::Read))?;
+            page.types = Some(types);
             return Ok(Response::json(200, &page));
         }
-        let records = read_raw_events(&state.path, after, limit)
+        let (records, types) = read_event_window(&state.path, Some(after), None, limit, &filter)
             .map_err(|_| fold_failure(FoldError::Read))?;
+        page.types = Some(types);
         if records.is_empty() {
             page.next_after = state.last_seq;
             return Ok(Response::json(200, &page));
         }
         page.from = records.first().map(|record| record.0).unwrap_or(0);
         page.to = records.last().map(|record| record.0).unwrap_or(0);
-        page.next_after = page.to;
+        // A short filtered page means the scan reached the log tail; advancing
+        // the cursor to lastSeq lets a poller stop instead of re-asking forever.
+        page.next_after = if records.len() < limit {
+            state.last_seq
+        } else {
+            page.to
+        };
         page.events = records.into_iter().map(|(_, value)| value).collect();
         Ok(Response::json(200, &page))
     }

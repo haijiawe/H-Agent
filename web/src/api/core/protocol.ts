@@ -535,6 +535,8 @@ export interface EventsPage {
   events: unknown[];
   /** Values above 2^53 lose precision in JavaScript (Number.MAX_SAFE_INTEGER). */
   nextAfter: number;
+  /** Distinct event types in the whole log (not narrowed by `type`/`q`). */
+  types?: string[];
 }
 
 /**

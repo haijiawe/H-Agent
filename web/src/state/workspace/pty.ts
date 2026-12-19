@@ -136,6 +136,10 @@ export interface PtyStoreOptions {
   rows?: number;
 }
 
+/** Raw replay buffer cap: enough for a working session without unbounded
+ * memory growth in a long-lived shell. */
+const MAX_TRANSCRIPT_CHARS = 256 * 1024;
+
 const MIN_COLS = 20;
 const MAX_COLS = 400;
 const MIN_ROWS = 5;
@@ -149,6 +153,11 @@ export class PtyStore {
   private readonly sessionId: string;
   private readonly connect: PtyConnect;
   private readonly listeners = new Set<() => void>();
+  /** Raw decoded output stream for the full terminal emulator. */
+  private readonly outputListeners = new Set<(data: string) => void>();
+  /** Fires when the screen is reset (new shell or explicit clear). */
+  private readonly resetListeners = new Set<() => void>();
+  private transcript = '';
   private readonly buffer: PtyBuffer;
   private decoder = new TextDecoder('utf-8');
   private state: PtyState;
@@ -205,6 +214,48 @@ export class PtyStore {
 
   getSnapshot = (): PtyState => this.state;
 
+  /** Subscribe to raw decoded output (including ANSI control sequences). */
+  onOutput(listener: (data: string) => void): () => void {
+    this.outputListeners.add(listener);
+    return () => {
+      this.outputListeners.delete(listener);
+    };
+  }
+
+  /** Subscribe to screen resets: a fresh shell replaced the old one, or the
+   * operator cleared the screen. */
+  onReset(listener: () => void): () => void {
+    this.resetListeners.add(listener);
+    return () => {
+      this.resetListeners.delete(listener);
+    };
+  }
+
+  /** Bounded raw transcript since the last reset, for replaying into a newly
+   * mounted terminal emulator. */
+  snapshotOutput(): string {
+    return this.transcript;
+  }
+
+  private emitOutput(data: string): void {
+    if (data === '') return;
+    this.transcript += data;
+    if (this.transcript.length > MAX_TRANSCRIPT_CHARS) {
+      const cut = this.transcript.length - MAX_TRANSCRIPT_CHARS;
+      const nextLine = this.transcript.indexOf('\n', cut);
+      this.transcript =
+        nextLine >= 0 && nextLine < this.transcript.length - 1
+          ? this.transcript.slice(nextLine + 1)
+          : this.transcript.slice(cut);
+    }
+    for (const listener of this.outputListeners) listener(data);
+  }
+
+  private resetScreen(): void {
+    this.transcript = '';
+    for (const listener of this.resetListeners) listener();
+  }
+
   /** Idempotent; the component calls this when switching to interactive mode. */
   start(): void {
     if (this.started) return;
@@ -217,6 +268,7 @@ export class PtyStore {
     const generation = ++this.generation;
     this.decoder = new TextDecoder('utf-8');
     this.buffer.reset();
+    this.resetScreen();
     this.emit({ status: 'connecting', notice: null, pid: null, exitCode: null });
     let link: PtyLink;
     try {
@@ -254,13 +306,17 @@ export class PtyStore {
         const decoded = this.decoder.decode(bytes, { stream: true });
         if (decoded !== '') {
           this.buffer.write(decoded);
+          this.emitOutput(decoded);
           this.emit();
         }
         break;
       }
       case 'exit': {
         const tail = this.decoder.decode();
-        if (tail !== '') this.buffer.write(tail);
+        if (tail !== '') {
+          this.buffer.write(tail);
+          this.emitOutput(tail);
+        }
         this.emit({ status: 'exited', exitCode: frame.exitCode });
         break;
       }
@@ -316,6 +372,7 @@ export class PtyStore {
 
   clearScreen(): void {
     this.buffer.reset();
+    this.resetScreen();
     this.emit();
   }
 }

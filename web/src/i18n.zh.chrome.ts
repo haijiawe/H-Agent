@@ -1011,5 +1011,6 @@ export const ZH_CHROME: Record<string, string> = {
   "terminal.pty.interactiveMode": "交互 PTY",
   "terminal.pty.stop": "结束",
   "terminal.pty.restart": "重启",
+  "terminal.pty.nativeHint": "终端已就绪，可直接输入；支持全屏程序、颜色与鼠标选择。",
   "交互终端连接已断开；全权限本机会话才提供持久 PTY。": "交互终端连接已断开；全权限本机会话才提供持久 PTY。",
 };

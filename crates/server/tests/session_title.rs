@@ -439,3 +439,120 @@ fn a_restart_refolds_the_same_title_from_the_log_alone() {
     entries.sort();
     assert_eq!(entries, vec![format!("{session}.jsonl")]);
 }
+
+#[test]
+fn events_endpoint_filters_by_type_and_text_and_lists_every_type() {
+    let fixture = Fixture::start("filter", options(unique_dir("filter")));
+    let (status, created) = fixture.create();
+    assert_eq!(status, 201, "create: {created}");
+    let session = created["session"]["id"].as_str().expect("id").to_string();
+    fixture
+        .server
+        .append_event(&session, &user_message(&session, "Find needle here"))
+        .expect("append user 1");
+    let assistant = Event::new(
+        &session,
+        EventType::ASSISTANT_MESSAGE,
+        Some(json!({ "text": "plain answer" })),
+    );
+    fixture
+        .server
+        .append_event(&session, &assistant)
+        .expect("append assistant");
+    fixture
+        .server
+        .append_event(&session, &user_message(&session, "second needle"))
+        .expect("append user 2");
+
+    let path = format!("/api/sessions/{session}/events");
+
+    // Exact type filter; `types` still carries every type in the log.
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?before=999&limit=10&type=user%2Fmessage"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "type filter: {value}");
+    let seqs: Vec<u64> = value["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|row| row["seq"].as_u64().expect("seq"))
+        .collect();
+    assert_eq!(seqs, vec![2, 4]);
+    assert_eq!(value["from"], 2);
+    assert_eq!(value["to"], 4);
+    assert_eq!(value["lastSeq"], 4);
+    assert_eq!(
+        value["types"],
+        json!(["assistant/message", "session/start", "user/message"])
+    );
+
+    // Case-insensitive substring over the verbatim event payload.
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?before=999&limit=10&q=NEEDLE"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "q filter: {value}");
+    let seqs: Vec<u64> = value["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|row| row["seq"].as_u64().expect("seq"))
+        .collect();
+    assert_eq!(seqs, vec![2, 4]);
+
+    // `before` + filter returns the last matching event before the cursor.
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?before=999&limit=1&q=needle"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "before filter: {value}");
+    let rows = value["events"].as_array().expect("events");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["seq"], 4);
+    assert_eq!(value["from"], 4);
+
+    // `after` + filter returns the next matching event.
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?after=2&limit=1&type=user%2Fmessage"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "after filter: {value}");
+    let rows = value["events"].as_array().expect("events");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["seq"], 4);
+    assert_eq!(value["nextAfter"], 4);
+
+    // A filtered tail with no match still advances the cursor to lastSeq so a
+    // poller stops instead of re-asking the same empty range forever.
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?after=3&limit=10&type=session%2Fstart"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "empty filter tail: {value}");
+    assert_eq!(value["events"].as_array().expect("events").len(), 0);
+    assert_eq!(value["nextAfter"], 4);
+    assert_eq!(value["lastSeq"], 4);
+
+    let (status, value) = fixture.api(
+        "GET",
+        &format!("{path}?after=0&limit=10&type=assistant%2Fmessage"),
+        None,
+        &[],
+    );
+    assert_eq!(status, 200, "assistant filter: {value}");
+    let rows = value["events"].as_array().expect("events");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["seq"], 3);
+    assert_eq!(value["nextAfter"], 4);
+}

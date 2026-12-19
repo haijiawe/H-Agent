@@ -1318,6 +1318,13 @@ fn run_plugin_hook(
         h_agent_agent::HookCall::RequestError { .. } => Ok(h_agent_agent::HookOutcome::Unchanged),
         // Plugins have no turn-stopping steering surface yet; the phase is inert.
         h_agent_agent::HookCall::TurnStopping { .. } => Ok(h_agent_agent::HookOutcome::Unchanged),
+        // Lifecycle edges are host-configured (external command hooks), not a
+        // plugin phase: a plugin hook stays inert there.
+        h_agent_agent::HookCall::SessionStart { .. }
+        | h_agent_agent::HookCall::SubagentStart { .. }
+        | h_agent_agent::HookCall::SubagentStop { .. } => {
+            Ok(h_agent_agent::HookOutcome::Unchanged)
+        }
     }
 }
 

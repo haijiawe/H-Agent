@@ -27,6 +27,10 @@ use crate::options::{Options, DEFAULT_MAX_ACTIVE, DEFAULT_MAX_DEPTH};
 use crate::structured::{GuardedTool, StructuredOutputTool, STRUCTURED_OUTPUT_TOOL};
 use crate::tool::{DelegateTool, DepthExceeded, TOOL_NAME};
 
+/// The generic subagent kind reported to lifecycle hooks. This tree has one
+/// delegation role; per-persona filters narrow tools without changing it.
+const SUBAGENT_TYPE: &str = "general-purpose";
+
 /// How a message reaches a child. [`Runner::send_message`] maps `Steer` to the
 /// durable `next-step` queue (seen before the next model step) and `Queue` to
 /// `next-turn` (a fresh turn after the current one). The older synchronous
@@ -222,6 +226,24 @@ fn started_child(out: &ChildRun) -> ChildRun {
 /// child rather than inherited through the parent's tool runner.
 fn is_control_tool(name: &str) -> bool {
     matches!(name, LIST_NAME | WAIT_NAME | SEND_NAME | INTERRUPT_NAME)
+}
+
+/// Fold lifecycle-hook context into a prompt before it crosses an external
+/// backend boundary, where there is no in-process Agent to inject into.
+fn with_hook_context(prompt: &str, contexts: &[String]) -> String {
+    if contexts.is_empty() {
+        return prompt.to_string();
+    }
+    let prefix = contexts
+        .iter()
+        .map(|context| format!("[hook context]\n{context}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if prompt.trim().is_empty() {
+        prefix
+    } else {
+        format!("{prefix}\n\n{prompt}")
+    }
 }
 
 impl Runner {
@@ -516,10 +538,12 @@ impl Runner {
             .register(out.id.clone(), cancel.clone());
         let (watch_done, watcher) = self.watch_cancel(&out.id);
         let floor = store.last_seq();
+        self.fire_subagent_start(&out.id, &agent);
         let (results, loop_error) = agent.kick();
         self.options.canceller.unregister(&out.id);
         watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
+        self.fire_subagent_stop(&out.id, if loop_error.is_some() { "aborted" } else { "completed" });
         if results.is_empty() {
             if let Some(error) = loop_error {
                 return Err(error);
@@ -1111,7 +1135,13 @@ impl Runner {
             fork_history,
             ..
         } = plan;
-        let mut request = crate::backend::BackendRequest::run(prompt, mode, workspace.clone())
+        let start_id = preallocated
+            .as_ref()
+            .map(|identity| identity.id.clone())
+            .unwrap_or_default();
+        let contexts = self.subagent_start_context(&start_id);
+        let prompt = with_hook_context(prompt, &contexts);
+        let mut request = crate::backend::BackendRequest::run(&prompt, mode, workspace.clone())
             .with_system(system.clone())
             .with_model(model.clone())
             .with_data_dir(self.options.data_dir.to_string_lossy().into_owned());
@@ -1139,6 +1169,14 @@ impl Runner {
             Ok(outcome) => outcome.into_result(),
             Err(error) => Err(error),
         };
+        let stop_id = called
+            .as_ref()
+            .map(|out| out.id.clone())
+            .unwrap_or_else(|_| start_id.clone());
+        self.fire_subagent_stop(
+            &stop_id,
+            if called.is_ok() { "completed" } else { "aborted" },
+        );
         let mut out = match called {
             Ok(mut out) => {
                 if let Some(identity) = &preallocated {
@@ -1300,6 +1338,7 @@ impl Runner {
             &self.options.data_dir,
             &out.id,
         ));
+        agent_opt.hooks = self.options.hooks.clone();
         if let Some(steering) = steering {
             agent_opt.steering = Some(steering);
         }
@@ -1322,6 +1361,41 @@ impl Runner {
         })
     }
 
+    /// Fire `subagent-start` on the inherited hook set and return any context
+    /// the hooks asked to inject. Errors stay fail-open on this edge.
+    fn subagent_start_context(&self, child_id: &str) -> Vec<String> {
+        if self.options.hooks.is_empty() {
+            return Vec::new();
+        }
+        self.options
+            .hooks
+            .run_subagent_start(
+                child_id,
+                &self.options.parent_session_id,
+                SUBAGENT_TYPE,
+            )
+            .unwrap_or_default()
+    }
+
+    fn fire_subagent_start(&self, child_id: &str, agent: &h_agent_agent::Agent) {
+        for context in self.subagent_start_context(child_id) {
+            agent.inject_context(context);
+        }
+    }
+
+    /// Fire `subagent-stop` once at a child run's terminal edge.
+    fn fire_subagent_stop(&self, child_id: &str, reason: &str) {
+        if self.options.hooks.is_empty() {
+            return;
+        }
+        let _ = self.options.hooks.run_subagent_stop(
+            child_id,
+            &self.options.parent_session_id,
+            SUBAGENT_TYPE,
+            reason,
+        );
+    }
+
     /// Execute an already-prepared local child. All log/name/tool setup has
     /// happened; this is the part that talks to the model and settles.
     fn execute_prepared(&self, prepared: PreparedLocal, prompt: &str) -> Result<ChildRun> {
@@ -1341,6 +1415,7 @@ impl Runner {
         // this run: an earlier turn's receipt must never be reported as this
         // turn's result.
         let floor = store.last_seq();
+        self.fire_subagent_start(&out.id, &agent);
         let (run_result, loop_error) = agent.run(prompt);
         let (run_result, loop_error) =
             self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
@@ -1368,6 +1443,7 @@ impl Runner {
         } else {
             "completed"
         };
+        self.fire_subagent_stop(&out.id, reason);
         // A continuable child is not terminal: leaving it without `session/end`
         // is what makes `resume` possible later (and mirrors how an HTTP session
         // rests between turns). A one-shot child is done the moment it ends.
@@ -1441,13 +1517,20 @@ impl Runner {
         // is only the truth for local children; a worker child's transcript is
         // the worker's.
         if let Some(backend) = self.resolve_backend()? {
+            let contexts = self.subagent_start_context(child_id);
+            let prompt = with_hook_context(prompt, &contexts);
             let mut request = crate::backend::BackendRequest::resume(child_id, prompt)
                 .with_workspace(self.options.workspace.clone())
                 .with_data_dir(self.options.data_dir.to_string_lossy().into_owned());
             if !model_override.trim().is_empty() {
                 request = request.with_model(model_override.trim().to_string());
             }
-            return backend.call(&request)?.into_result();
+            let called = backend.call(&request);
+            self.fire_subagent_stop(
+                child_id,
+                if called.is_ok() { "completed" } else { "aborted" },
+            );
+            return called?.into_result();
         }
         // Door two: resume. The log is reopened first only because that is where
         // the id's shape is validated: an id that is not a child id must be
@@ -1464,6 +1547,7 @@ impl Runner {
         // boundary, the previous turn's receipt would be re-read from the log
         // and passed off as the answer to the new prompt.
         let floor = store.last_seq();
+        self.fire_subagent_start(&out.id, &agent);
         let (run_result, loop_error) = agent.run(prompt);
         let (run_result, loop_error) =
             self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
@@ -1484,6 +1568,7 @@ impl Runner {
         let facts = read_child_facts(&store);
         out.apply_facts(facts);
         out.structured = read_structured(&store, floor);
+        self.fire_subagent_stop(&out.id, if out.error.is_some() { "aborted" } else { "completed" });
         Ok(out)
     }
 
@@ -1575,6 +1660,7 @@ impl Runner {
             &self.options.data_dir,
             &out.id,
         ));
+        agent_opt.hooks = self.options.hooks.clone();
 
         let agent = h_agent_agent::Agent::new(agent_opt)?;
         Ok((out, store, agent, cancel, model, result_schema))
@@ -1757,6 +1843,7 @@ impl Runner {
                     providers: crate::providers::Providers::new(),
                     backend_name: None,
                     child_id: String::new(),
+                    hooks: self.options.hooks.clone(),
                 };
                 let can_nest = child_depth < self.max_depth;
                 let nested = Arc::new(Runner::new(nested_opt)?);

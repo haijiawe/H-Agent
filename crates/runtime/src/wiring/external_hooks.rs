@@ -2,13 +2,13 @@
 //! settings file carrying a `hooks` object) and run its command hooks at the
 //! matching H-Agent seams.
 //!
-//! Supported events: `UserPromptSubmit` (pre-step), `PreToolUse` (pre-tool),
-//! `PostToolUse` (post-tool), `Stop` (turn-stopping). `SessionStart` and
-//! `SubagentStart`/`SubagentStop` have no hook seam in this loop yet and are
-//! skipped with a note. Command hooks receive the event payload as JSON on
-//! stdin; exit code 2 blocks with stderr as the reason; exit 0 with a JSON
-//! object reads `decision`/`reason` and `hookSpecificOutput` exactly like the
-//! Claude Code / Codex hook protocol (`permissionDecision`, `additionalContext`).
+//! Supported events: `SessionStart` (session-start), `UserPromptSubmit`
+//! (pre-step), `PreToolUse` (pre-tool), `PostToolUse` (post-tool), `Stop`
+//! (turn-stopping), and `SubagentStart`/`SubagentStop` (the delegated child
+//! edges). Command hooks receive the event payload as JSON on stdin; exit code
+//! 2 blocks with stderr as the reason; exit 0 with a JSON object reads
+//! `decision`/`reason` and `hookSpecificOutput` exactly like the Claude Code /
+//! Codex hook protocol (`permissionDecision`, `additionalContext`).
 //! Every other failure (spawn error, timeout, unexpected exit code) is
 //! fail-open, matching the reference bridges.
 
@@ -60,7 +60,8 @@ pub struct ExternalHookRow {
     pub matcher: Option<String>,
     #[serde(rename = "timeoutSec")]
     pub timeout_secs: u64,
-    /// False when the event has no seam in this runtime yet and is skipped.
+    /// False only when a hook was skipped by config parsing; the report keeps
+    /// the field for wire compatibility with earlier clients.
     pub active: bool,
 }
 
@@ -136,20 +137,6 @@ pub fn report(workspace: impl AsRef<Path>) -> ExternalHookReport {
             )),
         }
     }
-    for event in ["SessionStart", "SubagentStart", "SubagentStop"] {
-        let mut seen = false;
-        for row in &mut rows {
-            if row.event == event {
-                seen = true;
-                row.active = false;
-            }
-        }
-        if seen {
-            notes.push(format!(
-                "external hooks: {event} has no matching seam in this runtime yet; its hooks are skipped"
-            ));
-        }
-    }
     rows.sort_by(|left, right| {
         left.event
             .cmp(&right.event)
@@ -210,18 +197,6 @@ pub fn load_paths(workspace: &Path, paths: &[PathBuf]) -> ExternalHooks {
         }
     }
     let mut hooks = Hooks::none();
-    if commands.is_empty() {
-        return ExternalHooks { hooks, notes };
-    }
-    // SessionStart / Subagent* have no seam here; tell the operator once.
-    for event in ["SessionStart", "SubagentStart", "SubagentStop"] {
-        if commands.iter().any(|hook| hook.event == event) {
-            notes.push(format!(
-                "external hooks: {event} has no matching seam in this runtime yet; its hooks are skipped"
-            ));
-        }
-        commands.retain(|hook| hook.event != event);
-    }
     if commands.is_empty() {
         return ExternalHooks { hooks, notes };
     }
@@ -443,6 +418,59 @@ impl Bridge {
                     .reason
                     .unwrap_or_else(|| "continue: blocked by Stop hook".to_string());
                 HookOutcome::Steer(reason)
+            }
+            HookCall::SessionStart { session, source } => {
+                let payload = json!({
+                    "hook_event_name": "SessionStart",
+                    "cwd": self.workspace,
+                    "session_id": session,
+                    "source": source,
+                });
+                let decoded = self.run_event("SessionStart", source, &payload);
+                match decoded.context {
+                    Some(context) => HookOutcome::Context(truncate_context(&context)),
+                    None => HookOutcome::Unchanged,
+                }
+            }
+            HookCall::SubagentStart {
+                session,
+                parent,
+                agent_type,
+            } => {
+                let payload = json!({
+                    "hook_event_name": "SubagentStart",
+                    "cwd": self.workspace,
+                    "session_id": session,
+                    "agent_id": session,
+                    "agent_type": agent_type,
+                    "parent_session_id": parent,
+                });
+                let decoded = self.run_event("SubagentStart", agent_type, &payload);
+                match decoded.context {
+                    Some(context) => HookOutcome::Context(truncate_context(&context)),
+                    None => HookOutcome::Unchanged,
+                }
+            }
+            HookCall::SubagentStop {
+                session,
+                parent,
+                agent_type,
+                reason,
+            } => {
+                let payload = json!({
+                    "hook_event_name": "SubagentStop",
+                    "cwd": self.workspace,
+                    "session_id": session,
+                    "agent_id": session,
+                    "agent_type": agent_type,
+                    "parent_session_id": parent,
+                    "reason": reason,
+                    "stop_hook_active": false,
+                });
+                // Observation-only: the run is already over, so a block or
+                // context decision is consumed without changing the outcome.
+                let _ = self.run_event("SubagentStop", agent_type, &payload);
+                HookOutcome::Unchanged
             }
             HookCall::Request { .. } | HookCall::RequestError { .. } => HookOutcome::Unchanged,
         }
@@ -838,6 +866,55 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_hooks_run_with_context_and_observation() {
+        let workspace = temp_dir("lifecycle");
+        let session_cmd = hook_script(
+            &workspace,
+            "session",
+            r#"echo {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"session brief"}}"#,
+            r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"session brief"}}'"#,
+        );
+        let start_cmd = hook_script(
+            &workspace,
+            "child-start",
+            r#"echo {"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"child brief"}}"#,
+            r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"child brief"}}'"#,
+        );
+        let stop_cmd = hook_script(
+            &workspace,
+            "child-stop",
+            r#"echo {"decision":"block","reason":"observed"}"#,
+            r#"printf '%s' '{"decision":"block","reason":"observed"}'"#,
+        );
+        let config = json!({
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": session_cmd}]}],
+                "SubagentStart": [{"matcher": "general-purpose", "hooks": [{"type": "command", "command": start_cmd}]}],
+                "SubagentStop": [{"hooks": [{"type": "command", "command": stop_cmd}]}]
+            }
+        });
+        let file = workspace.join("hooks.json");
+        std::fs::write(&file, config.to_string()).unwrap();
+        let loaded = load_paths(&workspace, &[file]);
+        assert_eq!(loaded.hooks.len(), 1);
+        let session = loaded
+            .hooks
+            .run_session_start("s1", "startup")
+            .expect("session hook runs");
+        assert_eq!(session, vec!["session brief".to_string()]);
+        let child = loaded
+            .hooks
+            .run_subagent_start("c1", "s1", "general-purpose")
+            .expect("subagent start runs");
+        assert_eq!(child, vec!["child brief".to_string()]);
+        loaded
+            .hooks
+            .run_subagent_stop("c1", "s1", "general-purpose", "completed")
+            .expect("subagent stop is observation-only");
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
     fn report_lists_discovered_files_active_and_skipped_hooks() {
         let workspace = temp_dir("report");
         std::fs::create_dir_all(workspace.join(".claude")).unwrap();
@@ -870,15 +947,12 @@ mod tests {
         assert_eq!(pre.timeout_secs, 12);
         assert!(pre.active);
         let start = report.hooks.iter().find(|hook| hook.event == "SessionStart").unwrap();
-        assert!(!start.active);
+        assert!(start.active);
         let stop = report.hooks.iter().find(|hook| hook.event == "Stop").unwrap();
         assert!(stop.active);
         assert_eq!(stop.timeout_secs, 600);
         assert!(
-            report
-                .notes
-                .iter()
-                .any(|note| note.contains("SessionStart") && note.contains("skipped")),
+            !report.notes.iter().any(|note| note.contains("skipped")),
             "{:?}",
             report.notes
         );

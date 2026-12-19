@@ -565,6 +565,10 @@ pub struct EventsPage {
     pub events: Vec<Value>,
     #[serde(rename = "nextAfter")]
     pub next_after: u64,
+    /// Every event type present in the session log, independent of the active
+    /// `type`/`q` filter, so a filtered view can still offer the full picker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub types: Option<Vec<String>>,
 }
 
 /// One entry of `PostMessageRequest.attachments`.

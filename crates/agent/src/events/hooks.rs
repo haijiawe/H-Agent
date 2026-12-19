@@ -1,5 +1,7 @@
-//! The loop's six waterfall seams: `pre-step`, `request`, `request-error`,
-//! `turn-stopping`, and the tool lifecycle's `pre-tool` / `post-tool`. See
+//! The loop's waterfall and lifecycle seams: `pre-step`, `request`,
+//! `request-error`, `turn-stopping`, the tool lifecycle's `pre-tool` /
+//! `post-tool`, and the session/subagent edges `session-start`,
+//! `subagent-start` / `subagent-stop`. See
 //! [ADR-0004](../../docs/decisions/11-adr-agent-hooks.md).
 //!
 //! A hook is opt-in and logged. With no hook installed the loop is byte-for-byte
@@ -37,6 +39,9 @@ pub const HOOK_PHASES: &[&str] = &[
     "pre-tool",
     "post-tool",
     "turn-stopping",
+    "session-start",
+    "subagent-start",
+    "subagent-stop",
 ];
 
 /// The stable result code for a call a hook refused. It is distinct from the
@@ -105,6 +110,29 @@ pub enum HookCall<'a> {
         steps: usize,
         reason: &'a str,
     },
+    /// `session-start`: a session's first turn in this process is about to run.
+    /// `source` is `"startup"` or `"resume"`. A [`HookOutcome::Context`] is
+    /// injected into the first model step as hook context.
+    SessionStart {
+        session: &'a str,
+        source: &'a str,
+    },
+    /// `subagent-start`: a delegated child is about to run. `parent` is the
+    /// parent session id and `agent_type` is the generic subagent kind.
+    SubagentStart {
+        session: &'a str,
+        parent: &'a str,
+        agent_type: &'a str,
+    },
+    /// `subagent-stop`: a delegated child run reached its terminal edge.
+    /// Observation-only in this loop; the outcome is `Unchanged` or `Context`
+    /// (ignored by the runner) and errors are logged, never fail the child.
+    SubagentStop {
+        session: &'a str,
+        parent: &'a str,
+        agent_type: &'a str,
+        reason: &'a str,
+    },
 }
 
 /// What a hook returns. Each variant is the whole replacement for that phase's
@@ -150,6 +178,9 @@ pub enum HookOutcome {
     /// parts travel separately and are never part of this value, so a hook
     /// cannot lose or forge them.
     ToolResult(ToolResult),
+    /// `session-start` / `subagent-start`: additional model context injected as
+    /// a user message on the next step. Other phases reject it as wrong-phase.
+    Context(String),
 }
 
 /// One registered hook: a name (the plugin name, for the log line) and the
@@ -295,6 +326,9 @@ impl Hooks {
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "post-tool result"));
                 }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(&hook.name, "pre-step", "lifecycle context"));
+                }
                 HookOutcome::Steer(_) => {
                     return Err(hook_wrong_phase(
                         &hook.name,
@@ -362,6 +396,9 @@ impl Hooks {
                 }
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "request", "post-tool result"));
+                }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(&hook.name, "request", "lifecycle context"));
                 }
                 HookOutcome::Retry => {
                     return Err(hook_wrong_phase(
@@ -434,6 +471,13 @@ impl Hooks {
                         &hook.name,
                         "request-error",
                         "post-tool result",
+                    ));
+                }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "request-error",
+                        "lifecycle context",
                     ));
                 }
             }
@@ -516,6 +560,9 @@ impl Hooks {
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "pre-tool", "post-tool result"));
                 }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(&hook.name, "pre-tool", "lifecycle context"));
+                }
             }
         }
         Ok(None)
@@ -588,6 +635,9 @@ impl Hooks {
                 HookOutcome::DenyTool { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "post-tool", "pre-tool deny"));
                 }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(&hook.name, "post-tool", "lifecycle context"));
+                }
             }
         }
         // Image bytes are produced by the tool and never exposed to a hook; a
@@ -651,9 +701,98 @@ impl Hooks {
                         "post-tool result",
                     ));
                 }
+                HookOutcome::Context(_) => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "lifecycle context",
+                    ));
+                }
             }
         }
         Ok(steers)
+    }
+
+    /// Run every installed hook for `session-start`. Non-empty
+    /// [`HookOutcome::Context`] texts are returned in install order; the loop
+    /// injects them once as context on the first model step. Any other outcome
+    /// except `Unchanged` is a wrong-phase error.
+    pub fn run_session_start(&self, session: &str, source: &str) -> Result<Vec<String>> {
+        self.run_lifecycle("session-start", |hook| {
+            (hook.run)(&HookCall::SessionStart { session, source })
+                .map_err(|e| hook_failed(&hook.name, e))
+        })
+    }
+
+    /// Run every installed hook for `subagent-start`. Non-empty contexts are
+    /// returned in install order and injected into the child before its first
+    /// step. Any other outcome except `Unchanged` is a wrong-phase error.
+    pub fn run_subagent_start(
+        &self,
+        session: &str,
+        parent: &str,
+        agent_type: &str,
+    ) -> Result<Vec<String>> {
+        self.run_lifecycle("subagent-start", |hook| {
+            (hook.run)(&HookCall::SubagentStart {
+                session,
+                parent,
+                agent_type,
+            })
+            .map_err(|e| hook_failed(&hook.name, e))
+        })
+    }
+
+    /// Run every installed hook for `subagent-stop`. This edge is
+    /// observation-only: `Unchanged` and `Context` (ignored by the runner) are
+    /// accepted, every other outcome is a wrong-phase error.
+    pub fn run_subagent_stop(
+        &self,
+        session: &str,
+        parent: &str,
+        agent_type: &str,
+        reason: &str,
+    ) -> Result<()> {
+        for hook in &self.installed {
+            match (hook.run)(&HookCall::SubagentStop {
+                session,
+                parent,
+                agent_type,
+                reason,
+            })
+            .map_err(|e| hook_failed(&hook.name, e))?
+            {
+                HookOutcome::Unchanged | HookOutcome::Context(_) => {}
+                _ => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "subagent-stop",
+                        "non-lifecycle",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn run_lifecycle(
+        &self,
+        phase: &str,
+        mut call: impl FnMut(&Hook) -> Result<HookOutcome>,
+    ) -> Result<Vec<String>> {
+        let mut contexts = Vec::new();
+        for hook in &self.installed {
+            match call(hook)? {
+                HookOutcome::Unchanged => {}
+                HookOutcome::Context(text) => {
+                    if !text.trim().is_empty() {
+                        contexts.push(text);
+                    }
+                }
+                _ => return Err(hook_wrong_phase(&hook.name, phase, "non-lifecycle")),
+            }
+        }
+        Ok(contexts)
     }
 }
 
@@ -691,8 +830,44 @@ mod tests {
         assert!(is_hook_phase("pre-tool"));
         assert!(is_hook_phase("post-tool"));
         assert!(is_hook_phase("turn-stopping"));
+        assert!(is_hook_phase("session-start"));
+        assert!(is_hook_phase("subagent-start"));
+        assert!(is_hook_phase("subagent-stop"));
         assert!(!is_hook_phase("during-breakfast"));
-        assert_eq!(HOOK_PHASES.len(), 6);
+        assert_eq!(HOOK_PHASES.len(), 9);
+    }
+
+    #[test]
+    fn lifecycle_hooks_collect_context_and_reject_wrong_phase_outcomes() {
+        let mut hooks = Hooks::none();
+        hooks.push(Hook::new("brief", |call| match call {
+            HookCall::SessionStart { source, .. } => {
+                Ok(HookOutcome::Context(format!("session source={source}")))
+            }
+            HookCall::SubagentStart { session, .. } => {
+                Ok(HookOutcome::Context(format!("child={session}")))
+            }
+            _ => Ok(HookOutcome::Unchanged),
+        }));
+        assert_eq!(
+            hooks.run_session_start("s1", "startup").unwrap(),
+            vec!["session source=startup".to_string()]
+        );
+        assert_eq!(
+            hooks.run_subagent_start("c1", "s1", "general-purpose")
+                .unwrap(),
+            vec!["child=c1".to_string()]
+        );
+        hooks.run_subagent_stop("c1", "s1", "general-purpose", "completed")
+            .unwrap();
+
+        let mut wrong = Hooks::none();
+        wrong.push(Hook::new("wrong", |_| {
+            Ok(HookOutcome::Messages(Vec::new()))
+        }));
+        let err = wrong.run_subagent_stop("c1", "s1", "general-purpose", "completed")
+            .unwrap_err();
+        assert!(err.message().contains("subagent-stop"), "{}", err.message());
     }
 
     #[test]

@@ -334,6 +334,14 @@ impl Agent {
         // is in flight. A second overflow fails.
         let mut overflow_compacted = false;
         let mut starts_series = false;
+        // Lifecycle context is a one-shot prefix on the first step of a turn.
+        // It is transient like every other hook rewrite: the durable user
+        // message stays exactly what the caller sent.
+        let hook_contexts = if index == 0 {
+            self.take_hook_contexts()
+        } else {
+            Vec::new()
+        };
         let provider_label = self.selection_provider_name(&selection);
         'attempt: loop {
             let mut catalog = self
@@ -364,6 +372,14 @@ impl Agent {
             // hook installed => `history.to_vec()` unchanged, byte-for-byte the loop
             // this crate shipped before.
             let mut messages = history.to_vec();
+            if !hook_contexts.is_empty() {
+                let mut prefixed: Vec<Message> = hook_contexts
+                    .iter()
+                    .map(|text| Message::user(format!("[hook context]\n{text}")))
+                    .collect();
+                prefixed.append(&mut messages);
+                messages = prefixed;
+            }
             if flags.plan {
                 // Transient, like every other seam rewrite: this shapes the request,
                 // it does not become a record. Recorded policy in the log would have

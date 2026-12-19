@@ -759,6 +759,13 @@ pub struct Agent {
     /// already holds, which is a true statement about that run rather than a
     /// claim the log got wrong.
     last_system: Mutex<String>,
+    /// Whether `session-start` already fired for this Agent instance. A
+    /// resident agent runs many turns but the lifecycle edge is once per
+    /// process activation.
+    session_started: AtomicBool,
+    /// Hook-provided context waiting for the next model step: SessionStart and
+    /// SubagentStart both inject through this one queue.
+    hook_contexts: Mutex<Vec<String>>,
 }
 
 /// A resident fold cursor over `agent/inbox` rows.

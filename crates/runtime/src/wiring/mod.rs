@@ -1614,6 +1614,7 @@ fn register_subagent(
     shared_bridge_rules: &Arc<RwLock<Vec<h_agent_tool::Rule>>>,
     logger: &NoteLogger,
     notes: &mut Notes,
+    hooks: &h_agent_agent::Hooks,
 ) {
     // --- Subagent ----------------------------------------------------------
     // Only when the operator asked for it: `maxDepth` defaults to zero, and a
@@ -1624,6 +1625,7 @@ fn register_subagent(
             .is_none_or(|set| set.contains(h_agent_subagent::TOOL_NAME))
     {
         let mut sub = subagent_options(options, registry, policy, logger);
+        sub.hooks = hooks.clone();
         configure_subagent_providers(&mut sub, options, notes);
         if !options.cfg.subagent.backend.trim().is_empty() {
             sub.backend_name = Some(options.cfg.subagent.backend.trim().to_string());
@@ -1868,6 +1870,8 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         &logger,
         &mut notes,
     );
+    let mut child_hooks = plugin_hooks.clone();
+    child_hooks.extend(&options.hooks);
     register_subagent(
         &options,
         &registry,
@@ -1877,6 +1881,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         &shared_bridge_rules,
         &logger,
         &mut notes,
+        &child_hooks,
     );
     // Every name the pack allowed must really exist now. The two bridges above
     // can fail to build (a roster with no team, a runner that would not start),
