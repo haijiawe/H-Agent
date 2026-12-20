@@ -984,6 +984,7 @@ describe('SettingsPage capabilities', () => {
                 status: 'ready',
                 enabled: true,
                 description: '内置文件工具',
+                version: '1.0.0',
               },
               {
                 id: 'pm',
@@ -992,6 +993,7 @@ describe('SettingsPage capabilities', () => {
                 status: 'ready',
                 enabled: true,
                 description: '产品经理计算',
+                version: '1.0.0',
               },
               {
                 id: 'gallery',
@@ -1038,6 +1040,19 @@ describe('SettingsPage capabilities', () => {
     expect(externalGroup?.querySelector('[data-plugin="pm"]')).not.toBeNull();
     expect(externalGroup?.querySelector('[data-plugin="gallery"]')).not.toBeNull();
     expect(externalGroup?.querySelector('[data-plugin="ui-kit"]')).not.toBeNull();
+    const groupingPmRow = externalGroup?.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="pm"]',
+    );
+    expect(groupingPmRow?.textContent).not.toContain('工具 —');
+    expect(groupingPmRow?.querySelector('.settings-plugin-row-meta')).toBeNull();
+    expect(
+      builtinGroup?.querySelector('[data-testid="settings-plugin-card"][data-plugin="files"]')
+        ?.textContent,
+    ).not.toContain('v1.0.0');
+    expect(
+      externalGroup?.querySelector('[data-testid="settings-plugin-card"][data-plugin="pm"]')
+        ?.textContent,
+    ).toContain('v1.0.0');
 
     const builtinToggle = button(container, 'settings-plugin-group-toggle-builtin');
     const externalToggle = button(container, 'settings-plugin-group-toggle-external');

@@ -39,7 +39,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "files",
         name: "文件工具",
-        description: "读取、检索、写入和补丁编辑工作区文件。",
+        description: "读写和检索工作区文件，支持精确编辑与补丁。",
         tools: &[
             "fs_read",
             "fs_glob",
@@ -55,15 +55,15 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "shell",
         name: "终端命令",
-        description: "运行 shell 命令，读取环境声明，执行 verify 验证。",
+        description: "运行终端命令，读取环境信息并执行验证。",
         tools: &["shell", "environment", "verify"],
         prompt: "",
         mode: None,
     },
     PresetPlugin {
         id: "search",
-        name: "检索与读取",
-        description: "联网搜索抓取、浏览器检查、仓库地图、LSP 和文档/媒体读取。",
+        name: "搜索与读取",
+        description: "联网搜索、浏览器和代码检索，读取文档、图片、媒体并处理数据与图表。",
         tools: &[
             "web_fetch",
             "web_search",
@@ -83,8 +83,8 @@ pub const BUILTIN: &[PresetPlugin] = &[
     },
     PresetPlugin {
         id: "jobs",
-        name: "后台作业与桌面",
-        description: "长任务作业、持久终端和桌面操作工具。",
+        name: "后台任务与桌面",
+        description: "运行后台任务和持久终端，操作桌面。",
         tools: &["job", "pty", "computer"],
         prompt: "",
         mode: None,
@@ -92,7 +92,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "skills",
         name: "技能",
-        description: "加载工作区/用户技能并按需调用。",
+        description: "加载并调用工作区或用户安装的技能。",
         tools: &["skill"],
         prompt: "",
         mode: None,
@@ -100,7 +100,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "goal",
         name: "目标",
-        description: "长任务目标结束与标记工具。",
+        description: "为长任务收尾，并标记目标是否完成。",
         tools: &["goal_end"],
         prompt: "",
         mode: None,
@@ -108,7 +108,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "planning",
         name: "计划模式",
-        description: "只读规划、退出计划模式的审批流程。",
+        description: "先只读规划，经确认后再执行改动。",
         tools: &["exit_plan_mode"],
         prompt: "",
         mode: None,
@@ -116,7 +116,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "compaction",
         name: "上下文压缩",
-        description: "会话摘要压缩和工具结果预算控制。",
+        description: "压缩会话摘要，并控制工具结果的上下文占用。",
         tools: &[],
         prompt: "",
         mode: None,
@@ -124,7 +124,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "delegation",
         name: "子代理与团队",
-        description: "子代理、后台任务和团队协作工具。",
+        description: "派生子代理，并行处理后台任务与团队协作。",
         tools: &["subagent", "team"],
         prompt: "",
         mode: None,
@@ -132,7 +132,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "ask",
         name: "询问用户",
-        description: "需要用户拍板时发起结构化提问。",
+        description: "需要用户决定时发起结构化提问。",
         tools: &["ask_user_question"],
         prompt: "",
         mode: None,
@@ -140,7 +140,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "todo",
         name: "待办",
-        description: "维护会话内的待办清单。",
+        description: "维护当前会话的待办清单。",
         tools: &["todo_write"],
         prompt: "",
         mode: None,
@@ -148,7 +148,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "progress",
         name: "进度提示",
-        description: "向用户汇报多步任务的进度。",
+        description: "向用户同步多步任务的进展。",
         tools: &["progress"],
         prompt: "",
         mode: None,
@@ -156,7 +156,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "present",
         name: "交付展示",
-        description: "把产物作为卡片/文件交付给用户。",
+        description: "把产物以卡片或文件交付给用户。",
         tools: &["present"],
         prompt: "",
         mode: None,
@@ -164,7 +164,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "document",
         name: "Office 文档",
-        description: "Office 页面渲染与公式重算工具。",
+        description: "渲染 Office 页面并重算公式。",
         tools: &["office_render", "office_recalculate"],
         prompt: "",
         mode: None,
@@ -180,7 +180,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "ptc-root",
         name: "PTC 根模式",
-        description: "只向模型暴露 run_script，其他工具在脚本内通过 tools.<name>(args) 调用；完整参数 schema 用 help(name) 按需查。",
+        description: "只向模型暴露 run_script，用脚本统一调用其他工具。",
         tools: &["run_script"],
         prompt: "",
         mode: Some("ptc-root"),
@@ -188,7 +188,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
     PresetPlugin {
         id: "plugin-dev",
         name: "插件与模式开发",
-        description: "编写、安装、验证 H-Agent 插件和模式，并让改动在下一轮立即生效。",
+        description: "编写、安装和验证插件与模式，改动下一轮生效。",
         tools: &[],
         prompt: "## 插件与模式开发\n\n\
 你是 H-Agent 的创造模式，目标是帮助用户定制 H-Agent 本身。先分清两件事：\n\

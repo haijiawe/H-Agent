@@ -23,8 +23,7 @@ function summary(values: readonly string[] | undefined): string {
   return values.join(', ');
 }
 
-function toolsLabel(values: readonly string[] | undefined): string {
-  if (values === undefined || values.length === 0) return t('工具 —');
+function toolsLabel(values: readonly string[]): string {
   if (values.length === 1 && values[0] === '*') return t('工具 全部');
   return t('工具 {v1} 个', { v1: String(values.length) });
 }
@@ -169,7 +168,7 @@ export function PluginCatalogSection({
         <h3>{t('插件列表')}</h3>
         <p>
           {t(
-            '一个插件是一份能力包：工具、界面面板和提示词；模式在 plugins: 里组合它们。开关写入 config.json 的 plugins.enabled（全局启用）；被模式 plugins: 显式引用的插件仍按模式加载。',
+            '插件为 agent 增加工具、界面面板和提示词。内置插件随应用提供；外部插件来自本地安装或插件市场。',
           )}
         </p>
       </div>
@@ -245,6 +244,10 @@ export function PluginCatalogSection({
                   hidden={!expanded}
                 >
                   {group.items.map((plugin) => {
+                    const hasTools = plugin.tools !== undefined && plugin.tools.length > 0;
+                    const hasPermissions =
+                      plugin.permissions !== undefined && plugin.permissions.length > 0;
+                    const hasMeta = hasTools || hasPermissions || plugin.ui !== undefined;
                     const hasPanel = plugin.ui !== undefined;
                     const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
                     const toggleable = plugin.source === 'process' || plugin.source === 'market';
@@ -289,7 +292,7 @@ export function PluginCatalogSection({
                           {plugin.status !== 'ready' && (
                             <span className="settings-badge settings-badge-danger">{plugin.status}</span>
                           )}
-                          {plugin.version && (
+                          {plugin.version && plugin.source !== 'builtin' && (
                             <span className="settings-pack-code">v{plugin.version}</span>
                           )}
                           {hasActions && (
@@ -359,24 +362,30 @@ export function PluginCatalogSection({
                         <p className="settings-plugin-row-text" title={plugin.description}>
                           {plugin.description}
                         </p>
-                        <div className="settings-plugin-row-meta">
-                          <span
-                            className="settings-plugin-row-tools"
-                            title={plugin.tools && plugin.tools.length > 0 ? summary(plugin.tools) : undefined}
-                          >
-                            {toolsLabel(plugin.tools)}
-                          </span>
-                          {plugin.permissions && plugin.permissions.length > 0 && (
-                            <span title={summary(plugin.permissions)}>
-                              {t('权限 {v1} 项', { v1: String(plugin.permissions.length) })}
-                            </span>
-                          )}
-                          {plugin.ui && (
-                            <span>
-                              {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
-                            </span>
-                          )}
-                        </div>
+                        {hasMeta && (
+                          <div className="settings-plugin-row-meta">
+                            {hasTools && (
+                              <span
+                                className="settings-plugin-row-tools"
+                                title={summary(plugin.tools)}
+                              >
+                                {toolsLabel(plugin.tools ?? [])}
+                              </span>
+                            )}
+                            {hasPermissions && (
+                              <span title={summary(plugin.permissions)}>
+                                {t('权限 {v1} 项', {
+                                  v1: String(plugin.permissions?.length ?? 0),
+                                })}
+                              </span>
+                            )}
+                            {plugin.ui && (
+                              <span>
+                                {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </article>
                     );
                   })}
