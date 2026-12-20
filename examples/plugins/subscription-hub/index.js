@@ -4,10 +4,12 @@
 // 线路目录移植自 DSH 插件 @eddyskywalker/dsh-chatgpt-subscription v1.57.0
 // （https://github.com/Aa728848/dsh-chatgpt-subscription，MIT）。
 //
-// H-Agent 插件协议无法注册 LLM provider 或替换宿主内核，所以这里把 DSH
-// 插件的「设置 → 订阅服务」能力适配为 H-Agent 能用的形态：31 条线路目录、
-// 本地配置保存、OpenAI 兼容端点连通性探测、H-Agent 环境的接入命令导出，
-// 以及一个沙箱 iframe 静态面板（ui/index.html）。
+// H-Agent 插件协议通过 providers/list 允许插件贡献模型平台定义；本插件把已配置
+// （baseUrl + model）的线路贡献为宿主自定义平台，由 `h-agent plugin sync-providers
+// subscription-hub` 写入 config.json。API Key 等凭据归宿主所有，在宿主平台面板里填写。
+// DSH 宿主级的 OAuth 登录/账号池/请求转发仍不在协议范围内，也没有移植：这里提供
+// 31 条线路目录、本地配置保存、OpenAI 兼容端点连通性探测、接入命令导出，以及一个
+// 沙箱 iframe 静态面板（ui/index.html）。
 //
 // 协议规则：stdout 只写 JSON-RPC 帧；日志走 stderr；工具级失败返回 isError。
 'use strict';
@@ -93,6 +95,7 @@ function publicConfig(config) {
   const out = {};
   if (config.enabled !== undefined) out.enabled = config.enabled === true;
   if (typeof config.baseUrl === 'string' && config.baseUrl) out.baseUrl = config.baseUrl;
+  if (typeof config.api === 'string' && config.api) out.api = config.api;
   if (typeof config.model === 'string' && config.model) out.model = config.model;
   if (typeof config.apiKeyEnv === 'string' && config.apiKeyEnv) out.apiKeyEnv = config.apiKeyEnv;
   if (typeof config.note === 'string' && config.note) out.note = config.note;
@@ -115,6 +118,47 @@ function validateBaseUrl(raw) {
     return { error: 'baseUrl 只支持 http:// 或 https:// 协议' };
   }
   return { value: url.href.replace(/\/+$/, '') };
+}
+
+const PROVIDER_APIS = ['openai', 'responses', 'anthropic'];
+
+function hostCompatibleBaseUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const url = raw.trim();
+  if (
+    url === '' ||
+    (!url.startsWith('https://') && !url.startsWith('http://127.0.0.1') && !url.startsWith('http://localhost'))
+  ) {
+    return '';
+  }
+  if (/\s/.test(url)) return '';
+  return url.replace(/\/+$/, '');
+}
+
+// Model providers this plugin contributes through `providers/list`.
+// Only lines with a saved baseUrl and model are contributed; `enabled: false`
+// opts a line out. Credentials are deliberately not included: API keys stay
+// host-owned (provider panel / token file) and the plugin's own lines.json key
+// is only used by probe_line. The id is namespaced `<plugin>__<line-id>`.
+function contributedProviders() {
+  const providers = [];
+  for (const line of LINES) {
+    const config = effectiveLine(line.id);
+    if (config.enabled === false) continue;
+    const baseUrl = hostCompatibleBaseUrl(config.baseUrl);
+    const model = typeof config.model === 'string' ? config.model.trim() : '';
+    if (!baseUrl) continue;
+    if (!model) continue;
+    const api = PROVIDER_APIS.includes(config.api) ? config.api : 'openai';
+    providers.push({
+      id: PLUGIN_NAME + '__' + line.id,
+      label: line.name,
+      api,
+      baseUrl,
+      models: [{ id: model, name: model }],
+    });
+  }
+  return providers;
 }
 
 function validateEnvName(raw) {
@@ -196,13 +240,14 @@ const TOOLS = [
   {
     name: 'configure_line',
     description:
-      '保存或修改一条线路的本地配置（enabled / baseUrl / model / apiKey / apiKeyEnv / note）。配置写入插件私有数据目录 lines.json；传空字符串可清除该字段。',
+      '保存或修改一条线路的本地配置（enabled / baseUrl / api / model / apiKey / apiKeyEnv / note）。配置写入插件私有数据目录 lines.json；传空字符串可清除该字段。配置了 baseUrl 与 model 且未 enabled=false 的线路会通过 providers/list 贡献给宿主。',
     schema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: '线路 id。' },
-        enabled: { type: 'boolean', description: '是否启用这条线路的本地配置。' },
+        enabled: { type: 'boolean', description: '是否启用这条线路的本地配置；false 时不贡献给宿主。' },
         baseUrl: { type: 'string', description: 'OpenAI 兼容端点地址，如 http://127.0.0.1:3425/v1；传空字符串清除。' },
+        api: { type: 'string', enum: ['openai', 'responses', 'anthropic'], description: '宿主使用的线协议，缺省 openai；传空字符串恢复默认。' },
         model: { type: 'string', description: '默认模型 id，如 workbuddy-ai/hy4flash-free；传空字符串清除。' },
         apiKey: { type: 'string', description: 'API Key（只保存在本地插件数据中，后续工具不会回显）；传空字符串清除。' },
         apiKeyEnv: { type: 'string', description: '存 API Key 的环境变量名，如 MAGPIE_API_KEY；传空字符串清除。' },
@@ -325,6 +370,12 @@ async function callTool(name, arguments_) {
         updates.baseUrl = checked.value;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(args, 'api')) {
+      if (typeof args.api !== 'string') return toolFail('api 必须是字符串。');
+      const api = args.api.trim();
+      if (api !== '' && !PROVIDER_APIS.includes(api)) return toolFail('api 只能是 openai、responses 或 anthropic。');
+      updates.api = api;
+    }
     if (Object.prototype.hasOwnProperty.call(args, 'model')) {
       if (typeof args.model !== 'string') return toolFail('model 必须是字符串。');
       const model = args.model.trim();
@@ -355,7 +406,7 @@ async function callTool(name, arguments_) {
     }
     const keys = Object.keys(updates);
     if (keys.length === 0) {
-      return toolFail('没有可保存的字段。请至少提供 enabled、baseUrl、model、apiKey、apiKeyEnv、note 之一。');
+      return toolFail('没有可保存的字段。请至少提供 enabled、baseUrl、api、model、apiKey、apiKeyEnv、note 之一。');
     }
     try {
       const state = loadSaved();
@@ -372,7 +423,7 @@ async function callTool(name, arguments_) {
         saved: true,
         line: { id: line.id, name: line.name, category: line.category },
         config: publicConfig({ ...seedLines[id], ...next }),
-        message: '配置已保存到插件私有数据目录；下一步可用 probe_line 探测连通性，用 export_env 生成 H-Agent 接入命令。',
+        message: '配置已保存到插件私有数据目录；下一步可用 probe_line 探测连通性，用 h-agent plugin sync-providers subscription-hub 把已配置线路同步为宿主自定义平台，或在界面设置里填写 API Key 后选择模型。',
       });
     } catch (error) {
       return toolFail('保存配置失败：' + (error && error.message ? error.message : String(error)));
@@ -532,6 +583,7 @@ async function callTool(name, arguments_) {
       permissions: Array.isArray(permissions) ? permissions : 'unknown',
       source: CATALOG.source,
       boundary: CATALOG.scope,
+      providers: contributedProviders().map((provider) => provider.id),
       tools: TOOLS.map((tool) => 'subscription-hub.' + tool.name),
     });
   }
@@ -550,9 +602,10 @@ const PROMPT_TEXT =
   '订阅服务插件 subscription-hub 移植了 dsh-chatgpt-subscription 的 31 条线路目录。' +
   '查线路用 subscription-hub.list_lines / get_line，保存 baseUrl、model 与凭据引用用 configure_line，' +
   '测试 OpenAI 兼容端点用 probe_line，生成 H-Agent 接入命令用 export_env。' +
-  '边界：H-Agent 插件协议不能注册模型 provider，也不能代替宿主完成 OAuth 登录；' +
-  '实际模型接入仍通过 H_AGENT_BASE_URL / H_AGENT_API_KEY 与 h-agent chat --model。' +
-  '不要把 API Key 明文写进回复；配置里的 apiKey 只保存在本地插件数据目录，工具不会回显。';
+  '已配置 baseUrl 与 model 的线路会通过 providers/list 贡献为宿主自定义平台（id 为 subscription-hub__<线路 id>），' +
+  '运行 h-agent plugin sync-providers subscription-hub 写入 config.json 后，可在自定义平台面板填写 API Key 并选择模型。' +
+  '边界：插件贡献的是平台定义，不包含凭据；DSH 宿主级的 OAuth 登录、账号池与请求转发不在协议范围内。' +
+  '不要把 API Key 明文写进回复；配置里的 apiKey 只保存在本地插件数据目录，只由 probe_line 使用，不会进入 provider 描述。';
 
 function write(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
@@ -584,9 +637,11 @@ async function handle(message) {
         protocolVersion: PROTOCOL_VERSION,
         name: PLUGIN_NAME,
         version: PLUGIN_VERSION,
-        capabilities: { tools: true, prompts: true, hooks: [] },
+        capabilities: { tools: true, prompts: true, hooks: [], providers: true },
       });
     }
+    case 'providers/list':
+      return reply(message.id, { providers: contributedProviders() });
     case 'tools/list':
       return reply(message.id, { tools: TOOLS });
     case 'tools/call': {

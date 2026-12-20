@@ -70,6 +70,19 @@ const PROMPTS = [
 // so this list is both a promise and the only routing the plugin needs.
 const HOOKS = ['before_turn', 'before_tool', 'after_tool'];
 
+// A plugin-contributed model provider. The id must be namespaced with
+// `<plugin>__` so it cannot shadow a built-in line or another plugin's provider.
+// Credentials are host-owned; this descriptor deliberately carries none.
+const PROVIDERS = [
+  {
+    id: 'reference__echo',
+    label: 'Reference Echo Endpoint',
+    api: 'openai',
+    baseUrl: 'http://127.0.0.1:1/v1',
+    models: [{ id: 'echo-1', name: 'Echo 1' }],
+  },
+];
+
 function write(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
 }
@@ -110,7 +123,7 @@ function handleInitialize(id, params) {
     protocolVersion: PROTOCOL_VERSION,
     name: 'reference',
     version: '1.0.0',
-    capabilities: { tools: true, prompts: true, hooks: HOOKS },
+    capabilities: { tools: true, prompts: true, hooks: HOOKS, providers: true },
   });
 }
 
@@ -237,6 +250,8 @@ function handleMessage(message) {
         return reply(message.id, { prompts: PROMPTS });
       case 'prompts/get':
         return handlePromptsGet(message.id, message.params);
+      case 'providers/list':
+        return reply(message.id, { providers: PROVIDERS });
       case 'hooks/run':
         return handleHook(message.id, message.params);
       case 'shutdown':

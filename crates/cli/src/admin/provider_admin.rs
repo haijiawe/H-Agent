@@ -1433,7 +1433,10 @@ fn lock_config(path: &Path) -> Result<fs::File, String> {
 /// model, OAuth and every unrelated key are preserved. `commit_config` runs the
 /// full loader and validation, so a bad id, URL or empty model list never
 /// reaches the file.
-fn write_custom_provider(path: &Path, custom: &CustomProviderConfig) -> Result<Config, String> {
+pub(crate) fn write_custom_provider(
+    path: &Path,
+    custom: &CustomProviderConfig,
+) -> Result<Config, String> {
     let _lock = lock_config(path)?;
     let raw = match fs::read(path) {
         Ok(raw) => raw,

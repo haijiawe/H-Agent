@@ -5,7 +5,7 @@
     "version": "1.57.0",
     "license": "MIT"
   },
-  "scope": "线路目录移植自 DSH 插件的「设置 → 订阅服务」（31 条线路）。H-Agent 插件协议不能注册模型 provider；本插件提供线路目录查询、配置保存、OpenAI 兼容端点连通性探测和接入命令导出。",
+  "scope": "线路目录移植自 DSH 插件的「设置 → 订阅服务」（31 条线路）。已配置 baseUrl 与 model 的线路会通过插件协议 providers/list 贡献为 H-Agent 自定义平台（id 为 subscription-hub__<线路 id>），用 h-agent plugin sync-providers subscription-hub 同步；凭据由宿主平台面板填写。DSH 的 OAuth 登录、账号池与请求转发不在协议范围内。",
   "lines": [
     {
       "id": "codex-chatgpt",

@@ -40,6 +40,8 @@ commands:
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
   call <name> <tool>   call one of the plugin's tools with JSON arguments
+  providers <name>     list the model providers the plugin contributes
+  sync-providers <name> import those providers into config.json customProviders
   doctor               show the plugin root and which runtimes exist
 
 flags:
@@ -114,6 +116,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "start" => start(&opt, &reordered, stdout, stderr),
         "stop" => stop(&opt, &reordered, stdout, stderr),
         "call" => call(&opt, &reordered, stdout, stderr),
+        "providers" => providers(&opt, &reordered, stdout, stderr),
+        "sync-providers" => sync_providers(&opt, &reordered, stdout, stderr),
         "doctor" => doctor(&opt, stdout, stderr),
         other => {
             let _ = writeln!(
@@ -425,6 +429,7 @@ fn start_report(
             "tools": loaded.handshake.capabilities.tools,
             "prompts": loaded.handshake.capabilities.prompts,
             "hooks": loaded.handshake.capabilities.hooks.clone(),
+            "providers": loaded.handshake.capabilities.providers,
         },
         "tools": tools,
         "toolSpecs": specs,
@@ -461,7 +466,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
             );
             let _ = writeln!(
                 stdout,
-                "  tools:{}  prompts:{}  hooks:{}",
+                "  tools:{}  prompts:{}  hooks:{}  providers:{}",
                 if loaded.handshake.capabilities.tools {
                     String::new()
                 } else {
@@ -476,6 +481,11 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
                     " (none)".to_string()
                 } else {
                     format!(" {}", loaded.handshake.capabilities.hooks.join(", "))
+                },
+                if loaded.handshake.capabilities.providers {
+                    ""
+                } else {
+                    " (none)"
                 }
             );
             for tool in tools {
@@ -598,6 +608,188 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
         let _ = writeln!(stderr, "h-agent plugin: the tool itself reported a failure");
         return EXIT_FAILURE;
     }
+    EXIT_OK
+}
+
+fn providers(
+    opt: &Options,
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(name) = crate::positional::positional(args, "providers", VALUE_FLAGS)
+        .first()
+        .map(|name| (**name).to_string())
+    else {
+        return usage_error(stderr, "providers needs a plugin name");
+    };
+    let host = match host_of(opt) {
+        Ok(host) => host,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let loaded = match load_plugin(&host, opt, &name, stderr) {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: load {name:?}: {err}")),
+    };
+    let specs = match host.providers(&name) {
+        Ok(specs) => specs,
+        Err(err) => {
+            return fail(
+                stderr,
+                &format!(
+                    "h-agent plugin: providers {name:?}: {} ({})",
+                    err.message(),
+                    err.code()
+                ),
+            )
+        }
+    };
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "plugin providers",
+            &serde_json::json!({
+                "plugin": name,
+                "declared": loaded.handshake.capabilities.providers,
+                "providers": specs,
+            }),
+        );
+    }
+    if !loaded.handshake.capabilities.providers {
+        let _ = writeln!(stdout, "{name} does not declare the providers capability");
+        return EXIT_OK;
+    }
+    if specs.is_empty() {
+        let _ = writeln!(stdout, "{name} contributes no model providers");
+        return EXIT_OK;
+    }
+    let _ = writeln!(stdout, "{name} contributes {} provider(s):", specs.len());
+    for spec in &specs {
+        let models: Vec<&str> = spec.models.iter().map(|model| model.id.as_str()).collect();
+        let _ = writeln!(
+            stdout,
+            "  {}  {}  [{}] {}  models: {}",
+            spec.id,
+            spec.label,
+            spec.api,
+            spec.base_url,
+            models.join(", ")
+        );
+    }
+    EXIT_OK
+}
+
+fn sync_providers(
+    opt: &Options,
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(name) = crate::positional::positional(args, "sync-providers", VALUE_FLAGS)
+        .first()
+        .map(|name| (**name).to_string())
+    else {
+        return usage_error(stderr, "sync-providers needs a plugin name");
+    };
+    let host = match host_of(opt) {
+        Ok(host) => host,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let loaded = match load_plugin(&host, opt, &name, stderr) {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: load {name:?}: {err}")),
+    };
+    if !loaded.handshake.capabilities.providers {
+        return fail(
+            stderr,
+            &format!("h-agent plugin: {name:?} does not declare the providers capability"),
+        );
+    }
+    let specs = match host.providers(&name) {
+        Ok(specs) => specs,
+        Err(err) => {
+            return fail(
+                stderr,
+                &format!(
+                    "h-agent plugin: providers {name:?}: {} ({})",
+                    err.message(),
+                    err.code()
+                ),
+            )
+        }
+    };
+    if specs.is_empty() {
+        let _ = writeln!(
+            stdout,
+            "{name} currently contributes no model providers; nothing to sync"
+        );
+        return EXIT_OK;
+    }
+    let path = match h_agent_config::default_path() {
+        Ok(path) => path,
+        Err(err) => {
+            return fail(
+                stderr,
+                &format!(
+                    "h-agent plugin: resolve config path: {}",
+                    one_line(err.message())
+                ),
+            )
+        }
+    };
+    let mut written = Vec::new();
+    for spec in &specs {
+        let custom = h_agent_config::CustomProviderConfig {
+            id: spec.id.clone(),
+            label: spec.label.clone(),
+            api: spec.api.clone(),
+            base_url: spec.base_url.clone(),
+            // Plugin descriptors never carry credentials or env references:
+            // keys stay host-owned and are entered in the provider panel.
+            api_key_env: String::new(),
+            models: spec
+                .models
+                .iter()
+                .map(|model| h_agent_config::CustomModelConfig {
+                    id: model.id.clone(),
+                    name: model.name.clone(),
+                })
+                .collect(),
+        };
+        if let Err(message) = crate::provideradmin::write_custom_provider(&path, &custom) {
+            return fail(
+                stderr,
+                &format!("h-agent plugin: write {} for {name}: {message}", spec.id),
+            );
+        }
+        written.push(spec.id.clone());
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "plugin sync-providers",
+            &serde_json::json!({
+                "plugin": name,
+                "config": path.to_string_lossy(),
+                "providers": written,
+            }),
+        );
+    }
+    let _ = writeln!(
+        stdout,
+        "synced {} provider(s) from {name} into {}",
+        written.len(),
+        path.display()
+    );
+    for id in &written {
+        let _ = writeln!(stdout, "  - {id}");
+    }
+    let _ = writeln!(
+        stdout,
+        "next: open the provider panel (自定义平台) to enter the API key and pick a model; existing web sessions need a restart to use it"
+    );
     EXIT_OK
 }
 
@@ -894,6 +1086,7 @@ mod tests {
                     tools: true,
                     prompts: false,
                     hooks: Vec::new(),
+                    providers: false,
                 },
             },
         };

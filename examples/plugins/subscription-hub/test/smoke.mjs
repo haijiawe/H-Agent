@@ -85,7 +85,11 @@ try {
   assert.equal(init.name, 'subscription-hub');
   assert.equal(init.capabilities.tools, true);
   assert.equal(init.capabilities.prompts, true);
+  assert.equal(init.capabilities.providers, true);
   plugin.notify('initialized', {});
+
+  const noProviders = await plugin.send('providers/list', {});
+  assert.deepEqual(noProviders.providers, [], 'unconfigured lines must not be contributed');
 
   const listed = await plugin.send('tools/list', {});
   assert.deepEqual(
@@ -122,6 +126,28 @@ try {
   assert.ok(!got.output.includes('test-key'), 'get_line leaked apiKey');
   assert.equal(JSON.parse(got.output).config.baseUrl, 'http://127.0.0.1:' + port + '/v1');
 
+  // providers/list contributes only configured (baseUrl + model) lines, never credentials.
+  const contributed = await plugin.send('providers/list', {});
+  assert.equal(contributed.providers.length, 1);
+  assert.deepEqual(contributed.providers[0], {
+    id: 'subscription-hub__chatgpt-api',
+    label: 'ChatGPT API',
+    api: 'openai',
+    baseUrl: 'http://127.0.0.1:' + port + '/v1',
+    models: [{ id: 'alpha', name: 'alpha' }],
+  });
+  assert.ok(!JSON.stringify(contributed).includes('test-key'), 'providers/list leaked apiKey');
+  assert.ok(!JSON.stringify(contributed).includes('apiKeyEnv'), 'providers/list must not carry env references');
+
+  // enabled:false opts the line out; api selects the host wire dialect.
+  await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', enabled: false } });
+  assert.deepEqual((await plugin.send('providers/list', {})).providers, []);
+  await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', enabled: true, api: 'responses' } });
+  assert.equal((await plugin.send('providers/list', {})).providers[0].api, 'responses');
+  const badApi = await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', api: 'gemini' } });
+  assert.equal(badApi.isError, true);
+  await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', api: '' } });
+
   // Real HTTP probe against the local fake gateway.
   const probed = await plugin.send('tools/call', { name: 'probe_line', arguments: { id: 'chatgpt-api', timeoutMs: 3000 } });
   assert.equal(probed.isError, false, probed.output);
@@ -151,6 +177,7 @@ try {
   const status = JSON.parse((await plugin.send('tools/call', { name: 'hub_status', arguments: {} })).output);
   assert.equal(status.totalLines, 31);
   assert.ok(status.configuredLines.includes('chatgpt-api'));
+  assert.deepEqual(status.providers, ['subscription-hub__chatgpt-api']);
 
   const prompts = await plugin.send('prompts/list', {});
   assert.equal(prompts.prompts[0].name, 'subscription-hub');
@@ -165,7 +192,7 @@ try {
 
   await plugin.send('shutdown', {});
   plugin.child.stdin.end();
-  console.log('subscription-hub smoke: ok (handshake, 31 lines, redaction, probe 200/401, export_env, prompts, shutdown)');
+  console.log('subscription-hub smoke: ok (handshake, 31 lines, redaction, providers/list, probe 200/401, export_env, prompts, shutdown)');
 } finally {
   server.close();
   plugin.child.kill();

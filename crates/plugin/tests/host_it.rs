@@ -163,6 +163,7 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert_eq!(loaded.handshake.protocol_version, 1);
     assert!(loaded.handshake.capabilities.tools);
     assert!(loaded.handshake.capabilities.prompts);
+    assert!(loaded.handshake.capabilities.providers);
     assert!(loaded.handshake.capabilities.runs_hook("before_turn"));
     assert!(loaded.handshake.capabilities.runs_hook("before_tool"));
     assert!(loaded.handshake.capabilities.runs_hook("after_tool"));
@@ -190,6 +191,12 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
         .prompt_text("reference", "greeting")
         .expect("prompts/get");
     assert!(text.contains("reference plugin"), "{text}");
+
+    let providers = host.providers("reference").expect("providers/list");
+    assert_eq!(providers.len(), 1);
+    assert_eq!(providers[0].id, "reference__echo");
+    assert_eq!(providers[0].api, "openai");
+    assert_eq!(providers[0].models[0].id, "echo-1");
 
     let stopped = host
         .unload("reference")

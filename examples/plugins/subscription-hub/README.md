@@ -7,15 +7,17 @@
 
 ## 能力边界
 
-DSH 原插件是宿主级插件，会注册模型 provider、接管 OAuth 登录并替换 DSH 内核。H-Agent 插件协议只能提供工具、提示词、钩子与沙箱 iframe 面板，**不能注册 LLM provider**。因此这里移植的是它的「线路中心」部分：
+DSH 原插件是宿主级插件，会注册模型 provider、接管 OAuth 登录并替换 DSH 内核。H-Agent 插件协议 v1 现在已经支持 `providers/list`：插件能向宿主贡献模型平台定义，宿主把它们当自定义平台（`customProviders`）管理。本插件做到了这一层：
 
 - 31 条线路的目录、分类、登录方式与说明（`catalog.json`，单一数据源）
-- 用工具保存每条线路在 H-Agent 侧的 OpenAI 兼容端点配置（`<plugin-data>/lines.json`）
+- 用工具保存每条线路的端点配置（`<plugin-data>/lines.json`）
+- **贡献模型平台**：已保存 `baseUrl` 与 `model`、且没有 `enabled:false` 的线路会在 `providers/list` 里返回，id 为 `subscription-hub__<线路 id>`，`api` 支持 `openai` / `responses` / `anthropic`
+- `h-agent plugin sync-providers subscription-hub` 把这些平台写入 `config.json` 的 `customProviders`，之后宿主设置页（自定义平台）、模型选择、回退路由与 `h-agent chat --model` 都按现有自定义平台规则工作
 - `probe_line` 以 `GET <baseUrl>/models` 探测 OpenAI 兼容网关并列出模型
 - `export_env` 生成设置 `H_AGENT_BASE_URL` / `H_AGENT_API_KEY` 与 `h-agent chat --model` 的命令
 - `ui/index.html` 静态面板：搜索、分类筛选、线路详情与接入示例（沙箱 iframe，只读展示）
 
-原插件的浏览器 OAuth、设备码登录、多账号池、代理、压缩增强等宿主级功能不在本插件范围内；它也不能代替你在 H-Agent 里选择模型。
+凭据不随 `providers/list` 传递：API Key 由操作者在宿主「自定义平台」面板里填写（保存在宿主凭据文件），而不是从插件 `lines.json` 读取或暴露。原插件的浏览器 OAuth、设备码登录、多账号池、代理、压缩增强与请求转发仍不在本插件范围内。
 
 ## 文件
 
@@ -34,12 +36,12 @@ DSH 原插件是宿主级插件，会注册模型 provider、接管 OAuth 登录
 | --- | --- |
 | `subscription-hub.list_lines` | 列出/筛选 31 条线路，标出已配置与已启用状态 |
 | `subscription-hub.get_line` | 查看单条线路详情与已保存配置（API Key 只返回 `hasApiKey`，不回显明文） |
-| `subscription-hub.configure_line` | 保存 `enabled` / `baseUrl` / `model` / `apiKey` / `apiKeyEnv` / `note`；空字符串清除字段 |
+| `subscription-hub.configure_line` | 保存 `enabled` / `baseUrl` / `api` / `model` / `apiKey` / `apiKeyEnv` / `note`；空字符串清除字段 |
 | `subscription-hub.probe_line` | 请求 `<baseUrl>/models`，返回状态码、延迟与模型列表；失败返回 `isError: true` |
 | `subscription-hub.export_env` | 导出 PowerShell / bash 的 H-Agent 接入命令（不回显已保存的 Key） |
-| `subscription-hub.hub_status` | 汇总线路数、分类、已配置/已启用线路、数据文件、权限与边界 |
+| `subscription-hub.hub_status` | 汇总线路数、分类、已配置/已启用线路、当前贡献的 provider id、数据文件、权限与边界 |
 
-另提供 `prompts/list` / `prompts/get` 的 `subscription-hub` 用法提示。
+另提供 `providers/list`（向宿主贡献平台定义）与 `prompts/list` / `prompts/get` 的 `subscription-hub` 用法提示。
 
 ## 安装与启用
 
@@ -55,9 +57,18 @@ DSH 原插件是宿主级插件，会注册模型 provider、接管 OAuth 登录
     h-agent plugin start subscription-hub
     h-agent plugin call subscription-hub list_lines --args '{"category":"subscription","limit":3}'
     h-agent plugin call subscription-hub hub_status
+    h-agent plugin providers subscription-hub
     node test/smoke.mjs
 
-`node test/smoke.mjs` 会起一个本地假 OpenAI 网关，验证握手、31 条线路、API Key 脱敏、`probe_line` 的 200/401 分支、`export_env` 与 `shutdown`。
+`node test/smoke.mjs` 会起一个本地假 OpenAI 网关，验证握手、31 条线路、API Key 脱敏、`providers/list`、`probe_line` 的 200/401 分支、`export_env` 与 `shutdown`。
+
+## 作为模型平台使用
+
+    h-agent plugin call subscription-hub configure_line --args '{"id":"chatgpt-api","enabled":true,"baseUrl":"http://127.0.0.1:3425/v1","model":"workbuddy-ai/hy4flash-free"}'
+    h-agent plugin providers subscription-hub
+    h-agent plugin sync-providers subscription-hub
+
+同步后，在 `h-agent web` 平台设置页的「自定义平台」里给 `subscription-hub__chatgpt-api` 填写 API Key（或设置宿主环境变量 `H_AGENT_API_KEY`），选择模型并重启 web 会话即可。之后修改线路配置（`configure_line`）需要重新运行 `sync-providers` 才会更新到宿主；`enabled:false` 的线路不会出现在 `providers/list`。
 
 ## 本机网关示例（自己测试用）
 

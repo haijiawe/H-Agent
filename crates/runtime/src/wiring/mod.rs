@@ -940,6 +940,9 @@ fn register_plugins(
                     if capabilities.prompts {
                         parts.push("prompts".to_string());
                     }
+                    if capabilities.providers {
+                        parts.push("providers".to_string());
+                    }
                     if !capabilities.hooks.is_empty() {
                         parts.push(format!("hooks={}", capabilities.hooks.join(",")));
                     }

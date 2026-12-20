@@ -34,8 +34,8 @@ use crate::connection::{Connection, SpawnPolicy, Stopped};
 use crate::error::{Error, Kind, Result};
 use crate::manifest::{self, Manifest};
 use crate::protocol::{
-    self, Capabilities, Handshake, PromptSpec, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
-    DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
+    self, Capabilities, Handshake, PromptSpec, ProviderSpec, ToolOutput, ToolSpec,
+    DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
 };
 
 /// What a loaded plugin turned out to be.
@@ -698,6 +698,52 @@ impl Host {
                     format!("{name}: prompts/get answered without a text string"),
                 )
             })
+    }
+
+    /// Model providers a plugin contributes, validated against the host's
+    /// custom-provider rules. A plugin that does not claim the capability is
+    /// not asked; a wrong shape is a protocol error, not an empty list, so an
+    /// author sees the reason in `plugin providers` instead of silently
+    /// importing nothing.
+    pub fn providers(&self, name: &str) -> Result<Vec<ProviderSpec>> {
+        if !self.require_loaded(name)?.providers {
+            return Ok(Vec::new());
+        }
+        let value = self.call_method(name, "providers/list", None)?;
+        let list = value
+            .get("providers")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                Error::new(
+                    Kind::BadResponse,
+                    format!("{name}: providers/list answered without a providers array"),
+                )
+            })?;
+        let mut providers = Vec::with_capacity(list.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for entry in list {
+            let spec: ProviderSpec = serde_json::from_value(entry.clone()).map_err(|error| {
+                Error::new(
+                    Kind::BadResponse,
+                    format!("{name}: a provider in providers/list is malformed: {error}"),
+                )
+            })?;
+            spec.validate(name).map_err(|message| {
+                Error::new(
+                    Kind::BadResponse,
+                    format!("{name}: provider {:?} is invalid: {message}", spec.id),
+                )
+            })?;
+            if !seen.insert(spec.id.clone()) {
+                return Err(Error::new(
+                    Kind::BadResponse,
+                    format!("{name}: providers/list names {:?} twice", spec.id),
+                ));
+            }
+            providers.push(spec);
+        }
+        providers.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(providers)
     }
 
     /// Run a hook, if the plugin claims that phase.

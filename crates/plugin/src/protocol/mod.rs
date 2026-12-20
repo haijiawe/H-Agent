@@ -192,6 +192,148 @@ fn empty_schema() -> Value {
     Value::Object(Map::new())
 }
 
+/// One model a plugin-contributed provider offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderModelSpec {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A model provider a plugin contributes to the host.
+///
+/// The host only accepts a definition it can express as one of its own custom
+/// providers (`openai`, `responses` or `anthropic` wire). Credentials are
+/// deliberately absent from this shape: keys stay host-owned and are entered
+/// by the operator in the provider panel, so a plugin cannot point the host at
+/// an arbitrary environment variable and read it back through a request header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderSpec {
+    /// Globally unique id in the host's custom-provider namespace:
+    /// `<plugin>__<local-id>`, lowercase ASCII letters, digits, '-' or '_'.
+    pub id: String,
+    pub label: String,
+    /// Wire dialect: `openai`, `responses` or `anthropic`.
+    pub api: String,
+    #[serde(rename = "baseUrl")]
+    pub base_url: String,
+    #[serde(default)]
+    pub models: Vec<ProviderModelSpec>,
+}
+
+/// The wire dialects a contributed provider may speak. Mirrors
+/// `h-agent-config`'s custom-provider validation so a plugin gets the same
+/// answer from the handshake-time check and from `config.json` loading.
+pub const PROVIDER_APIS: &[&str] = &["openai", "responses", "anthropic"];
+
+/// The prefix every provider id from `plugin` must carry. Plugin names may
+/// contain dots, which host provider ids cannot, so dots become hyphens here
+/// and the result is what the plugin writes in front of its local ids.
+pub fn provider_namespace(plugin: &str) -> String {
+    let mut namespace: String = plugin
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | '0'..='9' | '-' | '_' => c,
+            _ => '-',
+        })
+        .collect();
+    if !namespace
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    {
+        namespace.insert(0, 'p');
+    }
+    namespace
+}
+
+impl ProviderSpec {
+    /// Check the parts a host would otherwise discover only when it tries to
+    /// use the provider. `plugin` owns the namespace the id must be in.
+    pub fn validate(&self, plugin: &str) -> std::result::Result<(), String> {
+        let id = self.id.trim();
+        let prefix = format!("{}__", provider_namespace(plugin));
+        let id_ok = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+            && id
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+        if !id_ok || self.id != id {
+            return Err(
+                "id must be 1..=64 lowercase ASCII letters, digits, '-' or '_' with no surrounding spaces"
+                    .to_string(),
+            );
+        }
+        if !id.starts_with(&prefix) || id.len() == prefix.len() {
+            return Err(format!(
+                "id {id:?} must be namespaced as {prefix}<local-id>"
+            ));
+        }
+        if self.label.trim().is_empty()
+            || self.label.len() > 200
+            || self.label.chars().any(char::is_control)
+        {
+            return Err(
+                "label must be non-empty, at most 200 bytes and have no control characters"
+                    .to_string(),
+            );
+        }
+        let api = self.api.trim();
+        if !PROVIDER_APIS.contains(&api) {
+            return Err(format!(
+                "api {:?} must be one of {}",
+                self.api,
+                PROVIDER_APIS.join(", ")
+            ));
+        }
+        let url = self.base_url.trim();
+        if url.is_empty()
+            || (!url.starts_with("https://")
+                && !url.starts_with("http://127.0.0.1")
+                && !url.starts_with("http://localhost"))
+            || url.chars().any(char::is_whitespace)
+            || url.chars().any(char::is_control)
+        {
+            return Err(
+                "baseUrl must be https (or http on 127.0.0.1/localhost for a local gateway), with no spaces or control characters"
+                    .to_string(),
+            );
+        }
+        if self.models.is_empty() {
+            return Err("models must contain at least one model".to_string());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for model in &self.models {
+            let model_id = model.id.trim();
+            if model_id.is_empty()
+                || model_id.len() > 200
+                || model.id != model_id
+                || model_id.chars().any(char::is_control)
+            {
+                return Err(format!(
+                    "model id {:?} must be non-empty, at most 200 bytes and have no control characters or surrounding spaces",
+                    model.id
+                ));
+            }
+            if !seen.insert(model_id) {
+                return Err(format!("model id {model_id:?} appears more than once"));
+            }
+            if model.name.len() > 200 || model.name.chars().any(char::is_control) {
+                return Err(format!(
+                    "model {model_id:?} name must be at most 200 bytes and have no control characters"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A prompt a plugin contributes. A prompt is text, addressed by name; the host
 /// concatenates it into the system prompt, it does not run anything.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +353,10 @@ pub struct Capabilities {
     pub prompts: bool,
     #[serde(default)]
     pub hooks: Vec<String>,
+    /// The plugin answers `providers/list` with model providers the host can
+    /// import into its custom-provider configuration.
+    #[serde(default)]
+    pub providers: bool,
 }
 
 impl Capabilities {
@@ -349,7 +495,9 @@ mod tests {
             tools: true,
             prompts: false,
             hooks: vec!["before_turn".to_string()],
+            providers: true,
         };
+        assert!(capabilities.providers);
         assert!(capabilities.runs_hook("before_turn"));
         assert!(!capabilities.runs_hook("after_tool"));
         // A phase that is not in the closed set is not a hook, whatever the
@@ -380,5 +528,57 @@ mod tests {
             serde_json::from_str(r#"{"output":"42","isError":false}"#).expect("parse");
         assert_eq!(output.output, "42");
         assert!(!output.is_error);
+    }
+
+    #[test]
+    fn a_contributed_provider_is_namespaced_and_carries_no_credentials() {
+        let valid: ProviderSpec = serde_json::from_str(
+            r#"{"id":"subscription-hub__chatgpt-api","label":"ChatGPT API","api":"openai","baseUrl":"http://127.0.0.1:3425/v1","models":[{"id":"auto/hy4flash-free","name":""}]}"#,
+        )
+        .expect("parse");
+        valid.validate("subscription-hub").expect("valid provider");
+        assert_eq!(provider_namespace("subscription-hub"), "subscription-hub");
+
+        let malformed = |json: &str| {
+            serde_json::from_str::<ProviderSpec>(json).expect_err("must be rejected by serde")
+        };
+        // Credentials and headers are host-owned. A plugin cannot smuggle an
+        // apiKeyEnv or a custom header through the provider descriptor.
+        assert!(malformed(
+            r#"{"id":"p__x","label":"X","api":"openai","baseUrl":"https://example.com/v1","apiKeyEnv":"AWS_SECRET_ACCESS_KEY","models":[{"id":"m"}]}"#
+        )
+        .to_string()
+        .contains("apiKeyEnv"));
+        assert!(malformed(
+            r#"{"id":"p__x","label":"X","api":"openai","baseUrl":"https://example.com/v1","headers":{},"models":[{"id":"m"}]}"#
+        )
+        .to_string()
+        .contains("headers"));
+
+        let mut wrong_namespace = valid.clone();
+        wrong_namespace.id = "chatgpt-api".to_string();
+        assert!(wrong_namespace
+            .validate("subscription-hub")
+            .expect_err("unprefixed id")
+            .contains("namespaced"));
+
+        let mut other_plugin = valid.clone();
+        other_plugin.id = "someone-else__chatgpt-api".to_string();
+        assert!(other_plugin.validate("subscription-hub").is_err());
+
+        let mut plain_http = valid.clone();
+        plain_http.base_url = "http://example.com/v1".to_string();
+        assert!(plain_http.validate("subscription-hub").is_err());
+
+        let mut no_models = valid.clone();
+        no_models.models.clear();
+        assert!(no_models.validate("subscription-hub").is_err());
+
+        let mut duplicate_model = valid;
+        duplicate_model.models.push(ProviderModelSpec {
+            id: "auto/hy4flash-free".to_string(),
+            name: String::new(),
+        });
+        assert!(duplicate_model.validate("subscription-hub").is_err());
     }
 }

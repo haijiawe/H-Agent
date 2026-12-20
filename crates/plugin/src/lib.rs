@@ -36,8 +36,9 @@ pub use host::connection::{Connection, SpawnPolicy, Stopped, CLOSE_GRACE};
 pub use host::{Host, LoadOptions, Loaded, ProcessIsolation};
 pub use manifest::{is_valid_name, Manifest, Runtime, PERMISSIONS};
 pub use protocol::{
-    is_hook_phase, Capabilities, Handshake, Message, PromptSpec, Request, ToolOutput, ToolSpec,
-    DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, HOOK_PHASES, PROTOCOL_VERSION,
+    is_hook_phase, provider_namespace, Capabilities, Handshake, Message, PromptSpec,
+    ProviderModelSpec, ProviderSpec, Request, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
+    DEFAULT_TIMEOUT_MS, HOOK_PHASES, PROTOCOL_VERSION, PROVIDER_APIS,
 };
 
 #[cfg(test)]

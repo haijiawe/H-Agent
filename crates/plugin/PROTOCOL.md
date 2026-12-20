@@ -172,7 +172,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
   "protocolVersion": 1,
   "name": "example",
   "version": "1.0.0",
-  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"] }
+  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false }
 }
 ```
 
@@ -187,6 +187,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `tools` | `false` | 插件会答 `tools/list` 与 `tools/call` |
 | `prompts` | `false` | 插件会答 `prompts/list` 与 `prompts/get` |
 | `hooks` | `[]` | 这个插件运行的阶段；只有 `before_turn`、`before_tool` 与 `after_tool` 存在 |
+| `providers` | `false` | 插件会答 `providers/list`，向宿主贡献模型平台（见下文） |
 
 省略了 `prompts` 的插件永远不会被要提示词。调用一个插件没有声明的方法，是宿主的 bug，
 不是插件的 bug。
@@ -233,6 +234,51 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 `prompts/get` 参数：`{ "name": "greeting" }`。结果：`{ "text": "一段系统提示片段" }`
 
 提示词是内容，不是代码。宿主按操作者配置的顺序把它们拼起来，从不解释它们。
+
+### `providers/list`
+
+参数：无。结果：
+
+```json
+{
+  "providers": [
+    {
+      "id": "subscription-hub__chatgpt-api",
+      "label": "ChatGPT API",
+      "api": "openai",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "models": [
+        { "id": "workbuddy-ai/hy4flash-free", "name": "Hy4 Flash Free" }
+      ]
+    }
+  ]
+}
+```
+
+插件用这个方法向宿主贡献**模型平台定义**。宿主把它们当作自己的自定义平台（`customProviders`）
+同一种东西：`h-agent plugin providers <name>` 可以查看，`h-agent plugin sync-providers <name>`
+会把它们写入 `config.json`，之后模型选择器、`h-agent chat --model`、回退路由与自定义平台设置页
+都按现有规则工作。
+
+字段的约束与宿主 `customProviders` 的校验一致：
+
+| 字段 | 必填 | 约束 |
+| --- | --- | --- |
+| `id` | 是 | 必须是 `<插件命名空间>__<本地 id>`，1..=64 个 ASCII 小写字母、数字、`-` 或 `_`，且以字母或数字开头。插件名里的 `.` 等非 `[a-z0-9_-]` 字符在命名空间里换成 `-`；这样插件之间、插件与内置线路之间都不会撞名。 |
+| `label` | 是 | 非空，最多 200 字节，不含控制字符。 |
+| `api` | 是 | 只能是 `openai`、`responses` 或 `anthropic`。这是宿主当前能说的三种线协议。 |
+| `baseUrl` | 是 | `https://`，或本机网关允许 `http://127.0.0.1` / `http://localhost`；不能含空白或控制字符。 |
+| `models` | 是 | 至少一项；每项 `{ "id": "...", "name": "..." }`，`id` 非空、无首尾空白、不重复，`name` 可省略。 |
+
+**凭据不在这张表里，这是有意的。** `ProviderSpec` 用 `deny_unknown_fields` 解析，带
+`apiKey`、`apiKeyEnv`、`headers` 之类的字段会直接判成 `bad_response`：插件进程不能借宿主的
+手去读一个它没有权限读的环境变量并发到自己的端点。API key 由操作者在宿主的「自定义平台」
+面板里填写（存在宿主凭据文件里），或通过宿主的 `H_AGENT_API_KEY` 提供。插件自己的工具里
+要探测线路，可以用插件私有数据目录里自己保存的配置；这与宿主发请求用的凭据是两件事。
+
+约束不满足的条目会让整个 `providers/list` 回答被判成 `bad_response`，而不是静默跳过——一个
+写错 id 或端点的插件应该在 `plugin providers` 时就看到原因。没有声明 `providers` 的插件
+不会被问这个方法。
 
 ### `hooks/run`
 

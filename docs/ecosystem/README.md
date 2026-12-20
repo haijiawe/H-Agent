@@ -40,6 +40,8 @@ h-agent plugin doctor                    # 插件根目录，以及机器上有�
 
 插件是**独立进程**，通过 stdio 上的 JSON 协议与主机通信。主机的工具注册表在会话建立时装配；一个会话的插件集合不会在 turn 中途变化。这是有意的：运行中的 agent 不应因为磁盘上多了一个目录就换掉工具。
 
+除了工具、提示词与钩子，声明 `providers` 能力的插件还能回答 `providers/list`，向宿主贡献模型平台定义（`openai` / `responses` / `anthropic` 三种线协议之一）。`h-agent plugin providers <name>` 查看这些定义，`h-agent plugin sync-providers <name>` 把它们写入 `config.json` 的 `customProviders`，之后复用现有的模型选择、自定义平台面板与凭据文件；凭据由宿主管理，不随插件描述传递。协议细节见 [crates/plugin/PROTOCOL.md](../../crates/plugin/PROTOCOL.md) 的 `providers/list` 一节。
+
 ### 市场包
 
 ```bash
@@ -109,7 +111,7 @@ make check
 3. **会话迁移工具**：独立命令，读旧事件、写新结构、保留原始日志；先有工具再有自动迁移。
 4. **OpenTelemetry 导出**：把 turn、工具调用、审批等待变成 span；只导出元数据，不导出提示词与用户内容。
 
-**不做的方向：** Provider 适配器注册表。现有的自定义平台已经能接 OpenAI/Responses/Anthropic 兼容端点；只有非标准协议或宿主注入 provider 实现时才需要按名字解析，而那条路已经有 `Host::from_runtime` / `RuntimeOptions` 作为注入点，再加一层注册表只会增加抽象。
+**不做的方向：** 进程内 Provider 适配器注册表。插件贡献平台定义走的是 `providers/list` + `customProviders` 这条数据通道，足以接 OpenAI / Responses / Anthropic 三种兼容端点，也由宿主保留凭据与端点校验；只有非标准线协议或宿主注入 Rust provider 实现时才需要 `Host::from_runtime` / `RuntimeOptions` 这条注入点，再加一层按名字解析的注册表只会增加抽象。
 
 ## 7. 给外部贡献者的最小检查单
 
