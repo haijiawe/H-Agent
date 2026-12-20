@@ -255,3 +255,16 @@ export async function setPluginEnabled(
   }
   return api.setPluginEnabled(name, enabled);
 }
+
+/** Call one tool on an installed process plugin on behalf of its panel. */
+export async function callPluginTool(
+  name: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<{ output: string; isError: boolean }> {
+  const api = http();
+  if (!api.callPlugin) {
+    throw new Error('plugin tool calls are not available in this client');
+  }
+  return api.callPlugin(name, tool, args);
+}

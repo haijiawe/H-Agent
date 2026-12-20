@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PluginCatalog, PluginInfo } from '../../api/core/types';
 import {
+  callPluginTool,
   pluginCatalog,
   reloadPluginCatalog,
   setPluginEnabled,
@@ -66,6 +67,7 @@ export function PluginCatalogSection({
     external: false,
   });
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const panelFrameRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     if (openPlugin === null) return;
@@ -80,6 +82,69 @@ export function PluginCatalogSection({
     closeButtonRef.current?.focus();
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [openPlugin]);
+
+  useEffect(() => {
+    if (openPlugin === null || openPlugin.ui === undefined) return;
+    const pluginId = openPlugin.id;
+    const onMessage = (event: MessageEvent): void => {
+      const frame = panelFrameRef.current;
+      if (frame === null || event.source !== frame.contentWindow) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (data === null || data.source !== 'h-agent-plugin-ui') {
+        return;
+      }
+      if (data.type === 'plugin-open-url') {
+        const params =
+          typeof data.params === 'object' && data.params !== null
+            ? (data.params as Record<string, unknown>)
+            : {};
+        const raw = typeof params.url === 'string' ? params.url.trim() : '';
+        if (/^https?:\/\//i.test(raw)) {
+          window.open(raw, '_blank', 'noopener,noreferrer');
+        }
+        return;
+      }
+      if (data.type !== 'plugin-call') {
+        return;
+      }
+      const id = data.id;
+      if (typeof id !== 'number' && typeof id !== 'string') return;
+      const reply = (payload: Record<string, unknown>): void => {
+        try {
+          frame.contentWindow?.postMessage(
+            { source: 'h-agent-plugin-host', type: 'plugin-call-reply', id, ...payload },
+            '*',
+          );
+        } catch {
+          // The panel closed between the click and the reply.
+        }
+      };
+      if (typeof data.plugin === 'string' && data.plugin !== pluginId) {
+        reply({ ok: false, error: '面板与插件不匹配' });
+        return;
+      }
+      const params =
+        typeof data.params === 'object' && data.params !== null
+          ? (data.params as Record<string, unknown>)
+          : {};
+      const tool = typeof params.tool === 'string' ? params.tool.trim() : '';
+      if (tool === '') {
+        reply({ ok: false, error: '缺少工具名' });
+        return;
+      }
+      const args =
+        typeof params.arguments === 'object' && params.arguments !== null
+          ? (params.arguments as Record<string, unknown>)
+          : {};
+      void callPluginTool(pluginId, tool, args)
+        .then((result) => reply({ ok: true, result }))
+        .catch((failure: unknown) => reply({ ok: false, error: errorText(failure) }));
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
     };
   }, [openPlugin]);
 
@@ -435,6 +500,8 @@ export function PluginCatalogSection({
               title={openPlugin.ui.title || openPlugin.name}
               src={panelUrl(openPlugin) ?? undefined}
               sandbox="allow-scripts"
+              allow="clipboard-write"
+              ref={panelFrameRef}
             />
           </section>
         </div>

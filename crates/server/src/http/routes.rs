@@ -767,6 +767,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "把进程/市集插件从 config.json 的 plugins.enabled 移除（全局停用），保留安装文件",
     },
     Route {
+        method: "POST",
+        path: "/api/plugins/{name}/call",
+        purpose: "替插件自己的界面面板调用该进程插件的一个工具（仅 process/market 插件）",
+    },
+    Route {
         method: "GET",
         path: "/api/periphery/ui/{plugin}/{asset}",
         purpose: "读取动态 UI 插件的静态文件，禁止路径逃逸",

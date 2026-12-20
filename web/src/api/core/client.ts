@@ -746,6 +746,12 @@ export interface AgentApi {
   reloadPlugins?(): Promise<PluginCatalog>;
   /** Toggle a process/market plugin in `config.json` `plugins.enabled`. */
   setPluginEnabled?(name: string, enabled: boolean): Promise<MutationReply>;
+  /** Call one tool on an installed process plugin for its own UI panel. */
+  callPlugin?(
+    name: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<{ output: string; isError: boolean }>;
   /**
    * 读一边记忆。`scope` 必须明说，因为服务端缺省是 global：不传 project 的那一份
    * 永远不会出现，而空列表会被读者读成「什么都没记住」。
@@ -1948,6 +1954,25 @@ export class AgentClient implements AgentApi {
         throw new ApiError('bad_plugin_reply', '服务端没有确认插件状态已改变', 200);
       }
       return reply;
+    });
+  }
+
+  callPlugin(
+    name: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<{ output: string; isError: boolean }> {
+    return this.request<unknown>(`/api/plugins/${encodeURIComponent(name)}/call`, {
+      method: 'POST',
+      body: JSON.stringify({ tool, arguments: args }),
+    }).then((value) => {
+      const record = typeof value === 'object' && value !== null
+        ? (value as Record<string, unknown>)
+        : null;
+      if (record === null || typeof record.output !== 'string') {
+        throw new ApiError('bad_plugin_call_reply', '插件返回了无法识别的结果', 200);
+      }
+      return { output: record.output, isError: record.isError === true };
     });
   }
 

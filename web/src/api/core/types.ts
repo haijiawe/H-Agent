@@ -37,6 +37,7 @@ export type {
   PluginUi,
   PluginInfo,
   PluginCatalog,
+  PluginCallReply,
   SwitchWorkbenchRequest,
   SwitchWorkbenchResponse,
   SetApproveRequest,

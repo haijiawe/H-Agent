@@ -267,6 +267,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 115 | `POST` | `/api/plugins/reload` | Rescan modes and plugins, bump the capability epoch; the next turn rebuilds | `200` |
 | 116 | `POST` | `/api/plugins/{name}/enable` | Add a process/market plugin to `plugins.enabled` in `config.json` | `200` |
 | 117 | `POST` | `/api/plugins/{name}/disable` | Remove a process/market plugin from `plugins.enabled`; files stay installed | `200` |
+| 118 | `POST` | `/api/plugins/{name}/call` | Call one tool on an installed process plugin for its own UI panel | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1631,6 +1632,15 @@ same namespace.
   synchronously. Built-in modules (`422`), UI-only plugins (`422`) and unknown
   names (`404`) are refused. A mode's explicit `plugins:` entries remain
   authoritative and still load even when they are not globally enabled.
+- `POST /api/plugins/{name}/call` (same Origin guard) runs one tool on behalf of
+  that plugin's own UI panel. The body is `{tool,arguments}` and the reply is
+  `{output,isError}` — the plugin's `tools/call` result. Only `process`/`market`
+  plugins are callable; built-in modules, UI-only plugins (`422`) and unknown
+  names (`404`) are refused. The control layer reuses one host per plugin and
+  injects `plugin-data/<name>`; it starts the child on first use. Tool failures
+  stay `isError:true`; startup or transport failures answer `500`. The settings
+  panel forwards this route over a restricted `postMessage` bridge, and the
+  sandboxed iframe may only call its own plugin.
 - Web hosts also compare a capability-file fingerprint (mode files, plugin
   manifests and assets, UI panels, skill files) on every turn, so files written
   directly by the creator take effect on the next turn without calling reload.

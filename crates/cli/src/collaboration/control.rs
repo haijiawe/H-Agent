@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use h_agent_plugin::{Host, LoadOptions};
 use h_agent_protocol::{
     PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo, WorkbenchPluginConfig,
     WorkbenchPluginConfigDraft, WorkbenchPluginsConfig, WorkbenchPluginsDraft,
@@ -21,10 +22,10 @@ use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
     McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
-    PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail,
-    SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport,
-    SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster,
-    TeamRosterEntry, TeamStopReply,
+    PluginCallReply, PluginCallRequest, PrPublishReply, PrPublishRequest, Problem, PromptReply,
+    SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
+    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
+    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
 };
 
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
@@ -51,6 +52,10 @@ pub struct Control {
     /// The `config.json` the web host loaded. Global plugin switches edit this
     /// file; `None` falls back to `default_path()` (and lets tests omit it).
     config_path: Option<PathBuf>,
+    /// Long-lived plugin hosts for calls made by plugin UI panels. Reusing a
+    /// host keeps OAuth device-code flows and in-memory plugin caches alive
+    /// across the start/poll/complete calls of one sign-in.
+    plugin_hosts: Mutex<HashMap<String, Host>>,
     teams: Mutex<HashMap<String, Child>>,
     prompts: Mutex<Vec<Child>>,
 }
@@ -166,6 +171,7 @@ impl Control {
             packs: Some(packs),
             plugin_root,
             config_path: None,
+            plugin_hosts: Mutex::new(HashMap::new()),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         })
@@ -853,6 +859,73 @@ impl Admin for Control {
         })
     }
 
+    fn call_plugin(
+        &self,
+        name: &str,
+        request: &PluginCallRequest,
+    ) -> Result<PluginCallReply, Problem> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Problem::Invalid("a plugin name is required".to_string()));
+        }
+        let tool = request.tool.trim();
+        if tool.is_empty() {
+            return Err(Problem::Invalid("a plugin tool name is required".to_string()));
+        }
+        let catalog = self.plugin_catalog();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == name)
+            .ok_or(Problem::NotFound)?;
+        if !matches!(plugin.source.as_str(), "process" | "market") {
+            return Err(Problem::Invalid(format!(
+                "plugin {name:?} is a {} plugin and has no process to call",
+                plugin.source
+            )));
+        }
+
+        let mut hosts = self
+            .plugin_hosts
+            .lock()
+            .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
+        if !hosts.contains_key(name) {
+            let mut host = Host::start(&self.plugin_root);
+            let bundles = self.data_dir.join("market").join("bundles");
+            if bundles.is_dir() {
+                host.add_root(&bundles);
+            }
+            host.load_with(
+                name,
+                LoadOptions {
+                    data_dir: Some(self.data_dir.join("plugin-data").join(name)),
+                    ..LoadOptions::default()
+                },
+            )
+            .map_err(|error| {
+                Problem::Io(format!("failed to start plugin {name:?}: {}", error.message()))
+            })?;
+            hosts.insert(name.to_string(), host);
+        }
+        let result = match hosts.get(name) {
+            Some(host) => host.call_tool(name, tool, request.arguments.clone()),
+            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+        };
+        match result {
+            Ok(output) => Ok(PluginCallReply {
+                output: output.output,
+                is_error: output.is_error,
+            }),
+            Err(error) => {
+                hosts.remove(name);
+                Err(Problem::Io(format!(
+                    "plugin {name:?} tool call failed: {}",
+                    error.message()
+                )))
+            }
+        }
+    }
+
     fn skills(&self) -> Result<SkillsReport, Problem> {
         crate::skillcmd::catalog().map_err(Problem::Io)
     }
@@ -1361,6 +1434,7 @@ mod tests {
             packs: None,
             plugin_root: root.join("plugins"),
             config_path: None,
+            plugin_hosts: Mutex::new(HashMap::new()),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1407,6 +1481,7 @@ mod tests {
             packs: None,
             plugin_root,
             config_path: Some(config_path.clone()),
+            plugin_hosts: Mutex::new(HashMap::new()),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1502,6 +1577,7 @@ mod tests {
             packs: Some(std::sync::Arc::new(crate::workbenches::Packs::fixed(set))),
             plugin_root,
             config_path: None,
+            plugin_hosts: Mutex::new(HashMap::new()),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1594,6 +1670,7 @@ mod tests {
             ))),
             plugin_root,
             config_path: None,
+            plugin_hosts: Mutex::new(HashMap::new()),
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1721,6 +1798,103 @@ mod tests {
                             permissions: None,
                         },
                     ],
+                },
+            ),
+            Err(Problem::Invalid(_))
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_call_runs_an_installed_process_tool_and_refuses_unknown_plugins() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-plugin-call-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let plugin_dir = plugin_root.join("echo");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+              "name": "echo",
+              "version": "1.0.0",
+              "description": "echoes tool arguments",
+              "runtime": "node",
+              "entry": "index.js"
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            plugin_dir.join("index.js"),
+            r#"
+let buffer = '';
+const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffer += chunk;
+  let index = buffer.indexOf('\n');
+  while (index >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    index = buffer.indexOf('\n');
+    if (!line) continue;
+    const message = JSON.parse(line);
+    if (message.method === 'initialize') {
+      reply(message.id, { protocolVersion: message.params.protocolVersion, name: 'echo', version: '1.0.0', capabilities: { tools: true } });
+    } else if (message.method === 'tools/call') {
+      reply(message.id, { output: 'hello ' + String(message.params.arguments.name || ''), isError: false });
+    } else if (message.id !== undefined) {
+      reply(message.id, {});
+    }
+  }
+});
+"#,
+        )
+        .unwrap();
+
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: None,
+            plugin_root,
+            config_path: None,
+            plugin_hosts: Mutex::new(HashMap::new()),
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        let reply = control
+            .call_plugin(
+                "echo",
+                &PluginCallRequest {
+                    tool: "hello".to_string(),
+                    arguments: serde_json::json!({ "name": "world" }),
+                },
+            )
+            .unwrap();
+        assert_eq!(reply.output, "hello world");
+        assert!(!reply.is_error);
+
+        assert!(matches!(
+            control.call_plugin(
+                "missing",
+                &PluginCallRequest {
+                    tool: "hello".to_string(),
+                    arguments: serde_json::json!({}),
+                },
+            ),
+            Err(Problem::NotFound)
+        ));
+        assert!(matches!(
+            control.call_plugin(
+                "echo",
+                &PluginCallRequest {
+                    tool: String::new(),
+                    arguments: serde_json::json!({}),
                 },
             ),
             Err(Problem::Invalid(_))

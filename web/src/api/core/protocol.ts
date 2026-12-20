@@ -387,6 +387,12 @@ export interface PluginCatalog {
   notes?: string[];
 }
 
+/** `POST /api/plugins/{name}/call`: one tool result from an installed process plugin. */
+export interface PluginCallReply {
+  output: string;
+  isError: boolean;
+}
+
 export interface WorkbenchDetail {
   slug: string;
   name: string;

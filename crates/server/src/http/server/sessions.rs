@@ -810,10 +810,24 @@ impl Server {
             (3, "POST") if segments[2] == "disable" => {
                 self.handle_plugin_toggle(request, segments[1], false)
             }
+            (3, "POST") if segments[2] == "call" => {
+                self.handle_plugin_call(request, segments[1])
+            }
             (1, _) => Err(method_not_allowed("GET")),
             (2, _) | (3, _) => Err(method_not_allowed("POST")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
+    }
+
+    fn handle_plugin_call(&self, request: &Request, name: &str) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::control_route::PluginCallRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        let admin = self.plugin_admin()?;
+        let reply = admin.call_plugin(name, &body).map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
     }
 
     fn plugin_admin(&self) -> ApiResult<&Arc<dyn crate::control_route::Admin>> {

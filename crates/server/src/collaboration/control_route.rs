@@ -108,6 +108,25 @@ pub struct TeamLog {
     pub truncated: bool,
 }
 
+/// `POST /api/plugins/{name}/call`: run one tool exposed by an installed
+/// process plugin on behalf of its own UI panel.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCallRequest {
+    pub tool: String,
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+
+/// The plugin's own answer to one tool call. `isError` is a tool that ran and
+/// reported a problem; transport or lifecycle failures arrive as HTTP errors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCallReply {
+    pub output: String,
+    pub is_error: bool,
+}
+
 /// Why a control action could not answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -801,6 +820,19 @@ pub trait Admin: Send + Sync {
     fn set_plugin_enabled(&self, _name: &str, _enabled: bool) -> Result<MutationReply, Problem> {
         Err(Problem::Io(
             "plugin toggling is not available in this process".to_string(),
+        ))
+    }
+
+    /// Call one tool on an installed process plugin for its own UI panel.
+    /// Only process and market plugins are callable; built-in modules and
+    /// static UI bundles have no plugin process behind them.
+    fn call_plugin(
+        &self,
+        _name: &str,
+        _request: &PluginCallRequest,
+    ) -> Result<PluginCallReply, Problem> {
+        Err(Problem::Io(
+            "plugin tool calls are not available in this process".to_string(),
         ))
     }
 
