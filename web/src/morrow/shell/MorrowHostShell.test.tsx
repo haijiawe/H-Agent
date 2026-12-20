@@ -91,12 +91,71 @@ describe('MorrowHostShell retry prompt', () => {
     view.unmount();
   });
 
-  it('offers only the General and Coding view presets', () => {
+  it('offers the General, Coding, Focus and Review view presets', () => {
     const view = mountHost(null);
     const labels = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mo-host-preset'))
       .map((node) => node.textContent);
-    expect(labels).toEqual(['通用', '编程']);
+    expect(labels).toEqual(['通用', '编程', '专注', '审阅']);
     expect(view.container.textContent).not.toContain('交付清单');
+    view.unmount();
+  });
+
+  it('moves a panel between right, bottom, float and closed from the position picker', () => {
+    const view = mountHost(null);
+    const opener = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('.mo-host-action.mo-host-desktop-only'),
+    ).find((node) => (node.textContent ?? '').startsWith('面板'));
+    if (opener === undefined) throw new Error('missing panel opener');
+    interact(() => opener.click());
+    const positionButton = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="panel-position-open"][data-panel="run"]',
+    );
+    if (positionButton === null) throw new Error('missing run position button');
+    interact(() => positionButton.click());
+    expect(view.container.querySelector('[data-testid="panel-position-picker"]')).not.toBeNull();
+    expect(
+      view.container.querySelector('[data-testid="panel-position-skeleton"]')?.getAttribute('data-placement'),
+    ).toBe('right');
+
+    const api = () => (window as Window & { workspaceHost?: import('./morrowHostLayout').WorkspaceHostApi }).workspaceHost;
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="panel-place-bottom"]')?.click());
+    expect(api()?.getState().bottom).toContain('run');
+    expect(api()?.getState().right).not.toContain('run');
+    expect(
+      view.container.querySelector('[data-testid="panel-position-skeleton"]')?.getAttribute('data-placement'),
+    ).toBe('bottom');
+
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="panel-place-float"]')?.click());
+    expect(api()?.getState().floating).toBe('run');
+    expect(view.container.querySelector('.mo-host-floating')?.getAttribute('data-panel')).toBe('run');
+
+    const dockRight = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('.mo-host-floating-actions button'),
+    ).find((node) => node.textContent === '停靠右栏');
+    if (dockRight === undefined) throw new Error('missing dock-right button');
+    interact(() => dockRight.click());
+    expect(api()?.getState().floating).toBeNull();
+    expect(api()?.getState().right).toContain('run');
+
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="panel-place-closed"]')?.click());
+    expect(api()?.getState().right).not.toContain('run');
+    expect(api()?.getState().floating).toBeNull();
+
+    const back = view.container.querySelector<HTMLButtonElement>('[data-testid="panel-position-back"]');
+    if (back === null) throw new Error('missing position back button');
+    interact(() => back.click());
+    expect(view.container.querySelector('.mo-host-menu-search')).not.toBeNull();
+    const reopen = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="panel-position-open"][data-panel="run"]',
+    );
+    if (reopen === null) throw new Error('missing run position button after back');
+    interact(() => reopen.click());
+    const review = view.container.querySelector<HTMLButtonElement>('[data-testid="panel-layout-review"]');
+    if (review === null) throw new Error('missing review layout button');
+    interact(() => review.click());
+    expect(api()?.getState().preset).toBe('review');
+    expect(api()?.getState().activeRight).toBe('git');
+    expect(view.container.querySelector('.mo-host-menu')).toBeNull();
     view.unmount();
   });
 

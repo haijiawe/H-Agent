@@ -1,0 +1,174 @@
+// 零依赖冒烟测试：用真实 stdio JSON-RPC 驱动插件，并起一个本地假 OpenAI 网关验证 probe_line。
+// 运行：node test/smoke.mjs
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const entry = path.resolve(here, '..', 'index.js');
+
+function startServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/v1/models' && req.headers.authorization === 'Bearer test-key') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'alpha' }, { id: 'beta' }] }));
+        return;
+      }
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function startPlugin(dataDir) {
+  const child = spawn(process.execPath, [entry], {
+    cwd: path.dirname(entry),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buffer = '';
+  let stderr = '';
+  let nextId = 1;
+  const pending = new Map();
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString();
+  });
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString();
+    let newline = buffer.indexOf('\n');
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+      if (!line) continue;
+      const message = JSON.parse(line);
+      const waiter = pending.get(message.id);
+      if (waiter) {
+        pending.delete(message.id);
+        if (message.error) waiter.reject(new Error(message.error.message));
+        else waiter.resolve(message.result);
+      }
+    }
+  });
+  const send = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+  const notify = (method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+  };
+  return { child, send, notify, stderr: () => stderr };
+}
+
+const server = await startServer();
+const port = server.address().port;
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subhub-smoke-'));
+const plugin = startPlugin(dataDir);
+
+try {
+  const init = await plugin.send('initialize', {
+    protocolVersion: 1,
+    client: { name: 'smoke', version: '1.0.0' },
+    config: {},
+    mode: 'creator',
+    dataDir,
+    permissions: ['network', 'filesystem'],
+  });
+  assert.equal(init.protocolVersion, 1);
+  assert.equal(init.name, 'subscription-hub');
+  assert.equal(init.capabilities.tools, true);
+  assert.equal(init.capabilities.prompts, true);
+  plugin.notify('initialized', {});
+
+  const listed = await plugin.send('tools/list', {});
+  assert.deepEqual(
+    listed.tools.map((tool) => tool.name).sort(),
+    ['configure_line', 'export_env', 'get_line', 'hub_status', 'list_lines', 'probe_line'],
+  );
+
+  const all = JSON.parse((await plugin.send('tools/call', { name: 'list_lines', arguments: {} })).output);
+  assert.equal(all.total, 31);
+  assert.equal(all.lines.length, 31);
+  const categories = JSON.parse((await plugin.send('tools/call', { name: 'list_lines', arguments: { category: 'subscription' } })).output);
+  assert.equal(categories.matched, 14);
+  const searched = JSON.parse((await plugin.send('tools/call', { name: 'list_lines', arguments: { query: 'workbuddy' } })).output);
+  assert.equal(searched.matched, 1);
+  assert.equal(searched.lines[0].id, 'workbuddy-subscription');
+
+  // configure saves baseUrl/model/apiKey, but get_line must redact the key.
+  const configured = await plugin.send('tools/call', {
+    name: 'configure_line',
+    arguments: {
+      id: 'chatgpt-api',
+      enabled: true,
+      baseUrl: 'http://127.0.0.1:' + port + '/v1/',
+      model: 'alpha',
+      apiKey: 'test-key',
+      note: 'smoke',
+    },
+  });
+  assert.equal(configured.isError, false);
+  assert.equal(JSON.parse(configured.output).config.hasApiKey, true);
+  assert.ok(!configured.output.includes('test-key'), 'configure output leaked apiKey');
+  const got = await plugin.send('tools/call', { name: 'get_line', arguments: { id: 'chatgpt-api' } });
+  assert.equal(got.isError, false);
+  assert.ok(!got.output.includes('test-key'), 'get_line leaked apiKey');
+  assert.equal(JSON.parse(got.output).config.baseUrl, 'http://127.0.0.1:' + port + '/v1');
+
+  // Real HTTP probe against the local fake gateway.
+  const probed = await plugin.send('tools/call', { name: 'probe_line', arguments: { id: 'chatgpt-api', timeoutMs: 3000 } });
+  assert.equal(probed.isError, false, probed.output);
+  const probeBody = JSON.parse(probed.output);
+  assert.equal(probeBody.status, 200);
+  assert.deepEqual(probeBody.models, ['alpha', 'beta']);
+  assert.equal(probeBody.keySource, 'stored');
+
+  // Bad key -> tool-level failure (isError true), not a protocol error.
+  await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', apiKey: 'wrong-key' } });
+  const denied = await plugin.send('tools/call', { name: 'probe_line', arguments: { id: 'chatgpt-api', timeoutMs: 3000 } });
+  assert.equal(denied.isError, true);
+  assert.equal(JSON.parse(denied.output).status, 401);
+
+  // Clear the key and use an env-var reference instead.
+  await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', apiKey: '' } });
+  const badEnv = await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', apiKeyEnv: '1BAD' } });
+  assert.equal(badEnv.isError, true);
+  const noKey = await plugin.send('tools/call', { name: 'probe_line', arguments: { id: 'chatgpt-api', timeoutMs: 3000 } });
+  assert.equal(noKey.isError, true);
+
+  const exported = JSON.parse((await plugin.send('tools/call', { name: 'export_env', arguments: { id: 'chatgpt-api' } })).output);
+  assert.ok(exported.powershell.includes('H_AGENT_BASE_URL='));
+  assert.ok(exported.powershell.includes("--model 'alpha'"));
+  assert.ok(!exported.powershell.includes('test-key'));
+
+  const status = JSON.parse((await plugin.send('tools/call', { name: 'hub_status', arguments: {} })).output);
+  assert.equal(status.totalLines, 31);
+  assert.ok(status.configuredLines.includes('chatgpt-api'));
+
+  const prompts = await plugin.send('prompts/list', {});
+  assert.equal(prompts.prompts[0].name, 'subscription-hub');
+  const prompt = await plugin.send('prompts/get', { name: 'subscription-hub' });
+  assert.ok(prompt.text.includes('subscription-hub.list_lines'));
+
+  const badTool = await plugin.send('tools/call', { name: 'nope', arguments: {} }).then(
+    () => null,
+    (error) => error.message,
+  );
+  assert.ok(badTool && badTool.includes('no tool named'), 'unknown tool must be a JSON-RPC error');
+
+  await plugin.send('shutdown', {});
+  plugin.child.stdin.end();
+  console.log('subscription-hub smoke: ok (handshake, 31 lines, redaction, probe 200/401, export_env, prompts, shutdown)');
+} finally {
+  server.close();
+  plugin.child.kill();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  if (plugin.stderr().trim() !== '') console.error(plugin.stderr().trim());
+}

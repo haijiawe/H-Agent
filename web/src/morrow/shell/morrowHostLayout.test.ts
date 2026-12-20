@@ -8,13 +8,16 @@ import {
   applyHostPreset,
   closeHostPanel,
   defaultHostLayout,
+  floatHostPanel,
   loadHostLayout,
   moveHostPanel,
   normalizeHostLayout,
   openHostPanel,
+  placementOfPanel,
   saveHostLayout,
   serializeHostLayout,
   setHostActive,
+  setHostPanelPlacement,
   setHostSizes,
   type HostLayoutState,
 } from './morrowHostLayout';
@@ -45,6 +48,7 @@ describe('morrowHostLayout', () => {
     expect(layout.activeBottom).toBeNull();
     expect(layout.rightOpen).toBe(true);
     expect(layout.bottomOpen).toBe(false);
+    expect(layout.floating).toBeNull();
     expect(layout.sizes).toEqual(HOST_DEFAULT_SIZES);
   });
 
@@ -122,6 +126,73 @@ describe('morrowHostLayout', () => {
     expect(general.activeRight).toBe('run');
     expect(general.rightOpen).toBe(true);
     expect(general.bottomOpen).toBe(false);
+  });
+
+  it('adds Focus and Review as common layouts with a skeleton-friendly shape', () => {
+    const focus = applyHostPreset(state(), 'focus');
+    expect(focus.right).toEqual([]);
+    expect(focus.bottom).toEqual([]);
+    expect(focus.activeRight).toBeNull();
+    expect(focus.rightOpen).toBe(false);
+    expect(focus.bottomOpen).toBe(false);
+    const review = applyHostPreset(focus, 'review');
+    expect(review.right).toEqual(['files', 'git', 'preview']);
+    expect(review.bottom).toEqual([]);
+    expect(review.activeRight).toBe('git');
+    expect(review.rightOpen).toBe(true);
+    expect(review.preset).toBe('review');
+  });
+
+  it('places a panel on the right, bottom, floating or closed through one command', () => {
+    const base = applyHostPreset(state(), 'coding');
+    expect(placementOfPanel(base, 'git')).toBe('right');
+    expect(placementOfPanel(base, 'terminal')).toBe('bottom');
+    expect(placementOfPanel(base, 'run')).toBe('closed');
+
+    const bottom = setHostPanelPlacement(base, 'run', 'bottom');
+    expect(bottom.bottom).toContain('run');
+    expect(bottom.right).not.toContain('run');
+    expect(placementOfPanel(bottom, 'run')).toBe('bottom');
+
+    const floating = setHostPanelPlacement(bottom, 'run', 'float');
+    expect(floating.floating).toBe('run');
+    expect(floating.bottom).not.toContain('run');
+    expect(floating.right).not.toContain('run');
+    expect(floating.preset).toBe('custom');
+    expect(placementOfPanel(floating, 'run')).toBe('float');
+
+    const docked = setHostPanelPlacement(floating, 'run', 'right');
+    expect(docked.floating).toBeNull();
+    expect(docked.right).toContain('run');
+    expect(docked.activeRight).toBe('run');
+
+    const closed = setHostPanelPlacement(docked, 'run', 'closed');
+    expect(placementOfPanel(closed, 'run')).toBe('closed');
+    expect(closed.right).not.toContain('run');
+  });
+
+  it('keeps at most one floating panel and clears it when it moves or normalizes', () => {
+    const first = floatHostPanel(state(), 'run');
+    expect(first.floating).toBe('run');
+    const second = floatHostPanel(first, 'preview');
+    expect(second.floating).toBe('preview');
+    expect(second.right).not.toContain('preview');
+    expect(second.right).not.toContain('run');
+    expect(placementOfPanel(second, 'run')).toBe('closed');
+
+    const moved = moveHostPanel(second, 'preview', 'bottom');
+    expect(moved.floating).toBeNull();
+    expect(moved.bottom).toContain('preview');
+
+    const saved = serializeHostLayout(first);
+    const loaded = normalizeHostLayout(JSON.parse(saved) as unknown);
+    expect(loaded.floating).toBe('run');
+    expect(loaded.right).not.toContain('run');
+
+    const duplicate = normalizeHostLayout({ ...JSON.parse(saved), right: ['run'], floating: 'run' });
+    expect(duplicate.floating).toBeNull();
+    const unknown = normalizeHostLayout({ ...JSON.parse(saved), floating: 'nope' });
+    expect(unknown.floating).toBeNull();
   });
 
   it('activates a panel only when it is already in that dock', () => {

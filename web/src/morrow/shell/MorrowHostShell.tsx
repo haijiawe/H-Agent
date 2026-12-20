@@ -52,20 +52,25 @@ import {
   clampHostSize,
   closeHostPanel,
   defaultHostLayout,
+  floatHostPanel,
   loadHostLayout,
   moveHostPanel,
   openHostPanel,
+  placementOfPanel,
   saveHostLayout,
   serializeHostLayout,
   setHostActive,
   setHostDockOpen,
+  setHostPanelPlacement,
   setHostSizes,
   type HostDock,
   type HostLayoutState,
   type HostPanelId,
+  type HostPlacement,
   type HostPreset,
   type WorkspaceHostApi,
 } from './morrowHostLayout';
+import { PanelPositionPicker } from './PanelPositionSkeleton';
 import type { ApprovalDecision, PendingApproval } from '../../api/core/types';
 import { ApprovalDialog } from '../../components/session/approvals/ApprovalDialog';
 import { RetryTurnBanner } from '../../components/session/RetryTurnBanner';
@@ -775,6 +780,7 @@ export function MorrowHostShell({
   const [changesTurn, setChangesTurn] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuQuery, setMenuQuery] = useState('');
+  const [positionTarget, setPositionTarget] = useState<HostPanelId | null>(null);
   const [layoutCopied, setLayoutCopied] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<HostPanelId | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -820,6 +826,12 @@ export function MorrowHostShell({
     saveHostLayout(storage, layout);
   }, [layout, storage]);
 
+  // Closing the panel sheet also leaves the position sub-page; reopening starts
+  // from the panel list instead of a stale "panel position" screen.
+  useEffect(() => {
+    if (!menuOpen) setPositionTarget(null);
+  }, [menuOpen]);
+
   // 宿主命令面：页面脚本、agent 和以后的 command bus 都从这里改布局，
   // 不直接碰 .mo-host DOM。方法内部只调用 morrowHostLayout 的纯函数，
   // 所以同样的命令在测试里也能复现。
@@ -848,6 +860,8 @@ export function MorrowHostShell({
       setMobilePanel((current) => (current === id ? null : current));
     },
     movePanel: (id, dock, before) => commitLayout((current) => moveHostPanel(current, id, dock, before)),
+    floatPanel: (id) => commitLayout((current) => floatHostPanel(current, id)),
+    setPanelPlacement: (id, placement) => commitLayout((current) => setHostPanelPlacement(current, id, placement)),
     setSizes: (sizes) => commitLayout((current) => setHostSizes(current, sizes)),
     reset: () => commitLayout((current) => ({ ...defaultHostLayout(), sizes: current.sizes })),
   }), [commitLayout, compact]);
@@ -1224,6 +1238,51 @@ export function MorrowHostShell({
       return label.includes(needle) || panel.id.includes(needle);
     });
   }, [menuQuery]);
+  const positionPanel =
+    positionTarget === null
+      ? null
+      : (HOST_PANELS.find((panel) => panel.id === positionTarget) ?? null);
+  const floatingPanel: HostPanelId | null = !compact ? layout.floating : null;
+  const placeTargetPanel = useCallback(
+    (placement: HostPlacement): void => {
+      if (positionTarget === null) return;
+      commitLayout((current) => setHostPanelPlacement(current, positionTarget, placement));
+      if (placement === 'closed') setMobilePanel((current) => (current === positionTarget ? null : current));
+    },
+    [commitLayout, positionTarget],
+  );
+  const applyPresetFromPicker = useCallback(
+    (preset: HostPreset): void => {
+      commitLayout((current) => applyHostPreset(current, preset));
+      setMenuOpen(false);
+      setPositionTarget(null);
+      setBoardPanel(null);
+    },
+    [commitLayout],
+  );
+  // Board 模式只是“抽屉预览”，停靠位置由 workbench 壳渲染。用户在板式面板里
+  // 选右侧 / 底栏 / 浮动就切到工作台模式并落到对应位置；选关闭则留在板式。
+  const placeFromBoard = useCallback(
+    (placement: HostPlacement): void => {
+      if (positionTarget === null) return;
+      commitLayout((current) => setHostPanelPlacement(current, positionTarget, placement));
+      setBoardPanel(null);
+      setMenuOpen(false);
+      setPositionTarget(null);
+      if (placement !== 'closed') setBoardMode(false);
+    },
+    [commitLayout, positionTarget],
+  );
+  const applyPresetFromBoard = useCallback(
+    (preset: HostPreset): void => {
+      commitLayout((current) => applyHostPreset(current, preset));
+      setBoardPanel(null);
+      setMenuOpen(false);
+      setPositionTarget(null);
+      setBoardMode(false);
+    },
+    [commitLayout],
+  );
 
   const desktopApi = useMemo<DesktopPanelApi>(() => {
     const client = new AgentClient({ token: captureToken() });
@@ -1594,6 +1653,19 @@ export function MorrowHostShell({
                 onClick={() => setMenuOpen(false)}
               />
               <section className="mo-host-menu" role="dialog" aria-label={ui('morrow.host.menu')}>
+                {positionTarget !== null && positionPanel !== null ? (
+                  <PanelPositionPicker
+                    panelId={positionTarget}
+                    panelLabel={ui(positionPanel.labelKey)}
+                    panelGlyph={positionPanel.glyph}
+                    placement={placementOfPanel(layout, positionTarget)}
+                    preset={layout.preset}
+                    onPlace={placeFromBoard}
+                    onApplyPreset={applyPresetFromBoard}
+                    onBack={() => setPositionTarget(null)}
+                  />
+                ) : (
+                  <>
                 <header className="mo-host-menu-head">
                   <strong>{ui('morrow.host.menu')}</strong>
                   <span className="mo-host-menu-hint">{ui('morrow.host.dragHint')}</span>
@@ -1610,21 +1682,33 @@ export function MorrowHostShell({
                   {filteredPanels.map((panel) => {
                     const opened = boardPanel === panel.id;
                     return (
-                      <button
-                        key={panel.id}
-                        type="button"
-                        className={'mo-host-menu-row' + (opened ? ' is-open' : '')}
-                        onClick={() => open(panel.id)}
-                      >
-                        <span className="mo-host-menu-glyph" aria-hidden="true">{panel.glyph}</span>
-                        <span className="mo-host-menu-copy">
-                          <span className="mo-host-menu-label">{ui(panel.labelKey)}</span>
-                          <span className="mo-host-menu-desc">
-                            {opened ? ui('morrow.board.shell.menu.opened') : ui('morrow.board.shell.menu.openDrawer')}
+                      <div className="mo-host-menu-rowwrap" key={panel.id}>
+                        <button
+                          type="button"
+                          className={'mo-host-menu-row' + (opened ? ' is-open' : '')}
+                          onClick={() => open(panel.id)}
+                        >
+                          <span className="mo-host-menu-glyph" aria-hidden="true">{panel.glyph}</span>
+                          <span className="mo-host-menu-copy">
+                            <span className="mo-host-menu-label">{ui(panel.labelKey)}</span>
+                            <span className="mo-host-menu-desc">
+                              {opened ? ui('morrow.board.shell.menu.opened') : ui('morrow.board.shell.menu.openDrawer')}
+                            </span>
                           </span>
-                        </span>
-                        <span className="mo-host-menu-state" aria-hidden="true">{opened ? '•' : '+'}</span>
-                      </button>
+                          <span className="mo-host-menu-state" aria-hidden="true">{opened ? '•' : '+'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="mo-host-menu-pos"
+                          data-testid="panel-position-open"
+                          data-panel={panel.id}
+                          aria-label={`${ui('morrow.host.panelPosition')}：${ui(panel.labelKey)}`}
+                          title={ui('morrow.host.panelPosition')}
+                          onClick={() => setPositionTarget(panel.id)}
+                        >
+                          ☰
+                        </button>
+                      </div>
                     );
                   })}
                   {filteredPanels.length === 0 ? <p className="mo-host-empty">{ui('morrow.host.empty')}</p> : null}
@@ -1647,6 +1731,8 @@ export function MorrowHostShell({
                     </button>
                   </div>
                 </footer>
+                  </>
+                )}
               </section>
             </>
           ) : null}
@@ -1667,9 +1753,23 @@ export function MorrowHostShell({
               >
                 <header className="bd-drawer-head">
                   <strong>{panelLabel(boardPanel)}</strong>
-                  <button type="button" className="bd-btn" onClick={() => setBoardPanel(null)}>
-                    {ui('morrow.host.close')} ×
-                  </button>
+                  <div className="bd-drawer-actions">
+                    <button type="button" className="bd-btn" onClick={() => setBoardPanel(null)}>
+                      {ui('morrow.host.close')} ×
+                    </button>
+                    <button
+                      type="button"
+                      className="bd-btn"
+                      data-testid="board-panel-position"
+                      onClick={() => {
+                        setPositionTarget(boardPanel);
+                        setMenuQuery('');
+                        setMenuOpen(true);
+                      }}
+                    >
+                      {ui('morrow.host.panelPosition')}
+                    </button>
+                  </div>
                 </header>
                 <div className="bd-drawer-body">
                   <PanelBoundary label={panelLabel(boardPanel)}>{renderPanel(boardPanel, true, true)}</PanelBoundary>
@@ -1809,6 +1909,19 @@ export function MorrowHostShell({
                   onClick={() => setMenuOpen(false)}
                 />
                 <section className="mo-host-menu" role="dialog" aria-label={ui('morrow.host.menu')}>
+                  {positionTarget !== null && positionPanel !== null ? (
+                    <PanelPositionPicker
+                      panelId={positionTarget}
+                      panelLabel={ui(positionPanel.labelKey)}
+                      panelGlyph={positionPanel.glyph}
+                      placement={placementOfPanel(layout, positionTarget)}
+                      preset={layout.preset}
+                      onPlace={placeTargetPanel}
+                      onApplyPreset={applyPresetFromPicker}
+                      onBack={() => setPositionTarget(null)}
+                    />
+                  ) : (
+                    <>
                   <header className="mo-host-menu-head">
                     <strong>{ui('morrow.host.menu')}</strong>
                     <span className="mo-host-menu-hint">{ui('morrow.host.dragHint')}</span>
@@ -1823,27 +1936,39 @@ export function MorrowHostShell({
                   />
                   <div className="mo-host-menu-list">
                     {filteredPanels.map((panel) => {
-                      const inRight = layout.right.includes(panel.id);
-                      const inBottom = layout.bottom.includes(panel.id);
-                      const opened = inRight || inBottom;
+                      const placement = placementOfPanel(layout, panel.id);
+                      const opened = placement !== 'closed';
                       return (
-                        <button
-                          key={panel.id}
-                          type="button"
-                          className={'mo-host-menu-row' + (opened ? ' is-open' : '')}
-                          onClick={() => open(panel.id)}
-                        >
-                          <span className="mo-host-menu-glyph" aria-hidden="true">{panel.glyph}</span>
-                          <span className="mo-host-menu-copy">
-                            <span className="mo-host-menu-label">{ui(panel.labelKey)}</span>
-                            <span className="mo-host-menu-desc">
-                              {opened ? ui('morrow.host.opened') : ui('morrow.host.closed')}
-                              {inRight ? ' · ' + ui('morrow.host.right') : ''}
-                              {inBottom ? ' · ' + ui('morrow.host.bottom') : ''}
+                        <div className="mo-host-menu-rowwrap" key={panel.id}>
+                          <button
+                            type="button"
+                            className={'mo-host-menu-row' + (opened ? ' is-open' : '')}
+                            onClick={() => open(panel.id)}
+                          >
+                            <span className="mo-host-menu-glyph" aria-hidden="true">{panel.glyph}</span>
+                            <span className="mo-host-menu-copy">
+                              <span className="mo-host-menu-label">{ui(panel.labelKey)}</span>
+                              <span className="mo-host-menu-desc">
+                                {opened ? ui('morrow.host.opened') : ui('morrow.host.closed')}
+                                {placement === 'right' ? ' · ' + ui('morrow.host.right') : ''}
+                                {placement === 'bottom' ? ' · ' + ui('morrow.host.bottom') : ''}
+                                {placement === 'float' ? ' · ' + ui('morrow.host.float') : ''}
+                              </span>
                             </span>
-                          </span>
-                          <span className="mo-host-menu-state" aria-hidden="true">{opened ? '•' : '+'}</span>
-                        </button>
+                            <span className="mo-host-menu-state" aria-hidden="true">{opened ? '•' : '+'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="mo-host-menu-pos"
+                            data-testid="panel-position-open"
+                            data-panel={panel.id}
+                            aria-label={`${ui('morrow.host.panelPosition')}：${ui(panel.labelKey)}`}
+                            title={ui('morrow.host.panelPosition')}
+                            onClick={() => setPositionTarget(panel.id)}
+                          >
+                            ☰
+                          </button>
+                        </div>
                       );
                     })}
                     {filteredPanels.length === 0 ? <p className="mo-host-empty">{ui('morrow.host.empty')}</p> : null}
@@ -1868,6 +1993,8 @@ export function MorrowHostShell({
                       </button>
                     </div>
                   </footer>
+                    </>
+                  )}
                 </section>
               </>
             ) : null}
@@ -2054,6 +2181,43 @@ export function MorrowHostShell({
             />
           ) : null}
         </div>
+
+        {floatingPanel !== null ? (
+          <section
+            className="mo-host-floating"
+            role="dialog"
+            aria-label={panelLabel(floatingPanel)}
+            data-testid="host-floating-panel"
+            data-panel={floatingPanel}
+          >
+            <header className="mo-host-floating-head">
+              <span className="mo-host-floating-title">
+                <span aria-hidden="true">{panelGlyph(floatingPanel)}</span>
+                {panelLabel(floatingPanel)}
+              </span>
+              <div className="mo-host-floating-actions">
+                <button
+                  type="button"
+                  onClick={() => commitLayout((current) => moveHostPanel(current, floatingPanel, 'right'))}
+                >
+                  {ui('morrow.host.dockRight')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commitLayout((current) => moveHostPanel(current, floatingPanel, 'bottom'))}
+                >
+                  {ui('morrow.host.dockBottom')}
+                </button>
+                <button type="button" onClick={() => close(floatingPanel)}>
+                  {ui('morrow.host.close')} ×
+                </button>
+              </div>
+            </header>
+            <div className="mo-host-floating-body">
+              <PanelBoundary label={panelLabel(floatingPanel)}>{renderPanel(floatingPanel)}</PanelBoundary>
+            </div>
+          </section>
+        ) : null}
 
         {resizeHint !== null ? (
           <div

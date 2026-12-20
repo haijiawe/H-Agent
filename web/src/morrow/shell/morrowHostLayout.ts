@@ -10,6 +10,9 @@
 
 export type HostDock = 'right' | 'bottom';
 
+/** Where one panel currently lives. `float` is an overlay, `closed` is absent. */
+export type HostPlacement = HostDock | 'float' | 'closed';
+
 export type HostPanelId =
   | 'files'
   | 'run'
@@ -23,7 +26,7 @@ export type HostPanelId =
   | 'desktop'
   | 'terminal';
 
-export type HostPreset = 'general' | 'coding';
+export type HostPreset = 'general' | 'coding' | 'focus' | 'review';
 
 export interface HostPanelMeta {
   id: HostPanelId;
@@ -78,6 +81,8 @@ export interface HostLayoutState {
   activeBottom: HostPanelId | null;
   rightOpen: boolean;
   bottomOpen: boolean;
+  /** At most one panel floats above the grid; it never also sits in a dock. */
+  floating: HostPanelId | null;
   preset: HostPreset | 'custom';
   sizes: HostSizes;
 }
@@ -93,6 +98,8 @@ export interface WorkspaceHostApi {
   openPanel(id: HostPanelId, dock?: HostDock): void;
   closePanel(id: HostPanelId): void;
   movePanel(id: HostPanelId, dock: HostDock, before?: HostPanelId | null): void;
+  floatPanel(id: HostPanelId): void;
+  setPanelPlacement(id: HostPanelId, placement: HostPlacement): void;
   setSizes(sizes: Partial<HostSizes>): void;
   reset(): void;
 }
@@ -130,13 +137,29 @@ export const HOST_PRESETS: Record<HostPreset, {
     activeRight: 'files',
     activeBottom: 'terminal',
   },
+  // 对话优先：右栏和底栏都收起，只留中列对话。
+  focus: {
+    right: [],
+    bottom: [],
+    activeRight: null,
+    activeBottom: null,
+  },
+  // 审阅：右栏只看改动相关文件，底栏留给终端以外的阅读空间。
+  review: {
+    right: ['files', 'git', 'preview'],
+    bottom: [],
+    activeRight: 'git',
+    activeBottom: null,
+  },
 };
 
-export const HOST_PRESET_ORDER: readonly HostPreset[] = ['general', 'coding'];
+export const HOST_PRESET_ORDER: readonly HostPreset[] = ['general', 'coding', 'focus', 'review'];
 
 export const HOST_PRESET_LABEL_KEYS: Record<HostPreset, string> = {
   general: 'morrow.host.general',
   coding: 'morrow.host.coding',
+  focus: 'morrow.host.focus',
+  review: 'morrow.host.review',
 };
 
 export function clampHostSize(value: number, min: number, max: number): number {
@@ -172,6 +195,7 @@ export function defaultHostLayout(preset: HostPreset = 'general'): HostLayoutSta
     activeBottom: chosen.activeBottom,
     rightOpen: chosen.right.length > 0,
     bottomOpen: chosen.bottom.length > 0,
+    floating: null,
     preset,
     sizes: { ...HOST_DEFAULT_SIZES },
   };
@@ -231,6 +255,7 @@ export function normalizeHostLayout(raw: unknown, fallback: HostPreset = 'genera
     : 'custom';
   const activeRightCandidate = knownOrNull(record['activeRight']);
   const activeBottomCandidate = knownOrNull(record['activeBottom']);
+  const floatingCandidate = knownOrNull(record['floating']);
   const activeRight =
     activeRightCandidate !== null && right.includes(activeRightCandidate)
       ? activeRightCandidate
@@ -255,6 +280,10 @@ export function normalizeHostLayout(raw: unknown, fallback: HostPreset = 'genera
   // 先打开面板菜单才能看到第七个面板；自定义布局不碰，避免把用户主动关掉
   // 的标签又塞回去。
   if (preset === 'coding' && !right.includes('preview')) right.push('preview');
+  const floating =
+    floatingCandidate !== null && !right.includes(floatingCandidate) && !bottom.includes(floatingCandidate)
+      ? floatingCandidate
+      : null;
   return {
     right,
     bottom,
@@ -262,6 +291,7 @@ export function normalizeHostLayout(raw: unknown, fallback: HostPreset = 'genera
     activeBottom,
     rightOpen: record['rightOpen'] === true && right.length > 0,
     bottomOpen: record['bottomOpen'] === true && bottom.length > 0,
+    floating,
     preset,
     sizes: clampSizes(
       typeof record['sizes'] === 'object' && record['sizes'] !== null
@@ -308,6 +338,7 @@ export function applyHostPreset(state: HostLayoutState, preset: HostPreset): Hos
     activeBottom: chosen.activeBottom,
     rightOpen: chosen.right.length > 0,
     bottomOpen: chosen.bottom.length > 0,
+    floating: null,
     preset,
   };
 }
@@ -317,7 +348,44 @@ function removeFrom(state: HostLayoutState, id: HostPanelId): HostLayoutState {
     ...state,
     right: state.right.filter((panel) => panel !== id),
     bottom: state.bottom.filter((panel) => panel !== id),
+    floating: state.floating === id ? null : state.floating,
   };
+}
+
+export function placementOfPanel(state: HostLayoutState, id: HostPanelId): HostPlacement {
+  if (state.right.includes(id)) return 'right';
+  if (state.bottom.includes(id)) return 'bottom';
+  if (state.floating === id) return 'float';
+  return 'closed';
+}
+
+/** Lift a panel out of both docks into the single floating overlay. */
+export function floatHostPanel(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  hostPanelMeta(id);
+  const right = state.right.filter((panel) => panel !== id);
+  const bottom = state.bottom.filter((panel) => panel !== id);
+  return {
+    ...state,
+    right,
+    bottom,
+    activeRight: state.activeRight === id ? (right[0] ?? null) : state.activeRight,
+    activeBottom: state.activeBottom === id ? (bottom[0] ?? null) : state.activeBottom,
+    rightOpen: state.rightOpen && right.length > 0,
+    bottomOpen: state.bottomOpen && bottom.length > 0,
+    floating: id,
+    preset: 'custom',
+  };
+}
+
+/** The one command the position picker calls; each placement has its own invariant. */
+export function setHostPanelPlacement(
+  state: HostLayoutState,
+  id: HostPanelId,
+  placement: HostPlacement,
+): HostLayoutState {
+  if (placement === 'closed') return closeHostPanel(state, id);
+  if (placement === 'float') return floatHostPanel(state, id);
+  return moveHostPanel(state, id, placement);
 }
 
 /**
@@ -377,6 +445,7 @@ export function moveHostPanel(
     activeBottom: dock === 'bottom' ? id : state.activeBottom,
     rightOpen: dock === 'right' ? true : state.rightOpen && sourceRight.length > 0,
     bottomOpen: dock === 'bottom' ? true : state.bottomOpen && sourceBottom.length > 0,
+    floating: state.floating === id ? null : state.floating,
     preset: 'custom',
   };
   return base;

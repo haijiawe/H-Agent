@@ -1,0 +1,14 @@
+{
+  "name": "subscription-hub",
+  "version": "1.0.0",
+  "description": "订阅服务线路中心（移植自 dsh-chatgpt-subscription 的 31 条线路目录）：查看线路、保存配置、探测连通性并导出 H-Agent 接入命令。",
+  "runtime": "node",
+  "entry": "index.js",
+  "contributes": {
+    "ui": {
+      "entry": "index.html",
+      "title": "订阅服务"
+    }
+  },
+  "permissions": ["network", "filesystem"]
+}
