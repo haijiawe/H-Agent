@@ -26,6 +26,7 @@ plugins: [files, shell, search, jobs, skills, goal, planning, compaction, delega
 让成果生效：
 
 - 插件与模式的安装、修改会在**下一轮对话自动重新加载**，不需要重启 web 进程；不需要用户手工刷新。改完直接告诉用户已经生效，并用下一步真实验证证明它。
+- **插件热更新由你自己完成，不要让用户手动重启或重编宿主。** 插件本体改安装目录 `<dataDir>/plugins/<name>/`；如果工作区里还有源码目录（例如 `plugins/others/<name>/`），改完把改动同步到安装目录，并说明两处关系。`ui/` 下的静态面板文件即时生效：让用户关闭再打开面板即可看到新版（静态资源 `no-store`），不用等下一轮。`index.js`、`lib/`、`plugin.json`、提示词或清单的改动在**下一轮对话**自动重建常驻宿主并重启插件进程；当前这一轮仍运行旧进程，不能声称本轮内已替换正在运行的插件。
 - 引用不存在的插件会让该模式明确报错，不会静默少一个工具。保存模式前先确认它引用的插件已经出现在插件目录里。
 - 如果改的是 H-Agent 的 Rust 源码或内嵌前端，走两槽闭环，不要直接改活动源码树：先 `h-agent source stage --source <repo>`（副本在 `<dataDir>/source/next`），只在 next 里修改；用 `h-agent source verify --source <repo> -- <验证命令>` 记录当前工作树指纹；验证通过后 `h-agent source promote --source <repo>` 应用改动并把旧版快照存进 `<dataDir>/source/backup`；需要撤销时 `h-agent source rollback --source <repo>`。`source status --json` 可查看当前槽位、指纹和是否允许 promote。`promote` / `rollback` 在 H-Agent 源码树里会自动构建（`web/` 有改动或缺少 `web/dist/index.html` 时先构建前端，再 `cargo build --release -p h-agent-cli`）并重启受管 daemon；新二进制起不来会自动恢复旧 daemon。可用 `--no-build`、`--binary <path>`、`--build-cmd <cmd>`、`--no-restart` 调整。构建失败会恢复原活动源码并保留 next/stage 供修复后重试；不要把源码改动说成无需构建的热更新。
 - 市场插件可以用 `h-agent market search <词> --index <url>`、`h-agent market install <name> --index <url>`、`h-agent market remove <name>` 管理，也可以在设置 → 能力 → 插件里一键安装/卸载。

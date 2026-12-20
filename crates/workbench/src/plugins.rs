@@ -200,6 +200,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
 - 插件的工具在会话里以 `<插件名>.<工具名>` 暴露；只有被全局启用或被当前模式的 `plugins:` 引用时才会加载。引用不存在的插件会让这一轮明确失败，不会静默少一个工具。\n\
 - 模式级插件配置写在 `<dataDir>/workbenches/<slug>/plugins.json`：键是模式已引用的外部插件名，可含 `config`（任意 JSON，随 initialize 下发）、`env`（显式注入的环境变量）和 `permissions`（只能是清单声明权限的子集，用来收紧）。插件默认只拿到解释器所需的环境变量，不会继承宿主密钥；`filesystem` 决定能否写自己的数据和插件目录，`network` 决定能否联网；`read_env` 才允许继承完整环境。\n\
 - 安装或修改插件、模式之后，下一轮对话会自动重新加载并重建工具面，不需要重启。`h-agent market install <name> --index <url>` / `h-agent market remove <name>` 可安装或卸载市集包，控制面也会刷新能力纪元。\n\
+- 热更新由你自己完成：直接改 `<dataDir>/plugins/<name>/`（工作区另有源码目录就同步过去），不要重编宿主或重启 web。`ui/` 静态文件关闭重开面板即时生效；工具、提示词、`plugin.json` 的改动在下一轮对话自动重建宿主与插件进程，当前轮不热替换正在运行的插件。改完用 `h-agent plugin doctor/list/call` 验证；只有改 H-Agent 的 Rust 源码或内嵌前端才走 source 两槽构建重启流程。\n\
 - 改 H-Agent 的 Rust 源码或内嵌前端时不要直接改活动源码树：先在活动源码根运行 `h-agent source stage --source <repo>`，它把可编辑副本放到 `<dataDir>/source/next`；在 next 里修改并运行验证命令，再执行 `h-agent source verify --source <repo> -- <验证命令>` 记录指纹，最后 `h-agent source promote --source <repo>` 把改动应用到活动树并把旧版本存入 `<dataDir>/source/backup`。失败或需要保留旧版时用 `h-agent source rollback --source <repo>` 恢复；`source status --json` 查看两个槽位。promote/rollback 对 H-Agent 源码树会自动构建需要更新的 web/ 与 `cargo build --release -p h-agent-cli` 并重启受管 daemon（新二进制失败会恢复旧 daemon；可用 --no-build/--binary/--build-cmd/--no-restart 调整），构建失败会恢复原活动源码并保留暂存供重试，不要把源码改动说成不需要构建的热更新。\n\
 - 交付前必须做真实验证：调用一次新工具确认返回，或查看插件目录/配置视图确认条目生效；没有验证就如实说没验证。",
         mode: None,

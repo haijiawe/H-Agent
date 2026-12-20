@@ -150,6 +150,10 @@ mod tests {
             creator.full_prompt().contains("插件是能力包"),
             "plugin-dev must append its authoring guidance"
         );
+        assert!(
+            creator.full_prompt().contains("热更新由你自己完成"),
+            "creator must own plugin hot reload instead of asking the user to restart"
+        );
         assert_eq!(set.get("coding").expect("coding").dock, Dock::Files);
         let coding = set.get("coding").expect("coding");
         assert!(coding.search, "coding must load long-tail tools on demand");
