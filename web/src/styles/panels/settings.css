@@ -729,7 +729,87 @@
   gap: 10px;
 }
 
-/* Plugin catalog: uniform-height rows in one vertical list, not a grid of cards. */
+/* Plugin catalog: collapsible built-in / external groups with uniform-height
+   rows in one vertical list, not a grid of cards. */
+.settings-plugin-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-plugin-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.settings-plugin-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-plugin-group-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.settings-plugin-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.settings-plugin-group-caret {
+  flex: 0 0 12px;
+  width: 12px;
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1;
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+
+.settings-plugin-group-toggle[aria-expanded='false'] .settings-plugin-group-caret {
+  transform: rotate(-90deg);
+}
+
+.settings-plugin-group-title {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-plugin-group-count {
+  flex: 0 0 auto;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+
+.settings-plugin-group .settings-plugin-list {
+  border-top: 0;
+}
+
+.settings-plugin-group .settings-plugin-list[hidden] {
+  display: none;
+}
+
 .settings-plugin-list {
   display: flex;
   flex-direction: column;

@@ -766,6 +766,8 @@ export const EN_EXTRA_SESSION: Record<string, string> = {
   "编辑 {v1}": "Edit {v1}",
   "插件目录": "Plugin catalog",
   "插件列表": "Plugin list",
+  "内置插件": "Built-in plugins",
+  "外部插件": "External plugins",
   "打开面板": "Open panel",
   "打开 {v1} 面板": "Open {v1} panel",
   "项目页": "Project page",

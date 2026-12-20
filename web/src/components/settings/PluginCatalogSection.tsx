@@ -34,6 +34,8 @@ function safeHomepage(value: string | undefined): string | null {
   return /^https?:\/\//i.test(trimmed) ? trimmed : null;
 }
 
+type PluginGroupKey = 'builtin' | 'external';
+
 export function PluginCatalogSection({
   refreshKey = 0,
   onUpdatePlugin,
@@ -54,6 +56,10 @@ export function PluginCatalogSection({
   const [error, setError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<PluginGroupKey, boolean>>({
+    builtin: true,
+    external: false,
+  });
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -104,6 +110,10 @@ export function PluginCatalogSection({
     }
   };
 
+  const toggleGroup = (key: PluginGroupKey): void => {
+    setCollapsedGroups((current) => ({ ...current, [key]: !current[key] }));
+  };
+
   const togglePlugin = async (plugin: PluginInfo, enabled: boolean): Promise<void> => {
     setToggling(plugin.id);
     setError(null);
@@ -120,6 +130,18 @@ export function PluginCatalogSection({
   const plugins: PluginInfo[] = catalog?.plugins ?? [];
   const errors = catalog?.errors ?? [];
   const notes = catalog?.notes ?? [];
+  const groups = [
+    {
+      key: 'builtin' as const,
+      title: t('内置插件'),
+      items: plugins.filter((plugin) => plugin.source === 'builtin'),
+    },
+    {
+      key: 'external' as const,
+      title: t('外部插件'),
+      items: plugins.filter((plugin) => plugin.source !== 'builtin'),
+    },
+  ].filter((group) => group.items.length > 0);
 
   const updatePlugin = async (plugin: PluginInfo): Promise<void> => {
     if (onUpdatePlugin === undefined) return;
@@ -183,138 +205,170 @@ export function PluginCatalogSection({
       ) : plugins.length === 0 ? (
         <p className="settings-note">{t('没有找到插件。')}</p>
       ) : (
-        <div className="settings-plugin-list" data-testid="settings-plugin-catalog-list">
-          {plugins.map((plugin) => {
-            const hasPanel = plugin.ui !== undefined;
-            const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
-            const toggleable = plugin.source === 'process' || plugin.source === 'market';
-            const homepage = safeHomepage(plugin.homepage);
-            const isGitHub = homepage !== null && /^https?:\/\/(www\.)?github\.com\//i.test(homepage);
-            const canUpdate = homepage !== null && onUpdatePlugin !== undefined;
-            const hasActions = toggleable || hasPanel || homepage !== null || canUpdate;
+        <div className="settings-plugin-groups" data-testid="settings-plugin-catalog-list">
+          {groups.map((group) => {
+            const expanded = !collapsedGroups[group.key];
+            const listId = `settings-plugin-group-${group.key}-list`;
             return (
-              <article
-                className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
-                key={plugin.id}
-                data-testid="settings-plugin-card"
-                data-plugin={plugin.id}
-                data-source={plugin.source}
-                data-has-panel={hasPanel ? 'true' : undefined}
-                data-enabled={toggleable ? (plugin.enabled ? 'true' : 'false') : undefined}
-                role={hasPanel ? 'button' : undefined}
-                tabIndex={hasPanel ? 0 : undefined}
-                aria-label={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
-                title={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
-                onClick={hasPanel ? () => setOpenPlugin(plugin) : undefined}
-                onKeyDown={
-                  hasPanel
-                    ? (event) => {
-                        if (event.key !== 'Enter' && event.key !== ' ') return;
-                        event.preventDefault();
-                        setOpenPlugin(plugin);
-                      }
-                    : undefined
-                }
+              <section
+                className="settings-plugin-group"
+                key={group.key}
+                data-testid="settings-plugin-group"
+                data-group={group.key}
               >
-                <div className="settings-plugin-row-head">
-                  <span className="settings-plugin-row-name">{plugin.name}</span>
-                  <code className="settings-pack-code">{plugin.id}</code>
-                  <span className="settings-badge">{plugin.source}</span>
-                  {plugin.status !== 'ready' && (
-                    <span className="settings-badge settings-badge-danger">{plugin.status}</span>
-                  )}
-                  {plugin.version && (
-                    <span className="settings-pack-code">v{plugin.version}</span>
-                  )}
-                  {hasActions && (
-                    <div className="settings-plugin-row-actions">
-                      {homepage !== null && (
-                        <a
-                          className="settings-plugin-row-link"
-                          href={homepage}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          data-testid={`settings-plugin-homepage-${plugin.id}`}
-                          title={t('打开上游项目页：{v1}', { v1: homepage })}
-                          onClick={(event) => event.stopPropagation()}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
-                          {isGitHub ? 'GitHub' : t('项目页')}{' '}
-                          <span className="settings-plugin-row-arrow" aria-hidden="true">↗</span>
-                        </a>
-                      )}
-                      {canUpdate && (
-                        <button
-                          type="button"
-                          className="settings-plugin-row-update"
-                          data-testid={`settings-plugin-update-${plugin.id}`}
-                          disabled={updatingPlugin !== null}
-                          title={t('新开一个创造模式会话，让 agent 检查上游链接并更新这个插件')}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void updatePlugin(plugin);
-                          }}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
-                          {updatingPlugin === plugin.id ? t('打开中…') : t('更新')}
-                        </button>
-                      )}
-                      {toggleable && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={plugin.enabled}
-                          aria-label={t('切换 {v1} 插件开关', { v1: plugin.name })}
-                          title={
-                            plugin.enabled
-                              ? t('全局启用中，点击停用')
-                              : t('全局已停用，点击启用')
-                          }
-                          className={`settings-plugin-switch${plugin.enabled ? ' is-on' : ''}`}
-                          data-testid={`settings-plugin-toggle-${plugin.id}`}
-                          disabled={toggling !== null}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void togglePlugin(plugin, !plugin.enabled);
-                          }}
-                          onKeyDown={(event) => event.stopPropagation()}
-                        >
-                          <span className="settings-plugin-switch-thumb" aria-hidden="true" />
-                        </button>
-                      )}
-                      {hasPanel && (
-                        <span className="settings-plugin-row-open" aria-hidden="true">
-                          {t('打开面板')} <span className="settings-plugin-row-arrow">↗</span>
-                        </span>
-                      )}
-                    </div>
-                  )}
+                <button
+                  type="button"
+                  className="settings-plugin-group-toggle"
+                  data-testid={`settings-plugin-group-toggle-${group.key}`}
+                  aria-expanded={expanded}
+                  aria-controls={listId}
+                  onClick={() => toggleGroup(group.key)}
+                >
+                  <span className="settings-plugin-group-caret" aria-hidden="true">▾</span>
+                  <span className="settings-plugin-group-title">{group.title}</span>
+                  <span className="settings-plugin-group-count">{group.items.length}</span>
+                </button>
+                <div
+                  className="settings-plugin-list"
+                  id={listId}
+                  data-testid={`settings-plugin-group-list-${group.key}`}
+                  hidden={!expanded}
+                >
+                  {group.items.map((plugin) => {
+                    const hasPanel = plugin.ui !== undefined;
+                    const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
+                    const toggleable = plugin.source === 'process' || plugin.source === 'market';
+                    const homepage = safeHomepage(plugin.homepage);
+                    const isGitHub = homepage !== null && /^https?:\/\/(www\.)?github\.com\//i.test(homepage);
+                    const canUpdate = homepage !== null && onUpdatePlugin !== undefined;
+                    const hasActions = toggleable || hasPanel || homepage !== null || canUpdate;
+                    return (
+                      <article
+                        className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
+                        key={plugin.id}
+                        data-testid="settings-plugin-card"
+                        data-plugin={plugin.id}
+                        data-source={plugin.source}
+                        data-has-panel={hasPanel ? 'true' : undefined}
+                        data-enabled={toggleable ? (plugin.enabled ? 'true' : 'false') : undefined}
+                        role={hasPanel ? 'button' : undefined}
+                        tabIndex={hasPanel ? 0 : undefined}
+                        aria-label={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
+                        title={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
+                        onClick={hasPanel ? () => setOpenPlugin(plugin) : undefined}
+                        onKeyDown={
+                          hasPanel
+                            ? (event) => {
+                                if (event.key !== 'Enter' && event.key !== ' ') return;
+                                event.preventDefault();
+                                setOpenPlugin(plugin);
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="settings-plugin-row-head">
+                          <span className="settings-plugin-row-name">{plugin.name}</span>
+                          <code className="settings-pack-code">{plugin.id}</code>
+                          <span className="settings-badge">{plugin.source}</span>
+                          {plugin.status !== 'ready' && (
+                            <span className="settings-badge settings-badge-danger">{plugin.status}</span>
+                          )}
+                          {plugin.version && (
+                            <span className="settings-pack-code">v{plugin.version}</span>
+                          )}
+                          {hasActions && (
+                            <div className="settings-plugin-row-actions">
+                              {homepage !== null && (
+                                <a
+                                  className="settings-plugin-row-link"
+                                  href={homepage}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  data-testid={`settings-plugin-homepage-${plugin.id}`}
+                                  title={t('打开上游项目页：{v1}', { v1: homepage })}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onKeyDown={(event) => event.stopPropagation()}
+                                >
+                                  {isGitHub ? 'GitHub' : t('项目页')}{' '}
+                                  <span className="settings-plugin-row-arrow" aria-hidden="true">↗</span>
+                                </a>
+                              )}
+                              {canUpdate && (
+                                <button
+                                  type="button"
+                                  className="settings-plugin-row-update"
+                                  data-testid={`settings-plugin-update-${plugin.id}`}
+                                  disabled={updatingPlugin !== null}
+                                  title={t('新开一个创造模式会话，让 agent 检查上游链接并更新这个插件')}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void updatePlugin(plugin);
+                                  }}
+                                  onKeyDown={(event) => event.stopPropagation()}
+                                >
+                                  {updatingPlugin === plugin.id ? t('打开中…') : t('更新')}
+                                </button>
+                              )}
+                              {toggleable && (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={plugin.enabled}
+                                  aria-label={t('切换 {v1} 插件开关', { v1: plugin.name })}
+                                  title={
+                                    plugin.enabled
+                                      ? t('全局启用中，点击停用')
+                                      : t('全局已停用，点击启用')
+                                  }
+                                  className={`settings-plugin-switch${plugin.enabled ? ' is-on' : ''}`}
+                                  data-testid={`settings-plugin-toggle-${plugin.id}`}
+                                  disabled={toggling !== null}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void togglePlugin(plugin, !plugin.enabled);
+                                  }}
+                                  onKeyDown={(event) => event.stopPropagation()}
+                                >
+                                  <span className="settings-plugin-switch-thumb" aria-hidden="true" />
+                                </button>
+                              )}
+                              {hasPanel && (
+                                <span className="settings-plugin-row-open" aria-hidden="true">
+                                  {t('打开面板')} <span className="settings-plugin-row-arrow">↗</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <p className="settings-plugin-row-text" title={plugin.description}>
+                          {plugin.description}
+                        </p>
+                        <div className="settings-plugin-row-meta">
+                          <span className="settings-plugin-row-tools">
+                            {t('工具 {v1}', { v1: summary(plugin.tools) })}
+                          </span>
+                          {plugin.permissions && plugin.permissions.length > 0 && (
+                            <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
+                          )}
+                          {plugin.ui && (
+                            <span>
+                              {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
+                            </span>
+                          )}
+                          {plugin.path && (
+                            <code
+                              className="settings-pack-code settings-plugin-row-path"
+                              title={plugin.path}
+                            >
+                              {plugin.path}
+                            </code>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
-                <p className="settings-plugin-row-text" title={plugin.description}>
-                  {plugin.description}
-                </p>
-                <div className="settings-plugin-row-meta">
-                  <span className="settings-plugin-row-tools">
-                    {t('工具 {v1}', { v1: summary(plugin.tools) })}
-                  </span>
-                  {plugin.permissions && plugin.permissions.length > 0 && (
-                    <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
-                  )}
-                  {plugin.ui && (
-                    <span>
-                      {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
-                    </span>
-                  )}
-                  {plugin.path && (
-                    <code
-                      className="settings-pack-code settings-plugin-row-path"
-                      title={plugin.path}
-                    >
-                      {plugin.path}
-                    </code>
-                  )}
-                </div>
-              </article>
+              </section>
             );
           })}
         </div>

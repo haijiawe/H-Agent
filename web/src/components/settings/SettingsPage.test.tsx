@@ -971,6 +971,123 @@ describe('SettingsPage capabilities', () => {
     expect(container.querySelector('#settings-plugins')?.hasAttribute('hidden')).toBe(false);
   });
 
+  it('groups built-ins and external plugins into collapsible sections', async () => {
+    stubServer({
+      plugins: () =>
+        Promise.resolve(
+          jsonResponse({
+            plugins: [
+              {
+                id: 'files',
+                name: '文件工具',
+                source: 'builtin',
+                status: 'ready',
+                enabled: true,
+                description: '内置文件工具',
+              },
+              {
+                id: 'pm',
+                name: 'pm',
+                source: 'process',
+                status: 'ready',
+                enabled: true,
+                description: '产品经理计算',
+              },
+              {
+                id: 'gallery',
+                name: '画廊',
+                source: 'market',
+                status: 'ready',
+                enabled: true,
+                description: '市场安装',
+              },
+              {
+                id: 'ui-kit',
+                name: '界面套件',
+                source: 'ui',
+                status: 'ready',
+                enabled: true,
+                description: '界面插件',
+              },
+            ],
+          }),
+        ),
+    });
+    live = mount(<SettingsPage onBack={() => undefined} />);
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    openSection(container, 'plugins');
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-testid="settings-plugin-group"][data-group="external"]',
+        ) !== null,
+    );
+
+    const groups = container.querySelectorAll<HTMLElement>(
+      '[data-testid="settings-plugin-group"]',
+    );
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.getAttribute('data-group')).toBe('builtin');
+    expect(groups[1]?.getAttribute('data-group')).toBe('external');
+    const builtinGroup = groups[0];
+    const externalGroup = groups[1];
+    expect(builtinGroup?.querySelectorAll('[data-testid="settings-plugin-card"]')).toHaveLength(1);
+    expect(builtinGroup?.querySelector('[data-plugin="files"]')).not.toBeNull();
+    expect(externalGroup?.querySelectorAll('[data-testid="settings-plugin-card"]')).toHaveLength(3);
+    expect(externalGroup?.querySelector('[data-plugin="pm"]')).not.toBeNull();
+    expect(externalGroup?.querySelector('[data-plugin="gallery"]')).not.toBeNull();
+    expect(externalGroup?.querySelector('[data-plugin="ui-kit"]')).not.toBeNull();
+
+    const builtinToggle = button(container, 'settings-plugin-group-toggle-builtin');
+    const externalToggle = button(container, 'settings-plugin-group-toggle-external');
+    expect(builtinToggle.textContent).toContain('内置插件');
+    expect(builtinToggle.textContent).toContain('1');
+    expect(externalToggle.textContent).toContain('外部插件');
+    expect(externalToggle.textContent).toContain('3');
+    expect(builtinToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(externalToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="settings-plugin-group-list-builtin"]')
+        ?.hidden,
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="settings-plugin-group-list-external"]')
+        ?.hidden,
+    ).toBe(false);
+
+    interact(() => {
+      builtinToggle.click();
+    });
+    expect(button(container, 'settings-plugin-group-toggle-builtin').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-testid="settings-plugin-group-list-builtin"]')
+        ?.hidden,
+    ).toBe(false);
+    expect(button(container, 'settings-plugin-group-toggle-external').getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(
+      container
+        .querySelector('[data-testid="settings-plugin-group-list-external"]')
+        ?.hasAttribute('hidden'),
+    ).toBe(false);
+
+    interact(() => {
+      button(container, 'settings-plugin-group-toggle-builtin').click();
+    });
+    expect(button(container, 'settings-plugin-group-toggle-builtin').getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    expect(
+      container
+        .querySelector('[data-testid="settings-plugin-group-list-builtin"]')
+        ?.hasAttribute('hidden'),
+    ).toBe(true);
+  });
+
   it('shows the plugin homepage and starts a creator update session from the update action', async () => {
     const homepage = 'https://github.com/Aa728848/dsh-chatgpt-subscription';
     stubServer({
