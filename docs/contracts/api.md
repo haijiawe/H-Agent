@@ -265,6 +265,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 113 | `POST` | `/api/sessions/{id}/title` | Regenerate a generated session title from the prompts so far | `200` |
 | 114 | `GET` | `/api/plugins` | Plugin catalog: built-in modules, installed packages, market bundles and UI panels | `200` |
 | 115 | `POST` | `/api/plugins/reload` | Rescan modes and plugins, bump the capability epoch; the next turn rebuilds | `200` |
+| 116 | `POST` | `/api/plugins/{name}/enable` | Add a process/market plugin to `plugins.enabled` in `config.json` | `200` |
+| 117 | `POST` | `/api/plugins/{name}/disable` | Remove a process/market plugin from `plugins.enabled`; files stay installed | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1611,14 +1613,24 @@ optional prompt section. A mode composes plugins through `plugins:` in its
 same namespace.
 
 - `GET /api/plugins` answers `PluginCatalog`:
-  `{plugins:[{id,name,source,status,description,version,tools,permissions,ui,path}],errors?,notes?}`.
-  `source` is `builtin`, `process`, `market` or `ui`. Discovery never starts a
-  plugin process; an external package using a built-in id is reported in `errors`
-  and does not shadow the built-in. The catalog never carries prompt bodies.
+  `{plugins:[{id,name,source,status,enabled,description,version,tools,permissions,ui,path}],errors?,notes?}`.
+  `source` is `builtin`, `process`, `market` or `ui`. For `process`/`market`
+  entries `enabled` reports membership in `config.json` `plugins.enabled`;
+  built-in and UI-only entries are always `true` because they have no global
+  process switch. Discovery never starts a plugin process; an external package
+  using a built-in id is reported in `errors` and does not shadow the built-in.
+  The catalog never carries prompt bodies.
 - `POST /api/plugins/reload` (same Origin guard as other POST routes) rescans
   the workbench roots, bumps the capability epoch and answers a fresh catalog
   with a `notes` entry. The next turn rebuilds its runtime host, re-discovers
   plugins and re-runs plugin handshakes; no process restart is needed.
+- `POST /api/plugins/{name}/enable` and `/disable` (same Origin guard) edit
+  `plugins.enabled` in `config.json` under the shared config lock, validate the
+  result, preserve unrelated keys and bump the capability epoch. They answer
+  `MutationReply` (`{name,enabled,message}`) and never start or stop a process
+  synchronously. Built-in modules (`422`), UI-only plugins (`422`) and unknown
+  names (`404`) are refused. A mode's explicit `plugins:` entries remain
+  authoritative and still load even when they are not globally enabled.
 - Web hosts also compare a capability-file fingerprint (mode files, plugin
   manifests and assets, UI panels, skill files) on every turn, so files written
   directly by the creator take effect on the next turn without calling reload.

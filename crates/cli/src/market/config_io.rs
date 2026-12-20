@@ -20,8 +20,18 @@ pub fn patch_root(
     edit: impl FnOnce(&mut Value) -> std::result::Result<(), String>,
 ) -> std::result::Result<(), String> {
     let path = config_path()?;
-    let _lock = lock_config(&path)?;
-    let raw = match std::fs::read(&path) {
+    patch_root_at(&path, edit)
+}
+
+/// Same guarded edit against an explicit path. The web host already knows the
+/// config file it loaded at start-up, and tests need to write a temp file
+/// without changing the process environment.
+pub fn patch_root_at(
+    path: &Path,
+    edit: impl FnOnce(&mut Value) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let _lock = lock_config(path)?;
+    let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => b"{}".to_vec(),
         Err(error) => return Err(format!("read {}: {error}", path.display())),
@@ -29,7 +39,7 @@ pub fn patch_root(
     let mut root: Value = serde_json::from_slice(&raw)
         .map_err(|error| format!("parse {}: {error}", path.display()))?;
     edit(&mut root)?;
-    write_root(&path, &root)
+    write_root(path, &root)
 }
 
 /// Serialize a complete candidate, validate it through the typed config, then

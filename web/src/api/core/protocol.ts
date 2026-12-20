@@ -333,6 +333,8 @@ export interface PluginInfo {
   name: string;
   source: string;
   status: string;
+  /** Whether the host loads this plugin globally (`config.json` plugins.enabled). */
+  enabled: boolean;
   description: string;
   version?: string;
   tools?: string[];

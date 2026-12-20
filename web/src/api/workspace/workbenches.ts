@@ -243,3 +243,15 @@ export async function reloadPluginCatalog(): Promise<PluginCatalog> {
   }
   return api.reloadPlugins();
 }
+
+/** Toggle one process/market plugin in `config.json` `plugins.enabled`. */
+export async function setPluginEnabled(
+  name: string,
+  enabled: boolean,
+): Promise<MutationReply> {
+  const api = http();
+  if (!api.setPluginEnabled) {
+    throw new Error('plugin toggling is not available in this client');
+  }
+  return api.setPluginEnabled(name, enabled);
+}

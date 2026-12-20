@@ -244,6 +244,8 @@ the Rust signatures live in the crates' README.md files.
 | 113 | `POST` | `/api/sessions/{id}/title` | 按迄今的提示词重新生成会话标题 | `200` |
 | 114 | `GET` | `/api/plugins` | 插件目录：内置预设模块、已安装进程插件、市集包与界面插件 | `200` |
 | 115 | `POST` | `/api/plugins/reload` | 重扫模式与插件并推进能力纪元；下一轮对话自动重建 | `200` |
+| 116 | `POST` | `/api/plugins/{name}/enable` | 把进程/市集插件写入 `config.json` 的 `plugins.enabled` | `200` |
+| 117 | `POST` | `/api/plugins/{name}/disable` | 把进程/市集插件从 `plugins.enabled` 移除，保留安装文件 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1352,8 +1354,9 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 
 一个插件是一份能力包：stdio 工具运行时（`plugin.json`）、可选的沙箱界面面板（通过 `contributes.ui` 声明，资源在 `ui/`）以及可选的提示词段。模式在 `WORKBENCH.md` 的 `plugins:` 里组合它们；内置预设 id 与已安装外部插件名共用同一命名空间。
 
-- `GET /api/plugins` 回答 `PluginCatalog`：`{plugins:[{id,name,source,status,description,version,tools,permissions,ui,path}],errors?,notes?}`。`source` 为 `builtin`/`process`/`market`/`ui`。发现过程不启动插件进程；与内置 id 同名的外部包会记入 `errors`，不覆盖内置插件。目录不携带提示词正文。
+- `GET /api/plugins` 回答 `PluginCatalog`：`{plugins:[{id,name,source,status,enabled,description,version,tools,permissions,ui,path}],errors?,notes?}`。`source` 为 `builtin`/`process`/`market`/`ui`。`process`/`market` 的 `enabled` 表示是否在 `config.json` 的 `plugins.enabled` 中；内置与纯界面条目恒为 `true`（没有全局进程开关）。发现过程不启动插件进程；与内置 id 同名的外部包会记入 `errors`，不覆盖内置插件。目录不携带提示词正文。
 - `POST /api/plugins/reload`（与其他 POST 路由同一 Origin 校验）重扫工作台根、推进能力纪元，并返回带 `notes` 的新目录。下一轮对话会重建运行时宿主、重做插件发现与握手，无需重启进程。
+- `POST /api/plugins/{name}/enable` 与 `/disable`（同一 Origin 校验）在共享配置锁下改写 `config.json` 的 `plugins.enabled`，校验结果、保留无关字段并推进能力纪元。回答 `MutationReply`（`{name,enabled,message}`），不会同步启停进程。内置模块（`422`）、纯界面插件（`422`）与未知插件名（`404`）会被拒绝；模式 `plugins:` 显式引用的插件仍按模式加载，不受全局开关强制禁用。
 - Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），所以创造模式直接用文件工具写下的改动下一轮自动生效，无需点击重扫。
 - 模式里点名一个插件即启用它，缺失或加载失败会拒绝构建（`requires plugin "<name>"`）。插件工具以 `<plugin>.<tool>` 注册并并入显式工具白名单，`deny` 仍然最后减。
 - 没有接管理控制的进程回答 `501`。

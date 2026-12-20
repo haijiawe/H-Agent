@@ -61,6 +61,7 @@ struct FakeAdmin {
     credential: Mutex<Option<String>>,
     credential_writes: Mutex<Vec<String>>,
     plugin_reloads: Mutex<u32>,
+    plugin_toggles: Mutex<Vec<(String, bool)>>,
 }
 
 impl FakeAdmin {
@@ -79,6 +80,7 @@ impl FakeAdmin {
                     name: "文件工具".into(),
                     source: "builtin".into(),
                     status: "ready".into(),
+                    enabled: true,
                     description: "read and write".into(),
                     version: "1.0.1".into(),
                     tools: vec!["fs_read".into()],
@@ -91,6 +93,7 @@ impl FakeAdmin {
                     name: "weather".into(),
                     source: "process".into(),
                     status: "ready".into(),
+                    enabled: false,
                     description: "forecast".into(),
                     version: "0.2.0".into(),
                     tools: Vec::new(),
@@ -115,6 +118,26 @@ impl Admin for FakeAdmin {
 
     fn reload_plugins(&self) -> Result<PluginCatalog, Problem> {
         Ok(self.plugin_catalog(true))
+    }
+
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<MutationReply, Problem> {
+        match name {
+            "weather" => {
+                self.plugin_toggles
+                    .lock()
+                    .expect("plugin toggles")
+                    .push((name.to_string(), enabled));
+                Ok(MutationReply {
+                    name: name.to_string(),
+                    enabled,
+                    message: "toggled".into(),
+                })
+            }
+            "files" => Err(Problem::Invalid(
+                "built-in plugin is composed by a mode".into(),
+            )),
+            _ => Err(Problem::NotFound),
+        }
     }
 
     fn team_roster(&self) -> Result<TeamRoster, Problem> {
@@ -686,12 +709,14 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
     assert_eq!(plugins.len(), 2);
     assert_eq!(plugins[0]["id"], json!("files"));
     assert_eq!(plugins[0]["source"], json!("builtin"));
+    assert_eq!(plugins[0]["enabled"], json!(true));
     assert!(
         plugins[0].get("prompt").is_none(),
         "catalog must stay prompt-free"
     );
     assert_eq!(plugins[1]["id"], json!("weather"));
     assert_eq!(plugins[1]["source"], json!("process"));
+    assert_eq!(plugins[1]["enabled"], json!(false));
     assert_eq!(plugins[1]["ui"]["title"], json!("天气"));
     assert_eq!(*fixture.admin.plugin_reloads.lock().expect("reloads"), 0);
 
@@ -714,6 +739,46 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
 
     let (status, _) = fixture.api("POST", "/api/plugins");
     assert!(status == 404 || status == 405, "unexpected status {status}");
+
+    // Toggling is a guarded POST, mirrors skill/MCP enable/disable, and answers
+    // with the canonical enabled flag rather than the whole catalog.
+    let (status, _) =
+        fixture.api_without_origin("POST", "/api/plugins/weather/enable", Some(&json!({})));
+    assert_eq!(status, 403);
+    assert!(fixture
+        .admin
+        .plugin_toggles
+        .lock()
+        .expect("plugin toggles")
+        .is_empty());
+
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/weather/enable", Some(&json!({})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["name"], json!("weather"));
+    assert_eq!(value["enabled"], json!(true));
+    assert_eq!(
+        *fixture.admin.plugin_toggles.lock().expect("plugin toggles"),
+        vec![("weather".to_string(), true)]
+    );
+
+    let (status, bytes) =
+        fixture.api_body("POST", "/api/plugins/weather/disable", Some(&json!({})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["enabled"], json!(false));
+    assert_eq!(
+        *fixture.admin.plugin_toggles.lock().expect("plugin toggles"),
+        vec![
+            ("weather".to_string(), true),
+            ("weather".to_string(), false)
+        ]
+    );
+
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/files/disable", Some(&json!({})));
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    let (status, _) = fixture.api_body("POST", "/api/plugins/ghost/enable", Some(&json!({})));
+    assert_eq!(status, 404);
 }
 
 #[test]

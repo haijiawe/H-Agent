@@ -161,6 +161,7 @@ export interface PluginInfo {
   name: string;
   source: string;
   status: string;
+  enabled: boolean;
   description: string;
   version?: string;
   tools?: string[];

@@ -73,11 +73,12 @@ rename 到 `<root>/<slug>/WORKBENCH.md`，所以一个坏定义不会留下半�
 （`effective_tools_with_external`），`deny` 仍然最后减。插件声明的提示词节（需 `read_prompt` 权限）追加在
 系统提示词尾部。模式级插件 `config` 尚未实现，当前语义是「列入即启用、不列入即禁用」。
 
-`GET /api/plugins` 给出统一目录（内置 `builtin`、进程插件 `process`、市集包 `market`、纯界面 `ui`），
+`GET /api/plugins` 给出统一目录（内置 `builtin`、进程插件 `process`、市集包 `market`、纯界面 `ui`）并带全局 `enabled` 状态，
 发现不启动进程，与内置同名的外部包不覆盖内置而记入 `errors`；`WorkbenchDetail.pluginDetails` 逐项解析模式
 引用的插件并标注 `source/status/version/permissions/ui`。`POST /api/plugins/reload` 重扫模式根与插件根并推进
-能力纪元；Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），
-因此创造模式直接写文件的改动下一轮对话自动生效，无需重启。设置页“插件目录”提供列出与一键重扫，
+能力纪元；`POST /api/plugins/{name}/enable|disable` 在共享配置锁下改写 `config.json` 的 `plugins.enabled`，
+只作用于进程/市集插件，模式 `plugins:` 的显式引用仍是该模式内的硬要求。Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），
+因此创造模式直接写文件的改动下一轮对话自动生效，无需重启。设置页“插件”提供列表、全局开关与一键重扫，
 “智能体定义”的“查看配置”展示 `pluginDetails` 与 `resolvedPrompt`，编辑器保留并编辑 `plugins` 字段。
 
 ## 4. 工具怎么被收窄

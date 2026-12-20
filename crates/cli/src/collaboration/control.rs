@@ -48,6 +48,9 @@ pub struct Control {
     /// Root the plugin catalog scans for stdio packages. Defaults to
     /// `<dataDir>/plugins`; the web host overrides it with `Config::plugin_root`.
     plugin_root: PathBuf,
+    /// The `config.json` the web host loaded. Global plugin switches edit this
+    /// file; `None` falls back to `default_path()` (and lets tests omit it).
+    config_path: Option<PathBuf>,
     teams: Mutex<HashMap<String, Child>>,
     prompts: Mutex<Vec<Child>>,
 }
@@ -162,6 +165,7 @@ impl Control {
             workspace,
             packs: Some(packs),
             plugin_root,
+            config_path: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         })
@@ -174,8 +178,31 @@ impl Control {
         self
     }
 
+    /// Point global plugin switches at the config file the host loaded.
+    pub fn with_config_path(mut self, config_path: PathBuf) -> Control {
+        self.config_path = Some(config_path);
+        self
+    }
+
+    fn config_file(&self) -> Result<PathBuf, String> {
+        match self.config_path.as_ref() {
+            Some(path) => Ok(path.clone()),
+            None => crate::configio::config_path(),
+        }
+    }
+
+    fn globally_enabled_plugins(&self) -> Vec<String> {
+        let Ok(path) = self.config_file() else {
+            return Vec::new();
+        };
+        h_agent_config::load(&path)
+            .map(|config| config.plugins.enabled)
+            .unwrap_or_default()
+    }
+
     fn plugin_catalog(&self) -> PluginCatalog {
-        crate::plugin_catalog::catalog(&self.data_dir, &self.plugin_root)
+        let enabled = self.globally_enabled_plugins();
+        crate::plugin_catalog::catalog(&self.data_dir, &self.plugin_root, &enabled)
     }
 
     fn mode_plugins_view(
@@ -753,6 +780,79 @@ impl Admin for Control {
         Ok(catalog)
     }
 
+    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<MutationReply, Problem> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Problem::Invalid("a plugin name is required".to_string()));
+        }
+        let catalog = self.plugin_catalog();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == name)
+            .ok_or(Problem::NotFound)?;
+        match plugin.source.as_str() {
+            "process" | "market" => {}
+            "builtin" => {
+                return Err(Problem::Invalid(format!(
+                    "built-in plugin {name:?} is composed by a mode, not by plugins.enabled"
+                )));
+            }
+            "ui" => {
+                return Err(Problem::Invalid(format!(
+                    "UI plugin {name:?} has no process switch"
+                )));
+            }
+            other => {
+                return Err(Problem::Invalid(format!(
+                    "plugin {name:?} from source {other:?} cannot be toggled"
+                )));
+            }
+        }
+        let config_path = self.config_file().map_err(Problem::Io)?;
+        let target = name.to_string();
+        let edited = target.clone();
+        crate::configio::patch_root_at(&config_path, move |root| {
+            let root = root
+                .as_object_mut()
+                .ok_or_else(|| "config.json must be a JSON object".to_string())?;
+            let plugins = root
+                .entry("plugins")
+                .or_insert_with(|| serde_json::json!({}));
+            let plugins = plugins
+                .as_object_mut()
+                .ok_or_else(|| "plugins must be a JSON object".to_string())?;
+            let enabled_list = plugins
+                .entry("enabled")
+                .or_insert_with(|| serde_json::json!([]));
+            let list = enabled_list
+                .as_array_mut()
+                .ok_or_else(|| "plugins.enabled must be a JSON array".to_string())?;
+            if enabled {
+                let already = list
+                    .iter()
+                    .any(|value| value.as_str().map(str::trim) == Some(edited.as_str()));
+                if !already {
+                    list.push(serde_json::Value::String(edited.clone()));
+                }
+            } else {
+                list.retain(|value| value.as_str().map(str::trim) != Some(edited.as_str()));
+            }
+            Ok(())
+        })
+        .map_err(Problem::Io)?;
+        crate::capabilities_epoch::bump();
+        Ok(MutationReply {
+            name: target.clone(),
+            enabled,
+            message: if enabled {
+                format!("已全局启用插件 {target:?}；下一轮对话自动生效")
+            } else {
+                format!("已停用插件 {target:?}；下一轮对话自动生效")
+            },
+        })
+    }
+
     fn skills(&self) -> Result<SkillsReport, Problem> {
         crate::skillcmd::catalog().map_err(Problem::Io)
     }
@@ -1260,12 +1360,112 @@ mod tests {
             workspace: PathBuf::new(),
             packs: None,
             plugin_root: root.join("plugins"),
+            config_path: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
         let (path, _file) = control.log_file("teams", "demo").expect("log file");
         assert!(path.ends_with(Path::new("reports").join("teams").join("demo.log")));
         assert!(path.is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_switch_edits_config_json_and_reports_enabled_in_the_catalog() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-plugin-switch-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let plugin_dir = plugin_root.join("panel");
+        fs::create_dir_all(&plugin_dir).expect("plugin dir");
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+              "name": "panel",
+              "version": "1.2.0",
+              "description": "a panel",
+              "runtime": "node",
+              "entry": "index.js"
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(plugin_dir.join("index.js"), "// stub\n").expect("entry");
+        let config_path = root.join("config.json");
+        fs::write(
+            &config_path,
+            r#"{"debug":false,"plugins":{"enabled":["other"]}}"#,
+        )
+        .expect("config");
+
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: None,
+            plugin_root,
+            config_path: Some(config_path.clone()),
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        let listed = control.plugins().expect("catalog");
+        let panel = crate::plugin_catalog::find(&listed, "panel").expect("panel listed");
+        assert!(!panel.enabled);
+
+        let before = crate::capabilities_epoch::current();
+        let reply = control.set_plugin_enabled("panel", true).expect("enable");
+        assert!(reply.enabled);
+        assert_eq!(reply.name, "panel");
+        assert!(crate::capabilities_epoch::current() > before);
+
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(
+            saved["plugins"]["enabled"],
+            serde_json::json!(["other", "panel"])
+        );
+        assert_eq!(saved["debug"], serde_json::json!(false));
+        let listed = control.plugins().expect("catalog");
+        assert!(
+            crate::plugin_catalog::find(&listed, "panel")
+                .expect("panel listed")
+                .enabled
+        );
+
+        // Enabling an already enabled plugin is idempotent.
+        control
+            .set_plugin_enabled("panel", true)
+            .expect("enable again");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(
+            saved["plugins"]["enabled"],
+            serde_json::json!(["other", "panel"])
+        );
+
+        let reply = control.set_plugin_enabled("panel", false).expect("disable");
+        assert!(!reply.enabled);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(saved["plugins"]["enabled"], serde_json::json!(["other"]));
+        let listed = control.plugins().expect("catalog");
+        assert!(
+            !crate::plugin_catalog::find(&listed, "panel")
+                .expect("panel listed")
+                .enabled
+        );
+
+        assert!(matches!(
+            control.set_plugin_enabled("files", false),
+            Err(Problem::Invalid(_))
+        ));
+        assert!(matches!(
+            control.set_plugin_enabled("ghost", true),
+            Err(Problem::NotFound)
+        ));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1301,6 +1501,7 @@ mod tests {
             workspace: PathBuf::new(),
             packs: Some(std::sync::Arc::new(crate::workbenches::Packs::fixed(set))),
             plugin_root,
+            config_path: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1392,6 +1593,7 @@ mod tests {
                 overlaid,
             ))),
             plugin_root,
+            config_path: None,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };

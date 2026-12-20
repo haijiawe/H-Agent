@@ -795,6 +795,15 @@ pub trait Admin: Send + Sync {
         ))
     }
 
+    /// Toggle a process or market plugin in `config.json` `plugins.enabled`.
+    /// Built-in preset modules are composed by a mode; UI-only plugins are
+    /// always served and have no process to stop.
+    fn set_plugin_enabled(&self, _name: &str, _enabled: bool) -> Result<MutationReply, Problem> {
+        Err(Problem::Io(
+            "plugin toggling is not available in this process".to_string(),
+        ))
+    }
+
     /// Read one skill's markdown body for the inline editor.
     fn skill_detail(&self, _name: &str) -> Result<SkillDetail, Problem> {
         Err(Problem::Io(

@@ -744,6 +744,8 @@ export interface AgentApi {
   plugins?(): Promise<PluginCatalog>;
   /** Rescan modes and plugins; the next turn rebuilds its capability surface. */
   reloadPlugins?(): Promise<PluginCatalog>;
+  /** Toggle a process/market plugin in `config.json` `plugins.enabled`. */
+  setPluginEnabled?(name: string, enabled: boolean): Promise<MutationReply>;
   /**
    * 读一边记忆。`scope` 必须明说，因为服务端缺省是 global：不传 project 的那一份
    * 永远不会出现，而空列表会被读者读成「什么都没记住」。
@@ -1933,6 +1935,19 @@ export class AgentClient implements AgentApi {
     return this.request<PluginCatalog>('/api/plugins/reload', {
       method: 'POST',
       body: JSON.stringify({}),
+    });
+  }
+
+  setPluginEnabled(name: string, enabled: boolean): Promise<MutationReply> {
+    return this.request<unknown>(
+      `/api/plugins/${encodeURIComponent(name)}/${enabled ? 'enable' : 'disable'}`,
+      { method: 'POST' },
+    ).then((value) => {
+      const reply = parseMutation(value);
+      if (reply === null) {
+        throw new ApiError('bad_plugin_reply', '服务端没有确认插件状态已改变', 200);
+      }
+      return reply;
     });
   }
 

@@ -45,7 +45,8 @@ fn ui_for_plugin_dir(dir: &Path, name: &str) -> Option<PluginUi> {
 /// `plugin_dir` is the configured plugin root (`Config::plugin_root`); the
 /// market bundle directory under `data_dir` is scanned as a second root, the
 /// same way the runtime's plugin host scans it.
-pub fn catalog(data_dir: &Path, plugin_dir: &Path) -> PluginCatalog {
+pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> PluginCatalog {
+    let is_enabled = |name: &str| enabled.iter().any(|item| item.trim() == name);
     let mut plugins: Vec<PluginInfo> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut builtin_ids: Vec<&'static str> = Vec::new();
@@ -57,6 +58,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path) -> PluginCatalog {
             name: builtin.name.to_string(),
             source: "builtin".to_string(),
             status: "ready".to_string(),
+            enabled: true,
             description: builtin.description.to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             tools: builtin
@@ -94,6 +96,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path) -> PluginCatalog {
             name: manifest.name.clone(),
             source: source.to_string(),
             status: "ready".to_string(),
+            enabled: is_enabled(&manifest.name),
             description: manifest.description.clone(),
             version: manifest.version.clone(),
             tools: Vec::new(),
@@ -124,6 +127,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path) -> PluginCatalog {
             name: ui_plugin.title.clone(),
             source: "ui".to_string(),
             status: "ready".to_string(),
+            enabled: true,
             description: ui_plugin.description.clone(),
             version: ui_plugin.version.clone(),
             tools: Vec::new(),
@@ -286,7 +290,7 @@ mod tests {
         .expect("legacy manifest");
         std::fs::write(legacy.join("index.html"), "<p>old</p>").expect("legacy entry");
 
-        let catalog = catalog(&data, &plugin_dir);
+        let catalog = catalog(&data, &plugin_dir, &[]);
         let builtin = h_agent_workbench::plugins::BUILTIN.len();
         assert!(catalog.plugins.len() >= builtin + 2);
         let shadowed: Vec<&PluginInfo> = catalog
@@ -309,6 +313,8 @@ mod tests {
         let weather = find(&catalog, "weather").expect("weather listed");
         assert_eq!(weather.source, "process");
         assert_eq!(weather.status, "ready");
+        assert!(!weather.enabled, "not listed in config.plugins.enabled");
+        assert!(shadowed[0].enabled, "built-ins have no global switch");
         assert_eq!(weather.version, "0.2.0");
         assert_eq!(
             weather
@@ -370,7 +376,7 @@ mod tests {
         std::fs::create_dir_all(&ui_dir).expect("ui dir");
         std::fs::write(ui_dir.join("index.html"), "<h1>weather</h1>").expect("panel");
 
-        let catalog = catalog(&data, &plugin_dir);
+        let catalog = catalog(&data, &plugin_dir, &[]);
         let set = h_agent_workbench::builtin().expect("builtin packs");
         let creator = set.get("creator").expect("creator builtin");
         let details = mode_plugin_details(creator, Some(&catalog));

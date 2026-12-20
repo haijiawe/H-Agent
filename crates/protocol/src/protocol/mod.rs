@@ -435,6 +435,11 @@ pub struct PluginInfo {
     pub source: String,
     /// `ready`, `missing` or `error`.
     pub status: String,
+    /// Whether the host loads this plugin globally (`config.json`
+    /// `plugins.enabled`). Built-in and UI-only entries are always `true`:
+    /// they have no process switch.
+    #[serde(default)]
+    pub enabled: bool,
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,

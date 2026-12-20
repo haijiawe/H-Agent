@@ -305,6 +305,17 @@ impl Server {
         })
     }
 
+    pub(in crate::server) fn handle_plugin_toggle(
+        &self,
+        request: &Request,
+        name: &str,
+        enabled: bool,
+    ) -> ApiResult<Response> {
+        self.toggle_capability(request, name, enabled, |admin, name, enabled| {
+            admin.set_plugin_enabled(name, enabled)
+        })
+    }
+
     pub(in crate::server) fn handle_mcp_update(
         &self,
         request: &Request,

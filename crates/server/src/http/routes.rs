@@ -757,6 +757,16 @@ pub const ROUTES: &[Route] = &[
         purpose: "重新扫描模式与插件并推进能力纪元；下一轮对话重建工具面，无需重启进程",
     },
     Route {
+        method: "POST",
+        path: "/api/plugins/{name}/enable",
+        purpose: "把进程/市集插件写入 config.json 的 plugins.enabled（全局启用），推进能力纪元",
+    },
+    Route {
+        method: "POST",
+        path: "/api/plugins/{name}/disable",
+        purpose: "把进程/市集插件从 config.json 的 plugins.enabled 移除（全局停用），保留安装文件",
+    },
+    Route {
         method: "GET",
         path: "/api/periphery/ui/{plugin}/{asset}",
         purpose: "读取动态 UI 插件的静态文件，禁止路径逃逸",

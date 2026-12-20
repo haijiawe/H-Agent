@@ -9,6 +9,7 @@ import type { PluginCatalog, PluginInfo } from '../../api/core/types';
 import {
   pluginCatalog,
   reloadPluginCatalog,
+  setPluginEnabled,
 } from '../../api/workspace/workbenches';
 import { t } from '../../i18n';
 
@@ -37,6 +38,7 @@ export function PluginCatalogSection({
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
+  const [toggling, setToggling] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -89,6 +91,19 @@ export function PluginCatalogSection({
     }
   };
 
+  const togglePlugin = async (plugin: PluginInfo, enabled: boolean): Promise<void> => {
+    setToggling(plugin.id);
+    setError(null);
+    try {
+      await setPluginEnabled(plugin.id, enabled);
+      setCatalog(await pluginCatalog());
+    } catch (failure) {
+      setError(t('插件开关更新失败：{v1}', { v1: errorText(failure) }));
+    } finally {
+      setToggling(null);
+    }
+  };
+
   const plugins: PluginInfo[] = catalog?.plugins ?? [];
   const errors = catalog?.errors ?? [];
   const notes = catalog?.notes ?? [];
@@ -99,7 +114,7 @@ export function PluginCatalogSection({
         <h3>{t('插件列表')}</h3>
         <p>
           {t(
-            '一个插件是一份能力包：工具、界面面板和提示词；模式在 plugins: 里组合它们。保存插件或模式文件后，下一轮对话自动生效。',
+            '一个插件是一份能力包：工具、界面面板和提示词；模式在 plugins: 里组合它们。开关写入 config.json 的 plugins.enabled（全局启用）；被模式 plugins: 显式引用的插件仍按模式加载。',
           )}
         </p>
       </div>
@@ -140,6 +155,8 @@ export function PluginCatalogSection({
           {plugins.map((plugin) => {
             const hasPanel = plugin.ui !== undefined;
             const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
+            const toggleable = plugin.source === 'process' || plugin.source === 'market';
+            const hasActions = toggleable || hasPanel;
             return (
               <article
                 className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
@@ -148,6 +165,7 @@ export function PluginCatalogSection({
                 data-plugin={plugin.id}
                 data-source={plugin.source}
                 data-has-panel={hasPanel ? 'true' : undefined}
+                data-enabled={toggleable ? (plugin.enabled ? 'true' : 'false') : undefined}
                 role={hasPanel ? 'button' : undefined}
                 tabIndex={hasPanel ? 0 : undefined}
                 aria-label={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
@@ -173,10 +191,37 @@ export function PluginCatalogSection({
                   {plugin.version && (
                     <span className="settings-pack-code">v{plugin.version}</span>
                   )}
-                  {hasPanel && (
-                    <span className="settings-plugin-row-open" aria-hidden="true">
-                      {t('打开面板')} <span className="settings-plugin-row-arrow">↗</span>
-                    </span>
+                  {hasActions && (
+                    <div className="settings-plugin-row-actions">
+                      {toggleable && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={plugin.enabled}
+                          aria-label={t('切换 {v1} 插件开关', { v1: plugin.name })}
+                          title={
+                            plugin.enabled
+                              ? t('全局启用中，点击停用')
+                              : t('全局已停用，点击启用')
+                          }
+                          className={`settings-plugin-switch${plugin.enabled ? ' is-on' : ''}`}
+                          data-testid={`settings-plugin-toggle-${plugin.id}`}
+                          disabled={toggling !== null}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void togglePlugin(plugin, !plugin.enabled);
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          <span className="settings-plugin-switch-thumb" aria-hidden="true" />
+                        </button>
+                      )}
+                      {hasPanel && (
+                        <span className="settings-plugin-row-open" aria-hidden="true">
+                          {t('打开面板')} <span className="settings-plugin-row-arrow">↗</span>
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
                 <p className="settings-plugin-row-text" title={plugin.description}>

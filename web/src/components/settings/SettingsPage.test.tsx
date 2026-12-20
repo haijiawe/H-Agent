@@ -23,6 +23,8 @@ import { PREFERENCES_STORAGE_KEY, preferencesStore } from '../../state/preferenc
 import { agentPresetsStore } from '../../state/presets/agentPresets';
 import { setLocale } from '../../i18n';
 import type { WorkbenchInfo } from '../../api/core/types';
+import { AgentClient } from '../../api/core/client';
+import { setWorkbenchesClient } from '../../api/workspace/workbenches';
 import { interact, mount, typeInto, waitFor, type Mounted } from '../../test/render';
 
 let live: Mounted | null = null;
@@ -56,6 +58,7 @@ function stubServer(
     capabilities?: () => Promise<Response>;
     providers?: () => Promise<Response>;
     plugins?: () => Promise<Response>;
+    pluginToggle?: (name: string, enabled: boolean) => Promise<Response>;
   } = {},
 ): { calls: string[] } {
   const calls: string[] = [];
@@ -93,6 +96,16 @@ function stubServer(
     if (url.endsWith('/api/mcp')) {
       return Promise.resolve(jsonResponse({ servers: [] }));
     }
+    if (url.includes('/api/plugins/')) {
+      const match = url.match(/\/api\/plugins\/([^/]+)\/(enable|disable)$/);
+      if (match !== null) {
+        const name = decodeURIComponent(match[1] ?? '');
+        const enabled = match[2] === 'enable';
+        return options.pluginToggle === undefined
+          ? Promise.resolve(jsonResponse({ name, enabled, message: 'updated' }))
+          : options.pluginToggle(name, enabled);
+      }
+    }
     if (url.endsWith('/api/plugins')) {
       return options.plugins === undefined
         ? Promise.resolve(jsonResponse({ plugins: [] }))
@@ -128,6 +141,12 @@ function stubServer(
     }
     return Promise.resolve(jsonResponse({}));
   }) as typeof fetch;
+  // Workbenches helpers cache one AgentClient for the whole module; give each
+  // test a client bound to this test's stub instead of the first test's fetch.
+  setWorkbenchesClient(new AgentClient({ token: '', fetchImpl: globalThis.fetch }));
+  stubs.push(() => {
+    setWorkbenchesClient(null);
+  });
   stubs.push(() => {
     globalThis.fetch = original;
   });
@@ -879,6 +898,7 @@ describe('SettingsPage capabilities', () => {
                 name: 'subscription-hub',
                 source: 'process',
                 status: 'ready',
+                enabled: true,
                 description: '订阅服务线路中心',
                 version: '1.1.0',
                 permissions: ['network', 'filesystem'],
@@ -890,6 +910,7 @@ describe('SettingsPage capabilities', () => {
                 name: 'pm',
                 source: 'process',
                 status: 'ready',
+                enabled: false,
                 description: '产品经理计算',
                 version: '1.0.0',
               },
@@ -945,6 +966,84 @@ describe('SettingsPage capabilities', () => {
     );
     expect(onBack).not.toHaveBeenCalled();
     expect(container.querySelector('#settings-plugins')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('toggles process plugins without opening their panel, and leaves built-ins switchless', async () => {
+    let weatherEnabled = false;
+    const calls = stubServer({
+      plugins: () =>
+        Promise.resolve(
+          jsonResponse({
+            plugins: [
+              {
+                id: 'files',
+                name: '文件工具',
+                source: 'builtin',
+                status: 'ready',
+                enabled: true,
+                description: '内置文件工具',
+              },
+              {
+                id: 'subscription-hub',
+                name: 'subscription-hub',
+                source: 'process',
+                status: 'ready',
+                enabled: weatherEnabled,
+                description: '订阅服务线路中心',
+                ui: { entry: 'index.html', title: '订阅服务' },
+              },
+            ],
+          }),
+        ),
+      pluginToggle: (name, enabled) => {
+        if (name === 'subscription-hub') weatherEnabled = enabled;
+        return Promise.resolve(
+          jsonResponse({ name, enabled, message: enabled ? 'enabled' : 'disabled' }),
+        );
+      },
+    });
+    live = mount(<SettingsPage onBack={() => undefined} />);
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    openSection(container, 'plugins');
+    await waitFor(
+      () => container.querySelector('[data-testid="settings-plugin-toggle-subscription-hub"]') !== null,
+    );
+
+    const builtin = container.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="files"]',
+    );
+    expect(builtin).not.toBeNull();
+    expect(builtin?.querySelector('[role="switch"]') ?? null).toBeNull();
+
+    const row = container.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="subscription-hub"]',
+    );
+    const toggle = button(container, 'settings-plugin-toggle-subscription-hub');
+    expect(row?.getAttribute('data-enabled')).toBe('false');
+    expect(toggle.getAttribute('role')).toBe('switch');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    interact(() => {
+      toggle.click();
+    });
+    await waitFor(
+      () => button(container, 'settings-plugin-toggle-subscription-hub').getAttribute('aria-checked') === 'true',
+    );
+    expect(calls.calls.some((url) => url.endsWith('/api/plugins/subscription-hub/enable'))).toBe(true);
+    expect(container.querySelector('[data-testid="settings-plugin-panel"]')).toBeNull();
+    expect(
+      row?.getAttribute('data-enabled'),
+    ).toBe('true');
+
+    interact(() => {
+      button(container, 'settings-plugin-toggle-subscription-hub').click();
+    });
+    await waitFor(
+      () => button(container, 'settings-plugin-toggle-subscription-hub').getAttribute('aria-checked') === 'false',
+    );
+    expect(calls.calls.some((url) => url.endsWith('/api/plugins/subscription-hub/disable'))).toBe(true);
+    expect(container.querySelector('[data-testid="settings-plugin-panel"]')).toBeNull();
   });
 
   it('shows skills and experts from the report as read-only rows', async () => {

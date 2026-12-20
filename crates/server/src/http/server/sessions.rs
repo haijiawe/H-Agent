@@ -804,8 +804,14 @@ impl Server {
                 let catalog = admin.reload_plugins().map_err(control_failure)?;
                 Ok(Response::json(200, &catalog))
             }
+            (3, "POST") if segments[2] == "enable" => {
+                self.handle_plugin_toggle(request, segments[1], true)
+            }
+            (3, "POST") if segments[2] == "disable" => {
+                self.handle_plugin_toggle(request, segments[1], false)
+            }
             (1, _) => Err(method_not_allowed("GET")),
-            (2, _) => Err(method_not_allowed("POST")),
+            (2, _) | (3, _) => Err(method_not_allowed("POST")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }
