@@ -374,6 +374,7 @@ export const ZH_SETTINGS: Record<string, string> = {
   "settings.provider.auth.primary": "继承主线路",
   "settings.provider.credential.tokenFile": "令牌文件",
   "settings.provider.credential.environment": "环境变量",
+  "settings.provider.credential.plugin": "插件账号池",
   "settings.provider.credential.missing": "未发现凭据",
   "settings.modal.note": "改动即时保存在本机；插件改动写入工作区。",
   "settings.modal.done": "完成",

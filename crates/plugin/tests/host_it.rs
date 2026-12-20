@@ -164,6 +164,8 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert!(loaded.handshake.capabilities.tools);
     assert!(loaded.handshake.capabilities.prompts);
     assert!(loaded.handshake.capabilities.providers);
+    assert!(loaded.handshake.capabilities.provider_auth);
+    assert!(loaded.handshake.capabilities.provider_middleware);
     assert!(loaded.handshake.capabilities.runs_hook("before_turn"));
     assert!(loaded.handshake.capabilities.runs_hook("before_tool"));
     assert!(loaded.handshake.capabilities.runs_hook("after_tool"));
@@ -197,6 +199,53 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert_eq!(providers[0].id, "reference__echo");
     assert_eq!(providers[0].api, "openai");
     assert_eq!(providers[0].models[0].id, "echo-1");
+    assert!(providers[0].plugin_managed_auth());
+
+    let started = host
+        .provider_auth_start("reference", "reference__echo", None)
+        .expect("auth/start");
+    assert_eq!(started.flow_id, "flow-1");
+    assert_eq!(started.state, "pending");
+    assert_eq!(started.user_code, "ABCD-EFGH");
+    let waiting = host
+        .provider_auth_poll("reference", "reference__echo", "flow-1")
+        .expect("auth/poll pending");
+    assert_eq!(waiting.state, "pending");
+    let done = host
+        .provider_auth_poll("reference", "reference__echo", "flow-1")
+        .expect("auth/poll done");
+    assert_eq!(done.state, "done");
+    assert_eq!(done.account, "default");
+    let completed = host
+        .provider_auth_complete("reference", "reference__echo", "flow-1", "code-123")
+        .expect("auth/complete");
+    assert_eq!(completed.state, "done");
+
+    let accounts = host
+        .provider_accounts("reference", "reference__echo")
+        .expect("accounts/list");
+    assert_eq!(accounts.active_account, "default");
+    assert_eq!(accounts.rotation_strategy, "round-robin");
+    assert_eq!(accounts.accounts.len(), 1);
+    let selected = host
+        .provider_account_select("reference", "reference__echo", "default")
+        .expect("accounts/select");
+    assert_eq!(selected.active_account, "default");
+
+    let prepared = host
+        .provider_prepare_request("reference", "reference__echo", "echo-1", "chat")
+        .expect("request/prepare");
+    assert_eq!(prepared.api_key.as_deref(), Some("plugin-token"));
+    assert_eq!(prepared.auth_scheme.as_deref(), Some("bearer"));
+    assert_eq!(prepared.base_url.as_deref(), Some("https://example.com/v1"));
+    assert_eq!(
+        prepared.headers.get("X-Echo-Plugin").map(String::as_str),
+        Some("1")
+    );
+    // A provider id outside this plugin's namespace is refused before the call.
+    assert!(host
+        .provider_prepare_request("reference", "other__echo", "echo-1", "chat")
+        .is_err());
 
     let stopped = host
         .unload("reference")

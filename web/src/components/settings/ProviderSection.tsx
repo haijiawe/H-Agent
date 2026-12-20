@@ -651,7 +651,10 @@ function credentialLabel(value: string): string {
     case 'token-file':
       return ui('settings.provider.credential.tokenFile');
     case 'environment':
+    case 'global-environment':
       return ui('settings.provider.credential.environment');
+    case 'plugin':
+      return ui('settings.provider.credential.plugin');
     case 'missing':
       return ui('settings.provider.credential.missing');
     case 'inherited':

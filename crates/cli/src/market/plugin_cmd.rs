@@ -42,6 +42,16 @@ commands:
   call <name> <tool>   call one of the plugin's tools with JSON arguments
   providers <name>     list the model providers the plugin contributes
   sync-providers <name> import those providers into config.json customProviders
+  auth start <plugin> <provider> [--account <name>]
+                       start a plugin-managed sign-in flow
+  auth poll <plugin> <provider> <flow-id>
+                       poll a sign-in flow once
+  auth complete <plugin> <provider> <flow-id> --code <code>
+                       submit a manually copied authorization code
+  accounts <plugin> <provider>
+                       list the accounts a plugin holds for a provider
+  accounts select <plugin> <provider> <account>
+                       select the active account
   doctor               show the plugin root and which runtimes exist
 
 flags:
@@ -52,6 +62,8 @@ flags:
                        configured dataDir)
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
+  --account <name>     account name for `auth start`
+  --code <value>       code for `auth complete`
   --timeout <ms>       per-request budget in milliseconds (default: 10000)
   --runtime <name>     runtime for `new`: node (default), python or exec
   --description <text> one-line description for `new`
@@ -76,6 +88,8 @@ const VALUE_FLAGS: &[&str] = &[
     "data-dir",
     "dir",
     "args",
+    "account",
+    "code",
     "timeout",
     "runtime",
     "description",
@@ -87,6 +101,8 @@ struct Options {
     data_dir: String,
     dir: String,
     args: String,
+    account: String,
+    code: String,
     timeout: u64,
     runtime: String,
     description: String,
@@ -118,6 +134,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "call" => call(&opt, &reordered, stdout, stderr),
         "providers" => providers(&opt, &reordered, stdout, stderr),
         "sync-providers" => sync_providers(&opt, &reordered, stdout, stderr),
+        "auth" => auth(&opt, &reordered, stdout, stderr),
+        "accounts" => accounts(&opt, &reordered, stdout, stderr),
         "doctor" => doctor(&opt, stdout, stderr),
         other => {
             let _ = writeln!(
@@ -138,6 +156,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "data-dir" => opt.data_dir = parser.value(&flag)?,
             "dir" => opt.dir = parser.value(&flag)?,
             "args" => opt.args = parser.value(&flag)?,
+            "account" => opt.account = parser.value(&flag)?,
+            "code" => opt.code = parser.value(&flag)?,
             "runtime" => opt.runtime = parser.value(&flag)?,
             "description" => opt.description = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
@@ -212,18 +232,29 @@ fn load_plugin(
     name: &str,
     stderr: &mut dyn Write,
 ) -> std::result::Result<h_agent_plugin::Loaded, String> {
+    let plugin_data = data_dir_of(opt)
+        .map_err(|error| error.message().to_string())?
+        .join("plugin-data")
+        .join(name);
     if !opt.sandboxed {
-        return host.load(name).map_err(|error| error.message().to_string());
+        // Pass the persistent plugin data directory even without OS sandboxing;
+        // otherwise plugin-managed auth/account state lands in a temp directory
+        // and disappears between CLI calls.
+        return host
+            .load_with(
+                name,
+                h_agent_plugin::LoadOptions {
+                    data_dir: Some(plugin_data),
+                    ..h_agent_plugin::LoadOptions::default()
+                },
+            )
+            .map_err(|error| error.message().to_string());
     }
     let (manifests, _) = host.discover();
     let manifest = manifests
         .into_iter()
         .find(|manifest| manifest.name == name)
         .ok_or_else(|| format!("unknown plugin {name:?}"))?;
-    let plugin_data = data_dir_of(opt)
-        .map_err(|error| error.message().to_string())?
-        .join("plugin-data")
-        .join(name);
     let mut notes = Vec::new();
     let support = h_agent_sandbox::available();
     let options = h_agent_runtime::wiring::plugin_support::load_options_for(
@@ -430,6 +461,8 @@ fn start_report(
             "prompts": loaded.handshake.capabilities.prompts,
             "hooks": loaded.handshake.capabilities.hooks.clone(),
             "providers": loaded.handshake.capabilities.providers,
+            "providerAuth": loaded.handshake.capabilities.provider_auth,
+            "providerMiddleware": loaded.handshake.capabilities.provider_middleware,
         },
         "tools": tools,
         "toolSpecs": specs,
@@ -466,7 +499,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
             );
             let _ = writeln!(
                 stdout,
-                "  tools:{}  prompts:{}  hooks:{}  providers:{}",
+                "  tools:{}  prompts:{}  hooks:{}  providers:{}  providerAuth:{}  providerMiddleware:{}",
                 if loaded.handshake.capabilities.tools {
                     String::new()
                 } else {
@@ -483,6 +516,16 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
                     format!(" {}", loaded.handshake.capabilities.hooks.join(", "))
                 },
                 if loaded.handshake.capabilities.providers {
+                    ""
+                } else {
+                    " (none)"
+                },
+                if loaded.handshake.capabilities.provider_auth {
+                    ""
+                } else {
+                    " (none)"
+                },
+                if loaded.handshake.capabilities.provider_middleware {
                     ""
                 } else {
                     " (none)"
@@ -756,6 +799,16 @@ fn sync_providers(
                     name: model.name.clone(),
                 })
                 .collect(),
+            auth: if spec.plugin_managed_auth() {
+                "plugin".to_string()
+            } else {
+                String::new()
+            },
+            plugin: if spec.plugin_managed_auth() {
+                name.clone()
+            } else {
+                String::new()
+            },
         };
         if let Err(message) = crate::provideradmin::write_custom_provider(&path, &custom) {
             return fail(
@@ -788,9 +841,235 @@ fn sync_providers(
     }
     let _ = writeln!(
         stdout,
-        "next: open the provider panel (自定义平台) to enter the API key and pick a model; existing web sessions need a restart to use it"
+        "next: {}",
+        if specs.iter().any(|spec| spec.plugin_managed_auth()) {
+            "these providers are plugin-managed; start a sign-in flow with `h-agent plugin auth start <plugin> <provider>` (or use the plugin panel/tools), then restart h-agent web"
+        } else {
+            "open the provider panel (自定义平台) to enter the API key and pick a model; existing web sessions need a restart to use it"
+        }
     );
     EXIT_OK
+}
+
+/// `auth start|poll|complete`: drive the plugin's own sign-in machine through
+/// the generic providerAuth methods. Tokens stay in the plugin's data dir.
+fn auth(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let tokens: Vec<&str> = crate::positional::positional(args, "auth", VALUE_FLAGS).to_vec();
+    let Some(sub) = tokens.first().copied() else {
+        return usage_error(stderr, "auth needs start, poll or complete");
+    };
+    let Some(plugin) = tokens.get(1).copied() else {
+        return usage_error(stderr, "auth needs a plugin name");
+    };
+    let Some(provider) = tokens.get(2).copied() else {
+        return usage_error(stderr, "auth needs a provider id");
+    };
+    let host = match host_of(opt) {
+        Ok(host) => host,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let loaded = match load_plugin(&host, opt, plugin, stderr) {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: load {plugin:?}: {err}")),
+    };
+    if !loaded.handshake.capabilities.provider_auth {
+        return fail(
+            stderr,
+            &format!("h-agent plugin: {plugin:?} does not declare the providerAuth capability"),
+        );
+    }
+    let result = match sub {
+        "start" => host.provider_auth_start(
+            plugin,
+            provider,
+            (!opt.account.trim().is_empty()).then_some(opt.account.trim()),
+        ),
+        "poll" => {
+            let Some(flow_id) = tokens.get(3).copied() else {
+                return usage_error(stderr, "auth poll needs a flow id");
+            };
+            host.provider_auth_poll(plugin, provider, flow_id)
+        }
+        "complete" => {
+            let Some(flow_id) = tokens.get(3).copied() else {
+                return usage_error(stderr, "auth complete needs a flow id");
+            };
+            if opt.code.trim().is_empty() {
+                return usage_error(stderr, "auth complete needs --code <value>");
+            }
+            host.provider_auth_complete(plugin, provider, flow_id, opt.code.trim())
+        }
+        other => {
+            return usage_error(
+                stderr,
+                &format!("auth expects start, poll or complete, got {other:?}"),
+            )
+        }
+    };
+    match result {
+        Ok(state) => {
+            if opt.json {
+                return crate::write_json(
+                    stdout,
+                    stderr,
+                    "plugin auth",
+                    &serde_json::json!({
+                        "plugin": plugin,
+                        "provider": provider,
+                        "state": state,
+                    }),
+                );
+            }
+            let _ = writeln!(
+                stdout,
+                "{} {}: flow {} {}",
+                plugin, provider, state.flow_id, state.state
+            );
+            if !state.verification_url.is_empty() {
+                let _ = writeln!(stdout, "open: {}", state.verification_url);
+            }
+            if !state.url.is_empty() {
+                let _ = writeln!(stdout, "url:  {}", state.url);
+            }
+            if !state.user_code.is_empty() {
+                let _ = writeln!(stdout, "code: {}", state.user_code);
+            }
+            if !state.account.is_empty() {
+                let _ = writeln!(stdout, "account: {}", state.account);
+            }
+            if !state.message.is_empty() {
+                let _ = writeln!(stdout, "message: {}", state.message);
+            }
+            EXIT_OK
+        }
+        Err(err) => fail(
+            stderr,
+            &format!(
+                "h-agent plugin: auth {plugin} {provider}: {} ({})",
+                err.message(),
+                err.code()
+            ),
+        ),
+    }
+}
+
+/// `accounts <plugin> <provider>` or `accounts select <plugin> <provider> <account>`.
+fn accounts(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let tokens: Vec<&str> = crate::positional::positional(args, "accounts", VALUE_FLAGS).to_vec();
+    let selecting = tokens.first().copied() == Some("select");
+    let offset = usize::from(selecting);
+    let Some(plugin) = tokens.get(offset).copied() else {
+        return usage_error(stderr, "accounts needs a plugin name");
+    };
+    let Some(provider) = tokens.get(offset + 1).copied() else {
+        return usage_error(stderr, "accounts needs a provider id");
+    };
+    let host = match host_of(opt) {
+        Ok(host) => host,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let loaded = match load_plugin(&host, opt, plugin, stderr) {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: load {plugin:?}: {err}")),
+    };
+    if !loaded.handshake.capabilities.provider_auth {
+        return fail(
+            stderr,
+            &format!("h-agent plugin: {plugin:?} does not declare the providerAuth capability"),
+        );
+    }
+    if selecting {
+        let Some(account) = tokens.get(offset + 2).copied() else {
+            return usage_error(stderr, "accounts select needs an account id");
+        };
+        return match host.provider_account_select(plugin, provider, account) {
+            Ok(selection) => {
+                if opt.json {
+                    crate::write_json(
+                        stdout,
+                        stderr,
+                        "plugin accounts",
+                        &serde_json::json!({
+                            "plugin": plugin,
+                            "provider": provider,
+                            "activeAccount": selection.active_account,
+                        }),
+                    )
+                } else {
+                    let _ = writeln!(
+                        stdout,
+                        "{} {}: active account {}",
+                        plugin, provider, selection.active_account
+                    );
+                    EXIT_OK
+                }
+            }
+            Err(err) => fail(
+                stderr,
+                &format!(
+                    "h-agent plugin: accounts {plugin} {provider}: {} ({})",
+                    err.message(),
+                    err.code()
+                ),
+            ),
+        };
+    }
+    match host.provider_accounts(plugin, provider) {
+        Ok(report) => {
+            if opt.json {
+                return crate::write_json(
+                    stdout,
+                    stderr,
+                    "plugin accounts",
+                    &serde_json::json!({
+                        "plugin": plugin,
+                        "provider": provider,
+                        "accounts": report,
+                    }),
+                );
+            }
+            let _ = writeln!(
+                stdout,
+                "{} {}: {} account(s), active {}, rotation {}",
+                plugin,
+                provider,
+                report.accounts.len(),
+                if report.active_account.is_empty() {
+                    "(none)"
+                } else {
+                    report.active_account.as_str()
+                },
+                if report.rotation_strategy.is_empty() {
+                    "manual"
+                } else {
+                    report.rotation_strategy.as_str()
+                }
+            );
+            for account in &report.accounts {
+                let _ = writeln!(
+                    stdout,
+                    "  {}{}  {}{}",
+                    account.id,
+                    if account.active { " *" } else { "" },
+                    account.label,
+                    if account.note.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  ({})", account.note)
+                    }
+                );
+            }
+            EXIT_OK
+        }
+        Err(err) => fail(
+            stderr,
+            &format!(
+                "h-agent plugin: accounts {plugin} {provider}: {} ({})",
+                err.message(),
+                err.code()
+            ),
+        ),
+    }
 }
 
 fn doctor(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -1087,6 +1366,8 @@ mod tests {
                     prompts: false,
                     hooks: Vec::new(),
                     providers: false,
+                    provider_auth: false,
+                    provider_middleware: false,
                 },
             },
         };

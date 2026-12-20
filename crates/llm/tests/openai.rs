@@ -1167,6 +1167,7 @@ fn anthropic_oauth_gets_identity_headers_and_a_system_prefix() {
             ("x-app".to_string(), "cli".to_string()),
         ],
         cache: Default::default(),
+        request_preparer: None,
     });
     let mut stream = client.stream(&request("claude")).unwrap();
     let _ = drain(&mut *stream);

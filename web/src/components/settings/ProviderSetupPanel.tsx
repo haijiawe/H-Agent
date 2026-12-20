@@ -114,6 +114,8 @@ function credentialLabel(value: string): string {
     case 'environment':
     case 'global-environment':
       return ui('settings.provider.credential.environment');
+    case 'plugin':
+      return ui('settings.provider.credential.plugin');
     default:
       return ui('settings.provider.credential.missing');
   }

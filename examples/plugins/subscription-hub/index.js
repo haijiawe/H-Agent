@@ -4,23 +4,24 @@
 // 线路目录移植自 DSH 插件 @eddyskywalker/dsh-chatgpt-subscription v1.57.0
 // （https://github.com/Aa728848/dsh-chatgpt-subscription，MIT）。
 //
-// H-Agent 插件协议通过 providers/list 允许插件贡献模型平台定义；本插件把已配置
-// （baseUrl + model）的线路贡献为宿主自定义平台，由 `h-agent plugin sync-providers
-// subscription-hub` 写入 config.json。API Key 等凭据归宿主所有，在宿主平台面板里填写。
-// DSH 宿主级的 OAuth 登录/账号池/请求转发仍不在协议范围内，也没有移植：这里提供
-// 31 条线路目录、本地配置保存、OpenAI 兼容端点连通性探测、接入命令导出，以及一个
-// 沙箱 iframe 静态面板（ui/index.html）。
+// H-Agent 插件协议通过 providers/list 允许插件贡献模型平台定义，并通过
+// providerAuth / providerMiddleware 让插件自己管理凭据：OAuth 设备码登录、
+// 账号池、令牌刷新、每请求凭据与请求头准备都在本插件的 lib/accounts.js 与私有
+// 数据目录内完成，宿主内核不包含任何订阅线路逻辑，只在每次模型请求时调用
+// providers/request/prepare 拿短期的 apiKey / baseUrl / headers。
 //
 // 协议规则：stdout 只写 JSON-RPC 帧；日志走 stderr；工具级失败返回 isError。
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createEngine, profileById } = require('./lib/accounts.js');
 
 const PROTOCOL_VERSION = 1;
 const PLUGIN_NAME = 'subscription-hub';
-const PLUGIN_VERSION = '1.0.0';
+const PLUGIN_VERSION = '1.1.0';
 
 const INVALID_PARAMS = -32602;
 const METHOD_NOT_FOUND = -32601;
@@ -71,7 +72,14 @@ function loadSaved() {
 function saveSaved(state) {
   const file = storageFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  const temp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
+  fs.writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temp, file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Best effort on filesystems without POSIX modes.
+  }
 }
 
 function effectiveLine(id) {
@@ -79,6 +87,27 @@ function effectiveLine(id) {
   const saved = loadSaved().lines[id];
   const extra = saved && typeof saved === 'object' && saved !== null ? saved : {};
   return { ...base, ...extra };
+}
+
+const accountsEngine = createEngine({
+  getDataDir: () => dataDir,
+  getLineConfig: (id) => effectiveLine(id),
+  clearLegacyCredentials: (id) => {
+    const saved = loadSaved();
+    const current = saved.lines[id];
+    if (!current || typeof current !== 'object') return;
+    delete current.apiKey;
+    delete current.apiKeyEnv;
+    current.updatedAt = new Date().toISOString();
+    saveSaved(saved);
+  },
+});
+
+function localProviderId(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  const prefix = PLUGIN_NAME + '__';
+  return trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
 }
 
 function isConfigured(config) {
@@ -91,7 +120,7 @@ function isConfigured(config) {
   );
 }
 
-function publicConfig(config) {
+function publicConfig(config, id) {
   const out = {};
   if (config.enabled !== undefined) out.enabled = config.enabled === true;
   if (typeof config.baseUrl === 'string' && config.baseUrl) out.baseUrl = config.baseUrl;
@@ -100,6 +129,14 @@ function publicConfig(config) {
   if (typeof config.apiKeyEnv === 'string' && config.apiKeyEnv) out.apiKeyEnv = config.apiKeyEnv;
   if (typeof config.note === 'string' && config.note) out.note = config.note;
   out.hasApiKey = typeof config.apiKey === 'string' && config.apiKey.length > 0;
+  if (typeof id === 'string' && id !== '') {
+    const summary = accountsEngine.accountSummary(id);
+    out.accountCount = summary.count;
+    out.activeAccount = summary.activeAccount;
+    out.rotationStrategy = summary.rotationStrategy;
+    out.accountKinds = summary.kinds;
+    if (summary.kinds.includes('api-key')) out.hasApiKey = true;
+  }
   if (typeof config.updatedAt === 'string' && config.updatedAt) out.updatedAt = config.updatedAt;
   return out;
 }
@@ -136,17 +173,39 @@ function hostCompatibleBaseUrl(raw) {
 }
 
 // Model providers this plugin contributes through `providers/list`.
-// Only lines with a saved baseUrl and model are contributed; `enabled: false`
-// opts a line out. Credentials are deliberately not included: API keys stay
-// host-owned (provider panel / token file) and the plugin's own lines.json key
-// is only used by probe_line. The id is namespaced `<plugin>__<line-id>`.
+// Every spec is plugin-managed (`auth: "plugin"`): credentials never enter the
+// spec. API-key lines contribute once they have a saved baseUrl + model (or a
+// default baseUrl); OAuth lines (copilot / kimi-code / grok) contribute when
+// they have a signed-in account or an explicit configuration, using the
+// profile's default baseUrl and models unless configure_line overrides them.
+// The id is namespaced `<plugin>__<line-id>`.
 function contributedProviders() {
   const providers = [];
   for (const line of LINES) {
     const config = effectiveLine(line.id);
     if (config.enabled === false) continue;
-    const baseUrl = hostCompatibleBaseUrl(config.baseUrl);
+    const profile = profileById(line.id);
     const model = typeof config.model === 'string' ? config.model.trim() : '';
+    const hasAccount = accountsEngine.hasActiveAccount(line.id);
+    if (profile) {
+      if (!hasAccount && !isConfigured(config) && config.enabled !== true) continue;
+      const baseUrl = hostCompatibleBaseUrl(config.baseUrl) || profile.baseUrl();
+      if (!baseUrl) continue;
+      const api = PROVIDER_APIS.includes(config.api) ? config.api : profile.api;
+      const models = model
+        ? [{ id: model, name: model }]
+        : profile.models.map((id) => ({ id, name: id }));
+      providers.push({
+        id: PLUGIN_NAME + '__' + line.id,
+        label: line.name,
+        api,
+        baseUrl,
+        models,
+        auth: 'plugin',
+      });
+      continue;
+    }
+    const baseUrl = hostCompatibleBaseUrl(config.baseUrl);
     if (!baseUrl) continue;
     if (!model) continue;
     const api = PROVIDER_APIS.includes(config.api) ? config.api : 'openai';
@@ -156,6 +215,7 @@ function contributedProviders() {
       api,
       baseUrl,
       models: [{ id: model, name: model }],
+      auth: 'plugin',
     });
   }
   return providers;
@@ -288,8 +348,112 @@ const TOOLS = [
   },
   {
     name: 'hub_status',
-    description: '汇总订阅服务插件的状态：线路总数与分类、已配置/已启用线路、数据目录、权限与能力边界。',
+    description: '汇总订阅服务插件的状态：线路总数与分类、已配置/已启用线路、账号池与 OAuth 能力、数据目录、权限与能力边界。',
     schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'login_start',
+    description: '为 OAuth 线路（copilot / kimi-code / grok）启动设备码登录，返回验证链接与用户码；凭据由插件保存，不会出现在返回里。之后用 login_poll 轮询。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id：copilot、kimi-code 或 grok。' },
+        account: { type: 'string', description: '可选：给这次登录的账号起一个 id（字母/数字/点/下划线/连字符）。' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'login_poll',
+    description: '轮询一次设备码登录流程：pending 表示仍在等待，done 表示登录成功并写入插件账号池，failed 表示失败或过期。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        flowId: { type: 'string', description: 'login_start 返回的流程 id。' },
+      },
+      required: ['id', 'flowId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'login_cancel',
+    description: '取消一个尚未完成的设备码登录流程。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        flowId: { type: 'string', description: 'login_start 返回的流程 id。' },
+      },
+      required: ['id', 'flowId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'account_add',
+    description: '为任意线路添加一个 API Key 账号（支持多账号池）。key 只保存在插件私有 dataDir/accounts.json，工具不会回显；可用 apiKeyEnv 引用环境变量名。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        accountId: { type: 'string', description: '可选账号 id；缺省自动生成 key、key-2…。' },
+        label: { type: 'string', description: '可选显示名。' },
+        apiKey: { type: 'string', description: 'API Key；传空字符串或省略时可用 apiKeyEnv。' },
+        apiKeyEnv: { type: 'string', description: '可选：保存环境变量名而不是明文 key。' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'account_list',
+    description: '列出一条线路的账号池（只返回 id、标签、是否当前账号、脱敏说明与轮换策略）。',
+    schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '线路 id。' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'account_remove',
+    description: '移除一条线路的一个账号（按账号 id）。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        accountId: { type: 'string', description: '账号 id。' },
+      },
+      required: ['id', 'accountId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'account_select',
+    description: '选择一条线路当前使用的账号（manual 策略下即该账号；round-robin 下从该账号开始轮换）。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        accountId: { type: 'string', description: '账号 id。' },
+      },
+      required: ['id', 'accountId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rotation_set',
+    description: '设置一条线路多账号的轮换策略：manual（只用当前账号）或 round-robin（每次模型请求按顺序轮换）。',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '线路 id。' },
+        strategy: { type: 'string', enum: ['manual', 'round-robin'], description: '轮换策略。' },
+      },
+      required: ['id', 'strategy'],
+      additionalProperties: false,
+    },
   },
 ];
 
@@ -343,7 +507,8 @@ async function callTool(name, arguments_) {
     return toolOk({
       line,
       configured: isConfigured(config),
-      config: publicConfig(config),
+      config: publicConfig(config, id),
+      accounts: accountsEngine.listAccounts(id),
       source: CATALOG.source,
     });
   }
@@ -419,11 +584,18 @@ async function callTool(name, arguments_) {
       next.updatedAt = new Date().toISOString();
       state.lines[id] = next;
       saveSaved(state);
+      if (Object.prototype.hasOwnProperty.call(updates, 'apiKey') || Object.prototype.hasOwnProperty.call(updates, 'apiKeyEnv')) {
+        accountsEngine.syncLegacyKey(
+          id,
+          Object.prototype.hasOwnProperty.call(updates, 'apiKey') ? (next.apiKey || '') : undefined,
+          Object.prototype.hasOwnProperty.call(updates, 'apiKeyEnv') ? (next.apiKeyEnv || '') : undefined
+        );
+      }
       return toolOk({
         saved: true,
         line: { id: line.id, name: line.name, category: line.category },
-        config: publicConfig({ ...seedLines[id], ...next }),
-        message: '配置已保存到插件私有数据目录；下一步可用 probe_line 探测连通性，用 h-agent plugin sync-providers subscription-hub 把已配置线路同步为宿主自定义平台，或在界面设置里填写 API Key 后选择模型。',
+        config: publicConfig({ ...seedLines[id], ...next }, id),
+        message: '配置已保存到插件私有数据目录；凭据由插件账号池管理（account_add / login_start）。下一步可执行 h-agent plugin sync-providers subscription-hub 把线路同步为宿主自定义平台（auth=plugin），宿主会在每次请求时调用插件准备凭据。',
       });
     } catch (error) {
       return toolFail('保存配置失败：' + (error && error.message ? error.message : String(error)));
@@ -580,12 +752,113 @@ async function callTool(name, arguments_) {
       configuredLines: configured,
       enabledLines: enabled,
       dataFile: storageFile(),
+      accountsFile: accountsEngine.accountsFilePath(),
       permissions: Array.isArray(permissions) ? permissions : 'unknown',
       source: CATALOG.source,
       boundary: CATALOG.scope,
       providers: contributedProviders().map((provider) => provider.id),
+      accounts: Object.fromEntries(
+        Object.keys(seedLines || {})
+          .concat(Object.keys(saved))
+          .filter((id) => LINE_BY_ID.has(id))
+          .map((id) => [id, accountsEngine.accountSummary(id)])
+          .filter(([, summary]) => summary.count > 0)
+      ),
+      capabilities: { providerAuth: true, providerMiddleware: true },
       tools: TOOLS.map((tool) => 'subscription-hub.' + tool.name),
     });
+  }
+
+  const accountToolLine = (rawId) => {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    return { id, line: LINE_BY_ID.get(id) || null };
+  };
+
+  if (name === 'login_start' || name === 'login_poll' || name === 'login_cancel') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    try {
+      if (name === 'login_start') {
+        const account = typeof args.account === 'string' ? args.account : '';
+        return toolOk(await accountsEngine.authStart(id, account));
+      }
+      const flowId = typeof args.flowId === 'string' ? args.flowId.trim() : '';
+      if (!flowId) return toolFail(name + ' 需要 flowId。');
+      if (name === 'login_cancel') return toolOk(accountsEngine.authCancel(id, flowId));
+      return toolOk(await accountsEngine.authPoll(id, flowId));
+    } catch (error) {
+      return toolFail(error && error.message ? error.message : String(error));
+    }
+  }
+
+  if (name === 'account_add') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    if (!canWrite()) return toolFail('当前运行时没有 filesystem 权限，无法写入插件账号池。');
+    try {
+      const added = accountsEngine.addApiKeyAccount(id, {
+        id: args.accountId,
+        label: args.label,
+        apiKey: args.apiKey,
+        apiKeyEnv: args.apiKeyEnv,
+      });
+      return toolOk({
+        added: true,
+        line: { id: line.id, name: line.name },
+        account: added,
+        accounts: accountsEngine.listAccounts(id),
+        message: 'API Key 已保存到插件私有账号池，不会回显。',
+      });
+    } catch (error) {
+      return toolFail(error && error.message ? error.message : String(error));
+    }
+  }
+
+  if (name === 'account_list') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    return toolOk({ line: { id: line.id, name: line.name }, ...accountsEngine.listAccounts(id) });
+  }
+
+  if (name === 'account_remove') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    if (!canWrite()) return toolFail('当前运行时没有 filesystem 权限，无法修改插件账号池。');
+    const accountId = typeof args.accountId === 'string' ? args.accountId.trim() : '';
+    if (!accountId) return toolFail('account_remove 需要 accountId。');
+    try {
+      const removed = accountsEngine.removeAccount(id, accountId);
+      return toolOk({ line: { id: line.id, name: line.name }, ...removed, accounts: accountsEngine.listAccounts(id) });
+    } catch (error) {
+      return toolFail(error && error.message ? error.message : String(error));
+    }
+  }
+
+  if (name === 'account_select') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    if (!canWrite()) return toolFail('当前运行时没有 filesystem 权限，无法修改插件账号池。');
+    const accountId = typeof args.accountId === 'string' ? args.accountId.trim() : '';
+    if (!accountId) return toolFail('account_select 需要 accountId。');
+    try {
+      const selected = accountsEngine.selectAccount(id, accountId);
+      return toolOk({ line: { id: line.id, name: line.name }, ...selected, accounts: accountsEngine.listAccounts(id) });
+    } catch (error) {
+      return toolFail(error && error.message ? error.message : String(error));
+    }
+  }
+
+  if (name === 'rotation_set') {
+    const { id, line } = accountToolLine(args.id);
+    if (!line) return toolFail(unknownLine(args.id));
+    if (!canWrite()) return toolFail('当前运行时没有 filesystem 权限，无法修改插件账号池。');
+    const strategy = typeof args.strategy === 'string' ? args.strategy.trim() : '';
+    try {
+      const rotation = accountsEngine.setRotation(id, strategy);
+      return toolOk({ line: { id: line.id, name: line.name }, ...rotation });
+    } catch (error) {
+      return toolFail(error && error.message ? error.message : String(error));
+    }
   }
 
   return null;
@@ -602,10 +875,12 @@ const PROMPT_TEXT =
   '订阅服务插件 subscription-hub 移植了 dsh-chatgpt-subscription 的 31 条线路目录。' +
   '查线路用 subscription-hub.list_lines / get_line，保存 baseUrl、model 与凭据引用用 configure_line，' +
   '测试 OpenAI 兼容端点用 probe_line，生成 H-Agent 接入命令用 export_env。' +
-  '已配置 baseUrl 与 model 的线路会通过 providers/list 贡献为宿主自定义平台（id 为 subscription-hub__<线路 id>），' +
-  '运行 h-agent plugin sync-providers subscription-hub 写入 config.json 后，可在自定义平台面板填写 API Key 并选择模型。' +
-  '边界：插件贡献的是平台定义，不包含凭据；DSH 宿主级的 OAuth 登录、账号池与请求转发不在协议范围内。' +
-  '不要把 API Key 明文写进回复；配置里的 apiKey 只保存在本地插件数据目录，只由 probe_line 使用，不会进入 provider 描述。';
+  '凭据由插件自己管理：OAuth 线路（copilot、kimi-code、grok）用 login_start/login_poll/login_cancel 设备码登录；' +
+  '任意线路都可以用 account_add/account_list/account_select/account_remove/rotation_set 管理 API Key 或 OAuth 账号池（manual 或 round-robin 轮换）。' +
+  '插件通过 providers/list 以 auth=plugin 贡献平台，宿主在 h-agent plugin sync-providers subscription-hub 后，' +
+  '每次模型请求调用插件的 providers/request/prepare 拿短期 apiKey/baseUrl/headers；' +
+  '令牌刷新、账号轮换、设备码登录全部留在插件目录与插件私有数据目录，不在 H-Agent 内核里。' +
+  '边界：不要把 API Key 或 OAuth 令牌明文写进回复；工具与协议方法只返回脱敏后的账号信息。';
 
 function write(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
@@ -637,11 +912,99 @@ async function handle(message) {
         protocolVersion: PROTOCOL_VERSION,
         name: PLUGIN_NAME,
         version: PLUGIN_VERSION,
-        capabilities: { tools: true, prompts: true, hooks: [], providers: true },
+        capabilities: {
+          tools: true,
+          prompts: true,
+          hooks: [],
+          providers: true,
+          providerAuth: true,
+          providerMiddleware: true,
+        },
       });
     }
     case 'providers/list':
       return reply(message.id, { providers: contributedProviders() });
+    case 'providers/auth/start': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      try {
+        const state = await accountsEngine.authStart(local, params.account);
+        return reply(message.id, state);
+      } catch (error) {
+        return fail(message.id, INTERNAL_ERROR, error && error.message ? error.message : String(error));
+      }
+    }
+    case 'providers/auth/poll': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      if (typeof params.flowId !== 'string' || params.flowId.trim() === '') {
+        return fail(message.id, INVALID_PARAMS, 'providers/auth/poll needs flowId');
+      }
+      try {
+        const state = await accountsEngine.authPoll(local, params.flowId);
+        return reply(message.id, state);
+      } catch (error) {
+        return fail(message.id, INTERNAL_ERROR, error && error.message ? error.message : String(error));
+      }
+    }
+    case 'providers/auth/complete': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      if (typeof params.flowId !== 'string' || params.flowId.trim() === '') {
+        return fail(message.id, INVALID_PARAMS, 'providers/auth/complete needs flowId');
+      }
+      try {
+        const state = accountsEngine.authComplete(local, params.flowId, params.code);
+        return reply(message.id, state);
+      } catch (error) {
+        return fail(message.id, INTERNAL_ERROR, error && error.message ? error.message : String(error));
+      }
+    }
+    case 'providers/accounts/list': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      return reply(message.id, accountsEngine.listAccounts(local));
+    }
+    case 'providers/accounts/select': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      if (typeof params.account !== 'string' || params.account.trim() === '') {
+        return fail(message.id, INVALID_PARAMS, 'providers/accounts/select needs account');
+      }
+      try {
+        return reply(message.id, accountsEngine.selectAccount(local, params.account));
+      } catch (error) {
+        return fail(message.id, INVALID_PARAMS, error && error.message ? error.message : String(error));
+      }
+    }
+    case 'providers/request/prepare': {
+      const params = message.params || {};
+      const local = localProviderId(params.provider);
+      if (!local || !LINE_BY_ID.has(local)) {
+        return fail(message.id, INVALID_PARAMS, 'unknown provider: ' + JSON.stringify(params.provider));
+      }
+      try {
+        const prepared = await accountsEngine.prepareRequest(local, params.model);
+        return reply(message.id, prepared);
+      } catch (error) {
+        return fail(message.id, INTERNAL_ERROR, error && error.message ? error.message : String(error));
+      }
+    }
     case 'tools/list':
       return reply(message.id, { tools: TOOLS });
     case 'tools/call': {

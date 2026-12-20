@@ -14,6 +14,7 @@ import type {
   CustomProvider,
   CustomProvidersReply,
   ProviderCatalogDraftRequest,
+  ProviderOAuthStatus,
   ProviderProbe,
 } from '../../api/providers/providers';
 import type { ProviderWriter } from './ProviderSection';
@@ -27,8 +28,23 @@ function credentialText(value: string): string {
     case 'environment':
     case 'global-environment':
       return ui('settings.provider.credential.environment');
+    case 'plugin':
+      return ui('settings.provider.credential.plugin');
     default:
       return ui('settings.provider.credential.missing');
+  }
+}
+
+function loginStateLabel(state: string): string {
+  switch (state) {
+    case 'starting':
+      return ui('settings.provider.oauth.starting');
+    case 'waiting':
+      return ui('settings.provider.oauth.waiting');
+    case 'done':
+      return ui('settings.provider.oauth.done');
+    default:
+      return ui('settings.provider.oauth.failed');
   }
 }
 
@@ -82,12 +98,79 @@ export function CustomProviderPanel({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProviderProbe>>({});
   const [probeErrors, setProbeErrors] = useState<Record<string, string>>({});
+  const [login, setLogin] = useState<ProviderOAuthStatus | null>(null);
 
   const writable =
     writer !== undefined &&
     writer.customProviders !== undefined &&
     writer.saveCustomProvider !== undefined &&
     writer.deleteCustomProvider !== undefined;
+
+  // Plugin-managed platforms own their OAuth/account pool; the host only polls
+  // the job started through /api/providers/oauth and shows its instructions.
+  useEffect(() => {
+    if (writer === undefined || login === null) return;
+    if (login.state === 'done' || login.state === 'failed') return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      writer.providerOAuthStatus(login.id).then(
+        (next) => {
+          if (!live) return;
+          setLogin(next);
+          if (next.state === 'done') {
+            setNotice(next.message || ui('settings.provider.oauth.done'));
+            setFailure(null);
+          } else if (next.state === 'failed') {
+            setFailure(next.message || ui('settings.provider.oauth.failed'));
+          }
+        },
+        (pollError: unknown) => {
+          if (!live) return;
+          setFailure(messageOf(pollError, ui('settings.provider.oauth.failed')));
+          setLogin((current) =>
+            current?.id === login.id ? { ...current, state: 'failed' } : current,
+          );
+        },
+      );
+    }, 1200);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [writer, login?.id, login?.state]);
+
+  async function beginLogin(provider: CustomProvider): Promise<void> {
+    if (writer === undefined) return;
+    setBusy(`oauth:${provider.id}`);
+    setNotice(null);
+    setFailure(null);
+    setLogin(null);
+    try {
+      const start = await writer.startProviderOAuth(provider.id, '');
+      setLogin({
+        id: start.id,
+        provider: start.provider,
+        account: start.account,
+        state: start.state,
+        url: '',
+        code: '',
+        message: '',
+      });
+      try {
+        const status = await writer.providerOAuthStatus(start.id);
+        setLogin(status);
+        if (status.state === 'failed') {
+          setFailure(status.message || ui('settings.provider.oauth.failed'));
+        }
+      } catch {
+        // The polling effect owns the retry; an empty first read is not fatal.
+      }
+    } catch (loginError) {
+      setFailure(messageOf(loginError, ui('settings.provider.oauth.failed')));
+    } finally {
+      setBusy('');
+    }
+  }
 
   useEffect(() => {
     onEditingChange?.(editing !== null);
@@ -337,6 +420,32 @@ export function CustomProviderPanel({
                   </dd>
                 </div>
               </dl>
+              {login !== null && login.provider === provider.id ? (
+                <div
+                  className="settings-provider-login"
+                  data-testid={`settings-custom-login-status-${provider.id}`}
+                >
+                  <span>
+                    {loginStateLabel(login.state)}
+                    {login.message !== '' ? ` · ${login.message}` : ''}
+                  </span>
+                  {login.url !== '' ? (
+                    <a
+                      className="settings-provider-login-link"
+                      href={login.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {ui('settings.provider.oauth.open')}
+                    </a>
+                  ) : null}
+                  {login.code !== '' ? (
+                    <p className="settings-provider-login-code">
+                      {ui('settings.provider.oauth.code')} <code>{login.code}</code>
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="settings-custom-models-list" aria-label={ui('settings.custom.models')}>
                 {provider.models.map((model) => {
                   const current = provider.active && provider.activeModel === model.id;
@@ -401,6 +510,19 @@ export function CustomProviderPanel({
                       : ui('settings.custom.activate')}
                   </button>
                 )}
+                {provider.auth === 'plugin' && writer?.startProviderOAuth !== undefined ? (
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    data-testid={`settings-custom-login-${provider.id}`}
+                    disabled={busy !== ''}
+                    onClick={() => void beginLogin(provider)}
+                  >
+                    {busy === `oauth:${provider.id}`
+                      ? ui('settings.provider.oauth.starting')
+                      : ui('settings.provider.oauth.login')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="button button-ghost"

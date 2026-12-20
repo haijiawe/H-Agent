@@ -221,12 +221,335 @@ pub struct ProviderSpec {
     pub base_url: String,
     #[serde(default)]
     pub models: Vec<ProviderModelSpec>,
+    /// Who owns credentials for this provider. `"host"` (the default) means the
+    /// operator enters a key in the host panel. `"plugin"` means the plugin
+    /// supplies per-request credentials through `providers/request/prepare`,
+    /// which lets a plugin implement OAuth, account pools and token refresh
+    /// without moving any of that logic into the host.
+    #[serde(default = "default_provider_auth")]
+    pub auth: String,
+}
+
+fn default_provider_auth() -> String {
+    "host".to_string()
+}
+
+impl ProviderSpec {
+    /// Whether credentials for this provider are managed by the contributing
+    /// plugin rather than by the host's key/token store.
+    pub fn plugin_managed_auth(&self) -> bool {
+        self.auth == "plugin"
+    }
 }
 
 /// The wire dialects a contributed provider may speak. Mirrors
 /// `h-agent-config`'s custom-provider validation so a plugin gets the same
 /// answer from the handshake-time check and from `config.json` loading.
 pub const PROVIDER_APIS: &[&str] = &["openai", "responses", "anthropic"];
+
+/// Who owns credentials for a contributed provider.
+pub const PROVIDER_AUTH_MODES: &[&str] = &["host", "plugin"];
+
+/// Authentication schemes a prepared request may ask the host to send.
+pub const PROVIDER_AUTH_SCHEMES: &[&str] = &["bearer", "x-api-key", "x-goog-api-key", "none"];
+
+/// Response from `providers/auth/start`, `providers/auth/poll` and
+/// `providers/auth/complete`. Credentials never appear here: the plugin keeps
+/// tokens in its own data directory and only tells the host which account is
+/// waiting or ready.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAuthState {
+    #[serde(default)]
+    pub flow_id: String,
+    /// `pending`, `done` or `failed`.
+    pub state: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub verification_url: String,
+    #[serde(default)]
+    pub user_code: String,
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub message: String,
+    /// Suggested delay between polls, in milliseconds (0 means the host's default).
+    #[serde(default)]
+    pub poll_interval_ms: u64,
+    /// Remaining lifetime of the flow, in seconds (0 means unknown).
+    #[serde(default)]
+    pub expires_in: u64,
+}
+
+impl ProviderAuthState {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !matches!(self.state.as_str(), "pending" | "done" | "failed") {
+            return Err(format!(
+                "state {:?} must be pending, done or failed",
+                self.state
+            ));
+        }
+        for (name, value, max) in [
+            ("flowId", &self.flow_id, 128usize),
+            ("url", &self.url, 4096),
+            ("verificationUrl", &self.verification_url, 4096),
+            ("userCode", &self.user_code, 128),
+            ("account", &self.account, 128),
+            ("message", &self.message, 500),
+        ] {
+            if value.len() > max || value.chars().any(char::is_control) {
+                return Err(format!(
+                    "{name} must be at most {max} bytes and have no control characters"
+                ));
+            }
+        }
+        for (name, value) in [
+            ("url", &self.url),
+            ("verificationUrl", &self.verification_url),
+        ] {
+            if !value.is_empty() && !is_allowed_provider_url(value) {
+                return Err(format!(
+                    "{name} must be https (or http on 127.0.0.1/localhost for a local gateway)"
+                ));
+            }
+        }
+        if self.user_code.chars().any(char::is_whitespace) && !self.user_code.is_empty() {
+            return Err("userCode must not contain whitespace".to_string());
+        }
+        if self.poll_interval_ms > 3_600_000 {
+            return Err("pollIntervalMs must be at most 3600000".to_string());
+        }
+        if self.expires_in > 86_400 {
+            return Err("expiresIn must be at most 86400 seconds".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// One account kept by a plugin for one of its providers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAccount {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl ProviderAccount {
+    fn validate(&self) -> std::result::Result<(), String> {
+        if self.id.is_empty()
+            || self.id.len() > 128
+            || self.id.chars().any(char::is_control)
+            || self.id.chars().any(char::is_whitespace)
+        {
+            return Err(
+                "account id must be 1..=128 non-whitespace bytes with no control characters"
+                    .to_string(),
+            );
+        }
+        if self.label.len() > 200 || self.label.chars().any(char::is_control) {
+            return Err(
+                "account label must be at most 200 bytes and have no control characters"
+                    .to_string(),
+            );
+        }
+        if self.note.len() > 500 || self.note.chars().any(char::is_control) {
+            return Err(
+                "account note must be at most 500 bytes and have no control characters".to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Response from `providers/accounts/list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAccounts {
+    #[serde(default)]
+    pub accounts: Vec<ProviderAccount>,
+    #[serde(default)]
+    pub active_account: String,
+    #[serde(default)]
+    pub rotation_strategy: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+impl ProviderAccounts {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.accounts.len() > 64 {
+            return Err("at most 64 accounts may be listed".to_string());
+        }
+        if self.message.len() > 500 || self.message.chars().any(char::is_control) {
+            return Err(
+                "message must be at most 500 bytes and have no control characters".to_string(),
+            );
+        }
+        if self.active_account.len() > 128 || self.active_account.chars().any(char::is_control) {
+            return Err(
+                "activeAccount must be at most 128 bytes and have no control characters"
+                    .to_string(),
+            );
+        }
+        if self.rotation_strategy.len() > 64 || self.rotation_strategy.chars().any(char::is_control)
+        {
+            return Err(
+                "rotationStrategy must be at most 64 bytes and have no control characters"
+                    .to_string(),
+            );
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for account in &self.accounts {
+            account.validate()?;
+            if !seen.insert(account.id.as_str()) {
+                return Err(format!(
+                    "account id {:?} appears more than once",
+                    account.id
+                ));
+            }
+        }
+        if !self.active_account.is_empty() && !seen.contains(self.active_account.as_str()) {
+            return Err(format!(
+                "activeAccount {:?} is not in the accounts list",
+                self.active_account
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Response from `providers/accounts/select`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAccountSelection {
+    pub active_account: String,
+}
+
+impl ProviderAccountSelection {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.active_account.is_empty()
+            || self.active_account.len() > 128
+            || self.active_account.chars().any(char::is_control)
+            || self.active_account.chars().any(char::is_whitespace)
+        {
+            return Err(
+                "activeAccount must be 1..=128 non-whitespace bytes with no control characters"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Per-request material returned by `providers/request/prepare`.
+///
+/// `apiKey` is handed straight to the host's HTTP client and is never logged,
+/// persisted in `config.json` or echoed by host commands. `headers` is limited
+/// to safe custom headers; framing, content negotiation and authentication
+/// headers are controlled by the host through the dedicated fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreparedProviderRequest {
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub auth_scheme: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
+const HEADER_NAME_MAX: usize = 64;
+const HEADER_VALUE_MAX: usize = 4096;
+const HEADER_COUNT_MAX: usize = 32;
+const API_KEY_MAX: usize = 32_768;
+
+fn is_allowed_provider_url(url: &str) -> bool {
+    !url.is_empty()
+        && (url.starts_with("https://")
+            || url.starts_with("http://127.0.0.1")
+            || url.starts_with("http://localhost"))
+        && !url.chars().any(char::is_whitespace)
+        && !url.chars().any(char::is_control)
+}
+
+impl PreparedProviderRequest {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if let Some(key) = &self.api_key {
+            if key.len() > API_KEY_MAX || key.chars().any(char::is_control) {
+                return Err(format!(
+                    "apiKey must be at most {API_KEY_MAX} bytes and have no control characters"
+                ));
+            }
+        }
+        if let Some(scheme) = &self.auth_scheme {
+            if !PROVIDER_AUTH_SCHEMES.contains(&scheme.as_str()) {
+                return Err(format!(
+                    "authScheme {:?} must be one of {}",
+                    scheme,
+                    PROVIDER_AUTH_SCHEMES.join(", ")
+                ));
+            }
+        }
+        if let Some(url) = &self.base_url {
+            if !is_allowed_provider_url(url) {
+                return Err(
+                    "baseUrl must be https (or http on 127.0.0.1/localhost for a local gateway), with no spaces or control characters"
+                        .to_string(),
+                );
+            }
+        }
+        if self.headers.len() > HEADER_COUNT_MAX {
+            return Err(format!(
+                "headers may contain at most {HEADER_COUNT_MAX} entries"
+            ));
+        }
+        for (name, value) in &self.headers {
+            let name_ok = !name.is_empty()
+                && name.len() <= HEADER_NAME_MAX
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            if !name_ok {
+                return Err(format!("header name {name:?} is not a valid HTTP token"));
+            }
+            let lower = name.to_ascii_lowercase();
+            if [
+                "host",
+                "content-length",
+                "transfer-encoding",
+                "connection",
+                "upgrade",
+                "te",
+                "trailer",
+                "content-type",
+                "accept",
+                "authorization",
+                "x-api-key",
+                "x-goog-api-key",
+                "cookie",
+            ]
+            .contains(&lower.as_str())
+            {
+                return Err(format!(
+                    "header {name:?} is managed by the host and cannot be overridden by a plugin"
+                ));
+            }
+            if value.len() > HEADER_VALUE_MAX || value.chars().any(|c| c.is_control() && c != '\t')
+            {
+                return Err(format!(
+                    "header {name:?} value must be at most {HEADER_VALUE_MAX} bytes and have no control characters"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// The prefix every provider id from `plugin` must carry. Plugin names may
 /// contain dots, which host provider ids cannot, so dots become hyphens here
@@ -292,14 +615,16 @@ impl ProviderSpec {
                 PROVIDER_APIS.join(", ")
             ));
         }
+        let auth = self.auth.trim();
+        if !PROVIDER_AUTH_MODES.contains(&auth) {
+            return Err(format!(
+                "auth {:?} must be one of {}",
+                self.auth,
+                PROVIDER_AUTH_MODES.join(", ")
+            ));
+        }
         let url = self.base_url.trim();
-        if url.is_empty()
-            || (!url.starts_with("https://")
-                && !url.starts_with("http://127.0.0.1")
-                && !url.starts_with("http://localhost"))
-            || url.chars().any(char::is_whitespace)
-            || url.chars().any(char::is_control)
-        {
+        if !is_allowed_provider_url(url) {
             return Err(
                 "baseUrl must be https (or http on 127.0.0.1/localhost for a local gateway), with no spaces or control characters"
                     .to_string(),
@@ -346,6 +671,7 @@ pub struct PromptSpec {
 /// What a plugin says it can do. The host calls nothing the plugin did not
 /// claim: a plugin that does not list `before_turn` is not asked to run it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     #[serde(default)]
     pub tools: bool,
@@ -357,6 +683,13 @@ pub struct Capabilities {
     /// import into its custom-provider configuration.
     #[serde(default)]
     pub providers: bool,
+    /// The plugin can run provider sign-in flows and report account pools.
+    #[serde(default)]
+    pub provider_auth: bool,
+    /// The plugin can supply per-request credentials/headers/base URL through
+    /// `providers/request/prepare`.
+    #[serde(default)]
+    pub provider_middleware: bool,
 }
 
 impl Capabilities {
@@ -496,8 +829,12 @@ mod tests {
             prompts: false,
             hooks: vec!["before_turn".to_string()],
             providers: true,
+            provider_auth: true,
+            provider_middleware: true,
         };
         assert!(capabilities.providers);
+        assert!(capabilities.provider_auth);
+        assert!(capabilities.provider_middleware);
         assert!(capabilities.runs_hook("before_turn"));
         assert!(!capabilities.runs_hook("after_tool"));
         // A phase that is not in the closed set is not a hook, whatever the
@@ -574,11 +911,97 @@ mod tests {
         no_models.models.clear();
         assert!(no_models.validate("subscription-hub").is_err());
 
-        let mut duplicate_model = valid;
+        let mut duplicate_model = valid.clone();
         duplicate_model.models.push(ProviderModelSpec {
             id: "auto/hy4flash-free".to_string(),
             name: String::new(),
         });
         assert!(duplicate_model.validate("subscription-hub").is_err());
+
+        let plugin_auth: ProviderSpec = serde_json::from_str(
+            r#"{"id":"subscription-hub__github-copilot","label":"GitHub Copilot","api":"openai","baseUrl":"https://api.githubcopilot.com","auth":"plugin","models":[{"id":"gpt-4.1"}]}"#,
+        )
+        .expect("parse plugin auth provider");
+        plugin_auth.validate("subscription-hub").expect("valid");
+        assert!(plugin_auth.plugin_managed_auth());
+
+        let mut bad_auth = plugin_auth.clone();
+        bad_auth.auth = "magic".to_string();
+        assert!(bad_auth.validate("subscription-hub").is_err());
+    }
+
+    #[test]
+    fn provider_auth_states_and_accounts_are_bounded_and_redacted() {
+        let pending: ProviderAuthState = serde_json::from_str(
+            r#"{"flowId":"f1","state":"pending","verificationUrl":"https://github.com/login/device","userCode":"ABCD-1234","pollIntervalMs":5000,"expiresIn":900}"#,
+        )
+        .expect("pending state");
+        pending.validate().expect("valid pending");
+
+        let mut bad_state = pending.clone();
+        bad_state.state = "waiting".to_string();
+        assert!(bad_state.validate().is_err());
+
+        let mut bad_url = pending.clone();
+        bad_url.url = "http://example.com/login".to_string();
+        assert!(bad_url.validate().is_err());
+
+        let token_leak = serde_json::from_str::<ProviderAuthState>(
+            r#"{"flowId":"f1","state":"done","apiKey":"secret"}"#,
+        )
+        .expect_err("tokens are not part of the auth state");
+        assert!(token_leak.to_string().contains("apiKey"));
+        let accounts: ProviderAccounts = serde_json::from_str(
+            r#"{"accounts":[{"id":"default","label":"Work","active":true,"note":"api-key"}],"activeAccount":"default","rotationStrategy":"round-robin"}"#,
+        )
+        .expect("accounts");
+        accounts.validate().expect("valid accounts");
+
+        let mut missing_active = accounts.clone();
+        missing_active.active_account = "other".to_string();
+        assert!(missing_active.validate().is_err());
+
+        let mut duplicate = accounts.clone();
+        duplicate.accounts.push(duplicate.accounts[0].clone());
+        assert!(duplicate.validate().is_err());
+
+        let selection: ProviderAccountSelection =
+            serde_json::from_str(r#"{"activeAccount":"default"}"#).expect("selection");
+        selection.validate().expect("valid selection");
+    }
+
+    #[test]
+    fn prepared_provider_requests_allow_safe_headers_only() {
+        let prepared: PreparedProviderRequest = serde_json::from_str(
+            r#"{"apiKey":"token","authScheme":"bearer","baseUrl":"https://api.example.com/v1","headers":{"X-Client-Version":"1.0"}}"#,
+        )
+        .expect("prepared request");
+        prepared.validate().expect("valid prepared request");
+
+        for forbidden in [
+            "host",
+            "content-length",
+            "authorization",
+            "x-api-key",
+            "cookie",
+        ] {
+            let mut bad = prepared.clone();
+            bad.headers.insert(forbidden.to_string(), "x".to_string());
+            assert!(bad.validate().is_err(), "{forbidden} must be refused");
+        }
+
+        let mut newline = prepared.clone();
+        newline
+            .headers
+            .insert("X-Test".to_string(), "a\r\nb".to_string());
+        assert!(newline.validate().is_err());
+
+        let mut bad_scheme = prepared.clone();
+        bad_scheme.auth_scheme = Some("basic".to_string());
+        assert!(bad_scheme.validate().is_err());
+
+        let mut bad_url = prepared;
+        bad_url.base_url = Some("http://example.com/v1".to_string());
+        assert!(bad_url.validate().is_err());
     }
 }

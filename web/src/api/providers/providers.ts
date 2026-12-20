@@ -47,8 +47,13 @@ export interface CustomProvider {
   active: boolean;
   /** The model the running config asks for; empty when this row is inactive. */
   activeModel?: string;
-  /** `token-file`, `environment`, `global-environment` or `missing`. */
+  /** `token-file`, `environment`, `global-environment`, `plugin` or `missing`. */
   credential: string;
+  /** `host` (empty means host) or `plugin`; plugin-owned rows get their key
+   * from the plugin's per-request prepare instead of the host token file. */
+  auth?: string;
+  /** Plugin name that owns the credentials when `auth` is `plugin`. */
+  plugin?: string;
 }
 
 /** The write shape for creating or updating one custom platform. */
@@ -422,6 +427,8 @@ function customProvider(value: unknown): CustomProvider | null {
     active: row.active === true,
     activeModel: text(row.activeModel),
     credential: text(row.credential),
+    auth: text(row.auth),
+    plugin: text(row.plugin),
   };
 }
 

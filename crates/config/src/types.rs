@@ -672,6 +672,14 @@ pub struct CustomProviderConfig {
     pub api_key_env: String,
     /// At least one model the endpoint accepts.
     pub models: Vec<CustomModelConfig>,
+    /// Credential owner: empty or `"host"` means the host key/token store;
+    /// `"plugin"` means the contributing plugin supplies per-request credentials
+    /// via `providers/request/prepare`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub auth: String,
+    /// Plugin that owns `auth: "plugin"` credentials. Empty for host-keyed rows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
 }
 
 /// User-level configuration stored in `$H_AGENT_HOME/config.json`.

@@ -105,6 +105,7 @@ export const EN_BY_ZH_SETTINGS: Record<string, string> = {
   "由环境或令牌决定": "Decided by the environment or token",
   "令牌文件": "Token file",
   "环境变量": "Environment variable",
+  "插件账号池": "Plugin account pool",
   "未发现凭据": "No credential found",
   "未探测": "Not probed",
   "线路": "Line",

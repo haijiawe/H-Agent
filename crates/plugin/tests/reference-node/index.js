@@ -79,9 +79,12 @@ const PROVIDERS = [
     label: 'Reference Echo Endpoint',
     api: 'openai',
     baseUrl: 'http://127.0.0.1:1/v1',
+    auth: 'plugin',
     models: [{ id: 'echo-1', name: 'Echo 1' }],
   },
 ];
+
+let authPolls = 0;
 
 function write(message) {
   process.stdout.write(JSON.stringify(message) + '\n');
@@ -123,7 +126,14 @@ function handleInitialize(id, params) {
     protocolVersion: PROTOCOL_VERSION,
     name: 'reference',
     version: '1.0.0',
-    capabilities: { tools: true, prompts: true, hooks: HOOKS, providers: true },
+    capabilities: {
+      tools: true,
+      prompts: true,
+      hooks: HOOKS,
+      providers: true,
+      providerAuth: true,
+      providerMiddleware: true,
+    },
   });
 }
 
@@ -234,6 +244,74 @@ function handleHook(id, params) {
   return reply(id, { payload: payload });
 }
 
+function handleProviderRequest(id, method, params) {
+  const record = params && typeof params === 'object' ? params : {};
+  if (record.provider !== 'reference__echo') {
+    return failRequest(id, INVALID_PARAMS, method + ' needs provider reference__echo');
+  }
+  switch (method) {
+    case 'providers/auth/start':
+      authPolls = 0;
+      return reply(id, {
+        flowId: 'flow-1',
+        state: 'pending',
+        verificationUrl: 'https://example.com/device',
+        userCode: 'ABCD-EFGH',
+        pollIntervalMs: 1000,
+        expiresIn: 600,
+      });
+    case 'providers/auth/poll':
+      if (record.flowId !== 'flow-1') {
+        return failRequest(id, INVALID_PARAMS, 'providers/auth/poll needs flowId flow-1');
+      }
+      authPolls += 1;
+      if (authPolls < 2) {
+        return reply(id, { flowId: 'flow-1', state: 'pending', message: 'waiting' });
+      }
+      return reply(id, {
+        flowId: 'flow-1',
+        state: 'done',
+        account: 'default',
+        message: 'signed in',
+      });
+    case 'providers/auth/complete':
+      if (record.flowId !== 'flow-1' || typeof record.code !== 'string' || record.code === '') {
+        return failRequest(id, INVALID_PARAMS, 'providers/auth/complete needs flowId and code');
+      }
+      return reply(id, {
+        flowId: 'flow-1',
+        state: 'done',
+        account: 'default',
+        message: 'code accepted',
+      });
+    case 'providers/accounts/list':
+      return reply(id, {
+        accounts: [
+          { id: 'default', label: 'Echo Account', active: true, note: 'plugin-managed' },
+        ],
+        activeAccount: 'default',
+        rotationStrategy: 'round-robin',
+      });
+    case 'providers/accounts/select':
+      if (record.account !== 'default') {
+        return failRequest(id, INVALID_PARAMS, 'no account named ' + JSON.stringify(record.account));
+      }
+      return reply(id, { activeAccount: 'default' });
+    case 'providers/request/prepare':
+      if (typeof record.model !== 'string' || (record.phase !== 'chat' && record.phase !== 'models')) {
+        return failRequest(id, INVALID_PARAMS, 'providers/request/prepare needs model and phase');
+      }
+      return reply(id, {
+        apiKey: 'plugin-token',
+        authScheme: 'bearer',
+        baseUrl: 'https://example.com/v1',
+        headers: { 'X-Echo-Plugin': '1' },
+      });
+    default:
+      return failRequest(id, METHOD_NOT_FOUND, 'no method named ' + JSON.stringify(method));
+  }
+}
+
 function handleMessage(message) {
   const hasId = Object.prototype.hasOwnProperty.call(message, 'id') && message.id !== null;
   const method = message.method;
@@ -252,6 +330,13 @@ function handleMessage(message) {
         return handlePromptsGet(message.id, message.params);
       case 'providers/list':
         return reply(message.id, { providers: PROVIDERS });
+      case 'providers/auth/start':
+      case 'providers/auth/poll':
+      case 'providers/auth/complete':
+      case 'providers/accounts/list':
+      case 'providers/accounts/select':
+      case 'providers/request/prepare':
+        return handleProviderRequest(message.id, method, message.params);
       case 'hooks/run':
         return handleHook(message.id, message.params);
       case 'shutdown':

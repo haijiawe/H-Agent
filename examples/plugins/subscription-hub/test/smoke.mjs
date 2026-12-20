@@ -86,6 +86,8 @@ try {
   assert.equal(init.capabilities.tools, true);
   assert.equal(init.capabilities.prompts, true);
   assert.equal(init.capabilities.providers, true);
+  assert.equal(init.capabilities.providerAuth, true);
+  assert.equal(init.capabilities.providerMiddleware, true);
   plugin.notify('initialized', {});
 
   const noProviders = await plugin.send('providers/list', {});
@@ -94,7 +96,22 @@ try {
   const listed = await plugin.send('tools/list', {});
   assert.deepEqual(
     listed.tools.map((tool) => tool.name).sort(),
-    ['configure_line', 'export_env', 'get_line', 'hub_status', 'list_lines', 'probe_line'],
+    [
+      'account_add',
+      'account_list',
+      'account_remove',
+      'account_select',
+      'configure_line',
+      'export_env',
+      'get_line',
+      'hub_status',
+      'list_lines',
+      'login_cancel',
+      'login_poll',
+      'login_start',
+      'probe_line',
+      'rotation_set',
+    ],
   );
 
   const all = JSON.parse((await plugin.send('tools/call', { name: 'list_lines', arguments: {} })).output);
@@ -135,9 +152,24 @@ try {
     api: 'openai',
     baseUrl: 'http://127.0.0.1:' + port + '/v1',
     models: [{ id: 'alpha', name: 'alpha' }],
+    auth: 'plugin',
   });
   assert.ok(!JSON.stringify(contributed).includes('test-key'), 'providers/list leaked apiKey');
   assert.ok(!JSON.stringify(contributed).includes('apiKeyEnv'), 'providers/list must not carry env references');
+
+  // The plugin now prepares per-request credentials itself; legacy configure_line
+  // keys surface as the implicit `default` account.
+  const preparedLegacy = await plugin.send('providers/request/prepare', {
+    provider: 'subscription-hub__chatgpt-api',
+    model: 'alpha',
+    phase: 'chat',
+  });
+  assert.equal(preparedLegacy.apiKey, 'test-key');
+  assert.equal(preparedLegacy.authScheme, 'bearer');
+  const accountList = await plugin.send('providers/accounts/list', { provider: 'subscription-hub__chatgpt-api' });
+  assert.equal(accountList.activeAccount, 'default');
+  assert.equal(accountList.accounts.length, 1);
+  assert.ok(!JSON.stringify(accountList).includes('test-key'), 'accounts/list leaked apiKey');
 
   // enabled:false opts the line out; api selects the host wire dialect.
   await plugin.send('tools/call', { name: 'configure_line', arguments: { id: 'chatgpt-api', enabled: false } });
@@ -192,7 +224,7 @@ try {
 
   await plugin.send('shutdown', {});
   plugin.child.stdin.end();
-  console.log('subscription-hub smoke: ok (handshake, 31 lines, redaction, providers/list, probe 200/401, export_env, prompts, shutdown)');
+  console.log('subscription-hub smoke: ok (handshake, 31 lines, redaction, providers/list + auth=plugin, request/prepare, probe 200/401, export_env, prompts, shutdown)');
 } finally {
   server.close();
   plugin.child.kill();

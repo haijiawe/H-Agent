@@ -175,6 +175,44 @@ impl Api {
 /// every request, so a short-lived access token can be refreshed without
 /// rebuilding the client. It returns an error string rather than a crate error
 /// because this module does not know how the token is stored.
+/// What the client is about to send, handed to a [`RequestPreparer`].
+#[derive(Debug, Clone)]
+pub struct RequestPrepContext {
+    /// Empty for a model-catalogue (`models`) request.
+    pub model: String,
+    /// `"chat"` for a model call, `"models"` for `GET /models`.
+    pub phase: String,
+}
+
+/// Per-request overrides returned by a [`RequestPreparer`].
+///
+/// This is the seam a plugin uses to own credentials, account rotation, token
+/// refresh, custom headers or a per-account endpoint without the host knowing
+/// anything about the provider's sign-in protocol.
+#[derive(Debug, Clone, Default)]
+pub struct PreparedRequest {
+    pub api_key: Option<String>,
+    /// `bearer`, `x-api-key`, `x-goog-api-key` or `none`. `None` keeps the
+    /// dialect's historical default.
+    pub auth_scheme: Option<String>,
+    /// Optional per-request endpoint override.
+    pub base_url: Option<String>,
+    /// Extra headers written after the built-in and configured headers.
+    pub headers: Vec<(String, String)>,
+}
+
+pub type RequestPreparer =
+    Arc<dyn Fn(&RequestPrepContext) -> std::result::Result<PreparedRequest, String> + Send + Sync>;
+
+/// The mutable HTTP fields of one request; bundled so [`Client::send_http`]
+/// stays within clippy's argument budget.
+struct HttpRequestParts<'a> {
+    method: &'a str,
+    path: &'a str,
+    payload: Option<&'a [u8]>,
+    accept: &'a str,
+}
+
 #[derive(Default)]
 pub struct Options {
     pub base_url: String,
@@ -187,6 +225,11 @@ pub struct Options {
     /// long-lived client cannot pin it at construction time.
     pub base_url_provider:
         Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>>,
+    /// Called once per request before connecting. A plugin-managed custom
+    /// provider uses this to return its current credential, auth scheme, base
+    /// URL and extra headers; it is invoked for both chat and model-catalogue
+    /// requests.
+    pub request_preparer: Option<RequestPreparer>,
     /// Prepended as a system message for the Anthropic dialect when the
     /// credential is a subscription OAuth token. Claude Code's OAuth accepts
     /// only requests that identify themselves as the official client.
@@ -214,6 +257,7 @@ impl Clone for Options {
             api_key: self.api_key.clone(),
             api_key_provider: self.api_key_provider.clone(),
             base_url_provider: self.base_url_provider.clone(),
+            request_preparer: self.request_preparer.clone(),
             system_prefix: self.system_prefix.clone(),
             extra_headers: self.extra_headers.clone(),
             api: self.api,
@@ -233,6 +277,7 @@ impl std::fmt::Debug for Options {
             )
             .field("api_key_provider", &self.api_key_provider.is_some())
             .field("base_url_provider", &self.base_url_provider.is_some())
+            .field("request_preparer", &self.request_preparer.is_some())
             .field("api", &self.api)
             .field("ca_file", &self.ca_file)
             .field("cache", &self.cache)
@@ -254,6 +299,7 @@ pub struct Client {
     api_key: String,
     api_key_provider: Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>>,
     base_url_provider: Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>>,
+    request_preparer: Option<RequestPreparer>,
     system_prefix: String,
     extra_headers: Vec<(String, String)>,
     api: Api,
@@ -297,6 +343,7 @@ impl Client {
             api_key,
             api_key_provider: options.api_key_provider,
             base_url_provider: options.base_url_provider,
+            request_preparer: options.request_preparer,
             system_prefix: options.system_prefix,
             extra_headers: options.extra_headers,
             api: options.api.unwrap_or_else(Api::from_env),
@@ -321,7 +368,8 @@ impl Client {
     /// the upstream status; the caller decides how to display it.
     #[allow(dead_code)] // called by the CLI/server, not by the by-path test module
     pub fn list_models(&self) -> Result<Vec<crate::ModelInfo>> {
-        let endpoint = self.endpoint_for_request()?;
+        let prepared = self.prepare_request("", "models")?;
+        let endpoint = self.resolve_endpoint(&prepared)?;
         let prefix = endpoint.path.trim_end_matches('/');
         let path = match self.api {
             Api::OpenAi | Api::Anthropic | Api::Responses | Api::Codex | Api::Gemini => {
@@ -329,8 +377,17 @@ impl Client {
             }
         };
         let closed = Arc::new(AtomicBool::new(false));
-        let mut connected =
-            self.send_http(&endpoint, "GET", &path, None, "application/json", closed)?;
+        let mut connected = self.send_http(
+            &endpoint,
+            HttpRequestParts {
+                method: "GET",
+                path: &path,
+                payload: None,
+                accept: "application/json",
+            },
+            closed,
+            &prepared,
+        )?;
         if !(200..=299).contains(&connected.status) {
             let mut body = vec![0u8; MAX_ERROR_BODY + 1];
             let read = connected.body.read(&mut body).unwrap_or(0);
@@ -375,6 +432,32 @@ impl Client {
         }
     }
 
+    fn prepare_request(&self, model: &str, phase: &str) -> Result<PreparedRequest> {
+        match &self.request_preparer {
+            Some(prepare) => prepare(&RequestPrepContext {
+                model: model.to_string(),
+                phase: phase.to_string(),
+            })
+            .map_err(|message| transport_error(&format!("provider request prepare: {message}"))),
+            None => Ok(PreparedRequest::default()),
+        }
+    }
+
+    /// Resolve the endpoint for this request. A request preparer's explicit
+    /// base URL wins; then GitHub Copilot's account-specific base URL provider;
+    /// then the endpoint pinned at construction.
+    fn resolve_endpoint(&self, prepared: &PreparedRequest) -> Result<ParsedUrl> {
+        if let Some(base) = prepared
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return parse_base_url(base.trim_end_matches('/'));
+        }
+        self.endpoint_for_request()
+    }
+
     fn request_path(&self, endpoint: &ParsedUrl, request: &Request) -> String {
         let prefix = endpoint.path.trim_end_matches('/');
         match self.api {
@@ -398,14 +481,18 @@ impl Client {
         path: &str,
         payload: &[u8],
         closed: Arc<AtomicBool>,
+        prepared: &PreparedRequest,
     ) -> Result<Connected> {
         self.send_http(
             endpoint,
-            "POST",
-            path,
-            Some(payload),
-            "text/event-stream",
+            HttpRequestParts {
+                method: "POST",
+                path,
+                payload: Some(payload),
+                accept: "text/event-stream",
+            },
             closed,
+            prepared,
         )
     }
 
@@ -414,12 +501,16 @@ impl Client {
     fn send_http(
         &self,
         endpoint: &ParsedUrl,
-        method: &str,
-        path: &str,
-        payload: Option<&[u8]>,
-        accept: &str,
+        request: HttpRequestParts<'_>,
         closed: Arc<AtomicBool>,
+        prepared: &PreparedRequest,
     ) -> Result<Connected> {
+        let HttpRequestParts {
+            method,
+            path,
+            payload,
+            accept,
+        } = request;
         let transport = transport_for_scheme(&endpoint.scheme);
         let host = host_without_port(&endpoint.authority);
         let port = port_from_authority(&endpoint.authority).unwrap_or(endpoint.default_port);
@@ -459,44 +550,54 @@ impl Client {
 
         let length = payload.map_or(0, <[u8]>::len);
         let mut request = Vec::with_capacity(length + 512);
-        let api_key = self.auth_key()?;
+        let plugin_managed = self.request_preparer.is_some();
+        let api_key = if plugin_managed {
+            // Only a plugin-managed request takes its credential (or explicit
+            // absence of one) from the preparer. Every other request keeps the
+            // historical host key / OAuth provider resolution.
+            prepared.api_key.as_deref().unwrap_or("").trim().to_string()
+        } else {
+            self.auth_key()?
+        };
         let oauth = self.api_key_provider.is_some();
+        let scheme = if plugin_managed {
+            prepared.auth_scheme.as_deref().unwrap_or(match self.api {
+                Api::OpenAi | Api::Responses | Api::Codex => "bearer",
+                Api::Anthropic => "x-api-key",
+                Api::Gemini => "x-goog-api-key",
+            })
+        } else {
+            match self.api {
+                Api::OpenAi | Api::Responses | Api::Codex => "bearer",
+                Api::Anthropic if oauth => "bearer",
+                Api::Anthropic => "x-api-key",
+                Api::Gemini if oauth => "bearer",
+                Api::Gemini => "x-goog-api-key",
+            }
+        };
         let header = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: {accept}\r\nContent-Length: {length}\r\nConnection: close\r\n",
             endpoint.authority
         );
         request.extend_from_slice(header.as_bytes());
-        match self.api {
-            Api::OpenAi | Api::Responses | Api::Codex => {
-                if !api_key.is_empty() {
-                    let auth = format!("Authorization: Bearer {}\r\n", api_key);
-                    request.extend_from_slice(auth.as_bytes());
+        if !api_key.is_empty() {
+            let auth = match scheme {
+                "bearer" => Some(format!("Authorization: Bearer {}\r\n", api_key)),
+                "x-api-key" => Some(format!("x-api-key: {}\r\n", api_key)),
+                "x-goog-api-key" => Some(format!("x-goog-api-key: {}\r\n", api_key)),
+                "none" => None,
+                other => {
+                    return Err(transport_error(&format!(
+                        "unsupported provider auth scheme: {other}"
+                    )))
                 }
+            };
+            if let Some(auth) = auth {
+                request.extend_from_slice(auth.as_bytes());
             }
-            Api::Anthropic => {
-                if !api_key.is_empty() {
-                    // An OAuth access token is a bearer credential; an API key
-                    // is the provider's own `x-api-key`. Sending the wrong one
-                    // yields a 401 that looks like a bad token.
-                    let auth = if oauth {
-                        format!("Authorization: Bearer {}\r\n", api_key)
-                    } else {
-                        format!("x-api-key: {}\r\n", api_key)
-                    };
-                    request.extend_from_slice(auth.as_bytes());
-                }
-                request.extend_from_slice(b"anthropic-version: 2023-06-01\r\n");
-            }
-            Api::Gemini => {
-                if !api_key.is_empty() {
-                    let auth = if oauth {
-                        format!("Authorization: Bearer {}\r\n", api_key)
-                    } else {
-                        format!("x-goog-api-key: {}\r\n", api_key)
-                    };
-                    request.extend_from_slice(auth.as_bytes());
-                }
-            }
+        }
+        if self.api == Api::Anthropic {
+            request.extend_from_slice(b"anthropic-version: 2023-06-01\r\n");
         }
         if self.api == Api::Codex {
             request.extend_from_slice(b"OpenAI-Beta: responses=experimental\r\n");
@@ -507,6 +608,20 @@ impl Client {
             }
         }
         for (name, value) in &self.extra_headers {
+            if name.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
+                return Err(transport_error("extra header contains a line break"));
+            }
+            request.extend_from_slice(name.as_bytes());
+            request.extend_from_slice(b": ");
+            request.extend_from_slice(value.as_bytes());
+            request.extend_from_slice(b"\r\n");
+        }
+        for (name, value) in &prepared.headers {
+            if name.is_empty() || name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
+                return Err(transport_error(
+                    "prepared provider header contains invalid characters",
+                ));
+            }
             request.extend_from_slice(name.as_bytes());
             request.extend_from_slice(b": ");
             request.extend_from_slice(value.as_bytes());
@@ -752,9 +867,10 @@ impl Client {
         };
 
         let closed = Arc::new(AtomicBool::new(false));
-        let endpoint = self.endpoint_for_request()?;
+        let prepared = self.prepare_request(&request.model, "chat")?;
+        let endpoint = self.resolve_endpoint(&prepared)?;
         let path = self.request_path(&endpoint, request);
-        let mut connected = self.send(&endpoint, &path, &payload, closed.clone())?;
+        let mut connected = self.send(&endpoint, &path, &payload, closed.clone(), &prepared)?;
         if !(200..=299).contains(&connected.status) {
             let mut body = vec![0u8; MAX_ERROR_BODY + 1];
             let read = connected.body.read(&mut body).unwrap_or(0);
@@ -1926,6 +2042,100 @@ fn encode_request(request: &Request) -> Result<Vec<u8>> {
         },
     };
     serde_json::to_vec(&wire).map_err(Error::from)
+}
+
+#[cfg(test)]
+mod request_preparer_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn mock_models_server() -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .ok();
+            let mut data = Vec::new();
+            let mut buffer = [0_u8; 2048];
+            loop {
+                let read = stream.read(&mut buffer).unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                data.extend_from_slice(&buffer[..read]);
+                if data.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&data).to_string();
+            let body = br#"{"object":"list","data":[{"id":"plugin-model"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.write_all(body);
+            let _ = stream.flush();
+            request
+        });
+        (format!("http://{addr}/v1"), handle)
+    }
+
+    #[test]
+    fn a_request_preparer_overrides_base_url_credential_and_headers() {
+        let (good_base, server) = mock_models_server();
+        let client = Client::new(Options {
+            api: Some(Api::OpenAi),
+            base_url: "http://127.0.0.1:1/unused".to_string(),
+            api_key: "host-key-must-not-leak".to_string(),
+            request_preparer: Some(std::sync::Arc::new(move |context| {
+                assert_eq!(context.phase, "models");
+                assert_eq!(context.model, "");
+                Ok(PreparedRequest {
+                    api_key: Some("plugin-token".to_string()),
+                    auth_scheme: Some("bearer".to_string()),
+                    base_url: Some(good_base.clone()),
+                    headers: vec![("X-Plugin-Test".to_string(), "yes".to_string())],
+                })
+            })),
+            ..Options::default()
+        })
+        .expect("client");
+        let models = client.list_models().expect("list_models");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "plugin-model");
+        let request = server.join().expect("server");
+        assert!(request.starts_with("GET /v1/models HTTP/1.1"), "{request}");
+        assert!(
+            request.contains("Authorization: Bearer plugin-token"),
+            "{request}"
+        );
+        assert!(!request.contains("host-key-must-not-leak"), "{request}");
+        assert!(request.contains("X-Plugin-Test: yes"), "{request}");
+    }
+
+    #[test]
+    fn a_preparer_failure_fails_the_request_without_falling_back() {
+        let client = Client::new(Options {
+            api: Some(Api::OpenAi),
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            api_key: "host-key-must-not-leak".to_string(),
+            request_preparer: Some(std::sync::Arc::new(|_| Err("no account".to_string()))),
+            ..Options::default()
+        })
+        .expect("client");
+        let error = client.list_models().expect_err("must fail");
+        assert!(
+            error
+                .message()
+                .contains("provider request prepare: no account"),
+            "{}",
+            error.message()
+        );
+    }
 }
 
 #[cfg(test)]

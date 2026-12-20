@@ -480,6 +480,8 @@ mod tests {
                 id: "deepseek-v4".into(),
                 name: "DeepSeek V4".into(),
             }],
+            auth: String::new(),
+            plugin: String::new(),
         }];
         let report = report_with(
             &cfg,

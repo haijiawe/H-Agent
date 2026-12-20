@@ -172,7 +172,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
   "protocolVersion": 1,
   "name": "example",
   "version": "1.0.0",
-  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false }
+  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false }
 }
 ```
 
@@ -188,6 +188,8 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `prompts` | `false` | 插件会答 `prompts/list` 与 `prompts/get` |
 | `hooks` | `[]` | 这个插件运行的阶段；只有 `before_turn`、`before_tool` 与 `after_tool` 存在 |
 | `providers` | `false` | 插件会答 `providers/list`，向宿主贡献模型平台（见下文） |
+| `providerAuth` | `false` | 插件会答 `providers/auth/*` 与 `providers/accounts/*`，自己管理平台凭据与账号池（见下文） |
+| `providerMiddleware` | `false` | 插件会答 `providers/request/prepare`，在宿主每次模型请求前提供短期凭据、baseUrl 或请求头（见下文） |
 
 省略了 `prompts` 的插件永远不会被要提示词。调用一个插件没有声明的方法，是宿主的 bug，
 不是插件的 bug。
@@ -269,16 +271,79 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `api` | 是 | 只能是 `openai`、`responses` 或 `anthropic`。这是宿主当前能说的三种线协议。 |
 | `baseUrl` | 是 | `https://`，或本机网关允许 `http://127.0.0.1` / `http://localhost`；不能含空白或控制字符。 |
 | `models` | 是 | 至少一项；每项 `{ "id": "...", "name": "..." }`，`id` 非空、无首尾空白、不重复，`name` 可省略。 |
+| `auth` | 否 | `host`（默认）或 `plugin`。`plugin` 表示该平台凭据由插件提供，必须同时声明 `providerMiddleware` 能力；`sync-providers` 写入配置时带 `auth: "plugin"` 与 `plugin: "<插件名>"`。 |
 
 **凭据不在这张表里，这是有意的。** `ProviderSpec` 用 `deny_unknown_fields` 解析，带
 `apiKey`、`apiKeyEnv`、`headers` 之类的字段会直接判成 `bad_response`：插件进程不能借宿主的
-手去读一个它没有权限读的环境变量并发到自己的端点。API key 由操作者在宿主的「自定义平台」
-面板里填写（存在宿主凭据文件里），或通过宿主的 `H_AGENT_API_KEY` 提供。插件自己的工具里
-要探测线路，可以用插件私有数据目录里自己保存的配置；这与宿主发请求用的凭据是两件事。
+手去读一个它没有权限读的环境变量并发到自己的端点。默认 `auth: "host"` 时 API key 由操作者在
+宿主的「自定义平台」面板里填写（存在宿主凭据文件里），或通过宿主的 `H_AGENT_API_KEY` 提供。
+插件自己的工具里要探测线路，可以用插件私有数据目录里自己保存的配置；这与宿主发请求用的凭据
+是两件事。需要 OAuth 登录、账号池或令牌自动续期的插件改为声明 `auth: "plugin"`，凭据只通过
+下面的 `providers/request/prepare` 以短期请求材料的形式交给宿主，不写进 `config.json`。
 
 约束不满足的条目会让整个 `providers/list` 回答被判成 `bad_response`，而不是静默跳过——一个
 写错 id 或端点的插件应该在 `plugin providers` 时就看到原因。没有声明 `providers` 的插件
 不会被问这个方法。
+
+### `providers/auth/start`、`providers/auth/poll`、`providers/auth/complete`
+
+声明 `providerAuth` 的插件用这三组方法驱动自己的登录流程。`provider` 参数总是宿主的全名
+（`<插件命名空间>__<本地 id>`）；宿主会校验命名空间后原样转给插件。凭据（access token、
+refresh token、cookie、设备码本身）只能留在插件私有 `dataDir` 里，**不得出现在返回值、日志或
+错误消息里**。
+
+- `providers/auth/start` 参数 `{ "provider": "...", "account": "可选账号 id" }`，结果是一个
+  `ProviderAuthState`：`{ "flowId", "state": "pending"|"done"|"failed", "url", "verificationUrl",
+  "userCode", "account", "message", "pollIntervalMs", "expiresIn" }`。`url`/`verificationUrl`
+  与 `userCode` 是给操作者看的指令；`pollIntervalMs` 是建议轮询间隔（0 表示宿主默认），
+  `expiresIn` 是剩余秒数（0 表示未知）。
+- `providers/auth/poll` 参数 `{ "provider": "...", "flowId": "..." }`，每次调用执行一次上游
+  轮询并返回同样的状态结构；完成时插件应把账号原子写入自己的数据目录并把状态置为 `done`。
+- `providers/auth/complete` 参数 `{ "provider": "...", "flowId": "...", "code": "..." }`，用于
+  需要手动粘贴授权码的流程；纯设备码流程可以返回 `state: "failed"` 并说明改用轮询，这不是
+  协议错误。
+- 宿主不解释 `url`、`userCode` 或 `message`，只把它们展示给操作者并限制长度；轮询的
+  `account` 必须是合法的账号 id（1..=128 个非空白 ASCII 字符，不含控制字符）。
+
+### `providers/accounts/list` 与 `providers/accounts/select`
+
+- `providers/accounts/list` 参数 `{ "provider": "..." }`，结果
+  `{ "accounts": [{ "id", "label", "active", "note" }], "activeAccount": "...",
+  "rotationStrategy": "manual"|"round-robin"|"", "message": "..." }`。`accounts` 最多 64 项；
+  `note` 用于展示脱敏信息（如「API Key」「OAuth · user@example.com」），绝不能带 token 或 key。
+- `providers/accounts/select` 参数 `{ "provider": "...", "account": "..." }`，结果
+  `{ "activeAccount": "..." }`。账号 id 必须由插件在 `list` 里返回过，否则宿主判为
+  `bad_response`。
+
+### `providers/request/prepare`
+
+声明 `providerMiddleware` 的插件在宿主每次模型请求前收到一次准备调用（聊天请求与模型目录
+查询各一次）。参数 `{ "provider": "...", "model": "...", "phase": "chat"|"models" }`，结果：
+
+```json
+{
+  "apiKey": "short-lived-token",
+  "authScheme": "bearer",
+  "baseUrl": "https://api.example.com/v1",
+  "headers": { "X-Client-Version": "1.0" }
+}
+```
+
+所有字段可选：省略 `apiKey` 时宿主不会回退去读 `H_AGENT_API_KEY` 或凭据文件——插件拥有
+凭据，就必须自己给出（或返回 `authScheme: "none"` 明确不带凭据）。`authScheme` 只能是
+`bearer`（默认）、`x-api-key`、`x-goog-api-key` 或 `none`；`baseUrl` 只允许 `https://` 或
+本机 `http://127.0.0.1` / `http://localhost`，可用来按账号或区域选择网关。宿主会拒绝：
+
+- 超过 32 个 header、header 名超过 64 字节或值超过 4096 字节、含控制字符或换行的条目；
+- 由宿主掌控的 header 名（大小写不敏感）：`host`、`content-length`、`transfer-encoding`、
+  `connection`、`upgrade`、`te`、`trailer`、`content-type`、`accept`、`authorization`、
+  `x-api-key`、`x-goog-api-key`、`cookie`；
+- 超过 32768 字节或含控制字符的 `apiKey`。
+
+插件返回错误时该次模型请求直接失败，宿主不会回退到宿主 key。宿主只把准备好的材料交给本次
+请求的 HTTP 客户端，不写入 `config.json`、不进入日志或工具输出。宿主侧通过 CLI
+`h-agent plugin auth start|poll|complete` 与 `h-agent plugin accounts [select]` 暴露这些能力；
+Web 的 `/api/providers/oauth` 也会对 `auth: "plugin"` 的自定义平台委托给同样的插件方法。
 
 ### `hooks/run`
 

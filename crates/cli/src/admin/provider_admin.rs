@@ -240,6 +240,11 @@ impl ProviderAdmin {
     }
 
     fn custom_credential(cfg: &Config, custom: &CustomProviderConfig) -> &'static str {
+        // Plugin-managed rows resolve credentials through the plugin's own
+        // account pool / token refresh on every request.
+        if custom.auth.trim() == "plugin" {
+            return "plugin";
+        }
         // The runtime reads the referenced variable first and falls back to
         // the stored token only when it is absent. Report the same order so
         // the panel never claims a token is in force while the env wins.
@@ -290,6 +295,8 @@ impl ProviderAdmin {
                 String::new()
             },
             credential: Self::custom_credential(cfg, custom).to_string(),
+            auth: custom.auth.clone(),
+            plugin: custom.plugin.clone(),
         }
     }
 
@@ -324,6 +331,8 @@ impl ProviderAdmin {
                     name: model.name.trim().to_string(),
                 })
                 .collect(),
+            auth: request.auth.trim().to_ascii_lowercase(),
+            plugin: request.plugin.trim().to_string(),
         }
     }
 
@@ -403,7 +412,7 @@ impl Admin for ProviderAdmin {
             .ok_or_else(|| {
                 AdminError::bad(format!("unknown provider line: {}", request.provider))
             })?;
-        if Self::custom_credential(&cfg, &custom) == "missing" {
+        if custom.auth.trim() != "plugin" && Self::custom_credential(&cfg, &custom) == "missing" {
             return Err(AdminError::conflict(format!(
                 "{} 还没有凭据：先写 API key，或配置它引用的环境变量",
                 custom.label
@@ -467,6 +476,12 @@ impl Admin for ProviderAdmin {
             .ok_or_else(|| {
                 AdminError::bad(format!("unknown provider line: {}", request.provider))
             })?;
+        if custom.auth.trim() == "plugin" {
+            return Err(AdminError::conflict(format!(
+                "{} 的凭据由插件 {} 管理：请使用插件登录或账号管理，不要写入宿主 key",
+                custom.label, custom.plugin
+            )));
+        }
         if !cfg.oauth.token_file.trim().is_empty() {
             return Err(AdminError::conflict(
                 "oauth.tokenFile 是所有线路共用的一个文件；自定义平台需要独立凭据，请先清空 tokenFile",
@@ -495,6 +510,14 @@ impl Admin for ProviderAdmin {
     }
 
     fn begin_oauth(&self, request: OAuthRequest) -> Result<OAuthStart, AdminError> {
+        let plugin_managed = self
+            .lock_config()?
+            .custom_provider(&request.provider)
+            .cloned()
+            .filter(|custom| custom.auth.trim() == "plugin");
+        if let Some(custom) = plugin_managed {
+            return self.begin_plugin_oauth(custom, request);
+        }
         if self
             .lock_config()?
             .custom_provider(&request.provider)
@@ -628,11 +651,20 @@ impl Admin for ProviderAdmin {
         &self,
         request: CustomProviderRequest,
     ) -> Result<CustomProvidersReply, AdminError> {
-        let custom = Self::normalize_custom(request);
+        let mut custom = Self::normalize_custom(request);
         if custom.id.is_empty() {
             return Err(AdminError::bad("自定义平台需要 Provider ID"));
         }
         let mut cfg = self.lock_config()?;
+        // Editing a plugin-managed platform from the generic settings form does
+        // not send auth/plugin; keep the existing owner instead of silently
+        // turning it into a host-keyed row (or failing validation on plugin).
+        if custom.auth.is_empty() && custom.plugin.is_empty() {
+            if let Some(existing) = cfg.custom_provider(&custom.id) {
+                custom.auth = existing.auth.clone();
+                custom.plugin = existing.plugin.clone();
+            }
+        }
         let mut candidate = cfg.clone();
         candidate
             .custom_providers
@@ -675,7 +707,9 @@ impl Admin for ProviderAdmin {
         // the custom row and removes `<id>.json`, not the legacy file. An
         // explicit `oauth.tokenFile` is shared by every line, so it is never
         // removed here.
-        let removed_credential = if cfg.oauth.token_file.trim().is_empty() {
+        let removed_credential = if custom.auth.trim() == "plugin" {
+            false
+        } else if cfg.oauth.token_file.trim().is_empty() {
             crate::oauth::remove_custom_api_key(&target, id).map_err(|error| {
                 AdminError::internal(format!("remove custom credential: {error}"))
             })?;
@@ -947,6 +981,8 @@ impl Admin for ProviderAdmin {
             base_url,
             api_key_env,
             models: Vec::new(),
+            auth: String::new(),
+            plugin: String::new(),
         };
         cfg.custom_providers
             .retain(|platform| platform.id != provider);
@@ -1203,6 +1239,168 @@ impl Admin for ProviderAdmin {
             .lock()
             .ok()
             .map(|live| live.trim().to_string())
+    }
+}
+
+impl ProviderAdmin {
+    /// Delegate a provider's sign-in flow to the plugin that owns its credentials.
+    /// `OAuthStatus.url`/`code` carry the plugin's verification link and user code;
+    /// polling runs in the background and updates the same job map the built-in
+    /// OAuth flow uses, so the existing `/api/providers/oauth/{id}` endpoint works.
+    fn begin_plugin_oauth(
+        &self,
+        custom: CustomProviderConfig,
+        request: OAuthRequest,
+    ) -> Result<OAuthStart, AdminError> {
+        let cfg = self.lock_config()?.clone();
+        let plugin = custom.plugin.trim().to_string();
+        let provider = custom.id.clone();
+        let account = request.account.trim().to_string();
+        let existing = {
+            let jobs = self
+                .inner
+                .jobs
+                .lock()
+                .map_err(|_| AdminError::internal("the login job lock is poisoned"))?;
+            jobs.values().any(|job| {
+                job.lock()
+                    .map(|state| {
+                        state.provider == provider
+                            && state.state != "done"
+                            && state.state != "failed"
+                    })
+                    .unwrap_or(false)
+            })
+        };
+        if existing {
+            return Err(AdminError::conflict(format!(
+                "{} 已有一个登录在进行中",
+                custom.label
+            )));
+        }
+
+        let host = crate::pluginprovider::load_plugin_host(&cfg, &plugin).map_err(|message| {
+            AdminError::conflict(format!("启动插件 {plugin} 失败：{message}"))
+        })?;
+        let state = host
+            .provider_auth_start(
+                &plugin,
+                &provider,
+                (!account.is_empty()).then_some(account.as_str()),
+            )
+            .map_err(|error| {
+                AdminError::conflict(format!(
+                    "{} 启动插件登录失败：{} ({})",
+                    custom.label,
+                    error.message(),
+                    error.code()
+                ))
+            })?;
+        let id = format!(
+            "{}-{}",
+            std::process::id(),
+            self.inner.next.fetch_add(1, Ordering::Relaxed)
+        );
+        let status = Arc::new(Mutex::new(OAuthStatus {
+            id: id.clone(),
+            provider: provider.clone(),
+            account: if state.account.is_empty() {
+                account.clone()
+            } else {
+                state.account.clone()
+            },
+            state: if state.state == "done" {
+                "done"
+            } else {
+                "pending"
+            }
+            .to_string(),
+            url: if state.verification_url.is_empty() {
+                state.url.clone()
+            } else {
+                state.verification_url.clone()
+            },
+            code: state.user_code.clone(),
+            message: state.message.clone(),
+        }));
+        {
+            let mut jobs = self
+                .inner
+                .jobs
+                .lock()
+                .map_err(|_| AdminError::internal("the login job lock is poisoned"))?;
+            jobs.insert(id.clone(), Arc::clone(&status));
+        }
+        if state.state != "done" {
+            let flow_id = state.flow_id.clone();
+            let interval_ms = state.poll_interval_ms.clamp(500, 10_000);
+            let expires_in = if state.expires_in == 0 {
+                900
+            } else {
+                state.expires_in
+            };
+            let provider_for_job = provider.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now()
+                    + std::time::Duration::from_secs(expires_in.min(1800));
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(interval_ms));
+                    if std::time::Instant::now() > deadline {
+                        if let Ok(mut current) = status.lock() {
+                            current.state = "failed".to_string();
+                            current.message = "登录已超时，请重新开始".to_string();
+                        }
+                        break;
+                    }
+                    match host.provider_auth_poll(&plugin, &provider_for_job, &flow_id) {
+                        Ok(next) => {
+                            if let Ok(mut current) = status.lock() {
+                                if !next.account.is_empty() {
+                                    current.account = next.account.clone();
+                                }
+                                if !next.verification_url.is_empty() {
+                                    current.url = next.verification_url.clone();
+                                } else if !next.url.is_empty() {
+                                    current.url = next.url.clone();
+                                }
+                                if !next.user_code.is_empty() {
+                                    current.code = next.user_code.clone();
+                                }
+                                if !next.message.is_empty() {
+                                    current.message = next.message.clone();
+                                }
+                                current.state = next.state.clone();
+                                if next.state == "done" && current.message.is_empty() {
+                                    current.message =
+                                        "已登录；插件已保存凭据，重启 h-agent web 后生效。"
+                                            .to_string();
+                                }
+                            }
+                            if next.state != "pending" {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut current) = status.lock() {
+                                current.state = "failed".to_string();
+                                current.message = format!("插件登录轮询失败：{}", error.message());
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        Ok(OAuthStart {
+            id,
+            provider,
+            account: if state.account.is_empty() {
+                account
+            } else {
+                state.account
+            },
+            state: "pending".to_string(),
+        })
     }
 }
 
@@ -1467,14 +1665,24 @@ pub(crate) fn write_custom_provider(
             })
         })
         .collect::<Vec<_>>();
-    providers.push(serde_json::json!({
+    let mut row = serde_json::json!({
         "id": custom.id,
         "label": custom.label,
         "api": custom.api,
         "baseUrl": custom.base_url,
         "apiKeyEnv": custom.api_key_env,
         "models": models,
-    }));
+    });
+    // Plugin-managed credentials are part of the platform definition: the
+    // host needs the owner name on every restart to reach the plugin's
+    // `providers/request/prepare` instead of looking for a host token file.
+    if !custom.auth.trim().is_empty() {
+        row["auth"] = Value::String(custom.auth.trim().to_string());
+    }
+    if !custom.plugin.trim().is_empty() {
+        row["plugin"] = Value::String(custom.plugin.trim().to_string());
+    }
+    providers.push(row);
     commit_config(path, &root)
 }
 
@@ -1715,6 +1923,8 @@ mod tests {
                     id: "deepseek-chat".into(),
                     name: "DeepSeek Chat".into(),
                 }],
+                auth: String::new(),
+                plugin: String::new(),
             })
             .unwrap();
         assert_eq!(reply.providers.len(), 1);
@@ -1792,6 +2002,8 @@ mod tests {
                         id: "m".into(),
                         name: String::new(),
                     }],
+                    auth: String::new(),
+                    plugin: String::new(),
                 })
                 .unwrap();
             admin
@@ -1889,6 +2101,64 @@ mod tests {
             h_agent_server::providers_route::AdminErrorKind::BadRequest
         );
         assert!(error.message.contains("tokenFile"), "{}", error.message);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plugin_managed_platform_keeps_its_owner_across_sync_and_generic_edit() {
+        let dir = temp_dir("plugin-owner");
+        let path = dir.join("config.json");
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "provider": "openai",
+                "model": "m",
+                "dataDir": dir.to_string_lossy(),
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let admin = ProviderAdmin::new(path.clone(), Config::load(&path).unwrap());
+        let request = |auth: &str, plugin: &str, label: &str| CustomProviderRequest {
+            id: "subscription-hub__copilot".into(),
+            label: label.into(),
+            api: "openai".into(),
+            base_url: "https://api.example.com/v1".into(),
+            api_key_env: String::new(),
+            models: vec![CustomModel {
+                id: "mock-model".into(),
+                name: "mock-model".into(),
+            }],
+            auth: auth.into(),
+            plugin: plugin.into(),
+        };
+        let reply = admin
+            .save_custom_provider(request("plugin", "subscription-hub", "Copilot"))
+            .unwrap();
+        assert_eq!(reply.providers[0].credential, "plugin");
+        assert_eq!(reply.providers[0].auth, "plugin");
+        assert_eq!(reply.providers[0].plugin, "subscription-hub");
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["customProviders"][0]["auth"], "plugin");
+        assert_eq!(saved["customProviders"][0]["plugin"], "subscription-hub");
+
+        // The generic edit form does not send auth/plugin; saving it must not
+        // strip the plugin owner or turn the row into host-keyed.
+        let reply = admin
+            .save_custom_provider(request("", "", "Copilot renamed"))
+            .unwrap();
+        assert_eq!(reply.providers[0].label, "Copilot renamed");
+        assert_eq!(reply.providers[0].credential, "plugin");
+        assert_eq!(reply.providers[0].plugin, "subscription-hub");
+        let error = admin
+            .set_key(KeyRequest {
+                provider: "subscription-hub__copilot".into(),
+                account: String::new(),
+                key: "must-not-be-written".into(),
+                model: "mock-model".into(),
+            })
+            .expect_err("plugin-managed rows reject host key writes");
+        assert!(error.message.contains("plugin") || error.message.contains("插件"));
         let _ = fs::remove_dir_all(dir);
     }
 }

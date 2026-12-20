@@ -432,8 +432,15 @@ pub struct CustomProvider {
     /// platform is not active.
     #[serde(default)]
     pub active_model: String,
-    /// `token-file`, `environment`, `missing` or `global-environment`.
+    /// `token-file`, `environment`, `missing`, `global-environment` or `plugin`.
     pub credential: String,
+    /// `host` (empty means host) or `plugin`; plugin-managed rows get their
+    /// credentials from the plugin's `providers/request/prepare`.
+    #[serde(default)]
+    pub auth: String,
+    /// Plugin that owns the credentials when `auth` is `plugin`.
+    #[serde(default)]
+    pub plugin: String,
 }
 
 /// `POST /api/providers/custom`: create or update one custom platform. `id` is
@@ -447,6 +454,11 @@ pub struct CustomProviderRequest {
     pub base_url: String,
     pub api_key_env: String,
     pub models: Vec<CustomModel>,
+    /// Optional for older clients; when empty an existing row keeps its owner.
+    #[serde(default)]
+    pub auth: String,
+    #[serde(default)]
+    pub plugin: String,
 }
 
 /// `GET/POST/DELETE /api/providers/custom` response.

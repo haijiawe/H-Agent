@@ -34,8 +34,9 @@ use crate::connection::{Connection, SpawnPolicy, Stopped};
 use crate::error::{Error, Kind, Result};
 use crate::manifest::{self, Manifest};
 use crate::protocol::{
-    self, Capabilities, Handshake, PromptSpec, ProviderSpec, ToolOutput, ToolSpec,
-    DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
+    self, Capabilities, Handshake, PreparedProviderRequest, PromptSpec, ProviderAccountSelection,
+    ProviderAccounts, ProviderAuthState, ProviderSpec, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
+    DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
 };
 
 /// What a loaded plugin turned out to be.
@@ -706,7 +707,8 @@ impl Host {
     /// author sees the reason in `plugin providers` instead of silently
     /// importing nothing.
     pub fn providers(&self, name: &str) -> Result<Vec<ProviderSpec>> {
-        if !self.require_loaded(name)?.providers {
+        let capabilities = self.require_loaded(name)?;
+        if !capabilities.providers {
             return Ok(Vec::new());
         }
         let value = self.call_method(name, "providers/list", None)?;
@@ -734,6 +736,15 @@ impl Host {
                     format!("{name}: provider {:?} is invalid: {message}", spec.id),
                 )
             })?;
+            if spec.plugin_managed_auth() && !capabilities.provider_middleware {
+                return Err(Error::new(
+                    Kind::BadResponse,
+                    format!(
+                        "{name}: provider {:?} declares auth=plugin but the plugin does not claim providerMiddleware",
+                        spec.id
+                    ),
+                ));
+            }
             if !seen.insert(spec.id.clone()) {
                 return Err(Error::new(
                     Kind::BadResponse,
@@ -744,6 +755,227 @@ impl Host {
         }
         providers.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(providers)
+    }
+
+    /// Check that a JSON-RPC provider method is aimed at a provider in this
+    /// plugin's namespace and that the plugin claims the needed capability.
+    fn require_provider_method(
+        &self,
+        name: &str,
+        provider: &str,
+        need: fn(&Capabilities) -> bool,
+        capability: &str,
+    ) -> Result<()> {
+        let capabilities = self.require_loaded(name)?;
+        if !need(&capabilities) {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                format!("{name}: plugin does not claim the {capability} capability"),
+            ));
+        }
+        let prefix = format!("{}__", protocol::provider_namespace(name));
+        let valid = provider.len() <= 64
+            && provider.starts_with(&prefix)
+            && provider.len() > prefix.len()
+            && provider
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !valid {
+            return Err(Error::new(
+                Kind::BadResponse,
+                format!("{name}: provider {provider:?} is not namespaced as {prefix}<local-id>"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn parse_auth_state(
+        &self,
+        name: &str,
+        method: &str,
+        value: Value,
+    ) -> Result<ProviderAuthState> {
+        let state: ProviderAuthState = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: {method} answered a malformed auth state: {error}"),
+            )
+        })?;
+        state.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: {method} answered an invalid auth state: {message}"),
+            )
+        })?;
+        Ok(state)
+    }
+
+    /// Start a provider sign-in flow inside the plugin. The plugin owns the
+    /// device code / PKCE state and stores any resulting tokens in its data dir.
+    pub fn provider_auth_start(
+        &self,
+        name: &str,
+        provider: &str,
+        account: Option<&str>,
+    ) -> Result<ProviderAuthState> {
+        self.require_provider_method(name, provider, |c| c.provider_auth, "providerAuth")?;
+        let mut params = json!({ "provider": provider });
+        if let Some(account) = account.map(str::trim).filter(|value| !value.is_empty()) {
+            params["account"] = json!(account);
+        }
+        let value = self.call_method(name, "providers/auth/start", Some(params))?;
+        let state = self.parse_auth_state(name, "providers/auth/start", value)?;
+        if state.flow_id.is_empty() {
+            return Err(Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/auth/start answered without a flowId"),
+            ));
+        }
+        Ok(state)
+    }
+
+    /// Poll one step of an in-progress provider sign-in flow.
+    pub fn provider_auth_poll(
+        &self,
+        name: &str,
+        provider: &str,
+        flow_id: &str,
+    ) -> Result<ProviderAuthState> {
+        self.require_provider_method(name, provider, |c| c.provider_auth, "providerAuth")?;
+        if flow_id.trim().is_empty() {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                "providers/auth/poll needs a non-empty flowId".to_string(),
+            ));
+        }
+        let value = self.call_method(
+            name,
+            "providers/auth/poll",
+            Some(json!({ "provider": provider, "flowId": flow_id })),
+        )?;
+        self.parse_auth_state(name, "providers/auth/poll", value)
+    }
+
+    /// Submit a manually copied code/redirect URL for a pending sign-in flow.
+    pub fn provider_auth_complete(
+        &self,
+        name: &str,
+        provider: &str,
+        flow_id: &str,
+        code: &str,
+    ) -> Result<ProviderAuthState> {
+        self.require_provider_method(name, provider, |c| c.provider_auth, "providerAuth")?;
+        if flow_id.trim().is_empty() || code.trim().is_empty() {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                "providers/auth/complete needs non-empty flowId and code".to_string(),
+            ));
+        }
+        let value = self.call_method(
+            name,
+            "providers/auth/complete",
+            Some(json!({ "provider": provider, "flowId": flow_id, "code": code })),
+        )?;
+        self.parse_auth_state(name, "providers/auth/complete", value)
+    }
+
+    /// Accounts/credentials summaries the plugin holds for a provider.
+    pub fn provider_accounts(&self, name: &str, provider: &str) -> Result<ProviderAccounts> {
+        self.require_provider_method(name, provider, |c| c.provider_auth, "providerAuth")?;
+        let value = self.call_method(
+            name,
+            "providers/accounts/list",
+            Some(json!({ "provider": provider })),
+        )?;
+        let accounts: ProviderAccounts = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!(
+                    "{name}: providers/accounts/list answered a malformed account list: {error}"
+                ),
+            )
+        })?;
+        accounts.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/accounts/list answered invalid accounts: {message}"),
+            )
+        })?;
+        Ok(accounts)
+    }
+
+    /// Select which account the plugin should use for a provider.
+    pub fn provider_account_select(
+        &self,
+        name: &str,
+        provider: &str,
+        account: &str,
+    ) -> Result<ProviderAccountSelection> {
+        self.require_provider_method(name, provider, |c| c.provider_auth, "providerAuth")?;
+        if account.trim().is_empty() {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                "providers/accounts/select needs a non-empty account".to_string(),
+            ));
+        }
+        let value = self.call_method(
+            name,
+            "providers/accounts/select",
+            Some(json!({ "provider": provider, "account": account })),
+        )?;
+        let selection: ProviderAccountSelection =
+            serde_json::from_value(value).map_err(|error| {
+                Error::new(
+                    Kind::BadResponse,
+                    format!(
+                        "{name}: providers/accounts/select answered a malformed selection: {error}"
+                    ),
+                )
+            })?;
+        selection.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!(
+                    "{name}: providers/accounts/select answered an invalid selection: {message}"
+                ),
+            )
+        })?;
+        Ok(selection)
+    }
+
+    /// Ask the plugin for per-request credentials, headers and an optional base
+    /// URL. This is a hot path: one stdio round trip per model request.
+    pub fn provider_prepare_request(
+        &self,
+        name: &str,
+        provider: &str,
+        model: &str,
+        phase: &str,
+    ) -> Result<PreparedProviderRequest> {
+        self.require_provider_method(
+            name,
+            provider,
+            |c| c.provider_middleware,
+            "providerMiddleware",
+        )?;
+        let value = self.call_method(
+            name,
+            "providers/request/prepare",
+            Some(json!({ "provider": provider, "model": model, "phase": phase })),
+        )?;
+        let prepared: PreparedProviderRequest = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/prepare answered a malformed request: {error}"),
+            )
+        })?;
+        prepared.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/prepare answered an invalid request: {message}"),
+            )
+        })?;
+        Ok(prepared)
     }
 
     /// Run a hook, if the plugin claims that phase.

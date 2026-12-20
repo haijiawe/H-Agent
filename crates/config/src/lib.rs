@@ -710,6 +710,63 @@ impl Config {
                 ),
             ));
         }
+        let auth = custom.auth.trim();
+        if !matches!(auth, "" | "host" | "plugin") {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].auth {:?} must be empty, \"host\" or \"plugin\"",
+                    custom.auth
+                ),
+            ));
+        }
+        if custom.auth != auth {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].auth cannot have surrounding spaces"),
+            ));
+        }
+        let plugin = custom.plugin.trim();
+        if custom.plugin != plugin || plugin.len() > 64 || plugin.chars().any(char::is_control) {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!("config: customProviders[{index}].plugin must be at most 64 bytes with no control characters or surrounding spaces"),
+            ));
+        }
+        if auth == "plugin" {
+            let plugin_name_ok = !plugin.is_empty()
+                && plugin.len() <= 64
+                && plugin.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' || c == '.'
+                })
+                && plugin
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+            if !plugin_name_ok {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    format!(
+                        "config: customProviders[{index}].plugin {plugin:?} is not a valid plugin name"
+                    ),
+                ));
+            }
+            if !custom.api_key_env.trim().is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    format!(
+                        "config: customProviders[{index}] is plugin-managed and cannot also set apiKeyEnv"
+                    ),
+                ));
+            }
+        } else if !plugin.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: customProviders[{index}].plugin is only valid when auth is \"plugin\""
+                ),
+            ));
+        }
         if !custom.api_key_env.trim().is_empty()
             && !custom
                 .api_key_env

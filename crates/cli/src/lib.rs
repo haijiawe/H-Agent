@@ -87,6 +87,8 @@ pub mod mcp_oauth;
 pub mod mcpcmd;
 #[path = "market/plugin_cmd.rs"]
 pub mod plugincmd;
+#[path = "market/plugin_provider.rs"]
+pub mod pluginprovider;
 #[path = "market/plugin_scaffold.rs"]
 pub mod pluginscaffold;
 #[path = "market/skill_cmd.rs"]
@@ -807,7 +809,23 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
     let custom_key_env = custom
         .map(|provider| provider.api_key_env.trim().to_string())
         .filter(|name| !name.is_empty());
-    let token_source = if oauth_applies {
+    let plugin_managed = custom.is_some_and(|provider| provider.auth.trim() == "plugin");
+    let plugin_preparer: Option<h_agent_llm::RequestPreparer> = if plugin_managed {
+        let provider = custom.expect("plugin-managed custom provider");
+        Some(
+            match crate::pluginprovider::PluginProviderRuntime::new(cfg, provider) {
+                Ok(runtime) => runtime.preparer(),
+                Err(message) => std::sync::Arc::new(move |_: &h_agent_llm::RequestPrepContext| {
+                    Err(message.clone())
+                }),
+            },
+        )
+    } else {
+        None
+    };
+    let token_source = if plugin_managed {
+        None
+    } else if oauth_applies {
         crate::oauth::token_source(cfg)
     } else {
         None
@@ -819,7 +837,10 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         extra_headers,
         ca_file: cfg.ca_file.as_deref().map(PathBuf::from),
         cache,
-        api_key_provider: if let Some(name) = custom_key_env {
+        request_preparer: plugin_preparer,
+        api_key_provider: if plugin_managed {
+            None
+        } else if let Some(name) = custom_key_env {
             // A custom platform may point at a dedicated variable instead of
             // the process-wide H_AGENT_API_KEY. The variable wins, but
             // a stored token is still the fallback so rotating by environment
@@ -847,7 +868,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         } else {
             token_source
         },
-        base_url_provider: if oauth_applies && dynamic_base {
+        base_url_provider: if !plugin_managed && oauth_applies && dynamic_base {
             crate::oauth::base_url_source(cfg)
         } else {
             None

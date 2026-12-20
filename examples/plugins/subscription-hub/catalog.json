@@ -5,7 +5,7 @@
     "version": "1.57.0",
     "license": "MIT"
   },
-  "scope": "线路目录移植自 DSH 插件的「设置 → 订阅服务」（31 条线路）。已配置 baseUrl 与 model 的线路会通过插件协议 providers/list 贡献为 H-Agent 自定义平台（id 为 subscription-hub__<线路 id>），用 h-agent plugin sync-providers subscription-hub 同步；凭据由宿主平台面板填写。DSH 的 OAuth 登录、账号池与请求转发不在协议范围内。",
+  "scope": "线路目录移植自 DSH 插件的「设置 → 订阅服务」（31 条线路）。已配置 baseUrl 与 model 的线路会通过插件协议 providers/list 贡献为 H-Agent 自定义平台（id 为 subscription-hub__<线路 id>，auth=plugin），用 h-agent plugin sync-providers subscription-hub 同步；凭据由插件账号池与设备码 OAuth（Copilot / Kimi Code / Grok）管理，宿主在每次模型请求时调用 providers/request/prepare。",
   "lines": [
     {
       "id": "codex-chatgpt",
