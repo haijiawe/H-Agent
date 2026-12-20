@@ -868,7 +868,7 @@ describe('SettingsPage workbenches', () => {
 });
 
 describe('SettingsPage capabilities', () => {
-  it('shows the plugin catalog as a compact list and names the tab 插件', async () => {
+  it('shows the plugin catalog as a compact list and opens a panel from its row', async () => {
     stubServer({
       plugins: () =>
         Promise.resolve(
@@ -885,11 +885,20 @@ describe('SettingsPage capabilities', () => {
                 ui: { entry: 'index.html', title: '订阅服务' },
                 path: 'C:\\Users\\MSUser\\.h-agent\\plugins\\subscription-hub',
               },
+              {
+                id: 'pm',
+                name: 'pm',
+                source: 'process',
+                status: 'ready',
+                description: '产品经理计算',
+                version: '1.0.0',
+              },
             ],
           }),
         ),
     });
-    live = mount(<SettingsPage onBack={() => undefined} />);
+    const onBack = vi.fn();
+    live = mount(<SettingsPage onBack={onBack} />);
     const { container } = live;
     await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
     expect(button(container, 'settings-nav-plugins').textContent).toContain('插件');
@@ -903,6 +912,39 @@ describe('SettingsPage capabilities', () => {
     expect(catalog?.querySelector('.settings-plugin-list')).not.toBeNull();
     expect(catalog?.querySelector('.settings-card-list')).toBeNull();
     expect(catalog?.querySelector('.settings-card')).toBeNull();
+
+    const row = catalog?.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="subscription-hub"]',
+    );
+    expect(row?.getAttribute('role')).toBe('button');
+    expect(row?.getAttribute('data-has-panel')).toBe('true');
+    expect(row?.textContent).toContain('打开面板');
+    const noPanel = catalog?.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="pm"]',
+    );
+    expect(noPanel?.getAttribute('role')).toBeNull();
+    expect(noPanel?.textContent).not.toContain('打开面板');
+
+    interact(() => {
+      row?.click();
+    });
+    await waitFor(
+      () => container.querySelector('[data-testid="settings-plugin-panel"]') !== null,
+    );
+    const panel = container.querySelector('[data-testid="settings-plugin-panel"]');
+    expect(panel?.getAttribute('data-plugin')).toBe('subscription-hub');
+    const frame = panel?.querySelector('iframe');
+    expect(frame?.getAttribute('src')).toBe('/api/periphery/ui/subscription-hub/index.html');
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+
+    interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await waitFor(
+      () => container.querySelector('[data-testid="settings-plugin-panel"]') === null,
+    );
+    expect(onBack).not.toHaveBeenCalled();
+    expect(container.querySelector('#settings-plugins')?.hasAttribute('hidden')).toBe(false);
   });
 
   it('shows skills and experts from the report as read-only rows', async () => {

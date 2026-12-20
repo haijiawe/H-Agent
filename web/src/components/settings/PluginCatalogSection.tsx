@@ -4,7 +4,7 @@
 // market/bundles 下的进程插件、以及声明了 contributes.ui 的界面插件。
 // 发现过程不启动任何插件进程。模式通过 WORKBENCH.md 的 plugins: 列表组合
 // 它们；文件修改后下一轮对话自动生效，也可以在这里点一次重新扫描。
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PluginCatalog, PluginInfo } from '../../api/core/types';
 import {
   pluginCatalog,
@@ -22,6 +22,12 @@ function summary(values: readonly string[] | undefined): string {
   return values.join(', ');
 }
 
+function panelUrl(plugin: PluginInfo): string | null {
+  if (plugin.ui === undefined) return null;
+  const entry = plugin.ui.entry.split('/').map(encodeURIComponent).join('/');
+  return `/api/periphery/ui/${encodeURIComponent(plugin.id)}/${entry}`;
+}
+
 export function PluginCatalogSection({
   refreshKey = 0,
 }: {
@@ -32,6 +38,24 @@ export function PluginCatalogSection({
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (openPlugin === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpenPlugin(null);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    closeButtonRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [openPlugin]);
 
   useEffect(() => {
     let live = true;
@@ -113,42 +137,119 @@ export function PluginCatalogSection({
         <p className="settings-note">{t('没有找到插件。')}</p>
       ) : (
         <div className="settings-plugin-list" data-testid="settings-plugin-catalog-list">
-          {plugins.map((plugin) => (
-            <article
-              className="settings-plugin-row"
-              key={plugin.id}
-              data-testid="settings-plugin-card"
-              data-plugin={plugin.id}
-              data-source={plugin.source}
-            >
-              <div className="settings-plugin-row-head">
-                <span className="settings-plugin-row-name">{plugin.name}</span>
-                <code className="settings-pack-code">{plugin.id}</code>
-                <span className="settings-badge">{plugin.source}</span>
-                {plugin.status !== 'ready' && (
-                  <span className="settings-badge settings-badge-danger">{plugin.status}</span>
-                )}
-                {plugin.version && (
-                  <span className="settings-pack-code">v{plugin.version}</span>
-                )}
-              </div>
-              <p className="settings-plugin-row-text">{plugin.description}</p>
-              <div className="settings-plugin-row-meta">
-                <span>{t('工具 {v1}', { v1: summary(plugin.tools) })}</span>
-                {plugin.permissions && plugin.permissions.length > 0 && (
-                  <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
-                )}
-                {plugin.ui && (
-                  <span>
-                    {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
+          {plugins.map((plugin) => {
+            const hasPanel = plugin.ui !== undefined;
+            const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
+            return (
+              <article
+                className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
+                key={plugin.id}
+                data-testid="settings-plugin-card"
+                data-plugin={plugin.id}
+                data-source={plugin.source}
+                data-has-panel={hasPanel ? 'true' : undefined}
+                role={hasPanel ? 'button' : undefined}
+                tabIndex={hasPanel ? 0 : undefined}
+                aria-label={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
+                title={hasPanel ? t('打开 {v1} 面板', { v1: panelTitle }) : undefined}
+                onClick={hasPanel ? () => setOpenPlugin(plugin) : undefined}
+                onKeyDown={
+                  hasPanel
+                    ? (event) => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return;
+                        event.preventDefault();
+                        setOpenPlugin(plugin);
+                      }
+                    : undefined
+                }
+              >
+                <div className="settings-plugin-row-head">
+                  <span className="settings-plugin-row-name">{plugin.name}</span>
+                  <code className="settings-pack-code">{plugin.id}</code>
+                  <span className="settings-badge">{plugin.source}</span>
+                  {plugin.status !== 'ready' && (
+                    <span className="settings-badge settings-badge-danger">{plugin.status}</span>
+                  )}
+                  {plugin.version && (
+                    <span className="settings-pack-code">v{plugin.version}</span>
+                  )}
+                  {hasPanel && (
+                    <span className="settings-plugin-row-open" aria-hidden="true">
+                      {t('打开面板')} <span className="settings-plugin-row-arrow">↗</span>
+                    </span>
+                  )}
+                </div>
+                <p className="settings-plugin-row-text" title={plugin.description}>
+                  {plugin.description}
+                </p>
+                <div className="settings-plugin-row-meta">
+                  <span className="settings-plugin-row-tools">
+                    {t('工具 {v1}', { v1: summary(plugin.tools) })}
                   </span>
-                )}
+                  {plugin.permissions && plugin.permissions.length > 0 && (
+                    <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
+                  )}
+                  {plugin.ui && (
+                    <span>
+                      {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
+                    </span>
+                  )}
+                  {plugin.path && (
+                    <code
+                      className="settings-pack-code settings-plugin-row-path"
+                      title={plugin.path}
+                    >
+                      {plugin.path}
+                    </code>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {openPlugin !== null && openPlugin.ui !== undefined && (
+        <div
+          className="settings-plugin-panel-layer"
+          data-testid="settings-plugin-panel-layer"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setOpenPlugin(null);
+          }}
+        >
+          <section
+            className="settings-plugin-panel-dialog"
+            data-testid="settings-plugin-panel"
+            data-plugin={openPlugin.id}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-plugin-panel-title"
+          >
+            <header className="settings-plugin-panel-head">
+              <div className="settings-plugin-panel-title">
+                <code className="settings-pack-code">{openPlugin.id}</code>
+                <h3 id="settings-plugin-panel-title">
+                  {openPlugin.ui.title || openPlugin.name}
+                </h3>
               </div>
-              {plugin.path && (
-                <code className="settings-pack-code settings-plugin-row-path">{plugin.path}</code>
-              )}
-            </article>
-          ))}
+              <button
+                type="button"
+                className="settings-dialog-close"
+                data-testid="settings-plugin-panel-close"
+                aria-label={t('关闭')}
+                onClick={() => setOpenPlugin(null)}
+                ref={closeButtonRef}
+              >
+                ×
+              </button>
+            </header>
+            <iframe
+              className="settings-plugin-panel-frame"
+              title={openPlugin.ui.title || openPlugin.name}
+              src={panelUrl(openPlugin) ?? undefined}
+              sandbox="allow-scripts"
+            />
+          </section>
         </div>
       )}
     </div>
