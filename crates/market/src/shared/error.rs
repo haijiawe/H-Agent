@@ -27,6 +27,7 @@ pub const ERR_TARBALL_URL: &str = "market: tarball is not an absolute http(s) UR
 pub const ERR_DUPLICATE_BUNDLE: &str =
     "market: two bundles share the same name, version and platform";
 pub const ERR_BUNDLE_PLATFORM: &str = "market: a bundle must declare both os and arch, or neither";
+pub const ERR_BUNDLE_KIND: &str = "market: bundle kind is not one this build knows";
 pub const ERR_UNKNOWN_OS: &str = "market: bundle os is not one this build knows";
 pub const ERR_UNKNOWN_ARCH: &str = "market: bundle arch is not one this build knows";
 pub const ERR_NO_BUILD_FOR_PLATFORM: &str = "market: the index has no build for this platform";

@@ -1,19 +1,23 @@
-//! Built-in `office_read` / `office_write` tools over the native OOXML layer.
+//! Built-in `office_read` / `office_write` / `office_edit` tools over the
+//! native OOXML layer.
 //!
 //! These are the model-facing counterparts of `h-agent office read|write`: the
 //! same `officefmt` parser and writer, exposed as first-class tools so the
-//! model does not need a shell round trip (or a JSON temp file) to inspect or
-//! create DOCX/XLSX/PPTX documents. They keep the CLI's boundary: native
-//! formats only, no LibreOffice conversion, no images or notes in PPTX.
+//! model does not need a shell round trip (or a JSON temp file) to inspect,
+//! create or edit DOCX/XLSX/PPTX documents. They keep the CLI's boundary:
+//! native formats only, no LibreOffice conversion. `office_write` can embed
+//! PNG/JPEG images and fill a DOCX `{{key}}` template, bold/freeze/width XLSX
+//! header rows and write PPTX speaker notes; `office_edit` replaces text in
+//! place while keeping every other package part byte for byte.
 //!
-//! Both tools resolve paths through the shared workspace path resolver, so a
+//! All tools resolve paths through the shared workspace path resolver, so a
 //! relative path stays inside the session workspace unless an escalation was
 //! approved. `office_write` never silently replaces an existing file: an
 //! overwrite needs `overwrite: true`, which makes an accidental clobber a
 //! refused call instead of a lost document.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use h_agent_llm::ToolSpec;
 use h_agent_tool::contract::{
@@ -27,12 +31,15 @@ use crate::officefmt::{self, OfficeError, WriteSpec};
 
 pub const READ_NAME: &str = "office_read";
 pub const WRITE_NAME: &str = "office_write";
+pub const EDIT_NAME: &str = "office_edit";
 
 const CODE_OFFICE_EXISTS: &str = "office_exists";
 
 pub struct OfficeReadTool;
 
 pub struct OfficeWriteTool;
+
+pub struct OfficeEditTool;
 
 #[derive(Deserialize)]
 struct ReadArgs {
@@ -47,6 +54,13 @@ struct WriteArgs {
     spec: serde_json::Value,
     #[serde(default)]
     overwrite: bool,
+}
+
+#[derive(Deserialize)]
+struct EditArgs {
+    path: String,
+    find: String,
+    replace: String,
 }
 
 fn resolve_path(call: &Call, raw: &str) -> std::result::Result<PathBuf, ToolResult> {
@@ -86,7 +100,7 @@ impl Tool for OfficeReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: READ_NAME.into(),
-            description: "Read a DOCX, XLSX or PPTX file with the native OOXML reader and return a JSON summary: DOCX paragraphs and tables; XLSX sheets with cell values (formulas stay as strings beginning with '=' and are not recalculated, optional `sheet` selects one worksheet); PPTX slides in presentation order with their text. Read-only; does not convert PDF/ODT or legacy binary formats and does not render pages. Use it instead of shelling out to `h-agent office read` when inspecting an Office document.\n\nExample: {\"path\":\"reports/q3.xlsx\",\"sheet\":\"Summary\"}".into(),
+            description: "Read a DOCX, XLSX or PPTX file with the native OOXML reader and return a JSON summary: DOCX paragraphs and tables; XLSX sheets with cell values (formulas stay as strings beginning with '=' and are not recalculated, optional `sheet` selects one worksheet); PPTX slides in presentation order with their text and speaker notes (`notes` is omitted when the slide has none). Read-only; does not convert PDF/ODT or legacy binary formats and does not render pages. Use it instead of shelling out to `h-agent office read` when inspecting an Office document.\n\nExample: {\"path\":\"reports/q3.xlsx\",\"sheet\":\"Summary\"}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -164,19 +178,21 @@ impl Tool for OfficeWriteTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WRITE_NAME.into(),
-            description: "Create a DOCX, XLSX or PPTX file from a JSON write specification using the native OOXML writer, returning a JSON summary of the written file. DOCX spec: {\"format\":\"docx\",\"blocks\":[{\"type\":\"heading\",\"text\":\"...\",\"level\":1},{\"type\":\"paragraph\",\"text\":\"...\"},{\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]}]}. XLSX spec: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]]}]} (cells may be strings, numbers, booleans, null, or formulas as strings starting with '='; formulas are not recalculated). PPTX spec: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"]}]} (title-and-bullet text slides on a blank 16:9 layout; no images, tables, notes or themes). The format must match the path extension. Refuses to replace an existing file unless overwrite is true. Does not convert to PDF/ODT and writes nothing when the spec is invalid.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
+            description: "Create a DOCX, XLSX or PPTX file from a JSON write specification using the native OOXML writer, returning a JSON summary of the written file. DOCX spec: {\"format\":\"docx\",\"blocks\":[...]} where blocks are {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"assets/logo.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG or JPEG, workspace-relative path, width optional and capped to the page); or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} to copy a .docx replacing {{name}} placeholders in its text.\n\nXLSX spec: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true}]} (cells may be strings, numbers, booleans, null, or formulas as strings starting with '='; formulas are not recalculated).\n\nPPTX spec: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]} (title-and-bullet text slides on a blank 16:9 layout, optional speaker notes per slide; no images, tables or themes).\n\nThe format must match the path extension. Refuses to replace an existing file unless overwrite is true. Does not convert to PDF/ODT and writes nothing when the spec is invalid.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "Destination .docx, .xlsx or .pptx path, relative to the workspace unless absolute."},
                     "spec": {
                         "type": "object",
-                        "description": "Write specification; its shape depends on the destination format (docx blocks, xlsx sheets, or pptx slides).",
+                        "description": "Write specification; its shape depends on the destination format (docx blocks or a docx template fill, xlsx sheets, or pptx slides).",
                         "properties": {
                             "format": {"type": "string", "enum": ["docx", "xlsx", "pptx"]},
                             "blocks": {"type": "array", "items": {"type": "object"}},
                             "sheets": {"type": "array", "items": {"type": "object"}},
-                            "slides": {"type": "array", "items": {"type": "object"}}
+                            "slides": {"type": "array", "items": {"type": "object"}},
+                            "template": {"type": "string", "description": "DOCX only: existing .docx path whose {{key}} placeholders are filled from values; the template is only read."},
+                            "values": {"type": "object", "additionalProperties": {"type": "string"}, "description": "DOCX template fill: placeholder key (without braces) to plain text."}
                         },
                         "additionalProperties": false
                     },
@@ -197,7 +213,7 @@ impl Tool for OfficeWriteTool {
             Ok(path) => path,
             Err(result) => return result,
         };
-        let spec: WriteSpec = match serde_json::from_value(args.spec) {
+        let mut spec: WriteSpec = match serde_json::from_value(args.spec) {
             Ok(spec) => spec,
             Err(error) => {
                 return ToolResult::error(
@@ -206,6 +222,9 @@ impl Tool for OfficeWriteTool {
                 )
             }
         };
+        if let Err(result) = resolve_spec_paths(&call, &mut spec) {
+            return result;
+        }
         if path.exists() {
             if !args.overwrite {
                 return ToolResult::error(
@@ -245,6 +264,86 @@ impl Tool for OfficeWriteTool {
                 ),
             },
             Err(error) => office_failure(WRITE_NAME, error),
+        }
+    }
+}
+
+/// Image blocks and `template` may be given relative to the workspace or to
+/// the destination file's directory; the workspace root wins, and the same
+/// boundary check applies so a spec cannot read outside the workspace.
+fn resolve_spec_paths(call: &Call, spec: &mut WriteSpec) -> std::result::Result<(), ToolResult> {
+    for block in &mut spec.blocks {
+        if let officefmt::Block::Image { path, .. } = block {
+            if !Path::new(path.as_str()).is_absolute() {
+                let resolved = resolve_path(call, path)?;
+                *path = resolved.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if let Some(template) = spec.template.as_mut() {
+        let trimmed = template.trim();
+        if !trimmed.is_empty() && !Path::new(trimmed).is_absolute() {
+            let resolved = resolve_path(call, trimmed)?;
+            *template = resolved.to_string_lossy().into_owned();
+        }
+    }
+    Ok(())
+}
+
+impl Tool for OfficeEditTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: EDIT_NAME.into(),
+            description: "Edit an existing DOCX, XLSX or PPTX in place by replacing plain text `find` with `replace` inside its text elements: DOCX paragraphs/tables/headers/footers (w:t), XLSX shared strings and worksheet inline strings (t), PPTX slide and notes text (a:t). Every other package part (styles, images, themes, notes) is kept byte for byte. Matches inside one text run at a time, so wording split across runs by another editor is not found; read the file first (office_read) and check the returned replacement count. Returns JSON {path, format, bytes, replacements, partsChanged}. Not for creating files (office_write) or for formulas, layout or adding content.\n\nExample: {\"path\":\"out/report.docx\",\"find\":\"Draft\",\"replace\":\"Final\"}".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to an existing .docx, .xlsx or .pptx file, relative to the workspace unless absolute."},
+                    "find": {"type": "string", "description": "Exact plain text to find inside one text element; must not be empty."},
+                    "replace": {"type": "string", "description": "Plain text to substitute; use \"\" to delete every occurrence of find."}
+                },
+                "required": ["path", "find", "replace"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: EditArgs = match decode_args(&call) {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        let path = match resolve_path(&call, &args.path) {
+            Ok(path) => path,
+            Err(result) => return result,
+        };
+        if !path.exists() {
+            return ToolResult::error(
+                CODE_NOT_FOUND,
+                format!("{EDIT_NAME}: no such file: {}", path.display()),
+            );
+        }
+        if !path.is_file() {
+            return ToolResult::error(
+                CODE_IO_ERROR,
+                format!("{EDIT_NAME}: {} is not a regular file", path.display()),
+            );
+        }
+        if args.find.is_empty() {
+            return ToolResult::error(
+                officefmt::CODE_OFFICE_SPEC,
+                format!("{EDIT_NAME}: find must not be empty"),
+            );
+        }
+        match officefmt::edit_replace(&path, &args.find, &args.replace) {
+            Ok(summary) => match serde_json::to_string(&summary) {
+                Ok(text) => ToolResult::ok(text),
+                Err(error) => ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{EDIT_NAME}: could not encode the summary: {error}"),
+                ),
+            },
+            Err(error) => office_failure(EDIT_NAME, error),
         }
     }
 }
@@ -397,6 +496,93 @@ mod tests {
         ));
         assert!(mismatch.is_error);
         assert_eq!(mismatch.code, officefmt::CODE_OFFICE_FORMAT);
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn embeds_images_and_edits_text_in_place() {
+        let ws = workspace("edit");
+        let dir = ws.to_string_lossy().into_owned();
+        fs::create_dir_all(ws.join("assets")).unwrap();
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&2u32.to_be_bytes());
+        png.extend_from_slice(&1u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        fs::write(ws.join("assets/logo.png"), &png).unwrap();
+
+        let docx = OfficeWriteTool.call(Call::new(
+            "c1",
+            WRITE_NAME,
+            json!({
+                "path": "out/pic.docx",
+                "spec": {
+                    "format": "docx",
+                    "blocks": [
+                        {"type": "paragraph", "text": "Draft report"},
+                        {"type": "image", "path": "assets/logo.png", "widthCm": 5}
+                    ]
+                }
+            }),
+            dir.clone(),
+        ));
+        assert!(!docx.is_error, "{}", docx.output);
+        {
+            let file = fs::File::open(ws.join("out/pic.docx")).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            assert!(archive.by_name("word/media/image1.png").is_ok());
+        }
+
+        let edited = OfficeEditTool.call(Call::new(
+            "c2",
+            EDIT_NAME,
+            json!({"path": "out/pic.docx", "find": "Draft", "replace": "Final"}),
+            dir.clone(),
+        ));
+        assert!(!edited.is_error, "{}", edited.output);
+        let summary: serde_json::Value = serde_json::from_str(&edited.output).expect("json");
+        assert_eq!(summary["replacements"], json!(1));
+        let read = OfficeReadTool.call(Call::new(
+            "c3",
+            READ_NAME,
+            json!({"path": "out/pic.docx"}),
+            dir.clone(),
+        ));
+        assert!(!read.is_error, "{}", read.output);
+        let read: serde_json::Value = serde_json::from_str(&read.output).expect("json");
+        assert_eq!(read["paragraphs"][0], json!("Final report"));
+        {
+            let file = fs::File::open(ws.join("out/pic.docx")).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            assert!(
+                archive.by_name("word/media/image1.png").is_ok(),
+                "the edit must keep embedded media"
+            );
+        }
+
+        // An image outside the workspace is refused rather than embedded.
+        let outside = OfficeWriteTool.call(Call::new(
+            "c4",
+            WRITE_NAME,
+            json!({
+                "path": "out/escape.docx",
+                "spec": {"format": "docx", "blocks": [{"type": "image", "path": "../escape.png"}]}
+            }),
+            dir.clone(),
+        ));
+        assert!(outside.is_error);
+        assert_eq!(outside.code, CODE_OUTSIDE_WORKSPACE);
+        assert!(!ws.join("out/escape.docx").exists());
+
+        let missing = OfficeEditTool.call(Call::new(
+            "c5",
+            EDIT_NAME,
+            json!({"path": "nope.docx", "find": "a", "replace": "b"}),
+            dir,
+        ));
+        assert!(missing.is_error);
+        assert_eq!(missing.code, CODE_NOT_FOUND);
         let _ = fs::remove_dir_all(&ws);
     }
 }

@@ -16,11 +16,15 @@ usage: h-agent office <command> [flags]
 commands:
   read <path> [--sheet <name>]  summarize a .docx, .xlsx or .pptx
   write <path> --spec <file>  write a .docx, .xlsx or .pptx from a JSON spec
+  edit <path> --find <text> --replace <text>
+                              replace text in place inside an existing package
 
 flags:
   --json                      machine-readable output
   --spec <file|->             JSON write specification; - reads stdin
   --sheet <name>              read only the named XLSX sheet
+  --find <text>               `edit`: exact text to look for
+  --replace <text>            `edit`: replacement text (may be empty)
 ";
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -35,6 +39,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match command {
         "read" => read(&args[1..], stdout, stderr),
         "write" => write(&args[1..], stdout, stderr),
+        "edit" => edit(&args[1..], stdout, stderr),
         other => {
             let _ = writeln!(stderr, "h-agent office: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
@@ -168,6 +173,80 @@ fn write(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
                     stdout,
                     "wrote {} ({} bytes, {})",
                     summary.path, summary.bytes, summary.format
+                );
+                0
+            }
+        }
+        Err(error) => report_error(stderr, &error),
+    }
+}
+
+/// Replace exact text in place inside an existing DOCX, XLSX or PPTX package.
+///
+/// Text runs are edited, all other package parts are copied byte for byte, and
+/// the file is rewritten only when at least one replacement happened. `--find`
+/// must be non-empty; `--replace` may be empty (a deletion).
+fn edit(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let mut path = None;
+    let mut find = None;
+    let mut replace = None;
+    let mut json = false;
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        match flag {
+            "--json" => json = true,
+            "--find" | "--replace" => {
+                let Some(value) = args.get(index + 1) else {
+                    return usage_error(stderr, &format!("{flag} needs a value"));
+                };
+                if flag == "--find" {
+                    find = Some(value.clone());
+                } else {
+                    replace = Some(value.clone());
+                }
+                index += 1;
+            }
+            "-h" | "-help" | "--help" => {
+                let _ = stdout.write_all(USAGE.as_bytes());
+                return 0;
+            }
+            value if value.starts_with('-') => {
+                return usage_error(stderr, &format!("unknown flag {value:?}"));
+            }
+            value => {
+                if path.is_some() {
+                    return usage_error(stderr, "edit takes exactly one path");
+                }
+                path = Some(value);
+            }
+        }
+        index += 1;
+    }
+    let (Some(path), Some(find), Some(replace)) = (path, find, replace) else {
+        return usage_error(
+            stderr,
+            "edit needs a path, --find <text> and --replace <text>",
+        );
+    };
+    if find.is_empty() {
+        return usage_error(stderr, "--find must not be empty");
+    }
+    match officefmt::edit_replace(Path::new(&path), &find, &replace) {
+        Ok(summary) => {
+            if json {
+                match serde_json::to_value(&summary) {
+                    Ok(value) => crate::write_json(stdout, stderr, "office", &value),
+                    Err(error) => {
+                        let _ = writeln!(stderr, "h-agent office: encode report: {error}");
+                        1
+                    }
+                }
+            } else {
+                let _ = writeln!(
+                    stdout,
+                    "edited {}: {} replacement(s) in {} part(s), {} bytes",
+                    summary.path, summary.replacements, summary.parts_changed, summary.bytes
                 );
                 0
             }
@@ -332,6 +411,55 @@ mod tests {
         assert_eq!(code, 2);
         let message = String::from_utf8_lossy(&err);
         assert!(message.contains("no sheet named"), "{message}");
+
+        let _ = fs::remove_file(&xlsx);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn edit_replaces_text_in_place_and_reads_back() {
+        let xlsx = temp_xlsx();
+        let spec = xlsx.with_extension("json");
+        let path = xlsx.to_string_lossy().into_owned();
+        let spec_path = spec.to_string_lossy().into_owned();
+        write_fixture(&path, &spec_path);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "edit".into(),
+                path.clone(),
+                "--find".into(),
+                "Hosting".into(),
+                "--replace".into(),
+                "Cloud".into(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "edit failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid edit report");
+        assert_eq!(report["replacements"], 1);
+        assert_eq!(report["partsChanged"], 1);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "read".into(),
+                path.clone(),
+                "--sheet".into(),
+                "Budget".into(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid read report");
+        assert_eq!(report["sheets"][0]["rows"][1][0], "Cloud");
 
         let _ = fs::remove_file(&xlsx);
         let _ = fs::remove_file(&spec);

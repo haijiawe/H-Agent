@@ -2639,7 +2639,7 @@ Start one conversational child and record it in the parent's catalog. Body:
 is `one-shot` (the default when omitted) or `continuable`, and a value outside
 those two is `422`. `tools` is an array of builtin tool names or a preset:
 `read-only` (the default when omitted: `fs_read`, `fs_glob`, `fs_grep`,
-`repo_map`, `read_pdf`, `read_image`, `data_inspect`), `none` or an empty array
+`repo_map`, `read_pdf`, `read_image`, `data_inspect`, `data_query`), `none` or an empty array
 (no tools), `all` (every builtin tool this machine can build — writes and
 commands included). An unknown name or `all` mixed with other names is `422`
 before any process starts. `brief` has the same shape as the `subagent` tool's

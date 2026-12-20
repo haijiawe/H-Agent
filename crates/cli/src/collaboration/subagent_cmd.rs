@@ -54,7 +54,8 @@ flags:
                        `answer`/`evidence`/`tried`/`open`/`next` instead of prose
   --tools <spec>       which builtin tools `start` and `prompt` give the child:
                        `read-only` (the default: fs_read, fs_glob, fs_grep,
-                       repo_map, read_pdf, read_image, data_inspect), `none`, or
+                       repo_map, read_pdf, read_image, data_inspect,
+                       data_query), `none`, or
                        a comma-separated list of builtin names (fs_read,
                        fs_write, fs_edit, fs_apply_patch, shell, ...)
   --workspace <dir>    the workspace directory the child works in (`start`,

@@ -172,6 +172,7 @@ fn bundle_for(base: &str, name: &str, version: &str, bytes: &[u8]) -> Bundle {
         // Unsigned: these tests are about the digest, and the signature tests
         // build their own bundle with one.
         signature: None,
+        kind: None,
     }
 }
 

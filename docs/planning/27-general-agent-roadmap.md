@@ -52,7 +52,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 层 | 现状 | 证据 |
 | --- | --- | --- |
 | Agent 循环 | 常驻 `Agent`、持久 inbox、hooks、取消原因、目标与定时任务 | `crates/agent`、`crates/goal`、`crates/schedule` |
-| 工具面 | 19 个无条件工具（含 `data_inspect`），另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
+| 工具面 | 21 个无条件工具（含 `data_inspect`、`data_query`、`chart`），另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
 | 扩展 | 技能、专家、MCP（含 resources/prompts/OAuth）、插件、市场安装 | `crates/skill`、`crates/mcp`、`crates/plugin`、`crates/market` |
 | 记忆 | 词法检索与可选 embedding 召回、记忆工具、分层 `AGENTS.md` | `crates/cli/src/memory/`、`crates/agent` |
 | 多代理 | 子代理目录/续跑/中断/工时投影、团队任务板与 worker | `crates/subagent`、`crates/team` |
@@ -66,8 +66,8 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测；每条内置线路的每个账号有独立令牌文件 | 逐线路模型目录、成本/上下文视图仍未做 |
-| Office | 原生 `h-agent office` 已能读写 DOCX/XLSX、写 PPTX 标题/要点并读回文本；`doctor` 报 native | 缺模板/样式/图片/页眉/批注、原地编辑、批量转换与内置工具契约 |
-| 数据 | 可写脚本 + shell；没有第一等数据工具 | 缺 CSV/JSON/SQLite 的稳定读取、查询、图表与可复算产物 |
+| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片与模板填充、XLSX 列宽/表头/冻结、PPTX 备注与 `office_*` 工具面已落地；`doctor` 报 native | 缺页眉页脚生成/批注/数字格式/合并拆分、PPTX 图片与表格、批量转换与统一内置工具契约 |
+| 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 缺 SQLite 一等读取、JSONL 流式大文件、PNG 图表、异常值摘要与可复算查询日志 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
 | 记忆 | 能读、能召回、能写 | 缺自动提取、合并去重、作用域、TTL、遗忘与用户可见的编辑面 |
@@ -114,8 +114,15 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 - **真实包验证**：本机生成的 PPTX 已用 `python-pptx 1.0.2` 作为结构 oracle 打开，
   两页标题和要点均能读出；它只用于验证，不是运行时依赖。
 
-还没做：原地编辑、模板、图片、页眉页脚、批注、数字格式、合并/拆分、PDF/ODT 转换、
-把同一库再包成内置 `office` 工具。跨平台按已拍板范围后置。
+还没做：页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换；
+把同一库再包成内置 `office` 工具（当前 `office_read`/`office_write`/`office_edit` 由 chat/web
+单独接线）。跨平台按已拍板范围后置。
+
+**2026-12-20 增补**：深度切片已落地——DOCX 内嵌 PNG/JPEG 图片与 `template`+`values`
+占位符填充；XLSX 列宽、表头加粗、冻结首行；PPTX 演讲者备注读写；`edit_replace` 原地文本
+替换（`h-agent office edit` 与 `office_edit` 工具）；同时 `data_query` 与纯 Rust SVG `chart`
+进入本地无条件工具集，`market` 支持 `kind: plugin/skill/workbench` 三类 bundle。
+仍未做：跨 run 文本替换、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换。
 
 结论：**内核成熟，通用产品面仍是半成品。** 这不是“再补几个工具”的问题，而是
 持久执行、Provider 管理、通用工具契约和验收体系四件事没有收口。
@@ -385,10 +392,12 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 
 把“能写代码”扩成“能交付通用工作产物”。
 
-1. **Office 执行器（原生 Rust，CLI 先行）**（DOCX/XLSX 读写与 PPTX 标题/要点读写已落地，见 §1.4）
+1. **Office 执行器（原生 Rust，CLI 先行）**（首段 2026-12-02 已落地，深度切片 2026-12-20 已落地，见 §1.4）
    - 先新增 `h-agent office` CLI，底层是 Rust OOXML 库：`read`、`write`、`edit`、
      `convert`，支持 `.docx`/`.xlsx`/`.pptx`/PDF 导出；参数是文档结构，不是一段
      Python 代码。
+   - 当前状态（2026-12-20）：`read`/`write`/`edit` 已可用（`convert` 仍走 LibreOffice）；
+     仍缺合并/拆分、批注、页眉页脚生成、数字格式与统一内置 `office` 工具契约。
    - `skills/office/SKILL.md` 继续作为操作说明，但改成调用 `h-agent office`；等 CLI
      稳定后，再把同一库包成内置 `office` 工具（可选），不先维护两套接口。
    - 容器层用 Rust 实现 ZIP/OOXML 读写，落在 `zip` crate 的 `deflate-flate2`
@@ -406,6 +415,9 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 2. **数据工具**
    - 新增 `data` 工具：`read`（CSV/JSON/JSONL/SQLite）、`query`（只读 SQL）、
      `chart`（SVG/PNG）、`summarize`（列类型、缺失、异常值）。
+   - 当前状态（2026-12-20）：`data_inspect`（CSV/TSV/JSON/Markdown 表描述）、`data_query`
+     （过滤/分组/聚合/排序）与 `chart`（SVG 柱状/折线/面积/饼图/流程图，无 PNG）已落地；
+     仍缺 SQLite/JSONL、异常值摘要与可复算查询日志。
    - 查询在只读副本或只读连接上跑；默认限制行数、字节数和时间；结果带
      `rows`/`truncated`/`source`。
    - 图表输出到工作区，`present` 登记；数字与查询语句一起进日志，保证可复算。

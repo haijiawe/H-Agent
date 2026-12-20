@@ -96,6 +96,7 @@ fn bundle(name: &str, version: &str) -> Bundle {
         os: None,
         arch: None,
         signature: None,
+        kind: None,
     }
 }
 

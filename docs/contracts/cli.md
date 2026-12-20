@@ -407,10 +407,10 @@ the session log is opened; if that fails the command exits `1` with
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
-Nineteen tools are registered locally no matter what: the six file/process tools
+Twenty-one tools are registered locally no matter what: the six file/process tools
 (`fs_read`, `fs_write`, `fs_edit`, `fs_apply_patch`, `fs_glob`, `fs_grep`),
-`read_image`, `read_pdf`, `read_media`, `data_inspect`, `shell`, `todo_write`, `progress`, `environment`, `verify`, `present`,
-`worktree`, `checkpoint` and `repo_map`. `job` joins when an enforcer is supplied, because a
+`read_image`, `read_pdf`, `read_media`, `data_inspect`, `data_query`, `shell`, `todo_write`, `progress`, `environment`, `verify`, `present`,
+`worktree`, `checkpoint`, `repo_map` and `chart`. `job` joins when an enforcer is supplied, because a
 background command must not become a second way to run unconfined; `session_trace`
 and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
@@ -421,8 +421,9 @@ membership: the five remote `fs_*` tools, remote `read_image`, remote `read_medi
 remote manifest and runs the declared commands on the same host; `browser_check` joins only when
 the SSH host probes positive for Node 22 and `/usr/bin/google-chrome`, and the
 startup notes say why when it does not. `checkpoint`, `repo_map`, `lsp`,
-`browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set; `job` is absent too, because
-there is no local enforcer for it. The remote `worktree` creates a checkout under
+`browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set;
+`data_inspect`, `data_query` and `chart` are local only, so they are absent as
+well; `job` is absent too, because there is no local enforcer for it. The remote `worktree` creates a checkout under
 the remote `.h-agent/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
 so the model enters the checkout with `shell`. The remote `present` still
 appends to the local data directory's manifest; its recorded path is
@@ -473,15 +474,16 @@ model reads the tool list and knows what this turn can do. A bad `caFile` costs
 `--json` `tools` is the sorted name list of everything advertised, bridges
 included. A misconfigured MCP server or skill root is never fatal: that bridge
 contributes nothing and writes one warning to stderr. The table below is the
-policy for the nineteen unconditional tools, the sandbox-gated `job`, the four
+policy for the twenty-one unconditional tools, the sandbox-gated `job`, the four
 that ride on a session log, the conditional platform tools, and the `skill`
 and `subagent` bridges.
 
 | Tool | Sandbox policy `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `read_image`, `read_pdf`, `read_media`, `repo_map` | allow | allow | allow |
+| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `data_query`, `read_image`, `read_pdf`, `read_media`, `repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`, `fs_edit`, `fs_apply_patch` | deny | allow inside the workspace | allow |
+| `chart` | deny | allow inside the workspace | allow |
 | `checkpoint` | deny | allow | allow |
 | `todo_write` | deny | allow | allow |
 | `progress` | allow | allow | allow |
@@ -827,7 +829,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
 | 11 | `pty` | PTY availability. `ok` on Windows (ConPTY wired) and on Linux/macOS (POSIX `openpty` wired), `warn` on any other platform; on Windows and Unix the tool itself is registered only in `full-access`. |
-| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write and read and PPTX title-and-bullet write/text read are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
+| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write/read, PPTX title-and-bullet write/text/notes read, in-place text edit, DOCX images and template fill, and XLSX widths/header/freeze are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
@@ -2285,38 +2287,53 @@ reports live or unreadable entries separately.
 
 ### 2.16 `h-agent office <command>`
 
-Reads and writes OOXML packages natively. It does not invoke Python,
+Reads, writes and edits OOXML packages natively. It does not invoke Python,
 LibreOffice, or an Office installation, and it does not shell out to one.
 
 ```text
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
+h-agent office edit <path> --find <text> --replace <text> [--json]
 ```
 
 Supported today:
 
-- **DOCX**: write paragraphs, headings and tables; read paragraphs and tables.
+- **DOCX**: write paragraphs, headings, tables and inline PNG/JPEG images
+  (`{"type":"image","path":"assets/chart.png","widthCm":12,"alt":"..."}`; at
+  most 20 MiB, `widthCm` optional, defaulting to the image's 96 dpi size and
+  capped to a 6.5 in text column); or copy an existing `.docx` as a template,
+  replacing `{{key}}` placeholders in its XML parts with `values` (the template
+  is only read). Read paragraphs and tables.
 - **XLSX**: write multiple sheets with strings, numbers, booleans, nulls and
-  formula strings; read inline strings, shared strings, numbers, booleans and
-  formulas.
+  formula strings, plus optional column `widths` (in characters, left to
+  right), a bold `header` first row and a frozen first row (`freezeHeader`);
+  read inline strings, shared strings, numbers, booleans and formulas.
 - **PPTX**: read the text of each slide in `p:sldIdLst` order (falling back to
-  `slideN.xml` numbering when the package has no presentation relationships);
-  write one title-and-bullets text slide per `slides` entry on a 16:9 blank
-  layout. The writer does not write images, tables, notes, themes, or speaker
-  notes.
+  `slideN.xml` numbering when the package has no presentation relationships)
+  and its speaker notes (`notes`, one string per note paragraph); write one
+  title-and-bullets text slide per `slides` entry on a 16:9 blank layout, with
+  optional speaker `notes`. The writer still does not write images, tables or
+  themes.
+- **In-place text edit** (`edit`): replaces plain text `find` with `replace`
+  inside the existing text elements of a package — DOCX `w:t` in the document,
+  headers, footers, footnotes, endnotes and comments; XLSX shared strings and
+  worksheet inline strings (`t`); PPTX slide and notes text (`a:t`). Every
+  other package part (styles, images, themes, unrelated notes) is copied byte
+  for byte. Matching is per text element, so a phrase another editor split
+  across runs is not stitched back together; `replace` may be empty.
 
-Not supported in this slice: editing an existing package in place, images,
-headers/footers, comments, number formats, styles beyond the built-in DOCX
-heading 1–6 and table styles, PPTX media/tables/notes, and conversion to
-PDF/ODT. A conversion request is a refusal, not an empty file; `doctor` says
-whether LibreOffice is available for that separate path.
+Not supported in this slice: generating headers/footers or comments, number
+formats, styles beyond the built-in DOCX heading 1–6 and table styles, PPTX
+media/tables/themes, and conversion to PDF/ODT. A conversion request is a
+refusal, not an empty file; `doctor` says whether LibreOffice is available for
+that separate path.
 
 `read` accepts `.docx`, `.xlsx` and `.pptx`. The format is inferred from the
 extension. A successful read prints a summary; with `--json` it prints one
 object with `path`, `format` and `bytes` always present, plus the non-empty
 subset of `paragraphs` (strings), `tables` (an array of tables, each an array
 of rows, each an array of cell strings), `sheets` (`name`, `rows`) and `slides`
-(`index`, `text`).
+(`index`, `text`, and `notes` when the slide has speaker notes).
 
 With `--sheet <name>`, `read` returns only that XLSX sheet. The name must exist;
 an unknown name is a usage error (exit `2`), and `--sheet` on a non-XLSX file is
@@ -2329,20 +2346,27 @@ returned as strings beginning with `=`.
 {"format":"docx","blocks":[
   {"type":"heading","text":"Quarterly report","level":1},
   {"type":"paragraph","text":"First line."},
-  {"type":"table","rows":[["region","total"],["north","1250"]]}
+  {"type":"table","rows":[["region","total"],["north","1250"]]},
+  {"type":"image","path":"assets/chart.png","widthCm":12,"alt":"Revenue chart"}
 ]}
+```
+
+```json
+{"format":"docx","template":"templates/report.docx","values":{"customer":"Northwind"}}
 ```
 
 ```json
 {"format":"xlsx","sheets":[
   {"name":"Summary","rows":[["region","total"],["north",1250],
-                            ["formula","=SUM(B2:B2)"]]}
+                            ["formula","=SUM(B2:B2)"]],
+   "widths":[24,12],"header":true,"freezeHeader":true}
 ]}
 ```
 
 ```json
 {"format":"pptx","slides":[
-  {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"]}
+  {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"],
+   "notes":["Mention the one-off rebate."]}
 ]}
 ```
 
@@ -2351,29 +2375,47 @@ A string beginning with `=` becomes a formula, not a precomputed value.
 not add a number format, so a number is read back as a number, not as a
 formatted date or currency.
 
-The spec object accepts only `format`, `blocks`, `sheets` and `slides`; any
-other top-level field is `office_spec` and no file is created. In particular,
-`paragraphs` and `tables` are `read --json` output, not `write` input. A DOCX
-spec with an empty `blocks` array is also `office_spec`: the command refuses to
-write an empty document, so a typo cannot look like a successful write.
+The spec object accepts only `format`, `blocks`, `sheets`, `slides`, `template`
+and `values`; any other top-level field is `office_spec` and no file is
+created. In particular, `paragraphs` and `tables` are `read --json` output,
+not `write` input. A DOCX spec with an empty `blocks` array is also
+`office_spec`, unless it uses `template`: the command refuses to write an empty
+document, so a typo cannot look like a successful write. A template fill takes
+`values` (at least one key) instead of `blocks`, and `template` with `blocks`,
+`template` on a non-DOCX format, or `values` without `template` is
+`office_spec`. Image and template paths are absolute or relative to the
+`.docx`'s directory in the CLI; the `office_write` tool resolves them against
+the workspace and refuses paths outside it.
 
 A PPTX write needs at least one slide; `slides` may omit `title` and may have
-an empty `bullets` array. The writer emits 16:9 slides on a blank layout with
-text boxes (title 32 pt, bullets 20 pt); it does not copy a template, add
-images or notes, or preserve a house style. The spec's `format`, when present, must match the path extension; a mismatch is
+an empty `bullets` array, and `notes` is optional. The writer emits 16:9 slides
+on a blank layout with text boxes (title 32 pt, bullets 20 pt); it does not copy
+a template, add images or tables, or preserve a house style. The spec's
+`format`, when present, must match the path extension; a mismatch is
 `office_format` and no file is created.
 
 A `pptx` spec with an empty `slides` array is `office_format` and no file is
 created.
 
+`edit` requires one path plus `--find <text>` and `--replace <text>`; both
+values may be any string, except that `--find` must not be empty (exit `2`),
+and `--replace ""` deletes the matches. The file is rewritten only when at
+least one replacement happened; a run with no match still exits `0` and reports
+`replacements: 0` without touching the bytes. Packages over 512 parts, parts
+over 64 MiB, or XML parts over 128 MiB in total are `office_malformed`.
+
 - **stdout**: the human summary, or one JSON object after `--json`. A write
-  report always has `path`, `format` and `bytes`.
+  report always has `path`, `format` and `bytes` (plus `replaced` for a
+  template fill); an edit report has `path`, `format`, `bytes`, `replacements`
+  and `partsChanged`.
 - **stderr**: `h-agent office: <code>: <message>` for a format or I/O failure;
   `h-agent office: <message>` plus the usage text for a usage error.
-- **Exit `0`**: the file was read or written and the summary was emitted.
-  **`1`**: `office_format`, `office_spec`, `office_malformed` or `office_io`;
-  the file is not claimed as written. **`2`**: missing path,
-  missing `--spec`/its value, unknown flag, or more than one path.
+- **Exit `0`**: the file was read, written or edited and the summary was
+  emitted. **`1`**: `office_format`, `office_spec`, `office_unsupported`,
+  `office_malformed` or `office_io`; the file is not claimed as written.
+  **`2`**: missing path, missing `--spec`/its value, missing
+  `--find`/`--replace` or its value, an empty `--find`, an unknown command or
+  flag, or more than one path.
 
 ### 2.17 `h-agent github <command>`
 
@@ -2924,32 +2966,49 @@ hello, world
 ```text
 usage: h-agent market <command> [flags]
 
+Install bundles from an index into <dataDir>/market. A bundle is a gzipped
+tarball; the index publishes its SHA-256 and the install refuses any tarball that
+does not match, so a truncated or edited download never reaches `bundles/`.
+
+A bundle carries a kind: a plugin (`plugin.json`), a skill (`SKILL.md`) or a
+workbench (`WORKBENCH.md`). The kind is recorded in the index entry so the loader
+that owns that directory finds it after install; an entry without `kind` is a
+plugin, the only kind that existed before the field did.
+
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
   verify [name]        report files whose digest no longer matches
-  pack <dir>           pack a plugin directory into a bundle tarball
+  pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
 flags:
   --json               machine-readable output
-  --data-dir <dir>     data directory (default: the agent home's configured one)
+  --data-dir <dir>     data directory (default: the h home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              uninstall before installing (refuses edits either way)
+  --require-signature  refuse a bundle whose index entry carries no signature
+  --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
+  --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
+  --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
   --os <os>            `pack`: target os for a native build (windows/linux/darwin)
   --arch <arch>        `pack`: target arch for a native build (amd64/arm64)
   -h, --help           this message
 ```
 
 The index is `{"version":1,"bundles":[...]}`. Each bundle carries `name`,
-`version`, `description`, `tarball` (absolute http(s) URL), `sha256` and `size`;
-the install proves the digest against the bytes actually received and refuses a
-mismatch, a short body, or a body larger than declared. A requirement is an exact
-version or `*`; ranges are refused by name.
+`version`, `description`, `tarball` (absolute http(s) URL), `sha256`, `size` and
+an optional `kind` (`plugin`, `skill` or `workbench`; absent means `plugin`).
+The install proves the digest against the bytes actually received and refuses a
+mismatch, a short body, or a body larger than declared; an unknown `kind` is
+refused with `market: bundle kind is not one this build knows`, and a bundle
+declared as `skill` or `workbench` whose tarball root lacks `SKILL.md` or
+`WORKBENCH.md` is refused the same way. A requirement is an exact version or
+`*`; ranges are refused by name.
 
 The index URL is operator-supplied. There is no account, hosted store or
 signature layer; installation writes files only and never executes bundle code.
@@ -2957,17 +3016,36 @@ The plugin host starts a plugin only when `plugin start` or `call` asks for it.
 
 ### `pack`
 
-Publishes a plugin: reads `<dir>/plugin.json` for `name`, `version` and
-`description`, packs every file under `<dir>` into
-`<out>/<name>-<version>[-<os>-<arch>].tar.gz`, and prints its `sha256` and `size`.
+Publishes a bundle. The directory kind is detected by its marker file, or named
+with `--kind`:
 
-With `--base-url`, an index entry is written to (or merged into)
-`<out>/index.json`, with `tarball` set to `<base-url>/<filename>`. The merge key
-is name + version + os + arch — the same key the index enforces — so re-packing a
-changed plugin **replaces** its entry instead of adding a duplicate, and the
-merged document is re-validated before it is written. Without `--base-url` the
-tarball is still produced and no index is written; the digest and size are
-printed so the entry can be completed wherever it will be hosted.
+- `plugin`: `<dir>/plugin.json` carries `name`, `version` and `description`. The
+  entry may add `--os`/`--arch`; the tarball is
+  `<out>/<name>-<version>[-<os>-<arch>].tar.gz`.
+- `skill`: `<dir>/SKILL.md` must exist and parse through the same scanner the
+  host uses; `name` and `description` come from its frontmatter (missing or
+  unsafe names, and empty descriptions, are refused). The version is
+  `--version` or `0.1.0`, and the tarball is
+  `<out>/<name>-<version>.tar.gz`.
+- `workbench`: `<dir>/WORKBENCH.md` must exist, its slug must equal the
+  directory name, and `description` must be non-empty. The version is
+  `--version` or `0.1.0`, and the tarball is `<out>/<slug>-<version>.tar.gz`.
+
+Without `--kind`, `plugin.json` wins over `SKILL.md`, which wins over
+`WORKBENCH.md`; a directory holding none of them, or a `--kind` that does not
+match what the directory holds, is refused (exit `1`); an unknown `--kind` value
+is a usage error (exit `2`). Skill and workbench bundles are
+platform-independent: passing `--os` or `--arch` with one is a usage error.
+
+Every file under `<dir>` is packed, and the printed `sha256` and `size` are the
+ones `install` verifies. With `--base-url`, an index entry — including
+`kind` — is written to (or merged into) `<out>/index.json`, with `tarball` set
+to `<base-url>/<filename>`. The merge key is name + version + os + arch — the
+same key the index enforces — so re-packing a changed bundle **replaces** its
+entry instead of adding a duplicate, and the merged document is re-validated
+before it is written. Without `--base-url` the tarball is still produced and no
+index is written; the digest and size are printed so the entry can be completed
+wherever it will be hosted.
 
 `--os` and `--arch` must be given together (or not at all) and must be from the
 accepted sets; a half-declared platform is a usage error, not a default. The
@@ -2977,6 +3055,7 @@ the digest `install` verifies — the same codec, not a second implementation.
 ```text
 $ h-agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 packed hello 1.0.0 (3 file(s))
+  kind   plugin
   dist/hello-1.0.0.tar.gz
   sha256 4070399c89c8…
   size   11287
@@ -2988,7 +3067,7 @@ packed hello 1.0.0 (3 file(s))
 | Code | Name | When |
 | --- | --- | --- |
 | `0` | success | `list`, `verify`, `search`, `install` and `remove` all completed. `verify` on an empty root exits `0`: nothing installed is nothing wrong. |
-| `1` | failure | The work failed and the tool refused to go on: `verify` found a recorded file whose digest changed, `remove` refused to delete such a file, `install`'s download did not match the index digest, or the named bundle is not installed. |
+| `1` | failure | The work failed and the tool refused to go on: `verify` found a recorded file whose digest changed, `remove` refused to delete such a file, `install`'s download did not match the index digest, a bundle declares a `kind` this build does not know or lacks its marker file, or the named bundle is not installed. |
 | `2` | usage error | Unknown command; a command that needs an index run without `--index` (there is no default index — one this tool invented would be an index nobody published); a bad flag. |
 
 ### Platform-specific bundles
@@ -3007,20 +3086,34 @@ host's platform: a version published only for other platforms is refused with
 the platforms that *are* published named, not as "no such version". When a source
 bundle and a native build both fit the host, install refuses rather than guessing.
 
-### Installed bundles are plugins
+### Installed bundles are discovered by kind
 
-`install` unpacks into `<root>/bundles/<name>/`, and `h-agent plugin` reads that
-directory as a second root (§7). So an installed bundle is immediately visible to
-`h-agent plugin list` and loadable by name; no copy or link step is needed. `remove`
-deletes only the files the install record lists, and refuses if any was edited.
+`install` unpacks into `<root>/bundles/<name>/`, and the kind recorded in the
+index decides which loader discovers it once installed:
+
+- `plugin` (or an entry with no `kind`): `h-agent plugin` reads that directory
+  as a second root (§7). So an installed plugin bundle is immediately visible
+  to `h-agent plugin list` and loadable by name.
+- `skill`: `Config::skill_roots()` appends `<dataDir>/market/bundles` after the
+  configured roots, but only once that directory exists. Installed skills are
+  therefore visible to the `skill` tool and to the skill roster without a copy
+  or link step. The skill scanner passes over sibling bundles that carry
+  `plugin.json` or `WORKBENCH.md` instead of `SKILL.md` silently, rather than
+  reporting them as skipped skills.
+- `workbench`: the workbench loader overlays `<dataDir>/market/bundles` (when
+  that directory exists) on top of the configured roots, so an installed
+  workbench is offered without a copy or link step.
+
+`remove` deletes only the files the install record lists, and refuses if any
+was edited.
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | The command did what it says. An empty search result is `0`. |
-| `1` | A digest mismatch, a truncated/oversized body, no build for this platform, an ambiguous resolution, an edited file blocking remove, a failed download, or a `pack` whose source is missing/empty/unreadable. |
-| `2` | Usage error: unknown command or flag, a missing name, `search`/`install` without `--index`, `pack` without a directory, `--os` without `--arch` (or vice versa), or an os/arch outside the accepted sets. |
+| `1` | A digest mismatch, a truncated/oversized body, no build for this platform, an ambiguous resolution, an edited file blocking remove, a failed download, an unknown bundle `kind` or one without its marker file, or a `pack` whose source is missing/empty/unreadable, holds none of the marker files, or does not match `--kind`. |
+| `2` | Usage error: unknown command or flag, a missing name, `search`/`install` without `--index`, `pack` without a directory, an unknown `--kind`, `--os` without `--arch` (or vice versa), an os/arch outside the accepted sets, or `--os`/`--arch` on a skill or workbench bundle. |
 
 ## 8. `h-agent skill <command>`
 
@@ -3202,7 +3295,7 @@ reported as this turn's answer, and the `subagent` tool reports the absence as
 
 `--tools` picks the builtin tools the child may call. Omitted or `read-only`
 gives the read-only set (`fs_read`, `fs_glob`, `fs_grep`, `repo_map`,
-`read_pdf`, `read_image`, `data_inspect`): it can look at the workspace and
+`read_pdf`, `read_image`, `data_inspect`, `data_query`): it can look at the workspace and
 cite real files, and cannot write or execute; `none` gives no tools; a
 comma-separated list of builtin names (e.g. `fs_read,fs_write`) widens it
 explicitly, and a name this process cannot build is a usage error (exit 2).

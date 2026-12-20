@@ -22,10 +22,11 @@ use std::time::Duration;
 use h_agent_exec::Sandbox;
 use h_agent_llm::ToolSpec;
 use h_agent_tool::builtin::{
-    AskUserTool, BrowserCheck, BrowserSessionTool, CheckpointTool, EnvironmentTool, FsApplyPatch,
-    FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool, LspTool, PresentTool,
-    ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig,
-    SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
+    AskUserTool, BrowserCheck, BrowserSessionTool, ChartTool, CheckpointTool, DataQueryTool,
+    EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool,
+    LspTool, PresentTool, ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
+    RepoMapTool, SearchConfig, SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool,
+    WebSearchTool, WorktreeTool,
 };
 use h_agent_tool::lsp::LspServer;
 use h_agent_tool::truncate::Limits;
@@ -56,6 +57,11 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   wait-reason semantics (`pty_forbidden`/`pty_send_active`, `waitMs`,
 ///   `quietForMs`, `waitReason`) so a model does not mistake dispatch for
 ///   success. Those are capabilities, not prose; the surface moves to 8200.
+/// - 2026-12-20: `data_query` (bounded filter/group/aggregate/sort over the
+///   same table reader as `data_inspect`) and `chart` (pure-Rust SVG bar / line
+///   / area / pie / flow renderer) join the local surface (30 tools, 9313
+///   estimated). Both are new general-delivery capabilities, not prose; the
+///   surface ceiling moves to 9400 and is not a reserve for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -63,7 +69,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 8_200;
+const SURFACE_TOKEN_CEILING: usize = 9_400;
 
 /// Ceiling for one tool's name + description + schema.
 ///
@@ -148,6 +154,8 @@ fn surface() -> Vec<Arc<dyn Tool>> {
         Arc::new(ReadImageTool),
         Arc::new(ReadMediaTool),
         Arc::new(ReadPdfTool),
+        Arc::new(DataQueryTool),
+        Arc::new(ChartTool),
         Arc::new(ShellTool::new(limits).with_sandbox(Arc::clone(&sandbox))),
         Arc::new(TodoWriteTool::new(limits)),
         Arc::new(EnvironmentTool),

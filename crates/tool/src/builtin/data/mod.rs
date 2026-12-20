@@ -1,22 +1,26 @@
-//! `data_inspect`: read a CSV, TSV, JSON or Markdown table and answer what
-//! shape it has before a model writes a query against it.
+//! `data_inspect` and `data_query`: read a CSV, TSV, JSON or Markdown table,
+//! describe its shape, and run bounded filter / group / aggregate / sort
+//! queries over it without a shell round trip.
 //!
-//! The tool deliberately describes instead of querying. A model that can see
-//! column names, inferred types, null counts and a bounded sample can write the
-//! right follow-up with `fs_read` or a shell one-liner; a model that gets a
-//! half-parsed dump learns less and burns context. The row cap is stated in the
-//! result, because a truncated sample that claims to be the file is worse than
-//! no sample.
+//! `data_inspect` deliberately describes instead of querying. A model that can
+//! see column names, inferred types, null counts and a bounded sample knows
+//! which follow-up query to write. `data_query` is that follow-up: the same
+//! parser feeds both tools, so the columns `data_inspect` reports are the ones
+//! `data_query` filters by, and the row cap is stated in the result because a
+//! truncated table that claims to be the file is worse than no table.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::contract::{decode_args, Call, Result, CODE_IO_ERROR, CODE_NOT_FOUND, ERR_BAD_ARGS};
 use crate::Tool;
+
+mod query;
+pub use query::DataQueryTool;
 
 /// A file above this is refused rather than read into memory.
 pub const MAX_DATA_BYTES: u64 = 32 << 20;
@@ -38,7 +42,7 @@ struct InspectArgs {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Integer,
     Number,
     Boolean,
@@ -48,6 +52,10 @@ enum Kind {
 }
 
 impl Kind {
+    pub(crate) fn is_numeric(self) -> bool {
+        matches!(self, Kind::Integer | Kind::Number)
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Kind::Integer => "integer",
@@ -71,11 +79,11 @@ impl Kind {
     }
 }
 
-struct Column {
-    name: String,
-    kind: Kind,
-    nulls: usize,
-    examples: Vec<String>,
+pub(crate) struct Column {
+    pub(crate) name: String,
+    pub(crate) kind: Kind,
+    pub(crate) nulls: usize,
+    pub(crate) examples: Vec<String>,
 }
 
 impl Tool for DataInspectTool {
@@ -114,73 +122,13 @@ impl Tool for DataInspectTool {
             Ok(args) => args,
             Err(result) => return result,
         };
-        if args.path.trim().is_empty() {
-            return Result::error(ERR_BAD_ARGS, "data_inspect: path is required");
-        }
         let rows = args
             .rows
             .unwrap_or(DEFAULT_SAMPLE_ROWS)
             .clamp(1, MAX_SAMPLE_ROWS);
-        let absolute = match crate::builtin::fs::resolve_path(&call, &args.path) {
-            Ok(path) => path,
+        let (_absolute, table) = match load(&call, &args.path, "data_inspect") {
+            Ok(loaded) => loaded,
             Err(result) => return result,
-        };
-        let meta = match fs::metadata(&absolute) {
-            Ok(meta) => meta,
-            Err(error) => {
-                return if error.kind() == std::io::ErrorKind::NotFound {
-                    Result::error(
-                        CODE_NOT_FOUND,
-                        format!("data_inspect: {:?} does not exist", args.path),
-                    )
-                } else {
-                    Result::error(
-                        CODE_IO_ERROR,
-                        format!("data_inspect: cannot stat {:?}: {error}", args.path),
-                    )
-                };
-            }
-        };
-        if !meta.is_file() {
-            return Result::error(
-                CODE_DATA_UNSUPPORTED,
-                format!("data_inspect: {:?} is not a regular file", args.path),
-            );
-        }
-        if meta.len() > MAX_DATA_BYTES {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!(
-                    "data_inspect: {:?} is {} bytes, above the {} byte limit; split it first",
-                    args.path,
-                    meta.len(),
-                    MAX_DATA_BYTES
-                ),
-            );
-        }
-        let bytes = match fs::read(&absolute) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                return Result::error(
-                    CODE_IO_ERROR,
-                    format!("data_inspect: cannot read {:?}: {error}", args.path),
-                );
-            }
-        };
-        let text = match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => {
-                return Result::error(
-                    CODE_DATA_UNSUPPORTED,
-                    format!("data_inspect: {:?} is not UTF-8 text", args.path),
-                );
-            }
-        };
-
-        let table = inspect(&absolute, &text);
-        let table = match table {
-            Ok(table) => table,
-            Err(message) => return Result::error(CODE_DATA_MALFORMED, message),
         };
         let (body, shown) = render(&args.path, &table, rows);
         Result::ok(body)
@@ -191,12 +139,86 @@ impl Tool for DataInspectTool {
     }
 }
 
-struct Table {
-    format: &'static str,
-    rows: usize,
-    columns: Vec<Column>,
-    sample: Vec<Vec<String>>,
-    notes: Vec<String>,
+/// Read and parse one data file for a tool: workspace-resolved path, size and
+/// UTF-8 guards, then the shared CSV/TSV/JSON/Markdown parser.
+pub(crate) fn load(
+    call: &Call,
+    raw_path: &str,
+    tool: &str,
+) -> std::result::Result<(PathBuf, Table), Result> {
+    if raw_path.trim().is_empty() {
+        return Err(Result::error(
+            ERR_BAD_ARGS,
+            format!("{tool}: path is required"),
+        ));
+    }
+    let absolute = crate::builtin::fs::resolve_path(call, raw_path)?;
+    let meta = match fs::metadata(&absolute) {
+        Ok(meta) => meta,
+        Err(error) => {
+            return Err(if error.kind() == std::io::ErrorKind::NotFound {
+                Result::error(
+                    CODE_NOT_FOUND,
+                    format!("{tool}: {:?} does not exist", raw_path),
+                )
+            } else {
+                Result::error(
+                    CODE_IO_ERROR,
+                    format!("{tool}: cannot stat {:?}: {error}", raw_path),
+                )
+            });
+        }
+    };
+    if !meta.is_file() {
+        return Err(Result::error(
+            CODE_DATA_UNSUPPORTED,
+            format!("{tool}: {:?} is not a regular file", raw_path),
+        ));
+    }
+    if meta.len() > MAX_DATA_BYTES {
+        return Err(Result::error(
+            ERR_BAD_ARGS,
+            format!(
+                "{tool}: {:?} is {} bytes, above the {} byte limit; split it first",
+                raw_path,
+                meta.len(),
+                MAX_DATA_BYTES
+            ),
+        ));
+    }
+    let bytes = match fs::read(&absolute) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return Err(Result::error(
+                CODE_IO_ERROR,
+                format!("{tool}: cannot read {:?}: {error}", raw_path),
+            ));
+        }
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            return Err(Result::error(
+                CODE_DATA_UNSUPPORTED,
+                format!("{tool}: {:?} is not UTF-8 text", raw_path),
+            ));
+        }
+    };
+    match inspect(&absolute, &text) {
+        Ok(table) => Ok((absolute, table)),
+        Err(message) => Err(Result::error(
+            CODE_DATA_MALFORMED,
+            message.replacen("data_inspect:", &format!("{tool}:"), 1),
+        )),
+    }
+}
+
+pub(crate) struct Table {
+    pub(crate) format: &'static str,
+    pub(crate) rows: usize,
+    pub(crate) columns: Vec<Column>,
+    pub(crate) sample: Vec<Vec<String>>,
+    pub(crate) notes: Vec<String>,
 }
 
 fn inspect(path: &Path, text: &str) -> std::result::Result<Table, String> {

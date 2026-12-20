@@ -1220,8 +1220,11 @@ fn ptc_root_mode_prompt_is_a_compact_sdk_not_the_native_catalog() {
         "root mode must not render the native tool catalog: {prompt}"
     );
     assert!(prompt.ends_with("BASE"), "{prompt}");
+    // Two more builtin tools (`data_query`, `chart`) joined the root-mode
+    // signature list; 10,500 keeps the same "compact SDK" intent with room for
+    // the pair instead of a threshold that forces them to be hidden.
     assert!(
-        prompt.chars().count() < 10_000,
+        prompt.chars().count() < 10_500,
         "root prompt should stay compact (was {} characters)",
         prompt.chars().count()
     );
@@ -3168,8 +3171,11 @@ fn every_builtin_search_pack_stays_within_its_prefix_budget() {
     let base = scratch("prefix-budget");
     let workspace = base.to_string_lossy().to_string();
     let set = search_fixture();
+    // `general` carries both `data_query` and `chart` in its core list so a
+    // spreadsheet or chart request does not have to spend a tool_search step
+    // first; the byte budget below is what keeps that growth honest.
     for (slug, max_tools, max_tools_bytes) in [
-        ("general", 17, 24_000usize),
+        ("general", 18, 24_000usize),
         ("coding", 14, 22_000),
         ("writing", 10, 16_000),
     ] {

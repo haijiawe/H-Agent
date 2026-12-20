@@ -110,6 +110,8 @@ mod tests {
             "shell",
             "web_fetch",
             "data_inspect",
+            "data_query",
+            "chart",
         ] {
             assert!(
                 general.core.iter().any(|tool| tool == name),

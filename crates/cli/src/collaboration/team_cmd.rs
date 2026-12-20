@@ -39,7 +39,7 @@ flags:
   --model <name>       model for the workers (default: whatever the provider reads)
   --tools <spec>       which builtin tools the workers get: `read-only` (the
                        default: fs_read, fs_glob, fs_grep, repo_map, read_pdf,
-                       read_image, data_inspect), `none`, or a comma-separated
+                       read_image, data_inspect, data_query), `none`, or a comma-separated
                        list of builtin names (fs_read, fs_write, fs_edit, ...)
   --cancel-file <path> stop before starting further workers once this file exists;
                        a running worker is allowed to finish

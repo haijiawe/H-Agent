@@ -22,9 +22,14 @@ const EXIT_USAGE: i32 = 2;
 
 pub const USAGE: &str = "usage: h-agent market <command> [flags]
 
-Install plugin bundles from an index into <dataDir>/market. A bundle is a gzipped
+Install bundles from an index into <dataDir>/market. A bundle is a gzipped
 tarball; the index publishes its SHA-256 and the install refuses any tarball that
 does not match, so a truncated or edited download never reaches `bundles/`.
+
+A bundle carries a kind: a plugin (`plugin.json`), a skill (`SKILL.md`) or a
+workbench (`WORKBENCH.md`). The kind is recorded in the index entry so the loader
+that owns that directory finds it after install; an entry without `kind` is a
+plugin, the only kind that existed before the field did.
 
 commands:
   list                 show the installed bundles and their versions
@@ -32,7 +37,7 @@ commands:
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
   verify [name]        report files whose digest no longer matches
-  pack <dir>           pack a plugin directory into a bundle tarball
+  pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
 flags:
   --json               machine-readable output
@@ -44,6 +49,8 @@ flags:
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
+  --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
+  --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
   --os <os>            `pack`: target os for a native build (windows/linux/darwin)
   --arch <arch>        `pack`: target arch for a native build (amd64/arm64)
   -h, --help           this message
@@ -62,6 +69,8 @@ const VALUE_FLAGS: &[&str] = &[
     "index",
     "out",
     "base-url",
+    "kind",
+    "version",
     "os",
     "arch",
     "trusted-keys",
@@ -76,6 +85,8 @@ struct Options {
     force: bool,
     out: String,
     base_url: String,
+    kind: String,
+    version: String,
     os: String,
     arch: String,
     require_signature: bool,
@@ -131,6 +142,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "index" => opt.index = parser.value(&flag)?,
             "out" => opt.out = parser.value(&flag)?,
             "base-url" => opt.base_url = parser.value(&flag)?,
+            "kind" => opt.kind = parser.value(&flag)?,
+            "version" => opt.version = parser.value(&flag)?,
             "os" => opt.os = parser.value(&flag)?,
             "arch" => opt.arch = parser.value(&flag)?,
             "require-signature" if flag.inline.is_none() => opt.require_signature = true,
@@ -567,27 +580,214 @@ fn verify(
     }
 }
 
-/// Pack a plugin directory into a bundle tarball, and optionally an index entry.
+/// What `pack` learned about a directory before tarring it up.
+struct PackMeta {
+    name: String,
+    version: String,
+    description: String,
+}
+
+/// The `--kind` value, checked against the market's closed set.
+fn requested_kind(opt: &Options) -> std::result::Result<Option<&'static str>, String> {
+    let text = opt.kind.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    for kind in h_agent_market::KNOWN_KINDS {
+        if kind == text {
+            return Ok(Some(kind));
+        }
+    }
+    Err(format!(
+        "--kind {text:?} is not one of {}",
+        h_agent_market::KNOWN_KINDS.join(", ")
+    ))
+}
+
+/// Which kind a directory holds, read from the file that marks each one.
+fn detect_kind(dir: &Path) -> Option<&'static str> {
+    if dir.join("plugin.json").is_file() {
+        Some("plugin")
+    } else if dir.join("SKILL.md").is_file() {
+        Some("skill")
+    } else if dir.join("WORKBENCH.md").is_file() {
+        Some("workbench")
+    } else {
+        None
+    }
+}
+
+/// Read name, version and description for `kind` from the directory's own files.
+///
+/// A plugin's manifest already carries all three. A skill's `SKILL.md` and a
+/// workbench's `WORKBENCH.md` carry a name and description in frontmatter but no
+/// version, so the version comes from `--version` and defaults to `0.1.0`. The
+/// directory is read through the same scanner the loader uses, so `pack` refuses
+/// a skill or workbench the host would afterwards refuse to load.
+fn bundle_meta(
+    dir: &Path,
+    kind: &'static str,
+    opt: &Options,
+) -> std::result::Result<PackMeta, String> {
+    let explicit = opt.version.trim();
+    let version_or = |default: &str| {
+        if explicit.is_empty() {
+            default.to_string()
+        } else {
+            explicit.to_string()
+        }
+    };
+    match kind {
+        "plugin" => {
+            let manifest =
+                h_agent_plugin::manifest::read(dir).map_err(|err| err.message().to_string())?;
+            Ok(PackMeta {
+                name: manifest.name,
+                version: manifest.version,
+                description: manifest.description,
+            })
+        }
+        "skill" => {
+            if !dir.join("SKILL.md").is_file() {
+                return Err(format!("{} has no SKILL.md", dir.display()));
+            }
+            let parent = dir
+                .parent()
+                .ok_or_else(|| format!("{} has no parent directory", dir.display()))?;
+            let leaf = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let set = h_agent_skill::scan(std::slice::from_ref(&parent.to_path_buf()))
+                .map_err(|err| format!("skill scan failed: {err}"))?;
+            let skill = set
+                .skills
+                .iter()
+                .find(|skill| {
+                    Path::new(&skill.dir)
+                        .file_name()
+                        .is_some_and(|name| name.to_string_lossy().as_ref() == leaf.as_str())
+                })
+                .ok_or_else(|| {
+                    let why = if set.skipped.is_empty() {
+                        format!("{} is not a skill directory", dir.display())
+                    } else {
+                        set.skipped.join("; ")
+                    };
+                    format!("cannot pack {} as a skill: {why}", dir.display())
+                })?;
+            if !h_agent_market::index::is_safe_name(&skill.name) {
+                return Err(format!(
+                    "skill name {:?} is not a safe bundle name ([a-z0-9][a-z0-9._-]*, at most 64 characters)",
+                    skill.name
+                ));
+            }
+            if skill.description.trim().is_empty() {
+                return Err(format!(
+                    "skill {:?} has no description in its SKILL.md frontmatter; an index entry needs one",
+                    skill.name
+                ));
+            }
+            Ok(PackMeta {
+                name: skill.name.clone(),
+                version: version_or("0.1.0"),
+                description: skill.description.clone(),
+            })
+        }
+        "workbench" => {
+            if !dir.join("WORKBENCH.md").is_file() {
+                return Err(format!("{} has no WORKBENCH.md", dir.display()));
+            }
+            let parent = dir
+                .parent()
+                .ok_or_else(|| format!("{} has no parent directory", dir.display()))?;
+            let leaf = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let set = h_agent_workbench::scan(parent)
+                .map_err(|err| format!("workbench scan failed: {}", err.message()))?;
+            let pack = set.get(&leaf).ok_or_else(|| {
+                format!(
+                    "cannot pack {} as a workbench: no WORKBENCH.md declares slug {leaf:?}",
+                    dir.display()
+                )
+            })?;
+            if !h_agent_market::index::is_safe_name(&pack.slug) {
+                return Err(format!(
+                    "workbench slug {:?} is not a safe bundle name",
+                    pack.slug
+                ));
+            }
+            if pack.description.trim().is_empty() {
+                return Err(format!(
+                    "workbench {:?} has no description in its WORKBENCH.md frontmatter; an index entry needs one",
+                    pack.slug
+                ));
+            }
+            Ok(PackMeta {
+                name: pack.slug.clone(),
+                version: version_or("0.1.0"),
+                description: pack.description.clone(),
+            })
+        }
+        other => Err(format!("unknown bundle kind {other:?}")),
+    }
+}
+
+/// Pack a plugin, skill or workbench directory into a bundle tarball, and
+/// optionally an index entry.
 ///
 /// This is the producer step that closes the loop `new -> pack -> install`: the
 /// tarball is written with the market's own codec, so the digest printed here is
 /// the one `install` will verify, by construction rather than by a second
-/// implementation agreeing with the first.
+/// implementation agreeing with the first. The kind is recorded in the entry so
+/// the loader that owns the directory (plugin host, skill scanner, workbench
+/// scanner) picks it up once installed.
 fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(dir) = positional.first() else {
-        let _ = writeln!(stderr, "h-agent market: pack needs a plugin directory");
+        let _ = writeln!(stderr, "h-agent market: pack needs a bundle directory");
         return EXIT_USAGE;
     };
-    let dir = PathBuf::from(dir);
-    let manifest = match h_agent_plugin::manifest::read(&dir) {
-        Ok(manifest) => manifest,
+    let dir = match std::fs::canonicalize(dir) {
+        Ok(dir) if dir.is_dir() => dir,
+        Ok(_) => {
+            let _ = writeln!(stderr, "h-agent market: {dir} is not a directory");
+            return EXIT_FAILURE;
+        }
         Err(err) => {
-            let _ = writeln!(stderr, "h-agent market: {}", err.message());
+            let _ = writeln!(stderr, "h-agent market: cannot read {dir}: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    let kind = match requested_kind(opt) {
+        Ok(Some(kind)) => kind,
+        Ok(None) => match detect_kind(&dir) {
+            Some(kind) => kind,
+            None => {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent market: {} holds no plugin.json, SKILL.md or WORKBENCH.md; pass --kind only when one of those files is present",
+                    dir.display()
+                );
+                return EXIT_FAILURE;
+            }
+        },
+        Err(message) => {
+            let _ = writeln!(stderr, "h-agent market: {message}");
+            return EXIT_USAGE;
+        }
+    };
+    let meta = match bundle_meta(&dir, kind, opt) {
+        Ok(meta) => meta,
+        Err(message) => {
+            let _ = writeln!(stderr, "h-agent market: {message}");
             return EXIT_FAILURE;
         }
     };
 
-    // A native build declares both os and arch; a source plugin declares neither.
+    // A native build declares both os and arch; a source plugin, a skill and a
+    // workbench declare neither. Only a plugin can have a native build.
     let os = opt.os.trim();
     let arch = opt.arch.trim();
     let platform = match (os.is_empty(), arch.is_empty()) {
@@ -619,6 +819,13 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
             return EXIT_USAGE;
         }
     };
+    if platform.is_some() && kind != "plugin" {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: a {kind} bundle is platform-independent; drop --os and --arch"
+        );
+        return EXIT_USAGE;
+    }
 
     let packed = match h_agent_market::pack_dir(&dir) {
         Ok(packed) => packed,
@@ -642,7 +849,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         Some((os, arch)) => format!("-{os}-{arch}"),
         None => String::new(),
     };
-    let filename = format!("{}-{}{}.tar.gz", manifest.name, manifest.version, suffix);
+    let filename = format!("{}-{}{}.tar.gz", meta.name, meta.version, suffix);
     let tarball_path = out.join(&filename);
     if let Err(err) = std::fs::write(&tarball_path, &packed.tarball) {
         let _ = writeln!(
@@ -661,9 +868,9 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
         None
     } else {
         let bundle = Bundle {
-            name: manifest.name.clone(),
-            version: manifest.version.clone(),
-            description: manifest.description.clone(),
+            name: meta.name.clone(),
+            version: meta.version.clone(),
+            description: meta.description.clone(),
             author: None,
             keywords: None,
             homepage: None,
@@ -676,6 +883,7 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
             // `pack` produces bytes, it does not claim authorship: whoever signs
             // the release adds `signature` to the entry by hand.
             signature: None,
+            kind: Some(kind.to_string()),
         };
         match merge_index_entry(&out, bundle) {
             Ok(path) => Some(path),
@@ -689,8 +897,9 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
             stderr,
             "h-agent market",
             &serde_json::json!({
-                "name": manifest.name,
-                "version": manifest.version,
+                "name": meta.name,
+                "version": meta.version,
+                "kind": kind,
                 "tarball": tarball_path.display().to_string(),
                 "sha256": packed.sha256,
                 "size": packed.size,
@@ -703,10 +912,11 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
     let _ = writeln!(
         stdout,
         "packed {} {} ({} file(s))",
-        manifest.name,
-        manifest.version,
+        meta.name,
+        meta.version,
         packed.files.len()
     );
+    let _ = writeln!(stdout, "  kind   {kind}");
     let _ = writeln!(stdout, "  {}", tarball_path.display());
     let _ = writeln!(stdout, "  sha256 {}", packed.sha256);
     let _ = writeln!(stdout, "  size   {}", packed.size);
@@ -1063,5 +1273,121 @@ mod tests {
         let (code, _stdout, stderr) = run_market(&["list", "--nope"]);
         assert_eq!(code, 2);
         assert!(stderr.contains("unknown flag --nope"), "{stderr}");
+    }
+
+    /// A minimal skill directory: SKILL.md frontmatter plus one attachment.
+    fn skill_dir(root: &Path, name: &str) -> PathBuf {
+        let dir = root.join("skills").join(name);
+        std::fs::create_dir_all(dir.join("references")).expect("skill dir");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: a test skill\n---\n\n# {name}\n"),
+        )
+        .expect("write SKILL.md");
+        std::fs::write(dir.join("references").join("guide.md"), "guide\n").expect("write guide");
+        dir
+    }
+
+    #[test]
+    fn pack_detects_a_skill_records_the_kind_and_installs_it() {
+        let root = scratch("pack-skill");
+        let dir = skill_dir(&root, "helper");
+        let out = root.join("dist");
+        let (code, stdout, stderr) = run_market(&[
+            "pack",
+            &dir.display().to_string(),
+            "--version",
+            "1.2.0",
+            "--out",
+            &out.display().to_string(),
+            "--base-url",
+            "https://example.invalid/skills",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.contains("packed helper 1.2.0"), "{stdout}");
+        assert!(stdout.contains("kind   skill"), "{stdout}");
+
+        let index =
+            h_agent_market::Index::parse(&std::fs::read(out.join("index.json")).expect("index"))
+                .expect("index parses");
+        let bundle = index.resolve("helper", "1.2.0").expect("resolve");
+        assert_eq!(bundle.kind.as_deref(), Some("skill"));
+        let tarball = std::fs::read(out.join("helper-1.2.0.tar.gz")).expect("tarball");
+        let store = h_agent_market::Store::new(root.join("market"));
+        let installed = h_agent_market::install_bytes(&store, bundle, &tarball)
+            .expect("install the packed skill");
+        assert!(installed.files.iter().any(|file| file == "SKILL.md"));
+        assert!(installed
+            .files
+            .iter()
+            .any(|file| file == "references/guide.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_detects_a_workbench_and_keeps_it_platform_independent() {
+        let root = scratch("pack-workbench");
+        let dir = root.join("packs").join("product");
+        std::fs::create_dir_all(&dir).expect("workbench dir");
+        std::fs::write(
+            dir.join("WORKBENCH.md"),
+            "---\nslug: product\nname: Product\ntools: [\"*\"]\ndescription: a test workbench\n---\n\n你是产品经理。\n",
+        )
+        .expect("write WORKBENCH.md");
+        let out = root.join("dist");
+        let out_str = out.display().to_string();
+        let dir_str = dir.display().to_string();
+
+        // A workbench is platform-independent; declaring a platform on one is a
+        // usage error.
+        let (code, _stdout, stderr) = run_market(&[
+            "pack", &dir_str, "--os", "linux", "--arch", "amd64", "--out", &out_str,
+        ]);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(stderr.contains("platform-independent"), "{stderr}");
+
+        let (code, stdout, stderr) = run_market(&[
+            "pack",
+            &dir_str,
+            "--version",
+            "0.2.0",
+            "--out",
+            &out_str,
+            "--base-url",
+            "https://example.invalid/packs",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.contains("packed product 0.2.0"), "{stdout}");
+        let index =
+            h_agent_market::Index::parse(&std::fs::read(out.join("index.json")).expect("index"))
+                .expect("index parses");
+        let bundle = index.resolve("product", "0.2.0").expect("resolve");
+        assert_eq!(bundle.kind.as_deref(), Some("workbench"));
+        let tarball = std::fs::read(out.join("product-0.2.0.tar.gz")).expect("tarball");
+        let store = h_agent_market::Store::new(root.join("market"));
+        let installed = h_agent_market::install_bytes(&store, bundle, &tarball)
+            .expect("install the packed workbench");
+        assert!(installed.files.iter().any(|file| file == "WORKBENCH.md"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_refuses_an_unknown_kind_and_a_kind_the_directory_does_not_hold() {
+        let root = scratch("pack-kind");
+        let dir = skill_dir(&root, "helper");
+        let dir_str = dir.display().to_string();
+        let out_str = root.join("dist").display().to_string();
+        let (code, _stdout, stderr) =
+            run_market(&["pack", &dir_str, "--kind", "theme", "--out", &out_str]);
+        assert_eq!(code, 2, "{stderr}");
+        assert!(stderr.contains("--kind \"theme\""), "{stderr}");
+
+        // Declaring a workbench for a directory with no WORKBENCH.md fails
+        // rather than packing a bundle no workbench loader would find.
+        let (code, _stdout, stderr) =
+            run_market(&["pack", &dir_str, "--kind", "workbench", "--out", &out_str]);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("WORKBENCH.md"), "{stderr}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

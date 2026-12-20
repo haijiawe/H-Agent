@@ -7,7 +7,7 @@
 
 ### 5.1 内置工具
 
-本构建在本地无条件注册的固定十九件（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect` 只读本地文件，远端集合里没有它）：
+本构建在本地无条件注册的固定二十一件（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect`、`data_query` 与 `chart` 只在本地，远端集合里没有它们）：
 
 | 工具 | 做什么 |
 | --- | --- |
@@ -20,6 +20,8 @@
 | `read_image` | 把一张图片读进对话；可对一次工作区外读取请求审批 |
 | `read_pdf` | 提取 PDF 的文本层，可用 `pages` 选页、`max_chars` 限预算；加密文件拒绝，扫描件明确说没有文本；不做 OCR、解密或页面渲染 |
 | `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 UTF-8 CSV/TSV/JSON/Markdown 表，返回行列数、列名、推断类型、空值计数与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
+| `data_query` | 查询同一批 CSV/TSV/JSON/Markdown 表：`where` 过滤（`= != < <= > >= contains in empty not_empty`）、`groupBy` + `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`）、`select`、`sort`、`limit`/`offset`；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，每次最多返回 500 行；只读、不写文件，只在本地注册 |
+| `chart` | 纯 Rust 把柱状/折线/面积/饼图（`bar`/`line`/`area`/`pie`，数据来自内联 `labels`+`values`/`series` 或 `file`+`x`/`y`）或流程图（`flow`，有序 `steps` 画成带箭头的框）写成独立 SVG 文件；不启动浏览器、不依赖绘图库；只写一个新 `.svg`，已存在时除非 `overwrite:true` 否则拒绝；只在本地注册 |
 | `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |
@@ -314,7 +316,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 | 专家 / 团队 | Markdown 写的名册，描述一个 persona 或一组 persona | `h-agent expert list|show` |
 | MCP | 外部工具服务器，stdio 与 Streamable HTTP 两种传输 | 配置 `mcp.servers` |
 | 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
-| 市场 | 带摘要校验的安装、能发现篡改的卸载 | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
+| 市场 | 带摘要校验的安装、能发现篡改的卸载；插件/技能/工作台三类 bundle | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
 
 `skill` 工具用一份 schema 暴露所有已装技能：描述里列出最多 24 个技能的名字与一句话简介
 （`{"list": true}` 可随时列出完整名册）；`{"name": ...}` 加载正文，并在末尾附上
@@ -326,7 +328,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 
 #### 市场：本地插件包
 
-`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。
+`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。索引条目的 `kind` 声明它是插件（`plugin.json`）、技能（`SKILL.md`）还是工作台（`WORKBENCH.md`），缺省是插件；安装后对应的加载器会从 `<dataDir>/market/bundles` 发现它。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。
 
 设置页把能力拆成五节：「能力总览」只读汇总，「技能」「MCP」「插件市场」各自独立，最后是「开发示例」。四节顶部有一条「开发」导航，可以在技能、MCP、插件、开发指南之间直接切换；每个面板都带示例：技能给出代码审查、自我进化复盘、文档交付三个可编辑模板，MCP 给出文件系统、记忆、顺序思考和一个自写服务器的配置起点，插件市场给出 `plugin new` 脚手架命令。开发示例把工具、插件、页面三个最小样例和可点击的状态控件放在同一页，方便照着扩展。示例只填表单或展示本地代码，不安装、不连接、不写盘，点保存前仍可逐字段修改。
 

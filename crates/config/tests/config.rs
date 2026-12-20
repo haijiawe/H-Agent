@@ -1259,3 +1259,34 @@ fn workspace_skill_roots_are_off_by_default_and_only_name_directories_that_exist
     fs::create_dir_all(&bare).expect("bare");
     assert_eq!(config.skill_roots_for(&bare), vec![configured]);
 }
+
+#[test]
+fn skill_roots_include_market_bundles_only_once_that_directory_exists() {
+    let dir = TempDir::new("skill-roots-market");
+    let data = dir.path.join("data");
+    fs::create_dir_all(&data).expect("data dir");
+    let configured = dir.path.join("configured");
+    fs::create_dir_all(&configured).expect("configured root");
+    let path = dir.file(
+        "config.json",
+        &format!(
+            r#"{{"dataDir":"{}","skills":{{"roots":["{}"]}}}}"#,
+            data.to_string_lossy().replace('\\', "\\\\"),
+            configured.to_string_lossy().replace('\\', "\\\\")
+        ),
+    );
+    let config = load(&path);
+    assert_eq!(
+        config.skill_roots(),
+        vec![configured.to_string_lossy().into_owned()],
+        "no bundles directory yet: the configured root alone"
+    );
+
+    // Installing any bundle creates `<dataDir>/market/bundles`; from then on it
+    // is a skill root, last, so installed skills are offered without a flag.
+    let bundles = data.join("market").join("bundles");
+    fs::create_dir_all(&bundles).expect("bundles dir");
+    let roots = config.skill_roots();
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    assert_eq!(roots[1], bundles.to_string_lossy());
+}

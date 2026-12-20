@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{
     invalid_with, refuse_with, unsupported_with, ERR_AMBIGUOUS_PLATFORM, ERR_AMBIGUOUS_STAR,
-    ERR_BUNDLE_NAME, ERR_BUNDLE_PLATFORM, ERR_BUNDLE_VERSION, ERR_DUPLICATE_BUNDLE,
-    ERR_INDEX_VERSION, ERR_NO_BUILD_FOR_PLATFORM, ERR_RANGE_REQUIREMENT, ERR_SHA256_SHAPE,
-    ERR_SIZE, ERR_TARBALL_URL, ERR_UNKNOWN_ARCH, ERR_UNKNOWN_NAME, ERR_UNKNOWN_OS,
-    ERR_UNKNOWN_VERSION,
+    ERR_BUNDLE_KIND, ERR_BUNDLE_NAME, ERR_BUNDLE_PLATFORM, ERR_BUNDLE_VERSION,
+    ERR_DUPLICATE_BUNDLE, ERR_INDEX_VERSION, ERR_NO_BUILD_FOR_PLATFORM, ERR_RANGE_REQUIREMENT,
+    ERR_SHA256_SHAPE, ERR_SIZE, ERR_TARBALL_URL, ERR_UNKNOWN_ARCH, ERR_UNKNOWN_NAME,
+    ERR_UNKNOWN_OS, ERR_UNKNOWN_VERSION,
 };
 use crate::hash::is_sha256_hex;
 
@@ -37,6 +37,16 @@ pub const KNOWN_OS: [&str; 3] = ["windows", "linux", "darwin"];
 
 /// The `arch` values an index may declare, again matching the release matrix.
 pub const KNOWN_ARCH: [&str; 2] = ["amd64", "arm64"];
+
+/// The `kind` values an index may declare.
+///
+/// The kind says which discovery rule finds an installed bundle directory:
+/// `plugin` holds `plugin.json` (and is what an entry without `kind` means, so
+/// every index written before the field existed keeps its meaning), `skill`
+/// holds `SKILL.md`, `workbench` holds `WORKBENCH.md`. The installer stores
+/// files the same way for all three; loaders read this field to decide whether
+/// the directory is theirs.
+pub const KNOWN_KINDS: [&str; 3] = ["plugin", "skill", "workbench"];
 
 /// A platform an install can ask for.
 ///
@@ -127,6 +137,14 @@ pub struct Bundle {
     /// without one. See [`crate::signature`] for the signed text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<crate::signature::Signature>,
+    /// What the bundle carries, from [`KNOWN_KINDS`]. Absent means `plugin`,
+    /// the only kind that existed before the field did.
+    ///
+    /// A string rather than a closed enum on purpose: an index written by a
+    /// newer publisher that adds a kind must be refused by `validate`, not by
+    /// serde with a message that does not name the allowed set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl Bundle {
@@ -480,6 +498,17 @@ fn validate_bundle(bundle: &mut Bundle, position: usize) -> Result<()> {
             format!("bundles[{position}] has {:?}", bundle.tarball),
         ));
     }
+    if let Some(kind) = &bundle.kind {
+        if !KNOWN_KINDS.contains(&kind.as_str()) {
+            return Err(refuse_with(
+                ERR_BUNDLE_KIND,
+                format!(
+                    "bundles[{position}].kind {kind:?} is not one of {}",
+                    KNOWN_KINDS.join(", ")
+                ),
+            ));
+        }
+    }
     match (&bundle.os, &bundle.arch) {
         (None, None) => {}
         (Some(os), Some(arch)) => {
@@ -590,6 +619,7 @@ mod tests {
             os: None,
             arch: None,
             signature: None,
+            kind: None,
         }
     }
 
@@ -616,6 +646,32 @@ mod tests {
         assert!(index.bundles[0].author.is_none());
         assert!(index.bundles[0].keywords.is_none());
         assert!(index.bundles[0].engines.is_none());
+        assert!(
+            index.bundles[0].kind.is_none(),
+            "an entry without kind keeps meaning plugin"
+        );
+    }
+
+    #[test]
+    fn a_known_kind_parses_and_an_unknown_one_is_refused() {
+        for kind in KNOWN_KINDS {
+            let mut bundle = valid_bundle("alpha", "1.0.0");
+            bundle.kind = Some(kind.to_string());
+            let index = Index::parse(&document(&[bundle])).expect("known kind");
+            assert_eq!(index.bundles[0].kind.as_deref(), Some(kind));
+        }
+        let mut bundle = valid_bundle("alpha", "1.0.0");
+        bundle.kind = Some("theme".to_string());
+        let err = Index::parse(&document(&[bundle])).unwrap_err();
+        assert!(err.to_string().starts_with(ERR_BUNDLE_KIND), "{err}");
+        // A known kind is serialized; an absent one is omitted, so an old entry
+        // keeps its exact JSON shape.
+        let mut plugin = valid_bundle("alpha", "1.0.0");
+        plugin.kind = Some("plugin".to_string());
+        let json = serde_json::to_string(&plugin).expect("encode");
+        assert!(json.contains("\"kind\":\"plugin\""), "{json}");
+        let json = serde_json::to_string(&valid_bundle("alpha", "1.0.0")).expect("encode");
+        assert!(!json.contains("\"kind\""), "{json}");
     }
 
     #[test]

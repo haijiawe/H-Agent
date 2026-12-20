@@ -68,7 +68,9 @@ JSON-RPC 2.0，一行一个对象，UTF-8，`\n` 结尾。协议写在 `PROTOCOL
 
 一个宿主可以读**多个根**（`add_root`）：插件要么被手工放进 `<dataDir>/plugins`，要么被
 `h-agent market install` 解到 `<dataDir>/market/bundles`，两条路装出来的都是插件，宿主必须
-都看得见，否则 market 那句"install plugin bundles"就止于一个没人加载的目录。CLI 的
+都看得见，否则 market 那句"install plugin bundles"就止于一个没人加载的目录。market bundles
+目录里也可能放着 `kind: skill` / `kind: workbench` 的 bundle——它们没有 `plugin.json`，
+`discover` 只读 `plugin.json`，自然不会把它们当成插件。CLI 的
 `host_of` 与 chat/web 接线都把 market 的 bundles 目录加成第二个根。**同名出现在两个根里
 会被拒绝而不是按顺序挑一个**：两份目录可能是不同的代码，跑错那份比起不来更糟——discover
 把两份都撤下、报一条点名两条路径的冲突，`load` 随之拒绝。缺失的第二个根不是错误（多数机器

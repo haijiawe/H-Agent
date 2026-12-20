@@ -35,12 +35,12 @@ use std::time::Duration;
 use h_agent_core::Result;
 
 use crate::error::{
-    conflict_with, invalid_with, not_found_with, refuse_with, ERR_EMPTY_BUNDLE, ERR_EXTRA_FILES,
-    ERR_FILE_MODIFIED, ERR_NOT_INSTALLED, ERR_UNSAFE_PATH,
+    conflict_with, invalid_with, not_found_with, refuse_with, ERR_BUNDLE_KIND, ERR_EMPTY_BUNDLE,
+    ERR_EXTRA_FILES, ERR_FILE_MODIFIED, ERR_NOT_INSTALLED, ERR_UNSAFE_PATH,
 };
 use crate::gzip::{gunzip, is_gzip};
 use crate::hash::sha256_hex;
-use crate::index::{is_safe_name, is_safe_version, Bundle};
+use crate::index::{is_safe_name, is_safe_version, Bundle, KNOWN_KINDS};
 use crate::signature::SignaturePolicy;
 use crate::store::{digest_of_file, now_rfc3339, InstalledFile, InstalledRecord, Store};
 use crate::tar::parse_tar;
@@ -108,6 +108,17 @@ pub fn install_with(
             format!("{:?} is not a plain version", bundle.version),
         ));
     }
+    if let Some(kind) = &bundle.kind {
+        if !KNOWN_KINDS.contains(&kind.as_str()) {
+            return Err(refuse_with(
+                ERR_BUNDLE_KIND,
+                format!(
+                    "{kind:?} is not one of {}; declare a known kind or leave it absent",
+                    KNOWN_KINDS.join(", ")
+                ),
+            ));
+        }
+    }
 
     store.ensure_absent(&bundle.name)?;
     store.ensure_no_stray_directory(&bundle.name)?;
@@ -131,6 +142,25 @@ pub fn install_with(
             ERR_EMPTY_BUNDLE,
             format!("{} {} has no files", bundle.name, bundle.version),
         ));
+    }
+    // A bundle's kind names the discovery rule that finds it after install: a
+    // skill is a directory with `SKILL.md`, a workbench one with
+    // `WORKBENCH.md`. An archive that declares one of those kinds without its
+    // marker file would land as a directory no loader ever scans, so it is
+    // refused while nothing has been unpacked. Plugins are left to the plugin
+    // host, which already reads the manifest and reports a bad one itself.
+    if let Some(marker) = kind_marker(bundle.kind.as_deref()) {
+        if !archive.has_file(marker) {
+            return Err(refuse_with(
+                ERR_BUNDLE_KIND,
+                format!(
+                    "{} {} is declared {:?} but its tarball has no {marker} at the root",
+                    bundle.name,
+                    bundle.version,
+                    bundle.kind.as_deref().unwrap_or_default()
+                ),
+            ));
+        }
     }
 
     // 2. Extract aside. The staging name carries the process id so two installs
@@ -191,6 +221,15 @@ pub fn install_with(
         signed_by,
         files: unpacked.into_iter().map(|file| file.path).collect(),
     })
+}
+
+/// The root file a bundle of this kind must carry, when the kind promises one.
+fn kind_marker(kind: Option<&str>) -> Option<&'static str> {
+    match kind {
+        Some("skill") => Some("SKILL.md"),
+        Some("workbench") => Some("WORKBENCH.md"),
+        _ => None,
+    }
 }
 
 /// Download-free convenience: install the bytes of a tarball already in memory.
@@ -552,6 +591,7 @@ mod tests {
             os: None,
             arch: None,
             signature: None,
+            kind: None,
         }
     }
 
@@ -619,6 +659,37 @@ mod tests {
         assert_eq!(records[0].paths(), vec!["plugin.json", "lib/util.js"]);
         assert!(records[0].installed_at.ends_with('Z'));
         assert!(store.staging_dir().exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_declared_skill_or_workbench_must_carry_its_marker_file() {
+        let root = scratch("kind-marker");
+        let store = Store::new(&root);
+        // A tarball with only a plugin manifest, declared as a skill: refused
+        // before staging, naming the missing marker.
+        let bytes = tarball(&[("plugin.json", b"{}")]);
+        let path = write_tarball(&root, &bytes);
+        let mut bundle = bundle_for("alpha", "1.0.0", &bytes);
+        bundle.kind = Some("skill".to_string());
+        let err = install(&store, &bundle, &path).unwrap_err();
+        assert!(err.to_string().starts_with(ERR_BUNDLE_KIND), "{err}");
+        assert!(err.to_string().contains("SKILL.md"), "{err}");
+        assert!(!store.bundle_dir("alpha").exists());
+
+        // With the marker present the same declaration installs.
+        let bytes = tarball(&[("SKILL.md", b"---\nname: alpha\n---\n")]);
+        let path = write_tarball(&root, &bytes);
+        let mut bundle = bundle_for("alpha", "1.0.0", &bytes);
+        bundle.kind = Some("skill".to_string());
+        let installed = install(&store, &bundle, &path).expect("skill installs");
+        assert_eq!(installed.files, vec!["SKILL.md"]);
+
+        // A hand-built bundle with a kind this build does not know is refused.
+        let mut unknown = bundle_for("beta", "1.0.0", &bytes);
+        unknown.kind = Some("theme".to_string());
+        let err = install(&store, &unknown, &path).unwrap_err();
+        assert!(err.to_string().starts_with(ERR_BUNDLE_KIND), "{err}");
         let _ = fs::remove_dir_all(&root);
     }
 

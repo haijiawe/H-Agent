@@ -45,6 +45,11 @@ pub struct Packs {
     set: RwLock<Arc<Set>>,
     notes: RwLock<Vec<String>>,
     roots: Vec<PathBuf>,
+    /// `<dataDir>/market/bundles`, when the config names a data directory.
+    /// Scanned on every reload after the configured roots, because an installed
+    /// workbench bundle is updated by reinstalling it and must be seen without
+    /// a restart.
+    market_bundles: Option<PathBuf>,
 }
 
 impl Packs {
@@ -56,6 +61,7 @@ impl Packs {
             set: RwLock::new(Arc::new(set)),
             notes: RwLock::new(Vec::new()),
             roots: Vec::new(),
+            market_bundles: None,
         }
     }
 
@@ -96,7 +102,7 @@ impl Packs {
         if self.roots.is_empty() {
             return Vec::new();
         }
-        let (set, notes, failed) = scan_roots(&self.roots);
+        let (set, notes, failed) = scan_roots(&self.roots, self.market_bundles.as_deref());
         if !failed {
             *self
                 .set
@@ -111,7 +117,8 @@ impl Packs {
     }
 }
 
-/// Built-ins overlaid by the first non-empty configured root.
+/// Built-ins overlaid by the first non-empty configured root, then by any
+/// workbench bundle installed under `<dataDir>/market/bundles`.
 pub fn load(cfg: &Config) -> Packs {
     let roots: Vec<PathBuf> = cfg
         .workbench_roots()
@@ -119,15 +126,18 @@ pub fn load(cfg: &Config) -> Packs {
         .map(|root| PathBuf::from(root.trim()))
         .filter(|root| !root.as_os_str().is_empty())
         .collect();
-    let (set, notes, _) = scan_roots(&roots);
+    let market_bundles = (!cfg.data_dir.trim().is_empty())
+        .then(|| Path::new(&cfg.data_dir).join("market").join("bundles"));
+    let (set, notes, _) = scan_roots(&roots, market_bundles.as_deref());
     Packs {
         set: RwLock::new(Arc::new(set)),
         notes: RwLock::new(notes),
         roots,
+        market_bundles,
     }
 }
 
-fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
+fn scan_roots(roots: &[PathBuf], market_bundles: Option<&Path>) -> (Set, Vec<String>, bool) {
     let mut notes: Vec<String> = Vec::new();
     let mut failed = false;
     let mut set = match h_agent_workbench::builtin() {
@@ -154,6 +164,31 @@ fn scan_roots(roots: &[PathBuf]) -> (Set, Vec<String>, bool) {
             Err(err) => {
                 failed = true;
                 notes.push(format!("workbench: {}: {}", root.display(), err.message()));
+            }
+        }
+    }
+    // Installed workbench bundles live in `<dataDir>/market/bundles/<name>/WORKBENCH.md`
+    // beside plugin and skill bundles. They overlay the built-ins and the
+    // configured roots instead of joining the "first non-empty root wins" loop:
+    // the operator's own directory and an installed bundle can both contribute,
+    // and a reinstalled bundle replaces the pack whose slug it repeats. The
+    // workbench scanner only reads `WORKBENCH.md` files, so plugin and skill
+    // bundles sharing the directory are ignored.
+    if let Some(bundles) = market_bundles {
+        if bundles.is_dir() {
+            match h_agent_workbench::scan(bundles) {
+                Ok(found) if !found.is_empty() => {
+                    set = set.overlay(found);
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    failed = true;
+                    notes.push(format!(
+                        "workbench: {}: {}",
+                        bundles.display(),
+                        err.message()
+                    ));
+                }
             }
         }
     }
@@ -290,11 +325,12 @@ mod tests {
     }
 
     fn packs_at(root: &Path) -> Packs {
-        let (set, notes, _) = scan_roots(&[root.to_path_buf()]);
+        let (set, notes, _) = scan_roots(&[root.to_path_buf()], None);
         Packs {
             set: RwLock::new(Arc::new(set)),
             notes: RwLock::new(notes),
             roots: vec![root.to_path_buf()],
+            market_bundles: None,
         }
     }
 
@@ -320,6 +356,43 @@ mod tests {
             .expect("ptc info");
         assert!(info.ptc_root);
         assert!(info.plugins.iter().any(|id| id == "ptc-root"));
+    }
+
+    #[test]
+    fn a_workbench_bundle_installed_under_market_bundles_is_offered() {
+        let data = scratch("market-bundles");
+        let wb_root = data.join("workbenches");
+        std::fs::create_dir_all(&wb_root).expect("workbench root");
+        let bundle = data.join("market").join("bundles").join("marketprobe");
+        std::fs::create_dir_all(&bundle).expect("bundle dir");
+        std::fs::write(
+            bundle.join("WORKBENCH.md"),
+            "---\nslug: marketprobe\nname: Market Probe\ntools: [\"*\"]\ndescription: from the market\n---\n\n你是探针。\n",
+        )
+        .expect("write installed pack");
+        // Plugin and skill bundles share the directory; neither has a
+        // WORKBENCH.md, so the workbench scan passes them over.
+        let plugin = data.join("market").join("bundles").join("hello");
+        std::fs::create_dir_all(&plugin).expect("plugin dir");
+        std::fs::write(plugin.join("plugin.json"), "{}").expect("write plugin");
+
+        let mut cfg = Config {
+            data_dir: data.to_string_lossy().into_owned(),
+            ..Config::default()
+        };
+        cfg.workbench.roots = vec![wb_root.to_string_lossy().into_owned()];
+        let packs = load(&cfg);
+        let product = packs
+            .set()
+            .get("marketprobe")
+            .cloned()
+            .expect("installed workbench bundle is offered");
+        assert_eq!(product.description, "from the market");
+        assert!(
+            packs.set().get("general").is_some(),
+            "builtins stay reachable"
+        );
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

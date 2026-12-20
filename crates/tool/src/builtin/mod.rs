@@ -73,6 +73,9 @@ pub mod pdf;
 #[path = "data/mod.rs"]
 pub mod data;
 
+#[path = "charts/mod.rs"]
+pub mod charts;
+
 #[path = "web/browser.rs"]
 pub mod browser;
 #[path = "web/browser_session.rs"]
@@ -100,6 +103,7 @@ pub use browser_session::{
     BrowserSessionTool, SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING,
     SESSION_CODE_RUNTIME,
 };
+pub use charts::{ChartTool, CODE_CHART_EXISTS};
 pub use checkpoint::{
     CheckpointTool, CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT,
     CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
@@ -110,8 +114,8 @@ pub use computer::{
 };
 pub use danger::{dangerous, Dangerous};
 pub use data::{
-    DataInspectTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED, DEFAULT_SAMPLE_ROWS,
-    MAX_DATA_BYTES, MAX_SAMPLE_ROWS,
+    DataInspectTool, DataQueryTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED,
+    DEFAULT_SAMPLE_ROWS, MAX_DATA_BYTES, MAX_SAMPLE_ROWS,
 };
 pub use environment::{
     EnvironmentLoad, EnvironmentManifest, EnvironmentTool, RemoteEnvironmentTool,
@@ -380,6 +384,8 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(ReadPdfTool),
             Arc::new(ReadMediaTool),
             Arc::new(DataInspectTool),
+            Arc::new(DataQueryTool),
+            Arc::new(ChartTool),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(EnvironmentTool),

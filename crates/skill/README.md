@@ -21,7 +21,7 @@ gate: cargo test -p h-agent-skill --offline
 
 在 `root/*/SKILL.md` 发现技能——也就是每个给定根目录下的一层——并且只在被要求时才加载它们的正文。根目录缺失是警告而不是失败：扫描带着剩下的根继续，这样一条坏路径不能把其余的都藏起来。
 
-所有没能产出技能的东西都是数据：`Set::skipped` 与 `Set::warnings` 携带排好序的、给人读的原因。`Scan` 从不因为文件系统问题返回错误；`Skill::load` 会，因为一个要某个具体正文的调用方需要知道那次失败了。
+所有没能产出技能的东西都是数据：`Set::skipped` 与 `Set::warnings` 携带排好序的、给人读的原因。`Scan` 从不因为文件系统问题返回错误；`Skill::load` 会，因为一个要某个具体正文的调用方需要知道那次失败了。唯一的静默例外是同级存在 `plugin.json` 或 `WORKBENCH.md` 却没有 `SKILL.md` 的目录：`<dataDir>/market/bundles` 一个根里混放三种 bundle，那些目录不是坏技能，不记进 `skipped`。
 
 ## 目录
 

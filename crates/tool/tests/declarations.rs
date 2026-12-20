@@ -17,7 +17,7 @@ use h_agent_tool::builtin::{all, Options};
 fn reads_outside(name: &str) -> Option<bool> {
     Some(match name {
         "fs_read" | "fs_grep" | "fs_apply_patch" | "read_image" | "read_media" | "read_pdf"
-        | "shell" | "data_inspect" | "worktree" => true,
+        | "shell" | "data_inspect" | "data_query" | "chart" | "worktree" => true,
         "fs_write" | "fs_edit" | "fs_glob" | "todo_write" | "present" | "progress" | "verify"
         | "checkpoint" | "environment" | "repo_map" => false,
         _ => return None,

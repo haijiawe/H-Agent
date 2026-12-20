@@ -48,7 +48,7 @@ verify 的 `truncated` 传上去，另一份没传。）折叠结果的规则在
 `h_agent_tool::Result::with_auto_verify`，`crates/tool/tests/auto_verify.rs` 钉住了它：
 缺清单记 `ran:false`、有输出才贴 `[auto verify]`、验证失败不改写编辑成功。
 
-**第 2 步漏了会怎样**：这份代码里真出过一次。`data_inspect` 在默认 19 个工具里，也在
+**第 2 步漏了会怎样**：这份代码里真出过一次。`data_inspect` 在默认 21 个工具里，也在
 能力包和 CLI 清单里，唯独不在 `DECLARED` 表上——于是 read-only 和 workspace-write 两种
 模式下它没有规则、每次调用被兜底 deny：模型看得见、点了永远失败，而没有任何测试报错。
 现在 `every_wired_builtin_has_a_class_and_a_pinned_decision` 把三张表绑在一起：

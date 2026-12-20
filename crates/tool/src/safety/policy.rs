@@ -373,6 +373,10 @@ const DECLARED: &[(&str, Class, &str)] = &[
     // fallback: the tool was advertised and never ran. The table is the gate,
     // so a builtin that is not on it is not a tool yet.
     ("data_inspect", Class::Read, ""),
+    ("data_query", Class::Read, ""),
+    // `chart` renders an SVG and writes it to a workspace path; like fs_write,
+    // the sandbox and the tool's own path guard own where that write lands.
+    ("chart", Class::Write, PATH_ANY),
     ("present", Class::Bookkeeping, ""),
     ("environment", Class::Bookkeeping, ""),
     ("session_trace", Class::Bookkeeping, ""),

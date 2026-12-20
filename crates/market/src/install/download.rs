@@ -253,6 +253,7 @@ mod tests {
             os: None,
             arch: None,
             signature: None,
+            kind: None,
         }
     }
 

@@ -193,6 +193,18 @@ fn scan_dir(fs: &dyn Fs, dir: &str, set: &mut Set, providers: &mut BTreeMap<Stri
             if matches!(fs.metadata(Path::new(&disabled)), Ok(meta) if !meta.is_dir) {
                 return;
             }
+            // A directory that is plainly another kind of market bundle -- a
+            // plugin (`plugin.json`) or a workbench (`WORKBENCH.md`) -- is not a
+            // skill somebody forgot to finish, so it is passed over without a
+            // diagnostic. One `<dataDir>/market/bundles` root holds every kind
+            // of installed bundle; without this every plugin would be reported
+            // as a skipped skill on every scan.
+            for marker in ["plugin.json", "WORKBENCH.md"] {
+                let sibling = format!("{dir}/{marker}");
+                if matches!(fs.metadata(Path::new(&sibling)), Ok(meta) if !meta.is_dir) {
+                    return;
+                }
+            }
             set.skipped.push(format!("{dir}: no SKILL.md"));
             return;
         }
@@ -728,6 +740,19 @@ mod tests {
                 seam: Seam::None,
                 want_skills: vec![],
                 want_skipped: vec!["{base}/root/empty: no SKILL.md"],
+                want_warnings: vec![],
+            },
+            ScanCase {
+                name: "another bundle kind is passed over, not reported as a skipped skill",
+                files: vec![
+                    ("root/plug/plugin.json", "{}".to_string()),
+                    ("root/pack/WORKBENCH.md", "---\nslug: pack\n---\n".to_string()),
+                ],
+                dirs: vec![],
+                roots: vec!["root"],
+                seam: Seam::None,
+                want_skills: vec![],
+                want_skipped: vec![],
                 want_warnings: vec![],
             },
             ScanCase {

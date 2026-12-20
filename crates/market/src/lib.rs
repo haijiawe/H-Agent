@@ -79,7 +79,8 @@ pub use error::*;
 pub use gzip::{gunzip, is_gzip};
 pub use hash::{is_sha256_hex, sha256_hex};
 pub use index::{
-    host_platform, Bundle, Engines, Index, Platform, INDEX_VERSION, KNOWN_ARCH, KNOWN_OS,
+    host_platform, Bundle, Engines, Index, Platform, INDEX_VERSION, KNOWN_ARCH, KNOWN_KINDS,
+    KNOWN_OS,
 };
 pub use inflate::inflate;
 pub use install::{

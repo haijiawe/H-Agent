@@ -21,8 +21,8 @@ use crate::descriptor::ToolFilter;
 ///
 /// Every name here only reads: nothing creates, edits, deletes, executes or
 /// talks to the network. `read_image` / `read_pdf` / `data_inspect` decode and
-/// describe a file the model explicitly opened; they never list the workspace
-/// on their own.
+/// describe a file the model explicitly opened; `data_query` filters, groups
+/// and aggregates such a table; they never list the workspace on their own.
 pub const READ_ONLY: &[&str] = &[
     "fs_read",
     "fs_glob",
@@ -31,6 +31,7 @@ pub const READ_ONLY: &[&str] = &[
     "read_pdf",
     "read_image",
     "data_inspect",
+    "data_query",
 ];
 
 /// The tool names this process can actually build from `builtin::all`.

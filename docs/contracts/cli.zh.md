@@ -365,15 +365,15 @@ stdout/stderr 的分工是契约：
 退出 `1`，而不是回退到一个空路径。同一个值被传给 agent（记录在 `session/start` 里）和工具
 执行器。
 
-本地无论什么配置都注册十九个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
-`read_image`、`read_pdf`、`read_media`、`data_inspect`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint` 与 `repo_map`。
+本地无论什么配置都注册二十一个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
+`read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map` 与 `chart`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
 加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
-`pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
+`pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`data_inspect`、`data_query` 与 `chart` 只在本地，所以同样缺席；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
 checkout 在远端 `.h-agent/worktrees/<name>`，但 `fs_*` 的活动根不变，模型要用 `shell` 进入它。
 远端 `present` 仍把记录追加到本地 data directory 的 manifest，记录路径是 `host:/workspace/...`，
 并带 `remote {target, workspace}`，交付面板据此通过同一条远端文件面打开它。流水线随后再加上
@@ -409,15 +409,16 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 能做什么。一个坏的 `caFile` 会让 `web_fetch` 和 `web_search` 缺席，并往 stderr 写一条警告。
 
 `--json` 的 `tools` 是所宣告的一切的排序名字列表，桥接包含在内。一个配置坏了的 MCP 服务器或
-技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那十九个无条件
+技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那二十一个无条件
 工具、受执行器门控的 `job`、搭在会话日志上的那四个工具、条件式平台工具，以及 `skill` 与
 `subagent` 两个桥接的策略。
 
 | 工具 | 沙箱策略 `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`read_image`、`read_pdf`、`read_media`、`repo_map` | allow | allow | allow |
+| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`data_query`、`read_image`、`read_pdf`、`read_media`、`repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`、`fs_edit`、`fs_apply_patch` | deny | allow，但仅限工作区内部 | allow |
+| `chart` | deny | allow，但仅限工作区内部 | allow |
 | `checkpoint` | deny | allow | allow |
 | `todo_write` | deny | allow | allow |
 | `progress` | allow | allow | allow |
@@ -698,7 +699,7 @@ flag：
 | 9 | `lsp` | 只看 LSP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃时是 `warn`，`ok` 时列出被接受的名字。 |
 | 10 | `proxy` | HTTP(S) 代理环境变量，如果有。 |
 | 11 | `pty` | PTY 可用性。Windows 报 `ok`（ConPTY 已接线），Linux/macOS 报 `ok`（POSIX `openpty` 已接线），其他平台报 `warn`；两边都只在 `full-access` 注册工具。 |
-| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写与 PPTX 标题/要点写入、文本读取已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
+| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写、PPTX 标题/要点写入与文本/备注读取、原地文本编辑、DOCX 图片与模板填充、XLSX 列宽/表头/冻结已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
@@ -1914,31 +1915,44 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
 
 ### 2.16 `h-agent office <command>`
 
-原生读写 OOXML 包。它不调用 Python、LibreOffice 或 Office 安装，也不把工作转交给
+原生读写并编辑 OOXML 包。它不调用 Python、LibreOffice 或 Office 安装，也不把工作转交给
 它们。
 
 ```text
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
+h-agent office edit <path> --find <text> --replace <text> [--json]
 ```
 
 今天支持：
 
-- **DOCX**：写段落、标题和表格；读段落和表格。
-- **XLSX**：写多工作表，值可以是字符串、数字、布尔、null 和公式字符串；读
-  inlineStr、sharedStrings、数字、布尔和公式。
+- **DOCX**：写段落、标题、表格和内嵌 PNG/JPEG 图片
+  （`{"type":"image","path":"assets/chart.png","widthCm":12,"alt":"..."}`；不超过
+  20 MiB，`widthCm` 可省，默认按图片 96 dpi 尺寸、封顶 6.5 in 正文列宽）；或把一个
+  已有 `.docx` 当模板复制，把它的 XML 部件里的 `{{key}}` 占位符替换成 `values`
+  （模板只读）。读段落和表格。
+- **XLSX**：写多工作表，值可以是字符串、数字、布尔、null 和公式字符串，另可带列宽
+  `widths`（字符数，从左到右）、表头首行加粗 `header` 和冻结首行 `freezeHeader`；
+  读 inlineStr、sharedStrings、数字、布尔和公式。
 - **PPTX**：按 `p:sldIdLst` 的演示顺序读每页文本（包内没有 presentation 关系时退回
-  按 `slideN.xml` 编号）；写 `slides` spec 里每页的标题与要点，固定 16:9、空白版式、
-  纯文本。写入器不写图片、表格、备注或主题。
+  按 `slideN.xml` 编号）以及演讲者备注（`notes`，每段备注一个字符串）；写 `slides`
+  spec 里每页的标题与要点，固定 16:9、空白版式、纯文本，可带演讲者 `notes`。写入器
+  仍不写图片、表格或主题。
+- **原地文本编辑**（`edit`）：在包的现有文本元素里把纯文本 `find` 替换成 `replace`——
+  DOCX 的正文、页眉、页脚、脚注、尾注、批注里的 `w:t`；XLSX 的 sharedStrings 与工作表
+  inlineStr（`t`）；PPTX 的幻灯片与备注文本（`a:t`）。其它部件（样式、图片、主题、
+  无关备注）逐字节原样保留。匹配按单个文本元素进行，所以被第三方编辑器拆到多个 run 的
+  短语不会被重新拼起来；`replace` 可以为空。
 
-这一片不支持的：原地编辑已有包、图片、页眉页脚、批注、数字格式、内置 DOCX
-标题 1–6 与表格样式之外的样式、PPTX 的媒体/表格/备注，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
+这一片不支持的：生成页眉页脚或批注、数字格式、内置 DOCX
+标题 1–6 与表格样式之外的样式、PPTX 的媒体/表格/主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
 `doctor` 会报告那条独立路径所需的 LibreOffice 是否可用。
 
 `read` 接受 `.docx`、`.xlsx` 和 `.pptx`，格式从扩展名推断。成功时打印摘要；加
 `--json` 时打印一个对象，始终有 `path`、`format`、`bytes`，并按非空与否附带
 `paragraphs`（字符串数组）、`tables`（表格数组，每个表格是行数组，每行是单元格字符串
-数组）、`sheets`（`name`、`rows`）和 `slides`（`index`、`text`）。
+数组）、`sheets`（`name`、`rows`）和 `slides`（`index`、`text`，有演讲者备注时还有
+`notes`）。
 
 带 `--sheet <name>` 时，`read` 只返回这个 XLSX sheet。名字必须存在；不存在是用法错误
 （退出 `2`），对非 XLSX 文件使用 `--sheet` 会被拒绝。这个旗标只筛选 sheet，不求值公式；
@@ -1950,45 +1964,63 @@ h-agent office write <path> --spec <file|-> [--json]
 {"format":"docx","blocks":[
   {"type":"heading","text":"Quarterly report","level":1},
   {"type":"paragraph","text":"First line."},
-  {"type":"table","rows":[["region","total"],["north","1250"]]}
+  {"type":"table","rows":[["region","total"],["north","1250"]]},
+  {"type":"image","path":"assets/chart.png","widthCm":12,"alt":"Revenue chart"}
 ]}
+```
+
+```json
+{"format":"docx","template":"templates/report.docx","values":{"customer":"Northwind"}}
 ```
 
 ```json
 {"format":"xlsx","sheets":[
   {"name":"Summary","rows":[["region","total"],["north",1250],
-                            ["formula","=SUM(B2:B2)"]]}
+                            ["formula","=SUM(B2:B2)"]],
+   "widths":[24,12],"header":true,"freezeHeader":true}
 ]}
 ```
 
 ```json
 {"format":"pptx","slides":[
-  {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"]}
+  {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"],
+   "notes":["Mention the one-off rebate."]}
 ]}
 ```
 
 以 `=` 开头的字符串会写成公式，而不是预先算好的值。`null` 留一个空单元格；布尔写成
 布尔。写入器不添加数字格式，所以数字读回来仍是数字，不会变成格式化日期或货币。
 
-spec 顶层只接受 `format`、`blocks`、`sheets` 和 `slides`；任何其他字段都是
-`office_spec`，不创建文件。特别是 `paragraphs` 与 `tables` 是 `read --json` 的输出，
-不是 `write` 的输入。DOCX 的 spec 如果 `blocks` 为空，同样返回 `office_spec`：命令拒绝
-写一个空文档，避免一个拼写错误看起来像一次成功的写入。
+spec 顶层只接受 `format`、`blocks`、`sheets`、`slides`、`template` 和 `values`；任何
+其他字段都是 `office_spec`，不创建文件。特别是 `paragraphs` 与 `tables` 是
+`read --json` 的输出，不是 `write` 的输入。DOCX 的 spec 如果 `blocks` 为空，同样返回
+`office_spec`，除非它用了 `template`：命令拒绝写一个空文档，避免一个拼写错误看起来像
+一次成功的写入。模板填充用 `values`（至少一个键）代替 `blocks`；`template` 与 `blocks`
+同时出现、`template` 用在非 DOCX 格式上，或 `values` 没有 `template`，都是
+`office_spec`。在 CLI 里图片与模板路径是绝对路径或相对于 `.docx` 所在目录；
+`office_write` 工具按工作区解析它们，并拒绝工作区外的路径。
 
-写 PPTX 至少需要一页；`slides` 可以省略 `title`，`bullets` 可以是空数组。写入器在空白
-版式上生成 16:9 的文本框（标题 32 pt、要点 20 pt）；它不复制模板、不添加图片或备注，
-也不保留企业主题。spec 里的 `format` 如果存在，必须与路径扩展名一致；不一致返回 `office_format`，不创建
+写 PPTX 至少需要一页；`slides` 可以省略 `title`，`bullets` 可以是空数组，`notes` 可省。
+写入器在空白版式上生成 16:9 的文本框（标题 32 pt、要点 20 pt）；它不复制模板、不添加
+图片或表格，也不保留企业主题。spec 里的 `format` 如果存在，必须与路径扩展名一致；不一致返回 `office_format`，不创建
 文件。
 
 `pptx` 的 spec 如果 `slides` 为空，返回 `office_format`，不创建文件。
 
+`edit` 需要一个路径以及 `--find <text>` 和 `--replace <text>`；两个值可以是任意字符串，
+只是 `--find` 不能为空（退出 `2`），`--replace ""` 表示删除匹配。只有至少发生一次替换
+才重写文件；没有任何匹配时仍退出 `0`，报告 `replacements: 0`，字节不被改动。超过 512
+个部件、单个部件超过 64 MiB，或 XML 部件合计超过 128 MiB 的包是 `office_malformed`。
+
 - **stdout**：人类可读的摘要，或 `--json` 下的一个 JSON 对象。写入报告始终有
-  `path`、`format` 和 `bytes`。
+  `path`、`format` 和 `bytes`（模板填充另有 `replaced`）；编辑报告有 `path`、`format`、
+  `bytes`、`replacements` 和 `partsChanged`。
 - **stderr**：格式或 I/O 失败时是 `h-agent office: <code>: <message>`；用法错误时是
   `h-agent office: <message>` 加用法文本。
-- **退出 `0`**：文件已读或已写，摘要已输出。**`1`**：`office_format`、
-  `office_spec`、`office_malformed` 或 `office_io`；不声称文件已写出。
-  **`2`**：缺路径、缺 `--spec` 或它的值、未知 flag，或多于一个路径。
+- **退出 `0`**：文件已读、已写或已编辑，摘要已输出。**`1`**：`office_format`、
+  `office_spec`、`office_unsupported`、`office_malformed` 或 `office_io`；不声称文件
+  已写出。**`2`**：缺路径、缺 `--spec` 或它的值、缺 `--find`/`--replace` 或它的值、
+  `--find` 为空、未知命令或 flag，或多于一个路径。
 
 ### 2.17 `h-agent github <command>`
 
@@ -2461,45 +2493,74 @@ hello, world
 ```text
 usage: h-agent market <command> [flags]
 
+Install bundles from an index into <dataDir>/market. A bundle is a gzipped
+tarball; the index publishes its SHA-256 and the install refuses any tarball that
+does not match, so a truncated or edited download never reaches `bundles/`.
+
+A bundle carries a kind: a plugin (`plugin.json`), a skill (`SKILL.md`) or a
+workbench (`WORKBENCH.md`). The kind is recorded in the index entry so the loader
+that owns that directory finds it after install; an entry without `kind` is a
+plugin, the only kind that existed before the field did.
+
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
   verify [name]        report files whose digest no longer matches
-  pack <dir>           pack a plugin directory into a bundle tarball
+  pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
 flags:
   --json               machine-readable output
-  --data-dir <dir>     data directory (default: the agent home's configured one)
+  --data-dir <dir>     data directory (default: the h home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              uninstall before installing (refuses edits either way)
+  --require-signature  refuse a bundle whose index entry carries no signature
+  --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
+  --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
+  --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
   --os <os>            `pack`: target os for a native build (windows/linux/darwin)
   --arch <arch>        `pack`: target arch for a native build (amd64/arm64)
   -h, --help           this message
 ```
 
 索引是 `{"version":1,"bundles":[...]}`。每个 bundle 带着 `name`、`version`、`description`、
-`tarball`（绝对的 http(s) URL）、`sha256` 与 `size`；安装时对着实际收到的字节验证摘要，遇到
-不一致、短了的主体、或者比所声明更大的主体都拒绝。版本要求是一个确切版本或 `*`；区间按名字
-拒绝。
+`tarball`（绝对的 http(s) URL）、`sha256`、`size` 以及可选的 `kind`（`plugin`、`skill` 或
+`workbench`；缺席等于 `plugin`）。安装时对着实际收到的字节验证摘要，遇到
+不一致、短了的主体、或者比所声明更大的主体都拒绝；未知的 `kind` 以
+`market: bundle kind is not one this build knows` 拒绝，声明为 `skill` 或 `workbench`
+但 tarball 根缺少 `SKILL.md` 或 `WORKBENCH.md` 的 bundle 同样被拒绝。版本要求是一个确切
+版本或 `*`；区间按名字拒绝。
 
 索引 URL 由操作者提供。没有账号、没有托管商店、也没有签名层；安装只写文件，从不执行 bundle
 里的代码。插件宿主只在 `plugin start` 或 `call` 要求时才启动插件。
 
 ### `pack`
 
-发布一个插件：从 `<dir>/plugin.json` 读 `name`、`version` 与 `description`，把 `<dir>` 下
-每个文件打包进 `<out>/<name>-<version>[-<os>-<arch>].tar.gz`，并打印它的 `sha256` 与 `size`。
+发布一个 bundle。目录的种类由它的标记文件探测，或用 `--kind` 点名：
 
-带 `--base-url` 时，一条索引条目被写到（或合并进）`<out>/index.json`，其中 `tarball` 设为
-`<base-url>/<filename>`。合并键是 name + version + os + arch——与索引所强制的键相同——所以重新
-打包一个改动过的插件会**替换**它的条目而不是加一条重复，而合并后的文档在写出之前会重新校验。
-不带 `--base-url` 时，tarball 仍然产出，但不写索引；摘要与大小会被打印出来，好在条目将要被托管
-的地方把它补全。
+- `plugin`：`<dir>/plugin.json` 带有 `name`、`version` 与 `description`。条目可加
+  `--os`/`--arch`；tarball 是 `<out>/<name>-<version>[-<os>-<arch>].tar.gz`。
+- `skill`：必须有 `<dir>/SKILL.md`，并通过宿主同一个扫描器解析；`name` 与 `description`
+  来自它的 frontmatter（缺失或不安全的 name、空的 description 都拒绝）。版本取
+  `--version` 或 `0.1.0`，tarball 是 `<out>/<name>-<version>.tar.gz`。
+- `workbench`：必须有 `<dir>/WORKBENCH.md`，slug 必须等于目录名，`description` 不能为空。
+  版本取 `--version` 或 `0.1.0`，tarball 是 `<out>/<slug>-<version>.tar.gz`。
+
+不带 `--kind` 时，`plugin.json` 优先于 `SKILL.md`，`SKILL.md` 优先于 `WORKBENCH.md`；
+三者都没有的目录、或 `--kind` 与目录实际种类不符，被拒绝（退出 `1`）；未知的 `--kind`
+值是用法错误（退出 `2`）。skill 与 workbench bundle 与平台无关：给它们传 `--os` 或
+`--arch` 是用法错误。
+
+`<dir>` 下每个文件都被打包，打印的 `sha256` 与 `size` 就是 `install` 验证的那一份。带
+`--base-url` 时，一条索引条目（包含 `kind`）被写到（或合并进）`<out>/index.json`，其中
+`tarball` 设为 `<base-url>/<filename>`。合并键是 name + version + os + arch——与索引所
+强制的键相同——所以重新打包一个改动过的 bundle 会**替换**它的条目而不是加一条重复，而合并
+后的文档在写出之前会重新校验。不带 `--base-url` 时，tarball 仍然产出，但不写索引；摘要与
+大小会被打印出来，好在条目将要被托管的地方把它补全。
 
 `--os` 与 `--arch` 必须一起给出（或者都不给），并且必须来自被接受的集合；只声明一半的平台是
 用法错误，不是默认值。tarball 用 market 自己的编码器写出，所以 `pack` 打印的摘要就是 `install`
@@ -2508,6 +2569,7 @@ flags:
 ```text
 $ h-agent market pack examples/plugins/hello --out dist --base-url https://example.invalid/p
 packed hello 1.0.0 (3 file(s))
+  kind   plugin
   dist/hello-1.0.0.tar.gz
   sha256 4070399c89c8…
   size   11287
@@ -2519,7 +2581,7 @@ packed hello 1.0.0 (3 file(s))
 | 代码 | 名称 | 何时 |
 | --- | --- | --- |
 | `0` | 成功 | `list`、`verify`、`search`、`install`、`remove` 都跑完了。空的根目录上 `verify` 退 `0`：什么都没装，就是什么都没错。 |
-| `1` | 失败 | 事情没做成，工具拒绝继续：`verify` 查出某个已记录文件的摘要变了；`remove` 拒绝删这种文件；`install` 下到的字节与索引里的摘要不符；或者点名的 bundle 根本没装。 |
+| `1` | 失败 | 事情没做成，工具拒绝继续：`verify` 查出某个已记录文件的摘要变了；`remove` 拒绝删这种文件；`install` 下到的字节与索引里的摘要不符；bundle 的 `kind` 是本构建不认识的或缺少标记文件；或者点名的 bundle 根本没装。 |
 | `2` | 用法错误 | 未知命令；需要索引的命令没带 `--index`（没有默认索引——这个工具自己造一个，就等于发布了一个没人发布过的索引）；flag 写错。 |
 
 ### 平台特定 bundle
@@ -2535,19 +2597,29 @@ tarball 在它的运行时存在的地方都能装）；两者都在意味着一
 点名那些*确实*发布了的平台，而不是说“没有这个版本”。当一个源码 bundle 和一个原生构建都适配
 本机时，install 选择拒绝而不是猜。
 
-### 安装的 bundle 就是插件
+### 安装的 bundle 按 kind 被发现
 
-`install` 解包到 `<root>/bundles/<name>/`，而 `h-agent plugin` 把那个目录当作第二个根来读
-（§7）。所以一个已安装的 bundle 立刻对 `h-agent plugin list` 可见，也能按名字加载；不需要拷贝
-或链接的步骤。`remove` 只删除安装记录里列出的那些文件，并且只要有任何一个被编辑过就拒绝。
+`install` 解包到 `<root>/bundles/<name>/`，索引里记录的 kind 决定安装后由哪个加载器发现它：
+
+- `plugin`（或没有 `kind` 的条目）：`h-agent plugin` 把那个目录当作第二个根来读（§7）。
+  所以一个已安装的插件 bundle 立刻对 `h-agent plugin list` 可见，也能按名字加载，不需要拷贝
+  或链接的步骤。
+- `skill`：`Config::skill_roots()` 在配置的根之后追加 `<dataDir>/market/bundles`，但只在
+  那个目录存在时。已安装的 skill 因此对 `skill` 工具和技能名册可见，不需要拷贝或链接。
+  技能扫描器会静默跳过携带 `plugin.json` 或 `WORKBENCH.md` 而不是 `SKILL.md` 的同级
+  bundle，不把它们记成跳过的技能。
+- `workbench`：工作台加载器在配置的根之上叠加 `<dataDir>/market/bundles`（当目录存在时），
+  所以已安装的 workbench 会被提供，不需要拷贝或链接的步骤。
+
+`remove` 只删除安装记录里列出的那些文件，并且只要有任何一个被编辑过就拒绝。
 
 ### 退出码
 
 | 码 | 含义 |
 | --- | --- |
 | `0` | 命令做到了它说的事。空的搜索结果也是 `0`。 |
-| `1` | 摘要不一致、被截断或过大的主体、没有针对本平台的构建、歧义的解析、被编辑的文件挡住了 remove、下载失败，或者一个源缺失/为空/不可读的 `pack`。 |
-| `2` | 用法错误：未知命令或 flag、缺名字、`search`/`install` 没有 `--index`、`pack` 没有目录、`--os` 没有 `--arch`（或反过来），或者 os/arch 在被接受的集合之外。 |
+| `1` | 摘要不一致、被截断或过大的主体、没有针对本平台的构建、歧义的解析、被编辑的文件挡住了 remove、下载失败、未知的 bundle `kind` 或缺少标记文件，或者一个源缺失/为空/不可读、不含任何标记文件、与 `--kind` 不符的 `pack`。 |
+| `2` | 用法错误：未知命令或 flag、缺名字、`search`/`install` 没有 `--index`、`pack` 没有目录、未知的 `--kind`、`--os` 没有 `--arch`（或反过来）、os/arch 在被接受的集合之外，或给 skill/workbench bundle 传了 `--os`/`--arch`。 |
 
 ## 8. `h-agent skill <command>`
 
@@ -2706,7 +2778,7 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `subagent` 工具把这种缺席按 `bad_output` 报给父代理。
 
 `--tools` 决定这个子会话能用的内置工具，省略或 `read-only` 时给只读一组（`fs_read`、
-`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`）：能看工作区、
+`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`、`data_query`）：能看工作区、
 能引用真实文件，但不能写也不能执行；`none` 不给任何工具；也可以写逗号分隔的内置工具名（如
 `fs_read,fs_write`）显式放宽，本进程构建不出来的名字是用法错误（退出码 2）。`--workspace <dir>`
 指定子会话的工作区目录，省略时用当前目录；`prompt` 续写时以子日志 `session/start` 里记下的

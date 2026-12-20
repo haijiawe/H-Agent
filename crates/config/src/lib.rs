@@ -1255,8 +1255,20 @@ impl Config {
     /// Configured skill roots with a leading `~` expanded against the user
     /// home. `~user` is left alone: guessing another account's home is worse
     /// than reporting a missing root.
+    ///
+    /// `<dataDir>/market/bundles` is appended when it exists: a skill bundle
+    /// installed with `h-agent market install` lands in
+    /// `<dataDir>/market/bundles/<name>/SKILL.md`, the same `root/*/SKILL.md`
+    /// shape a skill root already has. It joins only once it exists, because a
+    /// missing root would otherwise be reported by the scanner as "does not
+    /// exist (yet)" on every turn for a machine that installed nothing.
     pub fn skill_roots(&self) -> Vec<String> {
-        expanded_roots(&self.skills.roots)
+        let mut roots = expanded_roots(&self.skills.roots);
+        let bundles = Path::new(&self.data_dir).join("market").join("bundles");
+        if bundles.is_dir() {
+            roots.push(bundles.to_string_lossy().into_owned());
+        }
+        roots
     }
 
     /// The skill roots for one turn: the configured ones, then — only when

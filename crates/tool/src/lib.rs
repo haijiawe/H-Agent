@@ -48,21 +48,22 @@ pub use asker::{AskOutcome, AskRequest, Asker};
 pub use batch::{BatchCall, BATCH_MAX_CALLS, BATCH_TOOL, CODE_BATCH_NESTED, DEFAULT_BATCH_MAX};
 pub use builtin::{
     all, dangerous, job_daemon_status, names, prune_jobs, serve_job_daemon, stop_job_daemon,
-    AskUserTool, BrowserSessionTool, CheckpointTool, Dangerous, EnvironmentLoad,
-    EnvironmentManifest, EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite,
-    GoalEndTool, JobDaemonPolicy, JobDaemonStatus, JobTool, LspTool, Options, PresentTool,
-    PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RemoteBrowserCheck,
-    RemoteReadMediaTool, RepoMapTool, SearchConfig, SearchKind, SessionTrace, ShellTool,
-    TodoWriteTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
+    AskUserTool, BrowserSessionTool, ChartTool, CheckpointTool, Dangerous, DataInspectTool,
+    DataQueryTool, EnvironmentLoad, EnvironmentManifest, EnvironmentTool, FsApplyPatch, FsEdit,
+    FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobDaemonPolicy, JobDaemonStatus, JobTool,
+    LspTool, Options, PresentTool, PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
+    RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, SearchConfig, SearchKind, SessionTrace,
+    ShellTool, TodoWriteTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
     ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT,
     CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
     CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE, CODE_AMBIGUOUS, CODE_BAD_ENVIRONMENT, CODE_BINARY,
-    CODE_PDF_ENCRYPTED, CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE, CODE_UNSUPPORTED_ENVIRONMENT,
-    DEFAULT_PDF_CHARS, ENVIRONMENT_PATH, GOAL_META_KEY, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED,
-    LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES,
-    MAX_PDF_BYTES, MAX_PDF_CHARS, SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING,
-    SESSION_CODE_RUNTIME, SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND, SHELL_CODE_EXEC_FAILED,
-    SHELL_CODE_SANDBOX, SHELL_CODE_SANDBOX_DENIED, SHELL_CODE_SANDBOX_FAILED, WEB_CODE_BAD_CONTENT,
+    CODE_CHART_EXISTS, CODE_PDF_ENCRYPTED, CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE,
+    CODE_UNSUPPORTED_ENVIRONMENT, DEFAULT_PDF_CHARS, ENVIRONMENT_PATH, GOAL_META_KEY,
+    LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED,
+    MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES, MAX_PDF_BYTES, MAX_PDF_CHARS,
+    SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING, SESSION_CODE_RUNTIME,
+    SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND, SHELL_CODE_EXEC_FAILED, SHELL_CODE_SANDBOX,
+    SHELL_CODE_SANDBOX_DENIED, SHELL_CODE_SANDBOX_FAILED, WEB_CODE_BAD_CONTENT,
 };
 pub use contract::{
     decode_args, is_edit_tool, Call, Meta, Result, Tool, CODE_CANCELLED, CODE_DENIED,
@@ -233,15 +234,17 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_gets_the_same_nineteen_tools_and_goals_add_one_more() {
+    fn every_turn_gets_the_same_twenty_one_tools_and_goals_add_one_more() {
         // "A turn" means no goal, no network, no process runner. The list is
         // sorted so a reviewer can diff it against the document.
         let registry = Registry::new(all(&Options::new(DefaultLimits)));
         assert_eq!(
             registry.names(),
             vec![
+                "chart",
                 "checkpoint",
                 "data_inspect",
+                "data_query",
                 "environment",
                 "fs_apply_patch",
                 "fs_edit",
@@ -267,8 +270,10 @@ mod tests {
         assert_eq!(
             Registry::new(all(&options)).names(),
             vec![
+                "chart",
                 "checkpoint",
                 "data_inspect",
+                "data_query",
                 "environment",
                 "fs_apply_patch",
                 "fs_edit",
@@ -316,7 +321,7 @@ mod tests {
         });
         let configured = names(&options);
         assert!(configured.contains(&"lsp".to_string()), "{configured:?}");
-        assert_eq!(configured.len(), 20);
+        assert_eq!(configured.len(), 22);
     }
 
     #[test]
@@ -327,7 +332,7 @@ mod tests {
         let with_browser = names(&options);
         assert!(with_browser.contains(&"browser_check".to_string()));
         assert!(with_browser.contains(&"browser_session".to_string()));
-        assert_eq!(with_browser.len(), 21);
+        assert_eq!(with_browser.len(), 23);
     }
 
     #[test]
@@ -337,7 +342,7 @@ mod tests {
         options.pty = true;
         let with_pty = names(&options);
         assert!(with_pty.contains(&"pty".to_string()));
-        assert_eq!(with_pty.len(), 20);
+        assert_eq!(with_pty.len(), 22);
     }
 
     #[test]
@@ -346,7 +351,7 @@ mod tests {
         assert!(!names(&options).contains(&"session_trace".to_string()));
         assert!(!names(&options).contains(&"session_summary".to_string()));
         assert!(!names(&options).contains(&"session_find".to_string()));
-        assert_eq!(names(&options).len(), 19);
+        assert_eq!(names(&options).len(), 21);
 
         let mut options = Options::new(DefaultLimits);
         options.session_log = Some(std::path::PathBuf::from("s.jsonl"));
@@ -361,7 +366,7 @@ mod tests {
             with_log.contains(&"session_summary".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 22, "{with_log:?}");
+        assert_eq!(with_log.len(), 24, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

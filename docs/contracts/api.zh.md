@@ -2221,7 +2221,7 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 `{"prompt":"…","label":"…","mode":"continuable","tools":["read-only"],"brief":{…}}`；
 `prompt` 必填，`label`、`mode`、`tools`、`brief` 可省。`mode` 是 `one-shot`（省略时的默认）或
 `continuable`，其它值一律 `422`。`tools` 是内置工具名数组，也认预设词：`read-only`（省略时的
-默认：`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`）、
+默认：`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`、`data_query`）、
 `none` 或空数组（不给任何工具）、`all`（这台机器能构建的全部内置工具，可写文件、执行命令）；
 未知工具名、`all` 与其它名字混用都是 `422`，在启动任何进程之前拒绝。`brief` 与 `subagent` 工具的
 交接单同形（`goal`/`context`/`files`/`constraints`/`avoid`/`done`，未知字段 `422`），非空时由

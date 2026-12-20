@@ -1104,6 +1104,10 @@ impl WebRunner {
                 h_agent_tool::Class::Write,
             )
             .tool(
+                Arc::new(crate::officetools::OfficeEditTool),
+                h_agent_tool::Class::Write,
+            )
+            .tool(
                 Arc::new(crate::officeexternal::OfficeRenderTool),
                 h_agent_tool::Class::Write,
             )

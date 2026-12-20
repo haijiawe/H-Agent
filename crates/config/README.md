@@ -26,7 +26,7 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
 ## 公开面
 
 - `Config`：`defaults()`, `load(&Path)`, `validate()`, `ensure_data_dir()`, `warnings()`,
-  `mcp_warnings()`, `usable_mcp_servers()`, `skill_roots()`, `sandbox_allow_net()`；字段
+  `mcp_warnings()`, `usable_mcp_servers()`, `skill_roots()`, `sandbox_allow_net()`；`skill_roots()` 在配置的技能根之后、仅当 `<dataDir>/market/bundles` 存在时追加它，所以 `h-agent market install` 装的 skill bundle 会被 `skill` 工具看到；字段
   `profile`, `model`, `provider`, `ca_file`, `data_dir`, `sandbox`, `sandbox_access`, `debug`, `mcp`, `skills`,
   `subagent`, `verify`, `fallback`。
 - `MCPServerConfig` / `MCPOAuthConfig` / `MCPConfig` / `SkillsConfig` / `SubagentConfig` / `TeamConfig`：与 Go 配置相同的

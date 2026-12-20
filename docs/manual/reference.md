@@ -26,7 +26,7 @@
 | `h-agent skill list|show` | 模型实际被提供到的技能 |
 | `h-agent subagent ...` | 子代理树、计时、续跑、打断 |
 | `h-agent team ...` | 列团队或在共享板上跑一个 |
-| `h-agent market ...` | 安装 / 卸载插件包 |
+| `h-agent market ...` | 安装 / 卸载插件、技能或工作台 bundle |
 | `h-agent doctor` | 环境检查 |
 
 用法文本本身是冻结契约：[contracts/cli.md](../contracts/cli.md)。
@@ -131,7 +131,7 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
   「交互 PTY」模式（ConPTY / POSIX PTY，双向流 + xterm 模拟，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md) §7）。
   独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
 - **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../decisions/15-workbenches.md) §8）。
-- **Office 原生读写**已落地：`h-agent office` 支持 DOCX/XLSX 读写与 PPTX 标题/要点读写；模板、图片、批注、原地编辑仍未做（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
+- **Office 原生读写与编辑**已落地：`h-agent office` 支持 DOCX/XLSX/PPTX 读写与原地文本替换，含 DOCX PNG/JPEG 图片与 `{{key}}` 模板填充、XLSX 列宽/表头加粗/冻结首行、PPTX 演讲者备注；`office_read`/`office_write`/`office_edit` 工具由 chat/web 接线提供。仍未做的是页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、跨 run 文本替换，以及统一的 `office` 内置工具契约（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
 - **Windows 没有按主机名的网络 allowlist。** AppContainer 路径的 `allow_net` 是整开整关；
   配置 `net_allowlist` 会退回只限制写的 ACL 受限令牌，`enforcement=partial`、`Support.network=false`

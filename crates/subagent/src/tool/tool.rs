@@ -78,7 +78,7 @@ pub fn tool_schema() -> Value {
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional allow-list of tool names for this child. Omit to inherit the parent surface; an empty array means the child may call no tools. A single [\"read-only\"] grants the read-only set (fs_read, fs_glob, fs_grep, repo_map, read_pdf, read_image, data_inspect) and [\"none\"] grants no tools. A tool outside the list is not advertised and cannot be called."
+                "description": "Optional allow-list of tool names for this child. Omit to inherit the parent surface; an empty array means the child may call no tools. A single [\"read-only\"] grants the read-only set (fs_read, fs_glob, fs_grep, repo_map, read_pdf, read_image, data_inspect, data_query) and [\"none\"] grants no tools. A tool outside the list is not advertised and cannot be called."
             },
             "persona": {
                 "type": "string",

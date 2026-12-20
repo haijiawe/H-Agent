@@ -72,6 +72,8 @@ pub const BUILTIN: &[PresetPlugin] = &[
             "repo_map",
             "lsp",
             "data_inspect",
+            "data_query",
+            "chart",
             "read_image",
             "read_pdf",
             "read_media",
