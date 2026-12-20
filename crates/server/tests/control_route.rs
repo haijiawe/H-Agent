@@ -83,6 +83,7 @@ impl FakeAdmin {
                     enabled: true,
                     description: "read and write".into(),
                     version: "1.0.1".into(),
+                    homepage: String::new(),
                     tools: vec!["fs_read".into()],
                     permissions: Vec::new(),
                     ui: None,
@@ -96,6 +97,7 @@ impl FakeAdmin {
                     enabled: false,
                     description: "forecast".into(),
                     version: "0.2.0".into(),
+                    homepage: "https://example.invalid/weather".into(),
                     tools: Vec::new(),
                     permissions: vec!["read_prompt".into()],
                     ui: Some(h_agent_protocol::PluginUi {

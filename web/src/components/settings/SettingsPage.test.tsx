@@ -22,7 +22,7 @@ import {
 import { PREFERENCES_STORAGE_KEY, preferencesStore } from '../../state/preferences/preferences';
 import { agentPresetsStore } from '../../state/presets/agentPresets';
 import { setLocale } from '../../i18n';
-import type { WorkbenchInfo } from '../../api/core/types';
+import type { PluginInfo, WorkbenchInfo } from '../../api/core/types';
 import { AgentClient } from '../../api/core/client';
 import { setWorkbenchesClient } from '../../api/workspace/workbenches';
 import { interact, mount, typeInto, waitFor, type Mounted } from '../../test/render';
@@ -969,6 +969,56 @@ describe('SettingsPage capabilities', () => {
     );
     expect(onBack).not.toHaveBeenCalled();
     expect(container.querySelector('#settings-plugins')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('shows the plugin homepage and starts a creator update session from the update action', async () => {
+    const homepage = 'https://github.com/Aa728848/dsh-chatgpt-subscription';
+    stubServer({
+      plugins: () =>
+        Promise.resolve(
+          jsonResponse({
+            plugins: [
+              {
+                id: 'subscription-hub',
+                name: 'subscription-hub',
+                source: 'process',
+                status: 'ready',
+                enabled: true,
+                description: '订阅服务线路中心',
+                version: '1.2.0',
+                homepage,
+                permissions: ['network', 'filesystem'],
+                ui: { entry: 'index.html', title: '订阅服务' },
+                path: 'C:\\Users\\MSUser\\.h-agent\\plugins\\subscription-hub',
+              },
+            ],
+          }),
+        ),
+    });
+    const onUpdatePlugin = vi.fn(async (_plugin: PluginInfo) => null);
+    live = mount(
+      <SettingsPage onBack={() => undefined} onUpdatePlugin={onUpdatePlugin} />,
+    );
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    openSection(container, 'plugins');
+    await waitFor(
+      () => container.querySelector('[data-testid="settings-plugin-card"][data-plugin="subscription-hub"]') !== null,
+    );
+
+    const link = button(container, 'settings-plugin-homepage-subscription-hub');
+    expect(link.getAttribute('href')).toBe(homepage);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+
+    const update = button(container, 'settings-plugin-update-subscription-hub');
+    expect(update.textContent).toContain('更新');
+    interact(() => {
+      update.click();
+    });
+    await waitFor(() => onUpdatePlugin.mock.calls.length === 1);
+    expect(onUpdatePlugin.mock.calls[0]?.[0]?.id).toBe('subscription-hub');
+    expect(container.querySelector('[data-testid="settings-plugin-panel"]')).toBeNull();
   });
 
   it('toggles process plugins without opening their panel, and leaves built-ins switchless', async () => {

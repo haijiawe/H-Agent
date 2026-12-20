@@ -77,6 +77,8 @@ pub struct Manifest {
     pub name: String,
     pub version: String,
     pub description: String,
+    /// Optional project/upstream page (http or https); empty when undeclared.
+    pub homepage: String,
     pub runtime: Runtime,
     /// Relative to `directory`. Empty means the manifest named no entry, which
     /// [`Manifest::command_line`] refuses with `spawn_failed`.
@@ -117,6 +119,8 @@ struct RawManifest {
     version: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    homepage: String,
     #[serde(default)]
     runtime: String,
     #[serde(default)]
@@ -161,6 +165,19 @@ pub fn read(directory: &Path) -> Result<Manifest> {
         )
     })?;
     parse(raw, directory, &path)
+}
+
+fn valid_homepage(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|rest| {
+        !rest.is_empty()
+            && !value
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+    })
 }
 
 fn parse(raw: RawManifest, directory: &Path, path: &Path) -> Result<Manifest> {
@@ -254,10 +271,23 @@ fn parse(raw: RawManifest, directory: &Path, path: &Path) -> Result<Manifest> {
             permissions.push(permission.to_string());
         }
     }
+    let homepage = raw.homepage.trim().to_string();
+    if !homepage.is_empty() && !valid_homepage(&homepage) {
+        return Err(Error::new(
+            Kind::BadManifest,
+            format!(
+                "{} ({}) points homepage at {:?}; it must be an http:// or https:// URL",
+                path.display(),
+                raw.name,
+                homepage
+            ),
+        ));
+    }
     Ok(Manifest {
         name: raw.name,
         version: raw.version,
         description: raw.description,
+        homepage,
         runtime,
         entry: raw.entry,
         permissions,
@@ -349,6 +379,7 @@ mod tests {
             name: name.to_string(),
             version: "0.1.0".to_string(),
             description: "does a thing".to_string(),
+            homepage: String::new(),
             runtime: runtime.to_string(),
             entry: entry.to_string(),
             permissions: Vec::new(),
@@ -374,6 +405,23 @@ mod tests {
             Path::new(&argv[1]),
             Path::new("plugins/example").join("index.js")
         );
+    }
+
+    #[test]
+    fn homepage_is_optional_and_only_accepts_http_urls() {
+        let mut manifest = raw("example", "node", "index.js");
+        manifest.homepage = "  https://github.com/example/plugin  ".to_string();
+        let parsed = parse(manifest, Path::new("."), Path::new("plugin.json")).expect("valid");
+        assert_eq!(parsed.homepage, "https://github.com/example/plugin");
+
+        for bad in ["javascript:alert(1)", "file:///tmp/x", "github.com/example", "https://"] {
+            let mut manifest = raw("example", "node", "index.js");
+            manifest.homepage = bad.to_string();
+            let error = parse(manifest, Path::new("."), Path::new("plugin.json"))
+                .expect_err("unsafe homepage");
+            assert_eq!(error.kind(), Kind::BadManifest);
+            assert!(error.message().contains("homepage"), "{}", error.message());
+        }
     }
 
     #[test]

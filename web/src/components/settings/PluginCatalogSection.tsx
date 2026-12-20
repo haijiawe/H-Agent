@@ -29,17 +29,30 @@ function panelUrl(plugin: PluginInfo): string | null {
   return `/api/periphery/ui/${encodeURIComponent(plugin.id)}/${entry}`;
 }
 
+function safeHomepage(value: string | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
 export function PluginCatalogSection({
   refreshKey = 0,
+  onUpdatePlugin,
 }: {
   /** Bumped by the surrounding settings page after a market install/remove. */
   refreshKey?: number;
+  /**
+   * Start a creator conversation that checks the plugin's upstream page and
+   * updates the installed plugin. Resolves to null on success or an error note.
+   */
+  onUpdatePlugin?: (plugin: PluginInfo) => Promise<string | null>;
 } = {}) {
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
+  const [updatingPlugin, setUpdatingPlugin] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -108,6 +121,20 @@ export function PluginCatalogSection({
   const errors = catalog?.errors ?? [];
   const notes = catalog?.notes ?? [];
 
+  const updatePlugin = async (plugin: PluginInfo): Promise<void> => {
+    if (onUpdatePlugin === undefined) return;
+    setUpdatingPlugin(plugin.id);
+    setUpdateError(null);
+    try {
+      const failure = await onUpdatePlugin(plugin);
+      if (failure !== null) setUpdateError(failure);
+    } catch (failure: unknown) {
+      setUpdateError(t('更新会话创建失败：{v1}', { v1: errorText(failure) }));
+    } finally {
+      setUpdatingPlugin(null);
+    }
+  };
+
   return (
     <div className="settings-general-block" data-testid="settings-plugin-catalog">
       <div className="settings-general-head">
@@ -134,6 +161,11 @@ export function PluginCatalogSection({
           {error}
         </p>
       )}
+      {updateError !== null && (
+        <p className="settings-error" role="alert" data-testid="settings-plugin-update-error">
+          {updateError}
+        </p>
+      )}
       {notes.length > 0 && (
         <p className="settings-note" role="status" data-testid="settings-plugin-notes">
           {notes.join(' · ')}
@@ -156,7 +188,10 @@ export function PluginCatalogSection({
             const hasPanel = plugin.ui !== undefined;
             const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
             const toggleable = plugin.source === 'process' || plugin.source === 'market';
-            const hasActions = toggleable || hasPanel;
+            const homepage = safeHomepage(plugin.homepage);
+            const isGitHub = homepage !== null && /^https?:\/\/(www\.)?github\.com\//i.test(homepage);
+            const canUpdate = homepage !== null && onUpdatePlugin !== undefined;
+            const hasActions = toggleable || hasPanel || homepage !== null || canUpdate;
             return (
               <article
                 className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
@@ -193,6 +228,37 @@ export function PluginCatalogSection({
                   )}
                   {hasActions && (
                     <div className="settings-plugin-row-actions">
+                      {homepage !== null && (
+                        <a
+                          className="settings-plugin-row-link"
+                          href={homepage}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid={`settings-plugin-homepage-${plugin.id}`}
+                          title={t('打开上游项目页：{v1}', { v1: homepage })}
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          {isGitHub ? 'GitHub' : t('项目页')}{' '}
+                          <span className="settings-plugin-row-arrow" aria-hidden="true">↗</span>
+                        </a>
+                      )}
+                      {canUpdate && (
+                        <button
+                          type="button"
+                          className="settings-plugin-row-update"
+                          data-testid={`settings-plugin-update-${plugin.id}`}
+                          disabled={updatingPlugin !== null}
+                          title={t('新开一个创造模式会话，让 agent 检查上游链接并更新这个插件')}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void updatePlugin(plugin);
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          {updatingPlugin === plugin.id ? t('打开中…') : t('更新')}
+                        </button>
+                      )}
                       {toggleable && (
                         <button
                           type="button"

@@ -1365,7 +1365,9 @@ export function MorrowHostShell({
     const statusLabel = ui(`morrow.status.${model.status}`);
     const modeLabel = model.workbench === 'coding'
       ? ui('morrow.board.shell.mode.coding')
-      : ui('morrow.board.shell.mode.general');
+      : model.workbench === 'creator'
+        ? ui('workbench.creator.name')
+        : ui('morrow.board.shell.mode.general');
     const presents = model.presents ?? [];
 
     return (

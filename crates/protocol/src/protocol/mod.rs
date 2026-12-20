@@ -443,6 +443,9 @@ pub struct PluginInfo {
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    /// Optional upstream/project page declared by the plugin manifest.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub homepage: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

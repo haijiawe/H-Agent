@@ -164,6 +164,7 @@ export interface PluginInfo {
   enabled: boolean;
   description: string;
   version?: string;
+  homepage?: string;
   tools?: string[];
   permissions?: string[];
   ui?: PluginUi;

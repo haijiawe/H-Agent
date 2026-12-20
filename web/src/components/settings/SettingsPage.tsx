@@ -24,7 +24,7 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
 import { fetchHealth } from '../../api/control/health';
-import type { Health, WorkbenchInfo } from '../../api/core/types';
+import type { Health, PluginInfo, WorkbenchInfo } from '../../api/core/types';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { ProviderReport } from '../../api/providers/providers';
 import { preferencesStore } from '../../state/preferences/preferences';
@@ -203,6 +203,8 @@ export interface SettingsPageProps {
   approvals?: readonly string[];
   /** 服务端默认审批模式；只作为下拉里的提示。 */
   defaultApprove?: string;
+  /** 新开一个创造模式会话，让 agent 从插件上游项目页检查并更新插件。 */
+  onUpdatePlugin?(plugin: PluginInfo): Promise<string | null>;
   onBack?(): void;
 }
 
@@ -250,6 +252,7 @@ export function SettingsPage({
   onOpenShortcuts,
   approvals = [],
   defaultApprove = '',
+  onUpdatePlugin,
   onBack,
 }: SettingsPageProps) {
   // 与 main.tsx 启动时用的是同一个 store：两个实例会在系统亮暗变化时互相覆盖。
@@ -1080,7 +1083,10 @@ export function SettingsPage({
               lead={ui('settings.capabilities.lead')}
               active={activeSection === 'plugins'}
             >
-              <PluginCatalogSection refreshKey={catalogSeq} />
+              <PluginCatalogSection
+                refreshKey={catalogSeq}
+                {...(onUpdatePlugin === undefined ? {} : { onUpdatePlugin })}
+              />
               <MarketSection
                 embedded
                 showNav={false}

@@ -337,6 +337,8 @@ export interface PluginInfo {
   enabled: boolean;
   description: string;
   version?: string;
+  /** Optional upstream/project page declared by the plugin manifest. */
+  homepage?: string;
   tools?: string[];
   permissions?: string[];
   ui?: PluginUi;

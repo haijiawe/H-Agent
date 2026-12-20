@@ -1352,6 +1352,7 @@ mod tests {
                 name: "hello".to_string(),
                 version: "1.0.0".to_string(),
                 description: "a fixture".to_string(),
+                homepage: String::new(),
                 runtime: h_agent_plugin::Runtime::Node,
                 entry: "index.js".to_string(),
                 permissions: Vec::new(),

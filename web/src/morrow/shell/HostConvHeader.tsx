@@ -44,7 +44,11 @@ export function HostConvHeader({
         {model.title || ui('morrow.sidebar.newSession')}
       </span>
       <span className="mo-host-session-badge mo-mono">
-        {model.workbench === 'coding' ? '编程模式' : '通用模式'}
+        {model.workbench === 'coding'
+          ? '编程模式'
+          : model.workbench === 'creator'
+            ? ui('workbench.creator.name')
+            : '通用模式'}
       </span>
       <div className="mo-host-presets" role="group" aria-label={ui('morrow.host.layout')}>
         {HOST_PRESET_ORDER.map((preset) => (

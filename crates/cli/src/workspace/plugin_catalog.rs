@@ -61,6 +61,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             enabled: true,
             description: builtin.description.to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            homepage: String::new(),
             tools: builtin
                 .tools
                 .iter()
@@ -99,6 +100,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             enabled: is_enabled(&manifest.name),
             description: manifest.description.clone(),
             version: manifest.version.clone(),
+            homepage: manifest.homepage.clone(),
             tools: Vec::new(),
             permissions: manifest.permissions.clone(),
             ui,
@@ -130,6 +132,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             enabled: true,
             description: ui_plugin.description.clone(),
             version: ui_plugin.version.clone(),
+            homepage: String::new(),
             tools: Vec::new(),
             permissions: Vec::new(),
             ui: Some(contribution),

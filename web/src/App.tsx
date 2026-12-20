@@ -10,7 +10,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AgentClient, captureToken, type ApiError } from './api/core/client';
 import { fetchHealth } from './api/control/health';
-import type { SessionSummary } from './api/core/protocol';
+import type { PluginInfo, SessionSummary } from './api/core/protocol';
 import { StatusAwaitingApproval, StatusIdle, StatusRunning, StatusEnded } from './api/core/protocol';
 import { setWorkbenchesClient } from './api/workspace/workbenches';
 import { AppFrame } from './components/frame/AppFrame';
@@ -625,6 +625,58 @@ export function App({ baseUrl }: AppProps) {
     [back, preferences],
   );
 
+  // 「更新」不自己实现下载/比对：新开一个创造模式会话，把插件名、上游链接和
+  // 安装目录交给 agent，由它去链接里看新版并适配插件协议。这里只负责建会话、
+  // 发第一条消息，和「新会话页提交」走同一条路径。
+  const updatePlugin = useCallback(
+    async (plugin: PluginInfo): Promise<string | null> => {
+      const homepage = (plugin.homepage ?? '').trim();
+      if (!/^https?:\/\//i.test(homepage)) {
+        return t('这个插件没有上游项目链接，无法从链接更新。');
+      }
+      const targetWorkspace = workspace.trim();
+      if (targetWorkspace === '') {
+        return t('请先回到新会话页选择工作区，再让 agent 更新插件。');
+      }
+      if (workbenches.bySlug('creator') === null) {
+        return t('当前没有可用的创造模式（creator），无法创建更新会话。');
+      }
+      const installPath =
+        plugin.path !== undefined && plugin.path.trim() !== ''
+          ? plugin.path.trim()
+          : '（未提供安装路径）';
+      const prompt = [
+        `请帮我更新插件 \`${plugin.id}\`（当前版本 ${plugin.version || '未知'}）。`,
+        `- 上游项目页：${homepage}`,
+        `- 当前安装目录：${installPath}`,
+        '- 先访问上游项目页，确认有没有新版本或新改动，并与当前插件对比。',
+        '- 如果有更新，请按当前宿主的插件协议适配后写入安装目录；如果当前工作区里另有该插件的源码目录，也同步过去。',
+        '- 不要改宿主内核；改完按创造模式的热更新流程验证（plugin doctor/list/call 和界面面板）。',
+        '- 如果上游没有值得更新的变化，直接告诉我原因。',
+      ].join('\n');
+      const answer = await workbenches.create({
+        workspace: targetWorkspace,
+        workbench: 'creator',
+      });
+      if (answer === null) {
+        return workbenches.getSnapshot().createError ?? t('创建更新会话失败');
+      }
+      preferences.rememberWorkspace(targetWorkspace);
+      preferences.rememberWorkspaceFolder(targetWorkspace);
+      reloadSessions();
+      open(answer.session.id);
+      api.postMessage(answer.session.id, prompt).catch((error: unknown) =>
+        setSendFailure({
+          sessionId: answer.session.id,
+          text: prompt,
+          error: failureMessage(error),
+        }),
+      );
+      return null;
+    },
+    [api, open, preferences, reloadSessions, workbenches, workspace],
+  );
+
   // 只摘掉左栏的登记，不碰磁盘、也不删除会话。目录下的会话会落到「未分组」；
   // 重新打开该目录时会重新登记，并把原来的会话收回来。
   const forgetWorkspace = useCallback(
@@ -1124,6 +1176,7 @@ export function App({ baseUrl }: AppProps) {
               onOpenShortcuts={() => setShortcutsOpen(true)}
               approvals={wb.approvals}
               defaultApprove={wb.defaultApprove}
+              onUpdatePlugin={updatePlugin}
               onBack={closeSettings}
             />
           </Suspense>
