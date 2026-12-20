@@ -23,6 +23,12 @@ function summary(values: readonly string[] | undefined): string {
   return values.join(', ');
 }
 
+function toolsLabel(values: readonly string[] | undefined): string {
+  if (values === undefined || values.length === 0) return t('工具 —');
+  if (values.length === 1 && values[0] === '*') return t('工具 全部');
+  return t('工具 {v1} 个', { v1: String(values.length) });
+}
+
 function panelUrl(plugin: PluginInfo): string | null {
   if (plugin.ui === undefined) return null;
   const entry = plugin.ui.entry.split('/').map(encodeURIComponent).join('/');
@@ -226,7 +232,11 @@ export function PluginCatalogSection({
                 >
                   <span className="settings-plugin-group-caret" aria-hidden="true">▾</span>
                   <span className="settings-plugin-group-title">{group.title}</span>
-                  <span className="settings-plugin-group-count">{group.items.length}</span>
+                  <span className="settings-plugin-group-count">
+                    {group.key === 'external'
+                      ? t('{v1} 个已安装', { v1: String(group.items.length) })
+                      : group.items.length}
+                  </span>
                 </button>
                 <div
                   className="settings-plugin-list"
@@ -267,9 +277,15 @@ export function PluginCatalogSection({
                         }
                       >
                         <div className="settings-plugin-row-head">
-                          <span className="settings-plugin-row-name">{plugin.name}</span>
-                          <code className="settings-pack-code">{plugin.id}</code>
-                          <span className="settings-badge">{plugin.source}</span>
+                          <span
+                            className="settings-plugin-row-name"
+                            title={plugin.path || plugin.name}
+                          >
+                            {plugin.name}
+                          </span>
+                          {plugin.id !== plugin.name && (
+                            <code className="settings-pack-code">{plugin.id}</code>
+                          )}
                           {plugin.status !== 'ready' && (
                             <span className="settings-badge settings-badge-danger">{plugin.status}</span>
                           )}
@@ -344,24 +360,21 @@ export function PluginCatalogSection({
                           {plugin.description}
                         </p>
                         <div className="settings-plugin-row-meta">
-                          <span className="settings-plugin-row-tools">
-                            {t('工具 {v1}', { v1: summary(plugin.tools) })}
+                          <span
+                            className="settings-plugin-row-tools"
+                            title={plugin.tools && plugin.tools.length > 0 ? summary(plugin.tools) : undefined}
+                          >
+                            {toolsLabel(plugin.tools)}
                           </span>
                           {plugin.permissions && plugin.permissions.length > 0 && (
-                            <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
+                            <span title={summary(plugin.permissions)}>
+                              {t('权限 {v1} 项', { v1: String(plugin.permissions.length) })}
+                            </span>
                           )}
                           {plugin.ui && (
                             <span>
                               {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
                             </span>
-                          )}
-                          {plugin.path && (
-                            <code
-                              className="settings-pack-code settings-plugin-row-path"
-                              title={plugin.path}
-                            >
-                              {plugin.path}
-                            </code>
                           )}
                         </div>
                       </article>

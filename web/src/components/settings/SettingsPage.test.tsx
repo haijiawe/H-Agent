@@ -1044,7 +1044,7 @@ describe('SettingsPage capabilities', () => {
     expect(builtinToggle.textContent).toContain('内置插件');
     expect(builtinToggle.textContent).toContain('1');
     expect(externalToggle.textContent).toContain('外部插件');
-    expect(externalToggle.textContent).toContain('3');
+    expect(externalToggle.textContent).toContain('3 个已安装');
     expect(builtinToggle.getAttribute('aria-expanded')).toBe('false');
     expect(externalToggle.getAttribute('aria-expanded')).toBe('true');
     expect(
@@ -1086,6 +1086,60 @@ describe('SettingsPage capabilities', () => {
         .querySelector('[data-testid="settings-plugin-group-list-builtin"]')
         ?.hasAttribute('hidden'),
     ).toBe(true);
+  });
+
+  it('keeps plugin rows scannable with metadata counts instead of raw dumps', async () => {
+    const pluginPath = 'C:\\Users\\MSUser\\.h-agent\\plugins\\pm';
+    stubServer({
+      plugins: () =>
+        Promise.resolve(
+          jsonResponse({
+            plugins: [
+              {
+                id: 'pm',
+                name: 'pm',
+                source: 'process',
+                status: 'ready',
+                enabled: true,
+                description: '产品经理计算',
+                version: '1.0.0',
+                tools: ['rice', 'ice', 'score'],
+                permissions: ['spawn', 'network'],
+                path: pluginPath,
+              },
+            ],
+          }),
+        ),
+    });
+    live = mount(<SettingsPage onBack={() => undefined} />);
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    openSection(container, 'plugins');
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="settings-plugin-card"][data-plugin="pm"]') !== null,
+    );
+
+    const row = container.querySelector<HTMLElement>(
+      '[data-testid="settings-plugin-card"][data-plugin="pm"]',
+    );
+    expect(row?.textContent).toContain('pm');
+    expect(row?.textContent).toContain('v1.0.0');
+    expect(row?.textContent).toContain('产品经理计算');
+    expect(row?.textContent).toContain('工具 3 个');
+    expect(row?.textContent).toContain('权限 2 项');
+    expect(row?.textContent).not.toContain('process');
+    expect(row?.textContent).not.toContain('rice');
+    expect(row?.textContent).not.toContain('spawn');
+    expect(row?.textContent).not.toContain('C:\\Users\\MSUser');
+    expect(
+      [...(row?.querySelectorAll('code') ?? [])].some((code) => code.textContent === 'pm'),
+    ).toBe(false);
+    expect(row?.querySelector('.settings-plugin-row-tools')?.getAttribute('title')).toBe(
+      'rice, ice, score',
+    );
+    expect(row?.querySelector('[title="spawn, network"]')).not.toBeNull();
+    expect(row?.querySelector('.settings-plugin-row-name')?.getAttribute('title')).toBe(pluginPath);
   });
 
   it('shows the plugin homepage and starts a creator update session from the update action', async () => {
