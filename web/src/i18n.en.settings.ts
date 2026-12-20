@@ -404,8 +404,6 @@ export const EN_EXTRA_SETTINGS: Record<string, string> = {
   "settings.custom.probing": "Probing…",
   "settings.custom.probeFailed": "Probe did not complete",
   "settings.provider.maxOutput": "Max output",
-  "settings.uiPlugins.title": "UI plugins",
-  "settings.uiPlugins.lead": "Local static panels from <dataDir>/ui-plugins, rendered in a sandboxed iframe without the host's session.",
   "settings.periphery.cancel": "Cancel",
   "settings.periphery.disabled": "Disabled",
   "settings.periphery.enabled": "Enabled",

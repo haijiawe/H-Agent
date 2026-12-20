@@ -945,6 +945,8 @@ describe('SettingsPage capabilities', () => {
     );
     expect(noPanel?.getAttribute('role')).toBeNull();
     expect(noPanel?.textContent).not.toContain('打开面板');
+    expect(container.querySelector('[data-testid="settings-ui-plugins"]')).toBeNull();
+    expect(container.querySelectorAll('iframe')).toHaveLength(0);
 
     interact(() => {
       row?.click();
@@ -954,6 +956,7 @@ describe('SettingsPage capabilities', () => {
     );
     const panel = container.querySelector('[data-testid="settings-plugin-panel"]');
     expect(panel?.getAttribute('data-plugin')).toBe('subscription-hub');
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
     const frame = panel?.querySelector('iframe');
     expect(frame?.getAttribute('src')).toBe('/api/periphery/ui/subscription-hub/index.html');
     expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');

@@ -431,8 +431,6 @@ export const ZH_SETTINGS: Record<string, string> = {
   "settings.provider.defaults.invalidTemperature": "温度必须在 0 到 2 之间。",
   "settings.provider.defaults.invalidTopP": "top_p 必须在 0 到 1 之间。",
   "settings.provider.defaults.invalidMaxOutput": "最大输出必须是非负整数。",
-  "settings.uiPlugins.title": "UI 插件",
-  "settings.uiPlugins.lead": "来自 <dataDir>/ui-plugins 的本地静态面板，在沙箱 iframe 中渲染，不继承宿主页面的登录状态。",
   "settings.periphery.cancel": "取消",
   "settings.periphery.disabled": "已停用",
   "settings.periphery.enabled": "启用",
