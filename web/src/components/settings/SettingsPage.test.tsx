@@ -55,6 +55,7 @@ function stubServer(
     health?: () => Promise<Response>;
     capabilities?: () => Promise<Response>;
     providers?: () => Promise<Response>;
+    plugins?: () => Promise<Response>;
   } = {},
 ): { calls: string[] } {
   const calls: string[] = [];
@@ -91,6 +92,11 @@ function stubServer(
     }
     if (url.endsWith('/api/mcp')) {
       return Promise.resolve(jsonResponse({ servers: [] }));
+    }
+    if (url.endsWith('/api/plugins')) {
+      return options.plugins === undefined
+        ? Promise.resolve(jsonResponse({ plugins: [] }))
+        : options.plugins();
     }
     if (url.endsWith('/api/providers')) {
       return options.providers === undefined
@@ -862,6 +868,43 @@ describe('SettingsPage workbenches', () => {
 });
 
 describe('SettingsPage capabilities', () => {
+  it('shows the plugin catalog as a compact list and names the tab 插件', async () => {
+    stubServer({
+      plugins: () =>
+        Promise.resolve(
+          jsonResponse({
+            plugins: [
+              {
+                id: 'subscription-hub',
+                name: 'subscription-hub',
+                source: 'process',
+                status: 'ready',
+                description: '订阅服务线路中心',
+                version: '1.1.0',
+                permissions: ['network', 'filesystem'],
+                ui: { entry: 'index.html', title: '订阅服务' },
+                path: 'C:\\Users\\MSUser\\.h-agent\\plugins\\subscription-hub',
+              },
+            ],
+          }),
+        ),
+    });
+    live = mount(<SettingsPage onBack={() => undefined} />);
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    expect(button(container, 'settings-nav-plugins').textContent).toContain('插件');
+    expect(button(container, 'settings-nav-plugins').textContent).not.toContain('能力总览');
+    openSection(container, 'plugins');
+    await waitFor(
+      () => container.querySelector('[data-testid="settings-plugin-card"][data-plugin="subscription-hub"]') !== null,
+    );
+    const catalog = container.querySelector('[data-testid="settings-plugin-catalog"]');
+    expect(catalog?.textContent).toContain('插件列表');
+    expect(catalog?.querySelector('.settings-plugin-list')).not.toBeNull();
+    expect(catalog?.querySelector('.settings-card-list')).toBeNull();
+    expect(catalog?.querySelector('.settings-card')).toBeNull();
+  });
+
   it('shows skills and experts from the report as read-only rows', async () => {
     stubServer({
       capabilities: () =>
@@ -951,7 +994,7 @@ describe('SettingsPage capabilities', () => {
       () => container.querySelector('#settings-skills [data-testid="settings-skills-summary"]') !== null,
     );
     const skills = container.querySelector('#settings-skills');
-    // The runtime snapshot lives on 能力总览; this tab is only the disk editor.
+    // The runtime snapshot lives on the plugins tab; this tab is only the disk editor.
     expect(skills?.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
     expect(skills?.textContent).toContain('office');
     expect(skills?.textContent).not.toContain('filesystem');

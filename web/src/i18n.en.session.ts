@@ -765,6 +765,7 @@ export const EN_EXTRA_SESSION: Record<string, string> = {
   "新建智能体定义": "New agent definition",
   "编辑 {v1}": "Edit {v1}",
   "插件目录": "Plugin catalog",
+  "插件列表": "Plugin list",
   "一个插件是一份能力包：工具、界面面板和提示词；模式在 plugins: 里组合它们。保存插件或模式文件后，下一轮对话自动生效。": "A plugin is one capability package: tools, a UI panel and prompts. Modes compose them under plugins:. After a plugin or mode file is saved, it takes effect on the next turn.",
   "重新扫描插件": "Rescan plugins",
   "扫描中…": "Scanning…",

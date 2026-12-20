@@ -72,7 +72,7 @@ export function PluginCatalogSection({
   return (
     <div className="settings-general-block" data-testid="settings-plugin-catalog">
       <div className="settings-general-head">
-        <h3>{t('插件目录')}</h3>
+        <h3>{t('插件列表')}</h3>
         <p>
           {t(
             '一个插件是一份能力包：工具、界面面板和提示词；模式在 plugins: 里组合它们。保存插件或模式文件后，下一轮对话自动生效。',
@@ -112,17 +112,17 @@ export function PluginCatalogSection({
       ) : plugins.length === 0 ? (
         <p className="settings-note">{t('没有找到插件。')}</p>
       ) : (
-        <div className="settings-card-list">
+        <div className="settings-plugin-list" data-testid="settings-plugin-catalog-list">
           {plugins.map((plugin) => (
             <article
-              className="settings-card"
+              className="settings-plugin-row"
               key={plugin.id}
               data-testid="settings-plugin-card"
               data-plugin={plugin.id}
               data-source={plugin.source}
             >
-              <div className="settings-card-title">
-                <span>{plugin.name}</span>
+              <div className="settings-plugin-row-head">
+                <span className="settings-plugin-row-name">{plugin.name}</span>
                 <code className="settings-pack-code">{plugin.id}</code>
                 <span className="settings-badge">{plugin.source}</span>
                 {plugin.status !== 'ready' && (
@@ -132,8 +132,8 @@ export function PluginCatalogSection({
                   <span className="settings-pack-code">v{plugin.version}</span>
                 )}
               </div>
-              <p className="settings-card-text">{plugin.description}</p>
-              <p className="settings-pack-facts">
+              <p className="settings-plugin-row-text">{plugin.description}</p>
+              <div className="settings-plugin-row-meta">
                 <span>{t('工具 {v1}', { v1: summary(plugin.tools) })}</span>
                 {plugin.permissions && plugin.permissions.length > 0 && (
                   <span>{t('权限 {v1}', { v1: summary(plugin.permissions) })}</span>
@@ -143,11 +143,9 @@ export function PluginCatalogSection({
                     {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
                   </span>
                 )}
-              </p>
+              </div>
               {plugin.path && (
-                <p className="settings-pack-facts">
-                  <code className="settings-pack-code">{plugin.path}</code>
-                </p>
+                <code className="settings-pack-code settings-plugin-row-path">{plugin.path}</code>
               )}
             </article>
           ))}
