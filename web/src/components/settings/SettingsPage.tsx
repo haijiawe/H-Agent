@@ -1,11 +1,11 @@
-// 设置页：通用、模型与线路、智能体预设、工作台、插件、诊断与维护。
+// 设置页：偏好（通用设置）、配置（模型、智能体、技能、MCP）、
+// 扩展（插件、插件市场、接入与扩展、开发示例）、系统（能力总览、诊断与维护）。
 //
-// 这个形状参考了成熟设置页的收拢方式：把语言、外观、字号、权限、快捷键、
-// 链接打开方式、Composer Enter、会话日志、版本放在同一个「通用」页里，只把
-// 模型、插件、智能体预设拆成独立页。H 不需要照抄每一项能力，
-// 但需要同样的分组：常用偏好集中在通用，重配置的模型单独一页，工作台与插件
-// 各自一页，智能体预设把「工作台 + 模型」存成可复用组合，诊断与索引不再和
-// 偏好混在一起。
+// 这个形状参考了成熟设置页的收拢方式：常用偏好集中在通用；模型、工作台、
+// 技能、MCP 是需要单独配置的智能体能力；插件列表、插件市场、外围接入和
+// 开发示例各自独立，不再把市场、能力快照和接入面板都塞进「插件」一页；
+// 只读的能力快照和诊断维护放在「系统」下。每个左栏分类对应一个独立面板，
+// 切换时只挂载当前面板。
 //
 // 三条设计约束，写在源代码里因为它们会被读者质疑：
 //
@@ -170,11 +170,13 @@ const SECTION_LINKS = [
   { id: 'general', label: 'settings.section.general', glyph: '⚙', group: 'settings.nav.group.preferences' },
   { id: 'models', label: 'settings.section.provider', glyph: '◇', group: 'settings.nav.group.configuration' },
   { id: 'workbenches', label: 'settings.section.workbenches', glyph: '▦', group: 'settings.nav.group.configuration' },
-  { id: 'plugins', label: 'settings.section.capabilities', glyph: '✦', group: 'settings.nav.group.configuration' },
   { id: 'skills', label: 'settings.section.skills', glyph: '⌘', group: 'settings.nav.group.configuration' },
   { id: 'mcp', label: 'settings.section.mcp', glyph: '⇄', group: 'settings.nav.group.configuration' },
-  { id: 'market', label: 'settings.section.market', glyph: '▣', group: 'settings.nav.group.configuration' },
-  { id: 'developer', label: 'settings.section.developer', glyph: '⌁', group: 'settings.nav.group.configuration' },
+  { id: 'plugins', label: 'settings.section.capabilities', glyph: '✦', group: 'settings.nav.group.extensions' },
+  { id: 'market', label: 'settings.section.market', glyph: '▣', group: 'settings.nav.group.extensions' },
+  { id: 'periphery', label: 'settings.section.periphery', glyph: '⇱', group: 'settings.nav.group.extensions' },
+  { id: 'developer', label: 'settings.section.developer', glyph: '⌁', group: 'settings.nav.group.extensions' },
+  { id: 'overview', label: 'settings.section.overview', glyph: '◉', group: 'settings.nav.group.runtime' },
   { id: 'maintenance', label: 'settings.section.maintenance', glyph: '✚', group: 'settings.nav.group.runtime' },
 ] as const;
 
@@ -314,11 +316,7 @@ export function SettingsPage({
   }, [packs === undefined, catalogSeq, activeSection]);
 
   useEffect(() => {
-    if (
-      activeSection !== 'plugins'
-      && activeSection !== 'skills'
-      && activeSection !== 'mcp'
-    ) {
+    if (activeSection !== 'overview') {
       return;
     }
     let live = true;
@@ -1077,39 +1075,8 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
-              id="plugins"
-              index={4}
-              title={ui('settings.section.capabilities')}
-              lead={ui('settings.capabilities.lead')}
-              active={activeSection === 'plugins'}
-            >
-              <PluginCatalogSection
-                refreshKey={catalogSeq}
-                {...(onUpdatePlugin === undefined ? {} : { onUpdatePlugin })}
-              />
-              <MarketSection
-                embedded
-                showNav={false}
-                client={clientFor()}
-                onChanged={() => {
-                  setReportSeq((n) => n + 1);
-                  setCatalogSeq((n) => n + 1);
-                }}
-              />
-              <CapabilityLists
-                report={report.report}
-                loading={report.loading}
-                error={report.error}
-                onRetry={() => {
-                  setReportSeq((n) => n + 1);
-                }}
-              />
-              <PeripherySection />
-            </SectionShell>
-
-            <SectionShell
               id="skills"
-              index={5}
+              index={4}
               title={ui('settings.section.skills')}
               lead={ui('settings.skills.lead')}
               active={activeSection === 'skills'}
@@ -1126,7 +1093,7 @@ export function SettingsPage({
 
             <SectionShell
               id="mcp"
-              index={6}
+              index={5}
               title={ui('settings.section.mcp')}
               lead={ui('settings.mcp.lead')}
               active={activeSection === 'mcp'}
@@ -1142,6 +1109,19 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
+              id="plugins"
+              index={6}
+              title={ui('settings.section.capabilities')}
+              lead={ui('settings.capabilities.lead')}
+              active={activeSection === 'plugins'}
+            >
+              <PluginCatalogSection
+                refreshKey={catalogSeq}
+                {...(onUpdatePlugin === undefined ? {} : { onUpdatePlugin })}
+              />
+            </SectionShell>
+
+            <SectionShell
               id="market"
               index={7}
               title={ui('settings.section.market')}
@@ -1150,8 +1130,8 @@ export function SettingsPage({
             >
               <MarketSection
                 embedded
+                showNav={false}
                 client={clientFor()}
-                onOpenSection={(section) => setActiveSection(section)}
                 onChanged={() => {
                   setReportSeq((n) => n + 1);
                   setCatalogSeq((n) => n + 1);
@@ -1160,8 +1140,18 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
-              id="developer"
+              id="periphery"
               index={8}
+              title={ui('settings.section.periphery')}
+              lead={ui('settings.periphery.lead')}
+              active={activeSection === 'periphery'}
+            >
+              <PeripherySection />
+            </SectionShell>
+
+            <SectionShell
+              id="developer"
+              index={9}
               title={ui('settings.section.developer')}
               lead={ui('settings.developer.lead')}
               active={activeSection === 'developer'}
@@ -1170,8 +1160,25 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
+              id="overview"
+              index={10}
+              title={ui('settings.section.overview')}
+              lead={ui('settings.overview.lead')}
+              active={activeSection === 'overview'}
+            >
+              <CapabilityLists
+                report={report.report}
+                loading={report.loading}
+                error={report.error}
+                onRetry={() => {
+                  setReportSeq((n) => n + 1);
+                }}
+              />
+            </SectionShell>
+
+            <SectionShell
               id="maintenance"
-              index={9}
+              index={11}
               title={ui('settings.section.maintenance')}
               lead={ui('settings.maintenance.lead')}
               active={activeSection === 'maintenance'}

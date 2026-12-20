@@ -1,4 +1,4 @@
-// 设置页（阶段四）：通用、模型与线路、工作台、插件、诊断与维护。
+// 设置页：偏好、配置、扩展与系统各面板的拆分，以及通用、模型、工作台、插件、诊断与维护。
 //
 // 几条测试是「钉钉子」而不是「记快照」：
 //   * 字号三行必须可以改，改了要调 themeStore().setFontSize、要落盘、要写到
@@ -444,11 +444,13 @@ describe('SettingsPage section tabs', () => {
       'general',
       'models',
       'workbenches',
-      'plugins',
       'skills',
       'mcp',
+      'plugins',
       'market',
+      'periphery',
       'developer',
+      'overview',
       'maintenance',
     ]);
 
@@ -928,6 +930,14 @@ describe('SettingsPage capabilities', () => {
     await waitFor(
       () => container.querySelector('[data-testid="settings-plugin-card"][data-plugin="subscription-hub"]') !== null,
     );
+    // The Plugins panel is only the plugin list: market, capability snapshot and
+    // integrations live on their own panels.
+    const pluginsPanel = container.querySelector('#settings-plugins');
+    expect(pluginsPanel?.querySelector('.settings-market')).toBeNull();
+    expect(pluginsPanel?.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
+    expect(pluginsPanel?.querySelector('[data-testid="settings-periphery"]')).toBeNull();
+    expect(button(container, 'settings-nav-overview').textContent).toContain('能力总览');
+    expect(button(container, 'settings-nav-periphery').textContent).toContain('接入与扩展');
     const catalog = container.querySelector('[data-testid="settings-plugin-catalog"]');
     expect(catalog?.textContent).toContain('插件列表');
     expect(catalog?.querySelector('.settings-plugin-list')).not.toBeNull();
@@ -1300,7 +1310,7 @@ describe('SettingsPage capabilities', () => {
     // 两条读（能力、版本）是异步的：先等它们落地再断言，否则请求回来时的 setState
     // 会落到 act() 外面，在 stderr 里留警告并掩盖下一个真问题。
     await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
-    openSection(container, 'plugins');
+    openSection(container, 'overview');
     await waitFor(() => container.querySelector('[data-testid="settings-capabilities"]') !== null);
     const skills = container.querySelector('[data-testid="settings-skills"]');
     expect(skills?.textContent).toContain('office');
@@ -1327,7 +1337,7 @@ describe('SettingsPage capabilities', () => {
     stubServer({ capabilities: () => new Promise<Response>(() => undefined) });
     live = mount(<SettingsPage onBack={() => undefined} />);
     const { container } = live;
-    openSection(container, 'plugins');
+    openSection(container, 'overview');
     expect(container.querySelector('[data-testid="settings-capabilities-loading"]')?.textContent).toContain('读取中…');
     expect(container.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
     live.unmount();
@@ -1336,7 +1346,7 @@ describe('SettingsPage capabilities', () => {
     stubServer({ capabilities: () => Promise.reject(new Error('连接被重置')) });
     live = mount(<SettingsPage onBack={() => undefined} />);
     const second = live.container;
-    openSection(second, 'plugins');
+    openSection(second, 'overview');
     await waitFor(() => second.querySelector('[data-testid="settings-capabilities-error"]') !== null);
     expect(second.querySelector('[data-testid="settings-capabilities-error"]')?.textContent).toContain('连接被重置');
     expect(second.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
@@ -1350,12 +1360,12 @@ describe('SettingsPage capabilities', () => {
     // 两条读（能力、版本）是异步的：先等它们落地再断言，否则请求回来时的 setState
     // 会落到 act() 外面，在 stderr 里留警告并掩盖下一个真问题。
     await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
-    openSection(container, 'plugins');
+    openSection(container, 'overview');
     await waitFor(() => container.querySelector('[data-testid="settings-capabilities"]') !== null);
     expect(container.querySelector('[data-testid="settings-skills"]')?.textContent).toContain('未记录');
   });
 
-  it('puts skills, MCP and the market on their own panels', async () => {
+  it('splits plugins, market, integrations and the capability snapshot onto their own panels', async () => {
     stubServer({
       capabilities: () =>
         Promise.resolve(
@@ -1374,7 +1384,7 @@ describe('SettingsPage capabilities', () => {
       () => container.querySelector('#settings-skills [data-testid="settings-skills-summary"]') !== null,
     );
     const skills = container.querySelector('#settings-skills');
-    // The runtime snapshot lives on the plugins tab; this tab is only the disk editor.
+    // The runtime snapshot lives on the overview tab; this tab is only the disk editor.
     expect(skills?.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
     expect(skills?.textContent).toContain('office');
     expect(skills?.textContent).not.toContain('filesystem');
@@ -1392,7 +1402,23 @@ describe('SettingsPage capabilities', () => {
     await waitFor(() => container.querySelector('#settings-market .settings-market') !== null);
     const market = container.querySelector('#settings-market');
     expect(market?.querySelector('.settings-capability-block')).toBeNull();
+    expect(market?.querySelector('[data-testid="settings-developer-nav"]')).toBeNull();
     expect(market?.textContent).toContain('插件市场');
+
+    openSection(container, 'periphery');
+    await waitFor(() => container.querySelector('#settings-periphery [data-testid="settings-periphery"]') !== null);
+    const periphery = container.querySelector('#settings-periphery');
+    expect(periphery?.textContent).toContain('接入与扩展');
+    expect(periphery?.querySelector('[data-testid="settings-capabilities"]')).toBeNull();
+    expect(periphery?.querySelector('[data-testid="settings-plugin-catalog"]')).toBeNull();
+
+    openSection(container, 'overview');
+    await waitFor(() => container.querySelector('#settings-overview [data-testid="settings-capabilities"]') !== null);
+    const overview = container.querySelector('#settings-overview');
+    expect(overview?.textContent).toContain('能力总览');
+    expect(overview?.textContent).toContain('office');
+    expect(overview?.textContent).toContain('filesystem');
+    expect(overview?.querySelector('[data-testid="settings-periphery"]')).toBeNull();
   });
 });
 
