@@ -213,8 +213,8 @@ h-agent daemon stop
 
 ## 5. 给插件声明权限
 
-`plugin.json` 的 `permissions` 是闭集：`read_prompt`、`read_tool`、`network`、
-`filesystem`、`spawn`。空数组表示“只贡献工具，不读宿主数据”；写钩子却漏声明对应
+`plugin.json` 的 `permissions` 是闭集：`read_prompt`、`read_tool`、`read_env`、`network`、
+`filesystem`、`spawn`（以及表示全量的 `*`）。空数组表示“只贡献工具，不读宿主数据”；写钩子却漏声明对应
 读权限时，运行时会跳过该阶段并在 notes 里说明原因，而不是先给数据再报错。
 
 ```json
@@ -228,8 +228,14 @@ h-agent daemon stop
 }
 ```
 
-`network`、`filesystem`、`spawn` 目前是声明而不是内核授权：进程仍以操作者账户运行。
-设置面板把它们显示出来，操作者在加载前决定是否接受；远程市场与签名不在这个仓库里。
+`read_prompt` 与 `read_tool` 由宿主直接按声明放行；`read_env` 决定是否继承宿主环境变量
+（未声明时只保留解释器必需变量）。`filesystem` 与 `network` 不只被记录：宿主有可用 OS
+沙箱后端时按权限构造进程隔离（`filesystem` 决定插件目录/私有数据目录/临时目录可写，缺省只读；
+缺省 `network` 禁止联网），隔离结果记录 `enforcement`（`full`/`partial`/`none`）。后端不可用
+时只做环境隔离并在运行时 notes 中说明。`spawn` 仍是声明：没有可用后端口时，宿主无法在不封死
+解释器的前提下阻止子进程；后端不能拒绝子进程而清单未声明 `spawn` 时会产生告警。模式级
+`workbenches/<slug>/plugins.json` 可以把权限收窄为清单子集；设置页当前只显示声明/收窄后的权限，
+不显示 `enforcement`。远程市场与签名不在这个仓库里。
 
 ## 6. 加一条事件类型
 
@@ -298,7 +304,7 @@ cargo test --offline -p h-agent-core --test contract
 | `crates/tool/src/builtin/**` 里的 `name:` 字面量 | 名字的源头，其余全部派生自它 |
 | `crates/tool/src/builtin/mod.rs` 的注册与 `names(options)` | 测试和文档用的排序名单会对不上 |
 | `crates/tool/src/safety/policy.rs` 的 `DECLARED` 表（一行一个工具：名字、类别、路径模式） | 从“询问/拒绝”掉进兜底。类别决定三种模式的动作，一行改错会同时移动一批工具，所以决策由 `crates/tool/tests/policy_decisions.rs` 逐条钉住。表经 `pub fn declared()` 暴露成数据，别的 crate 拿它当“这个工具存在”的凭据 |
-| `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（八个只读名） | 计划模式当场变成“什么都不给” |
+| `crates/agent/src/loop/agent.rs` 的 `PLAN_TOOLS`（九个只读名） | 计划模式当场变成“什么都不给” |
 | `crates/agent/src/context/untrusted.rs` 的 `EXACT` | 该裹 untrusted 标记的输出不裹了，提示注入面变大。首选做法是在工具里覆盖 `Tool::untrusted`（见下），这张表只是兜底 |
 | `crates/agent/src/loop/search.rs` 的 `LABELS` 表与 core 列表 | `tool_search` 的中文标签错位，或核心工具不再直出。这张表是数据（`pub const LABELS`），`crates/runtime/src/wiring/tests.rs` 断言每个标签名都能在 `policy::declared()` 里找到，所以改名/删工具时标签会先亮 |
 | `web/src/**/approvalRisk.ts` 的 `READ_TOOLS`、`ApprovalDialog.tsx` 的工具分组 | 前端把读当写、把写当读 |

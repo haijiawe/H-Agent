@@ -50,6 +50,29 @@ pub const LABELS: &[(&str, &[&str])] = &[
     ("fs_apply_patch", &["补丁", "批量改", "patch"]),
     ("read_image", &["看图", "图片", "截图", "图像"]),
     ("read_pdf", &["PDF", "PDF文档", "文档"]),
+    (
+        "office_read",
+        &[
+            "Office", "文档", "Word", "Excel", "PPT", "DOCX", "XLSX", "PPTX",
+        ],
+    ),
+    (
+        "office_write",
+        &[
+            "创建文档",
+            "写文档",
+            "Word",
+            "Excel",
+            "PPT",
+            "DOCX",
+            "XLSX",
+            "PPTX",
+        ],
+    ),
+    (
+        "office_edit",
+        &["修改文档", "编辑文档", "替换文本", "Office"],
+    ),
     ("read_media", &["音视频", "媒体", "视频", "音频"]),
     ("web_fetch", &["抓网页", "网页内容", "读取网页", "链接"]),
     ("web_search", &["联网搜索", "网络搜索", "搜索", "查资料"]),

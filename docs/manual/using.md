@@ -7,7 +7,7 @@
 
 ### 5.1 内置工具
 
-本构建在本地无条件注册的固定二十一件（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect`、`data_query` 与 `chart` 只在本地，远端集合里没有它们）：
+本构建在本地无条件注册的固定二十四个（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect`、`data_query`、`chart` 与 `office_read`/`office_write`/`office_edit` 只在本地，远端集合里没有它们）：
 
 | 工具 | 做什么 |
 | --- | --- |
@@ -22,6 +22,9 @@
 | `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 UTF-8 CSV/TSV/JSON/Markdown 表，返回行列数、列名、推断类型、空值计数与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
 | `data_query` | 查询同一批 CSV/TSV/JSON/Markdown 表：`where` 过滤（`= != < <= > >= contains in empty not_empty`）、`groupBy` + `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`）、`select`、`sort`、`limit`/`offset`；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，每次最多返回 500 行；只读、不写文件，只在本地注册 |
 | `chart` | 纯 Rust 把柱状/折线/面积/饼图（`bar`/`line`/`area`/`pie`，数据来自内联 `labels`+`values`/`series` 或 `file`+`x`/`y`）或流程图（`flow`，有序 `steps` 画成带箭头的框）写成独立 SVG 文件；不启动浏览器、不依赖绘图库；只写一个新 `.svg`，已存在时除非 `overwrite:true` 否则拒绝；只在本地注册 |
+| `office_read` | 用原生 OOXML 读取 DOCX/XLSX/PPTX 并返回 JSON 摘要：段落/表格、工作表单元格（公式保留字符串，不重算，可用 `sheet` 选表）、幻灯片文字与备注；只读、不转换 PDF/ODT、不渲染页面；只在本地注册 |
+| `office_write` | 用原生 OOXML 按 JSON 规格创建 DOCX/XLSX/PPTX：DOCX 文本块/表格/图片或模板占位符填充、XLSX 工作表（列宽/表头加粗/冻结首行）、PPTX 标题/要点/演讲者备注；默认拒绝覆盖已有文件（需 `overwrite:true`）；只在本地注册 |
+| `office_edit` | 原地替换现有 DOCX/XLSX/PPTX 文本元素里的 `find` 为 `replace`，其余包内部件逐字节保留；按单个文本元素匹配，不跨 run；返回替换数与改动部件数；只在本地注册 |
 | `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |

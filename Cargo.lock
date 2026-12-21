@@ -330,7 +330,6 @@ dependencies = [
  "serde_json",
  "webpki-roots",
  "windows-sys 0.52.0",
- "zip",
 ]
 
 [[package]]
@@ -597,6 +596,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

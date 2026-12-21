@@ -2616,7 +2616,12 @@ async function assertHostPanels(cdp, timeoutMs, screenshotDir) {
     `Array.from(document.querySelectorAll('.mo-host-preset'))
       .map((node) => (node.textContent || '').trim())`,
   );
-  if (JSON.stringify(presetLabels) !== JSON.stringify(['通用', '编程'])) {
+  // Four presets in the host bar; resizing the rail above switches the
+  // layout to `custom`, which appends a read-only current-preset badge.
+  if (
+    JSON.stringify(presetLabels) !==
+    JSON.stringify(['通用', '编程', '专注', '审阅', '自定义'])
+  ) {
     fail(`browser-check: host presets are ${JSON.stringify(presetLabels)}`);
   }
 

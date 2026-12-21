@@ -20,14 +20,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use h_agent_llm::ToolSpec;
-use h_agent_tool::contract::{
-    decode_args, Call, Result as ToolResult, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
-};
-use h_agent_tool::Tool;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::officefmt::{self, OfficeError, WriteSpec};
+use super::fmt as officefmt;
+use super::fmt::{OfficeError, WriteSpec};
+use crate::contract::{
+    decode_args, Call, Result as ToolResult, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
+};
+use crate::Tool;
 
 pub const READ_NAME: &str = "office_read";
 pub const WRITE_NAME: &str = "office_write";
@@ -67,18 +68,18 @@ fn resolve_path(call: &Call, raw: &str) -> std::result::Result<PathBuf, ToolResu
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(ToolResult::error(
-            h_agent_tool::ERR_BAD_ARGS,
+            crate::ERR_BAD_ARGS,
             format!("{}: path must not be empty", call.name),
         ));
     }
     let resolved = if call.approved_escalation || call.requests_escalation() {
-        h_agent_tool::path::resolve_unconfined(&call.workspace, raw)
+        crate::path::resolve_unconfined(&call.workspace, raw)
     } else {
-        h_agent_tool::path::resolve(&call.workspace, raw)
+        crate::path::resolve(&call.workspace, raw)
     };
     match resolved {
         Ok(path) => Ok(path),
-        Err(error) if h_agent_tool::path::is_outside(&error) => Err(ToolResult::error(
+        Err(error) if crate::path::is_outside(&error) => Err(ToolResult::error(
             CODE_OUTSIDE_WORKSPACE,
             format!(
                 "{}: path {raw:?} is outside the workspace {}; use a path relative to the workspace root",
@@ -97,6 +98,10 @@ fn office_failure(name: &str, error: OfficeError) -> ToolResult {
 }
 
 impl Tool for OfficeReadTool {
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: READ_NAME.into(),
@@ -175,10 +180,14 @@ impl Tool for OfficeReadTool {
 }
 
 impl Tool for OfficeWriteTool {
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WRITE_NAME.into(),
-            description: "Create a DOCX, XLSX or PPTX file from a JSON write specification using the native OOXML writer, returning a JSON summary of the written file. DOCX spec: {\"format\":\"docx\",\"blocks\":[...]} where blocks are {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"assets/logo.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG or JPEG, workspace-relative path, width optional and capped to the page); or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} to copy a .docx replacing {{name}} placeholders in its text.\n\nXLSX spec: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true}]} (cells may be strings, numbers, booleans, null, or formulas as strings starting with '='; formulas are not recalculated).\n\nPPTX spec: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]} (title-and-bullet text slides on a blank 16:9 layout, optional speaker notes per slide; no images, tables or themes).\n\nThe format must match the path extension. Refuses to replace an existing file unless overwrite is true. Does not convert to PDF/ODT and writes nothing when the spec is invalid.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
+            description: "Create a DOCX, XLSX or PPTX file from a JSON write specification using the native OOXML writer, returning a JSON summary of the written file. DOCX spec: {\"format\":\"docx\",\"blocks\":[...]} where blocks are {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"assets/logo.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG or JPEG, workspace-relative path, width optional and capped to the page); or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} to copy a .docx replacing {{name}} placeholders in its text.\n\nXLSX spec: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true}]} (cells may be strings, numbers, booleans, null, or formulas as strings starting with '='; formulas are not recalculated).\n\nPPTX spec: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]} (title-and-bullet text slides on a blank 16:9 layout, optional speaker notes per slide; no images, tables or themes).\n\nThe format must match the path extension. Refuses to replace an existing file unless overwrite is true. Does not convert to PDF/ODT; invalid specs write nothing.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -291,6 +300,10 @@ fn resolve_spec_paths(call: &Call, spec: &mut WriteSpec) -> std::result::Result<
 }
 
 impl Tool for OfficeEditTool {
+    fn untrusted(&self) -> bool {
+        true
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: EDIT_NAME.into(),

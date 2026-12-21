@@ -24,7 +24,7 @@
 | 复现步骤 | 设置 `CARGO_TARGET_DIR=C:\h-agent-target\rust-target` 后执行 `cargo test --workspace --offline`；再执行 `cargo test --workspace --offline -j 1` |
 | 证据 | `evidence/baseline-rust-test.log`、`evidence/baseline-rust-test.status`（exit 101, 50.4s）、`evidence/baseline-rust-test-j1.log/.status/.summary`（exit 0, 362.5s，183 suites / 3318 passed / 0 failed / 13 ignored） |
 | 环境 | `[env] 本地（Windows） | rustc 1.100.1 / cargo 1.100.1 | SQLite FTS5（bundled） | ff812105` |
-| 影响 | 默认并行全量测试编译报错：`only metadata stub found for rlib dependency test`（`crates/cli/src/office/office_fmt.rs:1308`）与 `E0463 can't find crate for h_agent_server`（`crates/server/tests/compaction_race.rs:6`）；按仓库自带 `Makefile` / `check.ps1` 跑全量测试会失败，CI Linux 矩阵是否同样失败未验证；根因未完全隔离（疑似共享 target 目录并行编译竞争/stale metadata，需在干净 target 复现确认） |
+| 影响 | 默认并行全量测试编译报错：`only metadata stub found for rlib dependency test`（`crates/tool/src/builtin/office/fmt.rs:1309`）与 `E0463 can't find crate for h_agent_server`（`crates/server/tests/compaction_race.rs:6`）；按仓库自带 `Makefile` / `check.ps1` 跑全量测试会失败，CI Linux 矩阵是否同样失败未验证；根因未完全隔离（疑似共享 target 目录并行编译竞争/stale metadata，需在干净 target 复现确认） |
 | 建议改法 | 先将 `Makefile` / `check.ps1` 的全量测试命令与 `AGENTS.md:15` 对齐（加 `-j 1` 或显式说明）；随后在干净 `CARGO_TARGET_DIR` 复现默认并行失败并定位根因（或把 `-j 1` 作为文档化约束并说明原因） |
 | 成本 | S（≤2 人时：改两处脚本并补一次干净目录复现记录） |
 | 建议动作 | 改；修完重跑 `cargo test --workspace --offline -j 1` 与默认并行各一次 |

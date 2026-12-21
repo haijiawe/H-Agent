@@ -14,7 +14,7 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 | --- | --- |
 | 产品形态 | 单二进制 + loopback HTTP/WebSocket 服务 + 可选桌面壳 |
 | 产品 crate | 27 个（分层见 [架构与安全](architecture.md) 第 8 节），另有 2 个门禁 crate |
-| 跟踪文件 | 约 1500 个；以 `git ls-files | wc -l` 为准 |
+| 跟踪文件 | 以 `git ls-files | wc -l` 为准（随提交变化，不写死） |
 | 出身 | 独立的 Rust 实现，不依赖任何外部源码树；行为判据冻结在 `tests/` 与 `docs/contracts/` |
 
 ### 1.1 技术栈与版本基线
@@ -25,10 +25,10 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 | 服务端 | 内置 HTTP/1.1 + WebSocket 服务 | 只监听 loopback；每连接一个线程 |
 | 数据层 | 只追加 JSONL 事件日志；可重建 SQLite 索引（FTS5） | 日志是唯一真相；索引删除后可重建 |
 | 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `h-agent-llm` |
-| Web 前端 | React 19.3.1、TypeScript 7.0.2、Vite 8.3.8、Vitest 5.1.0 | 不使用 UI/CSS 框架；自研虚拟列表；Monaco 编辑器 |
+| Web 前端 | React 19.3.1、TypeScript 7.0.2、Vite 8.3.8、Vitest 5.1.0 | 不使用 UI/CSS 框架；转录虚拟列表自研，回合导航用 `@tanstack/react-virtual`；Monaco 按需加载 |
 | 桌面壳 | Tauri 2 | 独立 Cargo workspace；不进入 `check.ps1` |
 | 沙箱 | Windows Job Object + `WRITE_RESTRICTED` 受限令牌 + Low 完整性标签；Linux bubblewrap 优先、Landlock 回退；macOS `sandbox-exec` | 约束不足时 fail closed |
-| 构建与 CI | Cargo/MSVC/offline；Node 26.14.0；GitHub Actions | Rust 1.100.1 为最低工具链 |
+| 构建与 CI | Cargo/MSVC/offline；Node 26.14.0（`.nvmrc`；`web/package.json` engines `>=22.12.0`）；GitHub Actions | Rust 1.100.1 为最低工具链 |
 
 选型遵循三条约束：单机运行、可离线构建、可审计。事件日志是唯一真相，SQLite 只做可重建索引；服务端保持同步阻塞模型，不引入 async runtime；前端不引入 UI/CSS 框架，构建产物在编译期嵌入二进制。
 

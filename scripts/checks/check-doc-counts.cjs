@@ -99,11 +99,175 @@ expect('HTTP conformance cases', httpCases, /(\d+) 个 HTTP 用例/, 'docs/READM
 expect('WS conformance cases', wsCases, /(\d+) 个 WS 用例/, 'docs/README.md');
 expect('event types', countEventTypes(), /现有 (\d+) 项/, 'docs/planning/agent-gaps.md');
 
+// The following facts used to drift without any checker noticing: the Node
+// toolchain actually installed vs the package.json floor, the bundle budget
+// ceilings, the plugin permission vocabulary (and whether it is enforced),
+// the number of gate steps, and the lockfile decision. Each is read from the
+// source that owns it and compared with the prose that tells a reader.
+function normalized(text) {
+  return text.replace(/,/g, '');
+}
+
+function budgetLimits() {
+  const text = read('web/scripts/bundle-budget.cjs');
+  const block = text.match(/const LIMITS = \{([\s\S]*?)\};/);
+  if (!block) throw new Error('bundle-budget.cjs has no LIMITS block');
+  const limits = {};
+  for (const line of block[1].split('\n')) {
+    const match = line.match(/^\s*(\w+):\s*([^,/]+),?/);
+    if (!match) continue;
+    const expr = match[2].trim().replace(/_/g, '');
+    limits[match[1]] = Function('KIB', `return (${expr});`)(1024);
+  }
+  return limits;
+}
+
+function gateSteps() {
+  const lines = read('check.ps1').split('\n');
+  const defaults = [];
+  const optional = [];
+  let block = null;
+  let depth = 0;
+  for (const line of lines) {
+    if (block === null) {
+      const open = line.match(/^\s*if \(\$(Bench|EvalGate|Browser)\)\s*\{/);
+      if (open) {
+        block = open[1];
+        depth = (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+        if (depth <= 0) block = null;
+        continue;
+      }
+      const step = line.match(/^\s*Step '([^']+)'/);
+      if (step) defaults.push(step[1]);
+    } else {
+      const step = line.match(/^\s*Step '([^']+)'/);
+      if (step) optional.push(step[1]);
+      depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+      if (depth <= 0) block = null;
+    }
+  }
+  return { defaults, optional };
+}
+
+const nodeToolchain = read('.nvmrc').trim();
+const webPackage = JSON.parse(read('web/package.json'));
+const nodeEngine = webPackage.engines && webPackage.engines.node;
+const webReadme = read('web/README.md');
+const overview = read('docs/manual/overview.md');
+const ciDoc = read('docs/ops/ci.md');
+const verification = read('docs/manual/verification.md');
+
+if (!nodeEngine) {
+  problems.push('web/package.json: no engines.node floor');
+} else {
+  const statedEngine = webReadme.match(/`engines`\s*最低要求\s*`([^`]+)`/);
+  if (!statedEngine) problems.push('web/README.md: no `engines` 最低要求 statement');
+  else if (statedEngine[1] !== nodeEngine) {
+    problems.push(`web/README.md: says engines ${statedEngine[1]}, web/package.json has ${nodeEngine}`);
+  }
+  if (!overview.includes(nodeEngine)) {
+    problems.push(`docs/manual/overview.md: does not mention web engines floor ${nodeEngine}`);
+  }
+}
+
+for (const [source, text] of [
+  ['web/README.md', webReadme],
+  ['docs/manual/overview.md', overview],
+  ['docs/ops/ci.md', ciDoc],
+]) {
+  const stated = text.match(/Node (\d+\.\d+\.\d+)/);
+  if (!stated) problems.push(`${source}: no Node <version> statement`);
+  else if (stated[1] !== nodeToolchain) {
+    problems.push(`${source}: says Node ${stated[1]}, .nvmrc has ${nodeToolchain}`);
+  }
+}
+
+const limits = budgetLimits();
+const requiredLimits = ['eagerGzip', 'eagerRaw', 'totalGzip', 'cssTotalGzip', 'cssTotalRaw'];
+for (const key of requiredLimits) {
+  if (typeof limits[key] !== 'number' || Number.isNaN(limits[key])) {
+    problems.push(`web/scripts/bundle-budget.cjs: LIMITS.${key} is missing or not numeric`);
+  }
+}
+const readmeBudgetRow = webReadme.split('\n').find((line) => line.trim().startsWith('| 上限 |'));
+const ciBudget = normalized(ciDoc);
+if (!readmeBudgetRow) {
+  problems.push('web/README.md: no | 上限 | budget row');
+} else {
+  const row = normalized(readmeBudgetRow);
+  for (const key of requiredLimits) {
+    if (typeof limits[key] !== 'number') continue;
+    if (!row.includes(String(limits[key]))) {
+      problems.push(`web/README.md: budget row does not state ${key} (${limits[key]})`);
+    }
+  }
+}
+for (const key of ['eagerRaw', 'cssTotalGzip', 'cssTotalRaw']) {
+  if (typeof limits[key] !== 'number') continue;
+  if (!ciBudget.includes(String(limits[key]))) {
+    problems.push(`docs/ops/ci.md: budget summary does not state ${key} (${limits[key]})`);
+  }
+}
+
+const manifest = read('crates/plugin/src/manifest/mod.rs');
+const permissionsBlock = manifest.match(/pub const PERMISSIONS: \[&str; \d+\] = \[([\s\S]*?)\];/);
+const guide = read('docs/guides/30-extension-recipes.md');
+if (!permissionsBlock) {
+  problems.push('crates/plugin/src/manifest/mod.rs: PERMISSIONS block not found');
+} else {
+  const permissions = [...permissionsBlock[1].matchAll(/"([^"]+)"/g)]
+    .map((match) => match[1])
+    .filter((name) => name !== '*');
+  for (const permission of permissions) {
+    if (!guide.includes('`' + permission + '`')) {
+      problems.push(`docs/guides/30-extension-recipes.md: permissions list missing ${permission}`);
+    }
+  }
+}
+if (guide.includes('声明而不是内核授权')) {
+  problems.push('docs/guides/30-extension-recipes.md: still calls plugin permissions declarations only');
+}
+if (!guide.includes('enforcement')) {
+  problems.push('docs/guides/30-extension-recipes.md: does not mention enforcement');
+}
+
+const steps = gateSteps();
+const defaultClaim = verification.match(/默认门禁为 (\d+) 步/);
+if (!defaultClaim) problems.push('docs/manual/verification.md: no 默认门禁为 N 步 statement');
+else if (Number(defaultClaim[1]) !== steps.defaults.length) {
+  problems.push(
+    `docs/manual/verification.md: says default gate is ${defaultClaim[1]} steps, check.ps1 has ${steps.defaults.length}`,
+  );
+}
+const optionalClaim = verification.match(/另有 (\d+) 个可选步骤/);
+if (!optionalClaim) problems.push('docs/manual/verification.md: no 另有 N 个可选步骤 statement');
+else if (Number(optionalClaim[1]) !== steps.optional.length) {
+  problems.push(
+    `docs/manual/verification.md: says ${optionalClaim[1]} optional steps, check.ps1 has ${steps.optional.length}`,
+  );
+}
+
+if (!overview.includes('以 `git ls-files | wc -l` 为准')) {
+  problems.push('docs/manual/overview.md: tracked-file row no longer defers to git ls-files');
+}
+if (overview.includes('约 1500 个')) {
+  problems.push('docs/manual/overview.md: stale tracked-file estimate (约 1500 个)');
+}
+
+if (!fs.existsSync(path.join(root, 'web', 'package-lock.json'))) {
+  problems.push('web/package-lock.json: missing canonical lockfile');
+}
+const webIgnore = read('web/.gitignore');
+if (!webIgnore.split('\n').some((line) => line.trim() === 'pnpm-lock.yaml')) {
+  problems.push('web/.gitignore: pnpm-lock.yaml must stay ignored (npm is the only lockfile)');
+}
+
 if (problems.length > 0) {
   for (const problem of problems) console.error(`check-doc-counts: ${problem}`);
   process.exit(1);
 }
 console.log(
   `check-doc-counts: ok (${crates} crates, ${docsMarkdown} docs, ` +
-    `${countEventTypes()} event types, ${eventCases}/${httpCases}/${wsCases} conformance files)`,
+    `${countEventTypes()} event types, ${eventCases}/${httpCases}/${wsCases} conformance files, ` +
+    `Node ${nodeToolchain}, gates ${steps.defaults.length}+${steps.optional.length})`,
 );

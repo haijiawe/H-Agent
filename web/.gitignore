@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .dist-old-*/
+# npm (package-lock.json) is the only supported package manager/lockfile.
+pnpm-lock.yaml

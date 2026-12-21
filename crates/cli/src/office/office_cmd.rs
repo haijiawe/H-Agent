@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use crate::officefmt::{self, OfficeError, OfficeSummary, WriteSpec};
+use h_agent_tool::builtin::office::{fmt as officefmt, OfficeError, OfficeSummary, WriteSpec};
 
 const USAGE: &str = "\
 usage: h-agent office <command> [flags]

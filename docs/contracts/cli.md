@@ -407,10 +407,11 @@ the session log is opened; if that fails the command exits `1` with
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
-Twenty-one tools are registered locally no matter what: the six file/process tools
+Twenty-four tools are registered locally no matter what: the six file/process tools
 (`fs_read`, `fs_write`, `fs_edit`, `fs_apply_patch`, `fs_glob`, `fs_grep`),
-`read_image`, `read_pdf`, `read_media`, `data_inspect`, `data_query`, `shell`, `todo_write`, `progress`, `environment`, `verify`, `present`,
-`worktree`, `checkpoint`, `repo_map` and `chart`. `job` joins when an enforcer is supplied, because a
+`read_image`, `read_pdf`, `read_media`, `data_inspect`, `data_query`, `chart`,
+`office_read`, `office_write`, `office_edit`, `shell`, `todo_write`, `progress`,
+`environment`, `verify`, `present`, `worktree`, `checkpoint`, `repo_map`. `job` joins when an enforcer is supplied, because a
 background command must not become a second way to run unconfined; `session_trace`
 and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
@@ -422,8 +423,8 @@ remote manifest and runs the declared commands on the same host; `browser_check`
 the SSH host probes positive for Node 22 and `/usr/bin/google-chrome`, and the
 startup notes say why when it does not. `checkpoint`, `repo_map`, `lsp`,
 `browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set;
-`data_inspect`, `data_query` and `chart` are local only, so they are absent as
-well; `job` is absent too, because there is no local enforcer for it. The remote `worktree` creates a checkout under
+`data_inspect`, `data_query`, `chart` and the three `office_*` tools are local
+only, so they are absent as well; `job` is absent too, because there is no local enforcer for it. The remote `worktree` creates a checkout under
 the remote `.h-agent/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
 so the model enters the checkout with `shell`. The remote `present` still
 appends to the local data directory's manifest; its recorded path is
@@ -474,16 +475,16 @@ model reads the tool list and knows what this turn can do. A bad `caFile` costs
 `--json` `tools` is the sorted name list of everything advertised, bridges
 included. A misconfigured MCP server or skill root is never fatal: that bridge
 contributes nothing and writes one warning to stderr. The table below is the
-policy for the twenty-one unconditional tools, the sandbox-gated `job`, the four
+policy for the twenty-four unconditional tools, the sandbox-gated `job`, the four
 that ride on a session log, the conditional platform tools, and the `skill`
 and `subagent` bridges.
 
 | Tool | Sandbox policy `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `data_query`, `read_image`, `read_pdf`, `read_media`, `repo_map` | allow | allow | allow |
+| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `data_query`, `read_image`, `read_pdf`, `read_media`, `office_read`, `repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`, `fs_edit`, `fs_apply_patch` | deny | allow inside the workspace | allow |
-| `chart` | deny | allow inside the workspace | allow |
+| `chart`, `office_write`, `office_edit` | deny | allow inside the workspace | allow |
 | `checkpoint` | deny | allow | allow |
 | `todo_write` | deny | allow | allow |
 | `progress` | allow | allow | allow |
@@ -3295,7 +3296,7 @@ reported as this turn's answer, and the `subagent` tool reports the absence as
 
 `--tools` picks the builtin tools the child may call. Omitted or `read-only`
 gives the read-only set (`fs_read`, `fs_glob`, `fs_grep`, `repo_map`,
-`read_pdf`, `read_image`, `data_inspect`, `data_query`): it can look at the workspace and
+`read_pdf`, `read_image`, `office_read`, `data_inspect`, `data_query`): it can look at the workspace and
 cite real files, and cannot write or execute; `none` gives no tools; a
 comma-separated list of builtin names (e.g. `fs_read,fs_write`) widens it
 explicitly, and a name this process cannot build is a usage error (exit 2).

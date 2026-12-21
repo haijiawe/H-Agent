@@ -414,7 +414,7 @@ fn history_archives_a_failing_run() {
 fn a_docx_check_reads_the_file_not_the_manifest() {
     let base = unique_base();
     fs::create_dir_all(&base).expect("base");
-    let spec: crate::officefmt::WriteSpec = serde_json::from_str(
+    let spec: h_agent_tool::builtin::office::fmt::WriteSpec = serde_json::from_str(
         r#"{"blocks":[
             {"type":"paragraph","text":"Dear Ms. Vega,"},
             {"type":"paragraph","text":"Thank you for your order. It ships Monday."},
@@ -423,7 +423,8 @@ fn a_docx_check_reads_the_file_not_the_manifest() {
         ]}"#,
     )
     .expect("spec");
-    crate::officefmt::write(&base.join("letter.docx"), &spec).expect("write docx");
+    h_agent_tool::builtin::office::fmt::write(&base.join("letter.docx"), &spec)
+        .expect("write docx");
 
     let check: Check = serde_json::from_str(
         r#"{"kind":"docx","path":"letter.docx","paragraphs":3,"tables":1,
@@ -443,13 +444,14 @@ fn a_docx_check_reads_the_file_not_the_manifest() {
 fn an_xlsx_check_reads_the_file_not_the_manifest() {
     let base = unique_base();
     fs::create_dir_all(&base).expect("base");
-    let spec: crate::officefmt::WriteSpec = serde_json::from_str(
+    let spec: h_agent_tool::builtin::office::fmt::WriteSpec = serde_json::from_str(
         r#"{"format":"xlsx","sheets":[{"name":"Budget","rows":[
             ["Item","Cost"],["Hosting",120],["Domain",15],["Total","=SUM(B2:B3)"]
         ]}]}"#,
     )
     .expect("spec");
-    crate::officefmt::write(&base.join("budget.xlsx"), &spec).expect("write xlsx");
+    h_agent_tool::builtin::office::fmt::write(&base.join("budget.xlsx"), &spec)
+        .expect("write xlsx");
     let check: Check = serde_json::from_str(
         r#"{"kind":"xlsx","path":"budget.xlsx","sheets":1,"rows":4,
             "contains":["Budget","Hosting","=SUM(B2:B3)"]}"#,

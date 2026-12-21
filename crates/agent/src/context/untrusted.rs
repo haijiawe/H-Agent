@@ -31,6 +31,7 @@ pub const EXACT: &[&str] = &[
     "read_image",
     "read_media",
     "read_pdf",
+    "office_read",
     "job",
     "session_trace",
     "session_summary",
@@ -130,6 +131,7 @@ mod tests {
             "read_image",
             "read_media",
             "read_pdf",
+            "office_read",
         ] {
             assert!(is_untrusted(name), "{name} reads outside content");
         }

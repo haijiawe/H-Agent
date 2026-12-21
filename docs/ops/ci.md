@@ -14,10 +14,10 @@
 | `test` | ubuntu-latest、windows-latest | 在最低支持的 rustc（1.100.1；依赖树旧下限是 1.89）上构建并跑全部测试 |
 | `sandbox-macos` | macos-latest | 在真实内核上跑 `crates/sandbox/tests/macos.rs`：模式矩阵、写范围、`read-only`、`extra_write`、网络两个方向 |
 | `lint` | ubuntu-latest | 在当前 stable 上跑 `cargo fmt --check` 和 `cargo clippy --workspace --all-targets -- -D warnings` |
-| `web` | ubuntu-latest | Node 26.14.0：`npm ci`、`tsc --noEmit`、`vitest run`、`vite build`，以及 `web/scripts/bundle-budget.cjs` 的三条上限（首屏 600 KiB gzip / 2,006,851 字节 raw，懒加载那一组 1600 KiB gzip） |
+| `web` | ubuntu-latest | Node 26.14.0：`npm ci`、`tsc --noEmit`、`vitest run`、`vite build`，以及 `web/scripts/bundle-budget.cjs` 的 JS/CSS 预算（JS 首屏 600 KiB gzip / 2,006,851 字节 raw，JS 总量 1600 KiB gzip，CSS 960,000 raw / 204,800 gzip） |
 | `browser` | windows-latest | Node 26.14.0 构建 `web/dist`，Rust 1.100.1 构建 CLI，再跑真实 Chrome 的 `tests/browser/check.mjs`；只在 `web/` 或 Rust 改动时开 |
 
-那三条上限里只有 gzip 那条是承诺，另外两条不是同一类数字——脚本头部逐条写明了它们的来历。**当前（2026-12-07）实测：首屏 804,280 raw / 246,248 gzip，总量 5,116,672 raw / 1,370,023 gzip；上限是 600 KiB gzip（614,400）、2,006,851 raw、1600 KiB gzip（1,638,400）。** `eagerRaw` 不再是 2026-11-24 那条 700,000 的观测，而是按 614,400 / 0.3062 从承诺反推出来的派生值；旧的 698,275 / 213,633 只是英文表拆分那次的读数，不是现状。服务端已经对静态资源做 gzip 协商，所以 gzip 是浏览器实际收到的传输量，raw 仍用来抓压缩前的膨胀。当前余量、历史读数与来历记在 [web/README.md](../../web/README.md)。
+这些上限里只有 600 KiB gzip 是承诺，其余是防膨胀的派生/观测门槛——`web/scripts/bundle-budget.cjs` 头部逐条写明了它们的来历。**当前实测、余量、CSS 独立读数与历史读数记在 [web/README.md](../../web/README.md)。** 服务端已经对静态资源做 gzip 协商，所以 gzip 是浏览器实际收到的传输量，raw 仍用来抓压缩前的膨胀。
 
 刻意把下限和当前 stable 分开：`test` 证明下限，`lint` 在开发者干活的地方跑。今天两者都是 1.100.1；stable 前进后才会分叉。
 

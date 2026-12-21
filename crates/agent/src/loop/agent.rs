@@ -538,13 +538,14 @@ pub const DEFAULT_COMPACT_AFTER_BYTES: usize = 512 * 1024;
 /// that nothing is touched yet. `batch` is refused on purpose - it can hide a
 /// write inside a nested call the executor dispatches, and the loop cannot see
 /// through it.
-pub const PLAN_TOOLS: [&str; 8] = [
+pub const PLAN_TOOLS: [&str; 9] = [
     "fs_read",
     "fs_glob",
     "fs_grep",
     "read_image",
     "read_media",
     "read_pdf",
+    "office_read",
     "web_fetch",
     "web_search",
 ];

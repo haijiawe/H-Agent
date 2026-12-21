@@ -3,13 +3,15 @@
 //
 // Three decisions, each forced by something measured or by the product:
 //
-//   * `edcore.main`, not the package's `monaco-editor` entry. The package entry
-//     also side-effect imports every basic language and the CSS/HTML/JSON/TS
-//     language services; the curated list below then cannot control the bundle.
-//     `edcore.main` carries all editor contributions (find, bracket matching,
-//     context menu, hover, suggest) and exports the same API, but not the
-//     language pack. It is an internal path, so the version is pinned and the
-//     bundle budget is the alarm if an upgrade moves it.
+//   * `editor.api`, not `edcore.main` or the package's `monaco-editor` entry.
+//     `edcore.main` imports `editor.all` — every contribution including inline
+//     completions, hover, refactor and sticky scroll — and the package entry
+//     also side-effect imports every basic language and the JSON/CSS/HTML/TS
+//     language services. The curated contributions below keep the file pane's
+//     real editing surface (find, folding, multi-cursor, line operations, …)
+//     without shipping the language-service/refactor stack it cannot use. It
+//     is an internal path, so the version is pinned and the bundle budget is
+//     the alarm if an upgrade moves it.
 //
 //   * Workers by Vite's `?worker` import, never the CDN. Monaco's default loader
 //     fetches its worker from a public URL; the desktop shell has no network
@@ -30,7 +32,31 @@
 // with an extension outside it is shown as plain text — visible, just not
 // coloured.
 
-import * as monaco from 'monaco-editor/esm/vs/editor/edcore.main';
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
+// The find widget and context menu draw Codicons; editor.all imported this
+// side-effect stylesheet for us, editor.api does not.
+import 'monaco-editor/esm/vs/base/browser/ui/codicons/codiconStyles.js';
+
+// Core editing contributions the plain file pane expects. Keep this list
+// intentional: every import here is paid for when a file is opened, and the
+// language-service contributions are not useful without an LSP.
+import 'monaco-editor/esm/vs/editor/browser/coreCommands.js';
+import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js';
+import 'monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard.js';
+import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment.js';
+import 'monaco-editor/esm/vs/editor/contrib/contextmenu/browser/contextmenu.js';
+import 'monaco-editor/esm/vs/editor/contrib/cursorUndo/browser/cursorUndo.js';
+import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController.js';
+import 'monaco-editor/esm/vs/editor/contrib/folding/browser/folding.js';
+import 'monaco-editor/esm/vs/editor/contrib/indentation/browser/indentation.js';
+import 'monaco-editor/esm/vs/editor/contrib/linesOperations/browser/linesOperations.js';
+import 'monaco-editor/esm/vs/editor/contrib/multicursor/browser/multicursor.js';
+import 'monaco-editor/esm/vs/editor/contrib/readOnlyMessage/browser/contribution.js';
+import 'monaco-editor/esm/vs/editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.js';
+import 'monaco-editor/esm/vs/editor/contrib/unicodeHighlighter/browser/unicodeHighlighter.js';
+import 'monaco-editor/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js';
+import 'monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js';
+import 'monaco-editor/esm/vs/editor/contrib/wordPartOperations/browser/wordPartOperations.js';
 
 // Grammars. Each import registers one language with the same mechanism the
 // bundle would have used.

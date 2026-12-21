@@ -48,6 +48,15 @@
 //                        Measured 2026-12-07: 1370023 of 1638400, i.e. 84%,
 //                        16% headroom.
 //
+// CSS used to be invisible to this gate even though a built UI ships 14
+// stylesheets and the server compresses them exactly like JavaScript. The
+// total CSS ceilings below are observation-derived, not promises: measured
+// 2026-12-22 at 887906 raw / 181267 gzip, with ~8% raw and ~13% gzip headroom.
+// Eager CSS (the `<link rel="stylesheet">` tags in index.html) is printed too
+// so a new eager stylesheet cannot hide inside the total.
+//   cssTotalRaw   960000
+//   cssTotalGzip  200 KiB
+//
 // What this gate is for: it caught the 752225 regression when the English table
 // was still eager, and that fix — moving 54 KB into a dynamic chunk — is exactly
 // the change it exists to demand. Raising a ceiling to turn the gate green is
@@ -71,6 +80,8 @@ const LIMITS = {
   // Derived from the gzip promise and the measured ratio; see the header.
   eagerRaw: 2006851,
   totalGzip: 1600 * KIB,
+  cssTotalGzip: 200 * KIB,
+  cssTotalRaw: 960000,
 };
 
 function fail(message) {
@@ -87,6 +98,16 @@ function entryScripts(html) {
   const pattern = /<script[^>]*\ssrc="\/(assets\/[^"]+\.js)"/g;
   let match;
   while ((match = pattern.exec(html)) !== null) names.push(path.basename(match[1]));
+  return names;
+}
+
+function entryStyles(html) {
+  const names = [];
+  for (const tag of html.match(/<link\b[^>]*>/g) || []) {
+    if (!/\brel=["']stylesheet["']/.test(tag)) continue;
+    const match = /\bhref=["']\/assets\/([^"']+\.css)["']/.exec(tag);
+    if (match) names.push(match[1]);
+  }
   return names;
 }
 
@@ -148,6 +169,15 @@ function main() {
   const total = measure(new Set(all));
   const lazy = { raw: total.raw - eager.raw, gzip: total.gzip - eager.gzip, count: total.count - eager.count };
 
+  const allCss = fs.readdirSync(ASSETS).filter((name) => name.endsWith('.css'));
+  const cssTotal = measure(new Set(allCss));
+  const cssEager = measure(new Set(entryStyles(html).filter((name) => allCss.includes(name))));
+  const cssLazy = {
+    raw: cssTotal.raw - cssEager.raw,
+    gzip: cssTotal.gzip - cssEager.gzip,
+    count: cssTotal.count - cssEager.count,
+  };
+
   // --print-ratio exists so the raw ceiling can be re-derived from the promise
   // without a second script: the number in LIMITS is this ratio taken from a real
   // build. Anything else is guessing at compression.
@@ -163,16 +193,19 @@ function main() {
   const rows = [
     ['eager', eager, LIMITS.eagerGzip, LIMITS.eagerRaw],
     ['total', total, LIMITS.totalGzip, null],
+    ['css-eager', cssEager, null, null],
+    ['css-total', cssTotal, LIMITS.cssTotalGzip, LIMITS.cssTotalRaw],
+    ['css-lazy', cssLazy, null, null],
   ];
   for (const [label, value, gzipCap, rawCap] of rows) {
     console.log(
-      `${label.padEnd(6)} ${String(value.count).padStart(3)} file(s)  ` +
+      `${label.padEnd(9)} ${String(value.count).padStart(3)} file(s)  ` +
         `${String(value.raw).padStart(9)} raw  ${String(value.gzip).padStart(8)} gzip` +
         (gzipCap === null ? '' : `  (cap ${gzipCap} gzip${rawCap === null ? '' : `, ${rawCap} raw`})`),
     );
   }
   console.log(
-    `lazy   ${String(lazy.count).padStart(3)} file(s)  ` +
+    `lazy      ${String(lazy.count).padStart(3)} file(s)  ` +
       `${String(lazy.raw).padStart(9)} raw  ${String(lazy.gzip).padStart(8)} gzip  ` +
       '(dynamic imports: Monaco and its grammars, fetched when a file is opened)',
   );
@@ -187,6 +220,18 @@ function main() {
   if (total.gzip > LIMITS.totalGzip) {
     problems.push(
       `total JavaScript is ${total.gzip} bytes gzip, over the ${LIMITS.totalGzip} byte lazy budget ` +
+        '(raise it in this file, or stop bundling what pushed it over)',
+    );
+  }
+  if (cssTotal.gzip > LIMITS.cssTotalGzip) {
+    problems.push(
+      `total CSS is ${cssTotal.gzip} bytes gzip, over the ${LIMITS.cssTotalGzip} byte budget ` +
+        '(raise it in this file, or stop bundling what pushed it over)',
+    );
+  }
+  if (cssTotal.raw > LIMITS.cssTotalRaw) {
+    problems.push(
+      `total CSS is ${cssTotal.raw} bytes raw, over the ${LIMITS.cssTotalRaw} byte budget ` +
         '(raise it in this file, or stop bundling what pushed it over)',
     );
   }

@@ -588,7 +588,7 @@ impl Tool for OfficeRecalculateTool {
                 ),
             );
         }
-        let readable = crate::officefmt::read(&destination).is_ok();
+        let readable = h_agent_tool::builtin::office::fmt::read(&destination).is_ok();
         let missing = missing_font_lines(&diagnostics);
         let summary = json!({
             "input": input.to_string_lossy(),

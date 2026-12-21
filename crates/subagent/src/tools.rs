@@ -20,9 +20,10 @@ use crate::descriptor::ToolFilter;
 /// What `--tools read-only` (and an omitted `--tools`) resolves to.
 ///
 /// Every name here only reads: nothing creates, edits, deletes, executes or
-/// talks to the network. `read_image` / `read_pdf` / `data_inspect` decode and
-/// describe a file the model explicitly opened; `data_query` filters, groups
-/// and aggregates such a table; they never list the workspace on their own.
+/// talks to the network. `read_image` / `read_pdf` / `office_read` decode and
+/// describe a file the model explicitly opened; `data_inspect` describes a
+/// table and `data_query` filters, groups and aggregates it; they never list
+/// the workspace on their own.
 pub const READ_ONLY: &[&str] = &[
     "fs_read",
     "fs_glob",
@@ -30,6 +31,7 @@ pub const READ_ONLY: &[&str] = &[
     "repo_map",
     "read_pdf",
     "read_image",
+    "office_read",
     "data_inspect",
     "data_query",
 ];
@@ -172,6 +174,8 @@ mod tests {
             "fs_write",
             "fs_edit",
             "fs_apply_patch",
+            "office_write",
+            "office_edit",
             "shell",
             "job",
             "pty",

@@ -365,15 +365,15 @@ stdout/stderr 的分工是契约：
 退出 `1`，而不是回退到一个空路径。同一个值被传给 agent（记录在 `session/start` 里）和工具
 执行器。
 
-本地无论什么配置都注册二十一个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
-`read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map` 与 `chart`。
+本地无论什么配置都注册二十四个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
+`read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
 加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
-`pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`data_inspect`、`data_query` 与 `chart` 只在本地，所以同样缺席；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
+`pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`data_inspect`、`data_query`、`chart` 与三个 `office_*` 工具只在本地，所以同样缺席；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
 checkout 在远端 `.h-agent/worktrees/<name>`，但 `fs_*` 的活动根不变，模型要用 `shell` 进入它。
 远端 `present` 仍把记录追加到本地 data directory 的 manifest，记录路径是 `host:/workspace/...`，
 并带 `remote {target, workspace}`，交付面板据此通过同一条远端文件面打开它。流水线随后再加上
@@ -409,16 +409,16 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 能做什么。一个坏的 `caFile` 会让 `web_fetch` 和 `web_search` 缺席，并往 stderr 写一条警告。
 
 `--json` 的 `tools` 是所宣告的一切的排序名字列表，桥接包含在内。一个配置坏了的 MCP 服务器或
-技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那二十一个无条件
+技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那二十四个无条件
 工具、受执行器门控的 `job`、搭在会话日志上的那四个工具、条件式平台工具，以及 `skill` 与
 `subagent` 两个桥接的策略。
 
 | 工具 | 沙箱策略 `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`data_query`、`read_image`、`read_pdf`、`read_media`、`repo_map` | allow | allow | allow |
+| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`data_query`、`read_image`、`read_pdf`、`read_media`、`office_read`、`repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`、`fs_edit`、`fs_apply_patch` | deny | allow，但仅限工作区内部 | allow |
-| `chart` | deny | allow，但仅限工作区内部 | allow |
+| `chart`、`office_write`、`office_edit` | deny | allow，但仅限工作区内部 | allow |
 | `checkpoint` | deny | allow | allow |
 | `todo_write` | deny | allow | allow |
 | `progress` | allow | allow | allow |
@@ -2778,7 +2778,7 @@ agent-1	20261120-143012-ab12cd34	—	one-shot	—
 `subagent` 工具把这种缺席按 `bad_output` 报给父代理。
 
 `--tools` 决定这个子会话能用的内置工具，省略或 `read-only` 时给只读一组（`fs_read`、
-`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`、`data_query`）：能看工作区、
+`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`office_read`、`data_inspect`、`data_query`）：能看工作区、
 能引用真实文件，但不能写也不能执行；`none` 不给任何工具；也可以写逗号分隔的内置工具名（如
 `fs_read,fs_write`）显式放宽，本进程构建不出来的名字是用法错误（退出码 2）。`--workspace <dir>`
 指定子会话的工作区目录，省略时用当前目录；`prompt` 续写时以子日志 `session/start` 里记下的

@@ -2,8 +2,8 @@
 
 一个 `H-Agent` 会话的浏览器界面：会话列表、虚拟化转录、工具卡片、审批弹窗和输入框。
 它通过 HTTP 加上每会话一个 WebSocket 跟 `h-agent web` 说话。没有 UI 套件、没有 CSS
-框架、没有虚拟化库——虚拟滚动与流式 reducer 就在这个目录里，因为它们才是有意思的
-部分。
+框架；转录本体的虚拟滚动与流式 reducer 就在这个目录里，回合导航复用了
+`@tanstack/react-virtual`（`src/vendor/chat/chat/TurnNavigator.tsx`）。
 
 ## 跑起来
 
@@ -34,7 +34,9 @@ http://127.0.0.1:5173/?token=<token>
 
 ## 构建、测试、检查
 
-工具链是 Node 26.14.0 LTS（根 `.nvmrc`；`web/package.json` 的 `engines` 要求 `>=26.14.0`）。
+工具链是 Node 26.14.0 LTS（根 `.nvmrc` 与 CI 同版本；`web/package.json` 的 `engines`
+最低要求 `>=22.12.0`）。npm 是唯一包管理器，`package-lock.json` 是唯一提交的锁文件；
+本地运行 pnpm 产生的 `pnpm-lock.yaml` 已在 `.gitignore` 中忽略。
 
 ```powershell
 cd web
@@ -42,40 +44,41 @@ npm ci            # 精确锁定的版本，lockfile 进仓库
 npm run typecheck # tsc --noEmit (the wrapper moves the native compiler off a non-ASCII path when needed)
 npx vitest run    # 测试
 npm run build     # -> web/dist/index.html + web/dist/assets/*
-node scripts/bundle-budget.cjs   # 两份预算：首屏载荷，以及懒加载那一组
+node scripts/bundle-budget.cjs   # 包体预算：JS 首屏/总量 + CSS 总量
 ```
 
 npm 的缓存必须放在仓库外或按本机环境配置（例如 `npm_config_cache` 指向一个有写权限的目录）；不要依赖用户目录默认缓存被其他工具沙箱挡住。上面两条命令只依赖当前仓库，不再引用固定盘符。
 
-`scripts/bundle-budget.cjs` 量两份载荷，因为工作台里有两种 JavaScript。**首屏**那份
-——`index.html` 加它的静态 import，也就是读者要等的东西——上限是 600 KiB gzip，
+`scripts/bundle-budget.cjs` 量 JavaScript 与 CSS 两组载荷。JavaScript 有两种：**首屏**
+那份——`index.html` 加它的静态 import，也就是读者要等的东西——上限是 600 KiB gzip，
 这是界面设计承诺的数字。Monaco 走动态 `import()`，没打开文件前不会取它；它的
-chunk 和语法文件单独算作**懒加载**那一组。两个数字每次运行都会打印，两个上限都写在
-脚本里，所以抬高其中任何一个是可见的编辑，而不是悄悄漂移。
+chunk 和语法文件单独算作**懒加载**那一组。CSS 从 2026-12-22 起纳入同一道门禁：总量
+上限 960,000 raw / 200 KiB gzip，首屏 `<link rel="stylesheet">` 与懒加载分块分别打印，
+新增样式不能只藏在总量里。所有上限都写在脚本里，抬高任何一个是可见的编辑，而不是悄悄漂移。
 
-三条上限里只有一条是承诺，另外两条不是同一类数字，脚本头部逐条写明了来历。**600 KiB
-gzip 是承诺，也是浏览器实际收到的传输量**：`crates/server/src/http/server/static_assets.rs`
-对 `/assets/*` 与 `index.html` 做 gzip 协商，客户端接受时发 `Content-Encoding: gzip`
-并带 `Vary: Accept-Encoding`；不接受时退回未压缩。raw 是内嵌/磁盘体积，仍要看，因为
-它能在压缩把增长藏起来之前抓住膨胀。**`eagerRaw` 是从承诺反推出来的派生上限**：
-2026-12-06 按 `614400 / 0.3062 = 2006851` 重算；旧的 `700000` 是 2026-11-24 写下的一条
-观测，已经不再使用。抬高其中任何一个值都是改承诺，不是修门禁。
+JavaScript 的三条上限里只有 600 KiB gzip 是承诺，其余两条是派生/观测门槛，脚本头部逐条
+写明了来历；CSS 的两条是观测门槛。**600 KiB gzip 是承诺，也是浏览器实际收到的传输量**：
+`crates/server/src/http/server/static_assets.rs` 对 `/assets/*` 与 `index.html` 做 gzip
+协商，客户端接受时发 `Content-Encoding: gzip` 并带 `Vary: Accept-Encoding`；不接受时
+退回未压缩。raw 是内嵌/磁盘体积，仍要看，因为它能在压缩把增长藏起来之前抓住膨胀。
+**`eagerRaw` 是从承诺反推出来的派生上限**：2026-12-06 按 `614400 / 0.3062 = 2006851`
+重算；旧的 `700000` 是 2026-11-24 写下的一条观测，已经不再使用。抬高其中任何一个值都是
+改承诺或改门槛，不是修门禁。
 
-当前（2026-12-07 本机实测，`npm run budget`）：
+当前（2026-12-22 本机实测，`npm run budget`）：
 
-| | eager | total |
-| --- | ---: | ---: |
-| raw | 803070 | 5115493 |
-| gzip | 246164 | 1369961 |
-| 上限 | 2006851 raw / 614400 gzip | 1638400 gzip |
-| 余量 | 1203781 raw / 368236 gzip | 268439 gzip |
+| | JS eager | JS total | CSS eager | CSS total |
+| --- | ---: | ---: | ---: | ---: |
+| raw | 1071413 | 5427718 | 242819 | 887906 |
+| gzip | 324596 | 1439264 | 45157 | 181267 |
+| 上限 | 2006851 raw / 614400 gzip | 1638400 gzip | 无单独上限 | 960000 raw / 204800 gzip |
+| 余量 | 935438 raw / 289804 gzip | 199136 gzip | — | 72094 raw / 23533 gzip |
 
-首屏 gzip 用掉承诺的 40.1%，总量 gzip 用掉懒加载上限的 83.6%。`eagerRaw` 的余量看起来
-大，是因为它按同一压缩比把 600 KiB 的承诺折算成 raw；它不是另一条更宽松的承诺。
-
-2026-11-24 的 698275 / 213633 与 681607 / 207870 是英文表拆分、预览路由懒加载那两次
-的读数，只在说明「搬字节而不是调尺子」时保留；它们不是当前值，也不该拿来算余量。当前
-首屏构成与 sourcemap 归属需要重新跑构建后测，旧归属不再引用。
+首屏 JS gzip 用掉承诺的 52.8%，总量 JS gzip 用掉懒加载上限的 87.9%，CSS gzip 用掉
+CSS 上限的 88.5%。`eagerRaw` 的余量看起来大，是因为它按同一压缩比把 600 KiB 的承诺
+折算成 raw；它不是另一条更宽松的承诺。Monaco 侧 2026-12-22 从 `edcore.main` 收窄为
+`editor.api` 加实际使用的编辑贡献（查找、折叠、多光标、行操作、括号匹配等），不再打包
+inline completion、hover、suggest 与语言服务；升级 Monaco 后先跑这里与浏览器门禁。
 
 `npm run build` 写出 `web/dist`，`h-agent-cli` 在编译期用 `include_dir!` 把它内嵌——
 跑起来的二进制不读这个目录，所以重建了 bundle 就得重建二进制

@@ -377,6 +377,12 @@ const DECLARED: &[(&str, Class, &str)] = &[
     // `chart` renders an SVG and writes it to a workspace path; like fs_write,
     // the sandbox and the tool's own path guard own where that write lands.
     ("chart", Class::Write, PATH_ANY),
+    // Native OOXML read/write/edit over local workspace files. `office_read`
+    // changes nothing; `office_write` and `office_edit` resolve their paths
+    // with the same containment/escalation guard as `chart` and the file tools.
+    ("office_read", Class::Read, ""),
+    ("office_write", Class::Write, PATH_ANY),
+    ("office_edit", Class::Write, PATH_ANY),
     ("present", Class::Bookkeeping, ""),
     ("environment", Class::Bookkeeping, ""),
     ("session_trace", Class::Bookkeeping, ""),

@@ -45,6 +45,11 @@ impl MockHttp {
                     }
                     Err(_) => break,
                 };
+                // The listener is nonblocking only so shutdown can break out of
+                // `accept`. On Windows the accepted socket can inherit that
+                // mode; an early `read_line` then returns without a request line
+                // and the mock answers 404 for a request the client did send.
+                stream.set_nonblocking(false).expect("mock stream blocking");
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                 let mut reader = BufReader::new(stream.try_clone().expect("mock stream clone"));
                 let mut head = String::new();
@@ -471,7 +476,12 @@ fn periphery_end_to_end_over_a_real_web_process() {
         "",
         &transcribe_body,
     );
-    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        status,
+        200,
+        "{body}; external requests={:?}",
+        external.requests()
+    );
     let transcribed = json_of(&body);
     assert_eq!(transcribed["text"], "cloud transcript", "{body}");
     assert_eq!(transcribed["providerId"], "custom-asr", "{body}");

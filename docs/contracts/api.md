@@ -504,7 +504,8 @@ entries, each `{kind:"file"|"image"|"audio"|"video"|"diff", path?, data?, mediaT
 
 `plan` is optional and defaults to `false`. When it is `true` this turn may observe
 but not modify: the agent is offered only the reading tools (`fs_read`, `fs_glob`,
-`fs_grep`, `read_image`, `read_pdf`, `web_fetch`, `web_search`), and any other call is refused
+`fs_grep`, `read_image`, `read_media`, `read_pdf`, `office_read`, `web_fetch`,
+`web_search`), and any other call is refused
 with code `plan_read_only` instead of being executed. The flag belongs to the
 message, not to the session: the next message decides again, and a client that
 omits the field gets exactly the behaviour it had before the field existed.
@@ -2661,7 +2662,7 @@ Start one conversational child and record it in the parent's catalog. Body:
 is `one-shot` (the default when omitted) or `continuable`, and a value outside
 those two is `422`. `tools` is an array of builtin tool names or a preset:
 `read-only` (the default when omitted: `fs_read`, `fs_glob`, `fs_grep`,
-`repo_map`, `read_pdf`, `read_image`, `data_inspect`, `data_query`), `none` or an empty array
+`repo_map`, `read_pdf`, `read_image`, `office_read`, `data_inspect`, `data_query`), `none` or an empty array
 (no tools), `all` (every builtin tool this machine can build — writes and
 commands included). An unknown name or `all` mixed with other names is `422`
 before any process starts. `brief` has the same shape as the `subagent` tool's

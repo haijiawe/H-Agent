@@ -53,7 +53,7 @@ Markdown 在 `markdown` 字段里。
 | --- | --- |
 | `src/chat/` | `chat`、`session`、`trace`、常驻队列、项目指令和旧会话导入 |
 | `src/memory/` | 记忆检索、prompt 注入、记忆工具和 `memory` 命令 |
-| `src/office/` | DOCX/XLSX/PPTX 的原生读写与原地文本编辑 |
+| `src/office/` | `h-agent office` 命令、LibreOffice 探针，以及外部 `office_render`/`office_recalculate` 工具；原生 OOXML 读写层与 `office_read`/`office_write`/`office_edit` 已下沉 `h-agent-tool` 的 `builtin::office` |
 | `src/collaboration/` | Team、子代理、专家和它们的进程句柄 |
 | `src/market/` | 插件、技能、市场、MCP server 与 MCP OAuth |
 | `src/admin/` | doctor、index、provider、grants、capabilities、telemetry |

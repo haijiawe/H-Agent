@@ -454,7 +454,8 @@ runner 已经消失却仍在运行的轮次。已经发出的 `202` 响应不会
 `{kind:"file"|"image"|"audio"|"video"|"diff", path?, data?, mediaType?, name?}`。
 
 `plan` 可选，缺省为 `false`。为 `true` 时这一轮只看不改：只向代理提供读取类工具
-（`fs_read`、`fs_glob`、`fs_grep`、`read_image`、`read_pdf`、`web_fetch`、`web_search`），其余
+（`fs_read`、`fs_glob`、`fs_grep`、`read_image`、`read_media`、`read_pdf`、`office_read`、
+`web_fetch`、`web_search`），其余
 调用一律以 `plan_read_only` 拒绝，而不是被执行。这个标记属于消息而不属于会话：
 下一条消息自己重新决定，省略它的客户端得到的是这个字段出现之前一模一样的行为。
 为 `true` 时 `user/message` 行会记下 `plan:true`，使重试仍保持只读；普通消息不写这个
@@ -2226,7 +2227,7 @@ spawn 之后的失败属于日志。`404` 表示会话未知，`422` 表示必�
 `{"prompt":"…","label":"…","mode":"continuable","tools":["read-only"],"brief":{…}}`；
 `prompt` 必填，`label`、`mode`、`tools`、`brief` 可省。`mode` 是 `one-shot`（省略时的默认）或
 `continuable`，其它值一律 `422`。`tools` 是内置工具名数组，也认预设词：`read-only`（省略时的
-默认：`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`data_inspect`、`data_query`）、
+默认：`fs_read`、`fs_glob`、`fs_grep`、`repo_map`、`read_pdf`、`read_image`、`office_read`、`data_inspect`、`data_query`）、
 `none` 或空数组（不给任何工具）、`all`（这台机器能构建的全部内置工具，可写文件、执行命令）；
 未知工具名、`all` 与其它名字混用都是 `422`，在启动任何进程之前拒绝。`brief` 与 `subagent` 工具的
 交接单同形（`goal`/`context`/`files`/`constraints`/`avoid`/`done`，未知字段 `422`），非空时由

@@ -243,7 +243,7 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
             contains,
             ..
         } => {
-            let summary = crate::officefmt::read(&path)
+            let summary = h_agent_tool::builtin::office::fmt::read(&path)
                 .map_err(|err| format!("the file is not a readable DOCX: {err}"))?;
             if let Some(expected) = paragraphs {
                 if summary.paragraphs.len() != *expected {
@@ -291,7 +291,7 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
             contains,
             ..
         } => {
-            let summary = crate::officefmt::read(&path)
+            let summary = h_agent_tool::builtin::office::fmt::read(&path)
                 .map_err(|err| format!("the file is not a readable XLSX: {err}"))?;
             if let Some(expected) = sheets {
                 if summary.sheets.len() != *expected {

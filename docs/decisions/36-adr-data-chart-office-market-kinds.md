@@ -27,7 +27,7 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
   `chart_exists`；路径经 `resolve_path` 受工作区 containment 约束并支持 `escalate`。
   策略 `Write`（`PATH_ANY`），`workspace-write` 限工作区内；只在本地注册，**不进**
   子代理只读白名单。宽高 240–2000，默认 720×420。
-- **Office 深度补齐仍然不引第三方引擎。** `crates/cli/src/office/office_fmt.rs` 在原有
+- **Office 深度补齐仍然不引第三方引擎。** `crates/tool/src/builtin/office/fmt.rs`（2026-12-22 前位于 `crates/cli/src/office/`）在原有
   DOCX/XLSX/PPTX 读写上新增：
   - DOCX 内嵌 PNG/JPEG（`{"type":"image","path","widthCm","alt"}`，20 MiB 上限，
     写入 `word/media/imageN.*` 与关系与 content type，宽度缺省按 96 dpi 并封顶 6.5 in
@@ -41,8 +41,9 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
     脚注/尾注/批注；XLSX sharedStrings 与 worksheet `t`；PPTX 幻灯片与备注 `a:t`），
     其余 zip 部件逐字节复制；匹配按单个文本元素，不拼接跨 run 短语；无替换不重写
     文件。CLI 新增 `h-agent office edit <path> --find <text> --replace <text>`；工具面
-    新增 `office_edit`（经 `resolve_path` 限制在工作区）。`office` 工具仍与内置工具分开
-    由 chat/web 接线注册；退出码 `1` 的错误码集合包含 `office_spec` 与
+    新增 `office_edit`（经 `resolve_path` 限制在工作区）。2026-12-22 起三个 Office 工具
+    随 `fmt.rs` 一起下沉到 `h-agent-tool` 的 `builtin::office`，由本地无条件工具集统一
+    注册（`--ssh-fs` 下不注册），不再由 chat/web 分别接线；退出码 `1` 的错误码集合包含 `office_spec` 与
     `office_unsupported`。
 - **market bundle 显式声明 `kind`。** `Bundle.kind: Option<String>`（缺省 `plugin`，
   兼容旧索引），合法集合 `KNOWN_KINDS = ["plugin", "skill", "workbench"]`；索引解析
@@ -62,11 +63,11 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
 
 ## 2. 影响面与兼容性
 
-- 代码：`crates/tool/src/builtin/{data/{mod.rs,query.rs},charts/mod.rs,mod.rs}`、
+- 代码：`crates/tool/src/builtin/{data/{mod.rs,query.rs},charts/mod.rs,office/{mod.rs,fmt.rs,tools.rs},mod.rs}`、
   `crates/tool/src/{lib.rs,safety/policy.rs}`、`crates/tool/tests/{policy_decisions,
   declarations,tool_surface_budget}.rs`、`crates/subagent/src/{tools.rs,tool/tool.rs}`、
   `crates/agent/src/loop/search.rs`、`crates/cli/src/{admin/capabilities.rs,office/
-  {office_fmt.rs,office_tools.rs,office_cmd.rs},market/market_cmd.rs,workspace/
+  {office_cmd.rs,office_external.rs},eval/generaleval/{fixture.rs,tests.rs},market/market_cmd.rs,workspace/
   workbenches.rs,collaboration/{subagent_cmd.rs,team_cmd.rs},chat/chat/turn.rs,
   web/runner.rs}`、`crates/market/src/{lib.rs,shared/error.rs,install/{index.rs,
   install.rs,download.rs}}`、`crates/config/src/lib.rs`、`crates/skill/src/scanner/mod.rs`、
@@ -76,8 +77,8 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
   `office` 2.16 段、`market` 7 段、子代理只读集）、`docs/contracts/api.md`/`api.zh.md`
   （只读预设）、`docs/manual/using.md`、`docs/planning/27-general-agent-roadmap.md`、
   `docs/guides/30-extension-recipes.md`、各 crate `README.md`。
-- 工具面：本地无条件工具 19→21（`data_query`、`chart`）；远程集合不变；`office_*`
-  仍属于按宿主接线的文档工具，不计入无条件清单。
+- 工具面：本地无条件工具 19→21（`data_query`、`chart`）；2026-12-22 再 21→24（`office_read`、
+  `office_write`、`office_edit`）；远程集合不变。
 - 行为变化：索引里 `kind` 未知或技能/工作台 bundle 缺标记文件会在安装前拒绝；
   `pack` 输出多一行 `kind`。回滚点是提交本身；旧的 `plugin` 索引与 bundle 仍原样可读、
   可装。

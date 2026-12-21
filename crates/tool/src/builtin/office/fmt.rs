@@ -1,4 +1,5 @@
-//! Native OOXML read/write for the `h-agent office` command.
+//! Native OOXML read/write shared by the `h-agent office` command and the
+//! built-in `office_read` / `office_write` / `office_edit` tools.
 //!
 //! This is the Python-free path: DOCX, XLSX and PPTX can be created and read
 //! back, and an existing package can be edited in place by replacing text
@@ -60,7 +61,7 @@ pub struct OfficeError {
 }
 
 impl OfficeError {
-    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

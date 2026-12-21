@@ -50,17 +50,15 @@ pub mod memory_tool;
 #[path = "memory/memory_cmd.rs"]
 pub mod memorycmd;
 
-// office: native DOCX/XLSX/PPTX reads and writes
+// office: LibreOffice probe, `office` command, and external render/recalculate tools.
+// The native DOCX/XLSX/PPTX reader/writer and office_read/write/edit live in
+// h-agent-tool so runtime, SDK and every host share one implementation.
 #[path = "office/office.rs"]
 pub mod office;
 #[path = "office/office_cmd.rs"]
 pub mod officecmd;
 #[path = "office/office_external.rs"]
 pub mod officeexternal;
-#[path = "office/office_fmt.rs"]
-pub mod officefmt;
-#[path = "office/office_tools.rs"]
-pub mod officetools;
 
 // collaboration: teams, subagents, experts and their process handles
 #[path = "collaboration/control.rs"]

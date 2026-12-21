@@ -76,6 +76,9 @@ pub mod data;
 #[path = "charts/mod.rs"]
 pub mod charts;
 
+#[path = "office/mod.rs"]
+pub mod office;
+
 #[path = "web/browser.rs"]
 pub mod browser;
 #[path = "web/browser_session.rs"]
@@ -135,6 +138,10 @@ pub use lsp::{
 pub use media::{
     ReadMediaTool, RemoteReadMediaTool, CODE_MEDIA_ASR, CODE_MEDIA_DECODER, CODE_MEDIA_MALFORMED,
     CODE_MEDIA_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_MEDIA_BYTES,
+};
+pub use office::{
+    OfficeEditTool, OfficeReadTool, OfficeWriteTool, EDIT_NAME as OFFICE_EDIT_NAME,
+    READ_NAME as OFFICE_READ_NAME, WRITE_NAME as OFFICE_WRITE_NAME,
 };
 pub use patch::FsApplyPatch;
 pub use pdf::{
@@ -386,6 +393,9 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(DataInspectTool),
             Arc::new(DataQueryTool),
             Arc::new(ChartTool),
+            Arc::new(OfficeReadTool),
+            Arc::new(OfficeWriteTool),
+            Arc::new(OfficeEditTool),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(EnvironmentTool),

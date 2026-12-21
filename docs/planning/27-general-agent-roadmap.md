@@ -52,7 +52,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 层 | 现状 | 证据 |
 | --- | --- | --- |
 | Agent 循环 | 常驻 `Agent`、持久 inbox、hooks、取消原因、目标与定时任务 | `crates/agent`、`crates/goal`、`crates/schedule` |
-| 工具面 | 21 个无条件工具（含 `data_inspect`、`data_query`、`chart`），另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
+| 工具面 | 24 个无条件工具（含 `data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`），另有 browser、computer、pty、lsp、job、subagent、team 等条件工具 | `crates/tool/src/builtin/`、`GET /api/control/capabilities.ts` |
 | 扩展 | 技能、专家、MCP（含 resources/prompts/OAuth）、插件、市场安装 | `crates/skill`、`crates/mcp`、`crates/plugin`、`crates/market` |
 | 记忆 | 词法检索与可选 embedding 召回、记忆工具、分层 `AGENTS.md` | `crates/cli/src/memory/`、`crates/agent` |
 | 多代理 | 子代理目录/续跑/中断/工时投影、团队任务板与 worker | `crates/subagent`、`crates/team` |
@@ -97,7 +97,7 @@ Python 脚本；把 Python 删掉，这份 md 就没有可执行的落点。所�
 
 ### 1.4 原生 Office 切片（2026-12-02，已落地）
 
-`h-agent office` 已经接进 CLI，底层是 `crates/cli/src/office/office_fmt.rs`：用 `zip` 读写
+`h-agent office` 已经接进 CLI，底层是 `crates/tool/src/builtin/office/fmt.rs`（2026-12-22 前在 CLI 的 office 目录，现与内置工具共用）：用 `zip` 读写
 OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Office。
 
 - **DOCX**：写段落、标题和表格；读段落和表格。
@@ -115,14 +115,18 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
   两页标题和要点均能读出；它只用于验证，不是运行时依赖。
 
 还没做：页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换；
-把同一库再包成内置 `office` 工具（当前 `office_read`/`office_write`/`office_edit` 由 chat/web
-单独接线）。跨平台按已拍板范围后置。
+把同一库再包成内置 `office` 工具（2026-12-22 已补齐：`office_read`/`office_write`/`office_edit`
+下沉到 `h-agent-tool` 的 `builtin::office`，进入本地无条件工具集，不再由 chat/web 单独接线）。跨平台按已拍板范围后置。
 
 **2026-12-20 增补**：深度切片已落地——DOCX 内嵌 PNG/JPEG 图片与 `template`+`values`
 占位符填充；XLSX 列宽、表头加粗、冻结首行；PPTX 演讲者备注读写；`edit_replace` 原地文本
 替换（`h-agent office edit` 与 `office_edit` 工具）；同时 `data_query` 与纯 Rust SVG `chart`
 进入本地无条件工具集，`market` 支持 `kind: plugin/skill/workbench` 三类 bundle。
 仍未做：跨 run 文本替换、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换。
+
+**2026-12-22 增补**：`office_read`/`office_write`/`office_edit` 与原生 OOXML 层下沉到
+`crates/tool/src/builtin/office/`，进入本地无条件工具集（21→24），runtime/SDK/HTTP/chat/web
+共享同一实现与同一注册点；`--ssh-fs` 下不注册。
 
 结论：**内核成熟，通用产品面仍是半成品。** 这不是“再补几个工具”的问题，而是
 持久执行、Provider 管理、通用工具契约和验收体系四件事没有收口。

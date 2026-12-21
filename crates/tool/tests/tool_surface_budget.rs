@@ -24,9 +24,9 @@ use h_agent_llm::ToolSpec;
 use h_agent_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, ChartTool, CheckpointTool, DataQueryTool,
     EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool,
-    LspTool, PresentTool, ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
-    RepoMapTool, SearchConfig, SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool,
-    WebSearchTool, WorktreeTool,
+    LspTool, OfficeEditTool, OfficeReadTool, OfficeWriteTool, PresentTool, ProgressTool, PtyTool,
+    ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig, SessionTrace, ShellTool,
+    TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
 use h_agent_tool::lsp::LspServer;
 use h_agent_tool::truncate::Limits;
@@ -62,6 +62,11 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   / area / pie / flow renderer) join the local surface (30 tools, 9313
 ///   estimated). Both are new general-delivery capabilities, not prose; the
 ///   surface ceiling moves to 9400 and is not a reserve for future tools.
+/// - 2026-12-22: `office_read`, `office_write` and `office_edit` move from the
+///   CLI's per-host wiring into the shared builtin surface (33 tools, 10500
+///   estimated). They are the same native OOXML capability every host now
+///   shares, not new prose; the ceiling moves to 10600 and is not a reserve
+///   for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -69,7 +74,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 9_400;
+const SURFACE_TOKEN_CEILING: usize = 10_600;
 
 /// Ceiling for one tool's name + description + schema.
 ///
@@ -156,6 +161,9 @@ fn surface() -> Vec<Arc<dyn Tool>> {
         Arc::new(ReadPdfTool),
         Arc::new(DataQueryTool),
         Arc::new(ChartTool),
+        Arc::new(OfficeReadTool),
+        Arc::new(OfficeWriteTool),
+        Arc::new(OfficeEditTool),
         Arc::new(ShellTool::new(limits).with_sandbox(Arc::clone(&sandbox))),
         Arc::new(TodoWriteTool::new(limits)),
         Arc::new(EnvironmentTool),

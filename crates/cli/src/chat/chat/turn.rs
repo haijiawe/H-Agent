@@ -932,18 +932,6 @@ fn build_runtime(
     .goal(inputs.goal_open)
     .workbench(Some(pack))
     .tool(
-        Arc::new(crate::officetools::OfficeReadTool),
-        h_agent_tool::Class::Read,
-    )
-    .tool(
-        Arc::new(crate::officetools::OfficeWriteTool),
-        h_agent_tool::Class::Write,
-    )
-    .tool(
-        Arc::new(crate::officetools::OfficeEditTool),
-        h_agent_tool::Class::Write,
-    )
-    .tool(
         Arc::new(crate::officeexternal::OfficeRenderTool),
         h_agent_tool::Class::Write,
     )

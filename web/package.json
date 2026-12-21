@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "description": "H local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework, own virtualizer.",
+  "description": "H local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework; own transcript virtualizer, @tanstack/react-virtual for turn navigation.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "dev": "vite",

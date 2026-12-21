@@ -1096,18 +1096,6 @@ impl WebRunner {
                 h_agent_tool::Class::Network,
             )
             .tool(
-                Arc::new(crate::officetools::OfficeReadTool),
-                h_agent_tool::Class::Read,
-            )
-            .tool(
-                Arc::new(crate::officetools::OfficeWriteTool),
-                h_agent_tool::Class::Write,
-            )
-            .tool(
-                Arc::new(crate::officetools::OfficeEditTool),
-                h_agent_tool::Class::Write,
-            )
-            .tool(
                 Arc::new(crate::officeexternal::OfficeRenderTool),
                 h_agent_tool::Class::Write,
             )

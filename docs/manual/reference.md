@@ -78,15 +78,16 @@ image/audio/video 还原成 `ContentPart`，`diff` 仍按文本引用处理。We
 
 2026-12-02 把工具链抬到 Rust 1.100.1 / Node 26.14.0 后，重新跑了真实 home 下的 e2e：12/12；完整 `cargo test --workspace --offline --no-fail-fast` 的 151 个 test result 全部 `ok`、0 failed；`cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过。这是主动抬高 MSRV，不是依赖倒逼，依赖树里旧的 1.89/1.88 下限仍在。Rust 1.100.0 → 1.100.1 的 9 项 bench 各 3 轮（`event_roundtrip` 10 轮）没有可测提升，差异都在噪声内，也没有回退；测法与数据见 [bench.md](../ops/bench.md)。
 
-完整门禁（`check.ps1`）的顺序：
+完整门禁（`check.ps1`）的默认顺序：
 
 ```text
-fmt → clippy -D warnings → check-links → check-doc-counts → check-protocol →
-check-translations → archcheck → cargo test → eval → web-typecheck → web-test →
+fmt → clippy -D warnings → cargo doc → check-links → check-doc-counts → check-protocol →
+protocol 自测 → plugin-example → quality → quality 自测 → check-translations → browser-syntax →
+archcheck → cargo test → eval → web-audit-i18n → web-audit-light → web-typecheck → web-test →
 web-build → web-budget
 ```
 
-CI 把 Rust 部分放在 `test` job、前端四步放在 `web` job；`check.ps1` 在本机按上面的顺序
+CI 把 Rust 部分放在 `test` job、前端步骤放在 `web` job；`check.ps1` 在本机按上面的顺序
 串起来，所以一次本地绿与 CI 绿的含义相同，但不是一个 workflow 文件。
 
 **浏览器验收门禁**是单独一条，不进默认 `check`（它要本机有 Chromium）：
@@ -131,7 +132,7 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
   「交互 PTY」模式（ConPTY / POSIX PTY，双向流 + xterm 模拟，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md) §7）。
   独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
 - **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../decisions/15-workbenches.md) §8）。
-- **Office 原生读写与编辑**已落地：`h-agent office` 支持 DOCX/XLSX/PPTX 读写与原地文本替换，含 DOCX PNG/JPEG 图片与 `{{key}}` 模板填充、XLSX 列宽/表头加粗/冻结首行、PPTX 演讲者备注；`office_read`/`office_write`/`office_edit` 工具由 chat/web 接线提供。仍未做的是页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、跨 run 文本替换，以及统一的 `office` 内置工具契约（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
+- **Office 原生读写与编辑**已落地：`h-agent office` 支持 DOCX/XLSX/PPTX 读写与原地文本替换，含 DOCX PNG/JPEG 图片与 `{{key}}` 模板填充、XLSX 列宽/表头加粗/冻结首行、PPTX 演讲者备注；原生格式层与 `office_read`/`office_write`/`office_edit` 已下沉到 `h-agent-tool` 的 `builtin::office`，作为本地无条件工具在 runtime/SDK/HTTP/chat/web 共享（`--ssh-fs` 下不注册）。仍未做的是页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、跨 run 文本替换（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
 - **Windows 没有按主机名的网络 allowlist。** AppContainer 路径的 `allow_net` 是整开整关；
   配置 `net_allowlist` 会退回只限制写的 ACL 受限令牌，`enforcement=partial`、`Support.network=false`

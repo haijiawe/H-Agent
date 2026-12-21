@@ -1013,7 +1013,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // tools that appear when their feature is on (`job`, `subagent`, `skill`,
     // `session_*`), which this minimal fixture leaves out on purpose.
     for name in h_agent_agent::untrusted::EXACT {
-        if !(name.starts_with("fs_") || name.starts_with("read_")) {
+        if !(name.starts_with("fs_") || name.starts_with("read_") || *name == "office_read") {
             continue;
         }
         assert!(
@@ -1220,11 +1220,12 @@ fn ptc_root_mode_prompt_is_a_compact_sdk_not_the_native_catalog() {
         "root mode must not render the native tool catalog: {prompt}"
     );
     assert!(prompt.ends_with("BASE"), "{prompt}");
-    // Two more builtin tools (`data_query`, `chart`) joined the root-mode
-    // signature list; 10,500 keeps the same "compact SDK" intent with room for
-    // the pair instead of a threshold that forces them to be hidden.
+    // `data_query`/`chart` joined the root-mode signature list first, then the
+    // shared `office_read`/`office_write`/`office_edit` moved into the builtin
+    // surface (10,789 characters). 11,000 keeps the same "compact SDK" intent
+    // with room for the three capabilities instead of hiding them.
     assert!(
-        prompt.chars().count() < 10_500,
+        prompt.chars().count() < 11_000,
         "root prompt should stay compact (was {} characters)",
         prompt.chars().count()
     );
