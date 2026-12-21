@@ -1918,6 +1918,11 @@ button.bd-cell:hover {
   box-shadow: none;
 }
 
+.mo-board .mo-host-menu.is-layout-studio {
+  width: min(760px, calc(100vw - 20px));
+  max-height: calc(100vh - 86px);
+}
+
 .mo-board .mo-host-menu-head strong {
   color: var(--bd-ink);
   font-family: var(--bd-mono);

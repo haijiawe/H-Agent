@@ -17,6 +17,7 @@ const MODULE_MOCK_TESTS = [
   'src/components/ide/EditorPane*.test.tsx',
   'src/components/share/SharePage.test.tsx',
   'src/components/session/VoiceButton.test.tsx',
+  'src/components/settings/PluginCatalogSection.test.tsx',
   'src/components/settings/VoicePanel.test.tsx',
   'src/components/transcript/ReadAloudButton.test.tsx',
 ];

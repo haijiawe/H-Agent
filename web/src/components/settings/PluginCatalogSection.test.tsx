@@ -1,0 +1,92 @@
+// 插件停用对齐 DSH 卸载语义：旧 contributes.ui 静态面板入口和已打开层都要一起撤销。
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flush, interact, mount } from '../../test/render';
+import type { PluginInfo } from '../../api/core/types';
+
+async function settle(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await flush();
+    if (predicate()) return;
+  }
+  throw new Error('component did not settle');
+}
+
+const mocks = vi.hoisted(() => ({
+  pluginCatalog: vi.fn(),
+  reloadPluginCatalog: vi.fn(),
+  setPluginEnabled: vi.fn(),
+  callPluginTool: vi.fn(),
+}));
+
+vi.mock('../../api/workspace/workbenches', () => ({
+  pluginCatalog: mocks.pluginCatalog,
+  reloadPluginCatalog: mocks.reloadPluginCatalog,
+  setPluginEnabled: mocks.setPluginEnabled,
+  callPluginTool: mocks.callPluginTool,
+}));
+
+import { PluginCatalogSection } from './PluginCatalogSection';
+
+const enabledPlugin: PluginInfo = {
+  id: 'demo-plugin',
+  name: '演示插件',
+  source: 'process',
+  status: 'ready',
+  enabled: true,
+  description: '旧静态面板示例',
+  version: '1.0.0',
+  ui: { entry: 'index.html', title: '演示面板' },
+};
+
+describe('PluginCatalogSection 停用清理', () => {
+  beforeEach(() => {
+    mocks.pluginCatalog.mockReset();
+    mocks.setPluginEnabled.mockReset();
+    mocks.reloadPluginCatalog.mockReset();
+    mocks.callPluginTool.mockReset();
+  });
+
+  it('removes the legacy ui entry and closes an open panel after disabling the plugin', async () => {
+    mocks.pluginCatalog
+      .mockResolvedValueOnce({ plugins: [enabledPlugin] })
+      .mockResolvedValue({ plugins: [{ ...enabledPlugin, enabled: false }] });
+    mocks.setPluginEnabled.mockResolvedValue(undefined);
+
+    const view = mount(<PluginCatalogSection />);
+    const row = () => view.container.querySelector<HTMLElement>('[data-testid="settings-plugin-card"][data-plugin="demo-plugin"]');
+    await settle(() => row() !== null);
+    expect(row()?.getAttribute('data-has-panel')).toBe('true');
+    expect(view.container.textContent).toContain('打开面板');
+
+    interact(() => row()?.click());
+    expect(view.container.querySelector('[data-testid="settings-plugin-panel-layer"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="settings-plugin-panel"]')).not.toBeNull();
+
+    const toggle = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-toggle-demo-plugin"]');
+    if (toggle === null) throw new Error('missing plugin toggle');
+    interact(() => toggle.click());
+    await settle(() =>
+      view.container.querySelector('[data-testid="settings-plugin-panel-layer"]') === null &&
+      view.container.querySelector('[data-testid="settings-plugin-toggle-demo-plugin"]')?.getAttribute('aria-checked') === 'false',
+    );
+    expect(mocks.setPluginEnabled).toHaveBeenCalledWith('demo-plugin', false);
+    expect(view.container.querySelector('[data-testid="settings-plugin-panel-layer"]')).toBeNull();
+    expect(row()?.getAttribute('data-has-panel')).toBeNull();
+    expect(row()?.getAttribute('role')).toBeNull();
+    expect(view.container.textContent).not.toContain('打开面板');
+    expect(row()?.textContent).not.toContain('界面面板');
+    view.unmount();
+  });
+
+  it('never exposes the legacy ui entry for a plugin that is already disabled', async () => {
+    mocks.pluginCatalog.mockResolvedValue({ plugins: [{ ...enabledPlugin, enabled: false }] });
+    const view = mount(<PluginCatalogSection />);
+    const row = () => view.container.querySelector<HTMLElement>('[data-testid="settings-plugin-card"][data-plugin="demo-plugin"]');
+    await settle(() => row() !== null);
+    expect(row()?.getAttribute('data-has-panel')).toBeNull();
+    expect(view.container.textContent).not.toContain('打开面板');
+    interact(() => row()?.click());
+    expect(view.container.querySelector('[data-testid="settings-plugin-panel-layer"]')).toBeNull();
+    view.unmount();
+  });
+});

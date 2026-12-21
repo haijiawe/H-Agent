@@ -6,15 +6,24 @@ import {
   HOST_PANEL_IDS,
   HOST_STORAGE_KEY,
   applyHostPreset,
+  applyHostSavedLayout,
   closeHostPanel,
   defaultHostLayout,
+  deleteHostSavedLayout,
+  exportHostLayout,
   floatHostPanel,
+  floatWindowOf,
+  focusHostFloat,
+  importHostLayout,
   loadHostLayout,
+  moveHostFloat,
   moveHostPanel,
   normalizeHostLayout,
   openHostPanel,
   placementOfPanel,
+  renameHostSavedLayout,
   saveHostLayout,
+  saveHostSavedLayout,
   serializeHostLayout,
   setHostActive,
   setHostPanelPlacement,
@@ -171,28 +180,173 @@ describe('morrowHostLayout', () => {
     expect(closed.right).not.toContain('run');
   });
 
-  it('keeps at most one floating panel and clears it when it moves or normalizes', () => {
-    const first = floatHostPanel(state(), 'run');
+  it('allows several floating windows with independent geometry and stacking order', () => {
+    const viewport = { width: 1280, height: 800 };
+    const first = floatHostPanel(
+      state(),
+      'run',
+      { x: -20, y: 40, width: 500, height: 320 },
+      viewport,
+    );
     expect(first.floating).toBe('run');
-    const second = floatHostPanel(first, 'preview');
+    expect(first.floats).toHaveLength(1);
+    expect(floatWindowOf(first, 'run')).toMatchObject({
+      id: 'run',
+      x: 0,
+      y: 40,
+      width: 500,
+      height: 320,
+      z: 1,
+    });
+    const second = floatHostPanel(
+      first,
+      'preview',
+      { x: 900, y: 560, width: 100, height: 100 },
+      viewport,
+    );
+    expect(second.floats).toHaveLength(2);
     expect(second.floating).toBe('preview');
-    expect(second.right).not.toContain('preview');
-    expect(second.right).not.toContain('run');
-    expect(placementOfPanel(second, 'run')).toBe('closed');
+    expect(floatWindowOf(second, 'preview')).toMatchObject({
+      x: 900,
+      y: 560,
+      width: 320,
+      height: 220,
+      z: 2,
+    });
+    expect(placementOfPanel(second, 'run')).toBe('float');
+    expect(placementOfPanel(second, 'preview')).toBe('float');
 
-    const moved = moveHostPanel(second, 'preview', 'bottom');
-    expect(moved.floating).toBeNull();
-    expect(moved.bottom).toContain('preview');
+    const focused = focusHostFloat(second, 'run');
+    expect(focused.floating).toBe('run');
+    expect(focused.floats.map((window) => window.id)).toEqual(['preview', 'run']);
+    const moved = moveHostFloat(
+      focused,
+      'run',
+      { x: 50, y: 60, width: 700, height: 450 },
+      viewport,
+    );
+    expect(moved.floating).toBe('run');
+    expect(floatWindowOf(moved, 'run')).toMatchObject({
+      x: 50,
+      y: 60,
+      width: 700,
+      height: 450,
+    });
+    expect(moved.preset).toBe('custom');
+
+    const docked = moveHostPanel(second, 'preview', 'bottom');
+    expect(docked.floating).toBe('run');
+    expect(docked.bottom).toContain('preview');
+    expect(docked.floats.map((window) => window.id)).toEqual(['run']);
+    const closed = closeHostPanel(second, 'preview');
+    expect(closed.floating).toBe('run');
+    expect(closed.floats.map((window) => window.id)).toEqual(['run']);
+    const closedAll = closeHostPanel(closed, 'run');
+    expect(closedAll.floating).toBeNull();
+    expect(closedAll.floats).toEqual([]);
 
     const saved = serializeHostLayout(first);
     const loaded = normalizeHostLayout(JSON.parse(saved) as unknown);
     expect(loaded.floating).toBe('run');
+    expect(loaded.floats).toHaveLength(1);
     expect(loaded.right).not.toContain('run');
 
     const duplicate = normalizeHostLayout({ ...JSON.parse(saved), right: ['run'], floating: 'run' });
     expect(duplicate.floating).toBeNull();
-    const unknown = normalizeHostLayout({ ...JSON.parse(saved), floating: 'nope' });
+    expect(duplicate.floats).toEqual([]);
+    const unknown = normalizeHostLayout({ ...JSON.parse(saved), floating: 'nope', floats: [] });
     expect(unknown.floating).toBeNull();
+  });
+
+  it('migrates the legacy single floating field into the float stack', () => {
+    const legacy = normalizeHostLayout({
+      v: 2,
+      right: ['files'],
+      bottom: [],
+      activeRight: 'files',
+      activeBottom: null,
+      rightOpen: true,
+      bottomOpen: false,
+      floating: 'run',
+      preset: 'custom',
+      sizes: { left: 264, right: 420, bottom: 190 },
+    });
+    expect(legacy.floating).toBe('run');
+    expect(legacy.floats).toHaveLength(1);
+    expect(legacy.floats[0]?.id).toBe('run');
+    expect(placementOfPanel(legacy, 'run')).toBe('float');
+  });
+
+  it('saves, updates, renames, applies and deletes custom layouts', () => {
+    const base = floatHostPanel(
+      setHostSizes(applyHostPreset(state(), 'coding'), { right: 520 }),
+      'run',
+      { x: 30, y: 40, width: 480, height: 300 },
+      { width: 1280, height: 800 },
+    );
+    const saved = saveHostSavedLayout(base, '写作');
+    expect(saved.savedLayouts).toHaveLength(1);
+    const entry = saved.savedLayouts[0];
+    if (entry === undefined) throw new Error('missing saved layout');
+    expect(entry.id).toBe('layout-1');
+    expect(entry.name).toBe('写作');
+    expect(entry.snapshot.floats).toHaveLength(1);
+    expect(entry.snapshot.sizes.right).toBe(520);
+
+    const changed = applyHostPreset(saved, 'focus');
+    expect(changed.savedLayouts).toHaveLength(1);
+    const applied = applyHostSavedLayout(changed, entry.id);
+    expect(applied.preset).toBe('custom');
+    expect(applied.right).toEqual(['files', 'git', 'preview']);
+    expect(applied.bottom).toEqual(['terminal']);
+    expect(applied.sizes.right).toBe(520);
+    expect(applied.floating).toBe('run');
+    expect(applied.savedLayouts).toHaveLength(1);
+
+    const overwritten = saveHostSavedLayout(
+      setHostSizes(applied, { right: 380 }),
+      '写作',
+    );
+    expect(overwritten.savedLayouts).toHaveLength(1);
+    expect(overwritten.savedLayouts[0]?.snapshot.sizes.right).toBe(380);
+
+    const renamed = renameHostSavedLayout(overwritten, entry.id, '夜间写作');
+    expect(renamed.savedLayouts[0]?.name).toBe('夜间写作');
+    expect(renameHostSavedLayout(renamed, entry.id, '   ')).toBe(renamed);
+    const second = saveHostSavedLayout(renamed, '调试');
+    expect(second.savedLayouts).toHaveLength(2);
+    expect(saveHostSavedLayout(second, '  ')).toBe(second);
+    expect(renameHostSavedLayout(second, entry.id, '调试')).toBe(second);
+    const deleted = deleteHostSavedLayout(second, entry.id);
+    expect(deleted.savedLayouts.map((layout) => layout.name)).toEqual(['调试']);
+  });
+
+  it('exports and imports portable layouts while keeping existing custom layouts', () => {
+    const base = saveHostSavedLayout(
+      setHostSizes(applyHostPreset(state(), 'review'), { bottom: 240 }),
+      '审阅布局',
+    );
+    const floating = floatHostPanel(base, 'run', { x: 80, y: 90, width: 560, height: 360 });
+    const exported = exportHostLayout(floating);
+    expect(JSON.parse(exported)).toMatchObject({ v: 2, kind: 'h-agent-host-layout' });
+
+    const fresh = state({
+      savedLayouts: [{ id: 'local-1', name: '本地布局', snapshot: base.savedLayouts[0]!.snapshot }],
+    });
+    const imported = importHostLayout(fresh, exported);
+    expect(imported).not.toBeNull();
+    expect(imported?.right).toEqual(['files', 'git', 'preview']);
+    expect(imported?.activeRight).toBe('git');
+    expect(imported?.floating).toBe('run');
+    expect(imported?.sizes.bottom).toBe(240);
+    expect(imported?.savedLayouts.map((layout) => layout.name)).toEqual(['本地布局', '审阅布局']);
+
+    const fromSerialized = importHostLayout(state(), serializeHostLayout(floating));
+    expect(fromSerialized?.floating).toBe('run');
+    expect(fromSerialized?.preset).toBe('custom');
+    expect(importHostLayout(state(), '{not-json')).toBeNull();
+    expect(importHostLayout(state(), JSON.stringify({ v: 99, right: ['files'] }))).toBeNull();
+    expect(importHostLayout(state(), JSON.stringify({ v: 2 }))).toBeNull();
   });
 
   it('activates a panel only when it is already in that dock', () => {

@@ -191,6 +191,12 @@ export interface PluginContext {
   React: typeof React;
   /** Register a native slot contribution. Returns a disposer. */
   registerSlot(slot: PluginSlotName, contribution: PluginSlotRegistration): () => void;
+  /**
+   * Run a setup effect and track any disposer it returns (DSH-style
+   * `ctx.effect(fn, label)`). Everything registered inside is undone when the
+   * plugin is disabled or reloaded.
+   */
+  effect<T>(execute: () => T, label?: string): T;
   /** Convenience alias for `registerSlot('settings.section', ...)`. */
   settings: {
     registerSection(section: PluginSlotRegistration): () => void;
@@ -339,6 +345,8 @@ export class PluginRuntimeStore {
   private errors: Record<string, string> = {};
   private loaded = new Map<string, LoadedPlugin>();
   private loading = new Map<string, string>();
+  /** Plugin ids that should currently be loaded according to the host catalog. */
+  private desired = new Set<string>();
   private api: AgentClient | null = null;
   private activeSessionId = '';
   private sequence = 0;
@@ -462,6 +470,7 @@ export class PluginRuntimeStore {
       if (plugin.enabled === false) continue;
       active.set(plugin.id, plugin);
     }
+    this.desired = new Set(active.keys());
     let changed = false;
     for (const [id, loaded] of [...this.loaded.entries()]) {
       const plugin = active.get(id);
@@ -533,19 +542,43 @@ export class PluginRuntimeStore {
     try {
       const module = (await import(/* @vite-ignore */ `${base}/${entry}`)) as PluginClientModule;
       // The plugin may have been disabled while the module was in flight.
-      if (this.api !== api || this.loading.get(plugin.id) !== entry) {
+      if (
+        this.api !== api ||
+        this.loading.get(plugin.id) !== entry ||
+        !this.desired.has(plugin.id)
+      ) {
         for (const link of links) link.remove();
+        if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
         return;
       }
       const loaded = await this.runModule(plugin, module, api);
+      // Disabling during async activation must also roll back everything the
+      // plugin just registered instead of leaving a zombie contribution.
+      if (
+        this.api !== api ||
+        this.loading.get(plugin.id) !== entry ||
+        !this.desired.has(plugin.id)
+      ) {
+        for (const dispose of loaded.disposers) {
+          try {
+            dispose();
+          } catch {
+            // Roll back as much as possible after a concurrent disable.
+          }
+        }
+        for (const link of links) link.remove();
+        if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
+        return;
+      }
       loaded.links.push(...links);
       this.loaded.set(plugin.id, loaded);
       delete this.errors[plugin.id];
       this.loading.delete(plugin.id);
       this.emit();
     } catch (error) {
-      this.loading.delete(plugin.id);
+      if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
       for (const link of links) link.remove();
+      if (!this.desired.has(plugin.id)) return;
       this.errors[plugin.id] = errorMessage(error);
       console.warn(`[plugin:${plugin.id}] native client failed to load`, error);
       this.emit();
@@ -700,6 +733,11 @@ export class PluginRuntimeStore {
       },
       React,
       registerSlot,
+      effect: <T,>(execute: () => T, _label?: string): T => {
+        const result = execute();
+        if (typeof result === 'function') track(result as unknown as () => void);
+        return result;
+      },
       settings: {
         registerSection: (section) => registerSlot('settings.section', section),
       },

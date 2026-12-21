@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MorrowHostShell } from './MorrowHostShell';
 import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
 import { writeBrowserUrl } from '../../state/workspace/browser';
-import { interact, mount } from '../../test/render';
+import { flush, interact, mount, typeInto } from '../../test/render';
 
 function mountHost(retryPrompt: Parameters<typeof MorrowHostShell>[0]['retryPrompt']) {
   return mount(
@@ -156,6 +156,247 @@ describe('MorrowHostShell retry prompt', () => {
     expect(api()?.getState().preset).toBe('review');
     expect(api()?.getState().activeRight).toBe('git');
     expect(view.container.querySelector('.mo-host-menu')).toBeNull();
+    view.unmount();
+  });
+
+  it('builds a free layout with multiple floating windows, drag, resize, saved layouts and import/export', async () => {
+    localStorage.clear();
+    const view = mountHost(null);
+    const opener = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('.mo-host-action.mo-host-desktop-only'),
+    ).find((node) => (node.textContent ?? '').startsWith('面板'));
+    if (opener === undefined) throw new Error('missing panel opener');
+    interact(() => opener.click());
+    const studioOpen = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-studio-open"]');
+    if (studioOpen === null) throw new Error('missing layout studio opener');
+    interact(() => studioOpen.click());
+    expect(view.container.querySelector('[data-testid="panel-position-picker"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-zone-right"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-zone-float"]')).not.toBeNull();
+
+    const api = () => (window as Window & { workspaceHost?: import('./morrowHostLayout').WorkspaceHostApi }).workspaceHost;
+    const chip = (id: string) =>
+      view.container.querySelector<HTMLButtonElement>(`[data-testid="layout-panel-chip"][data-panel="${id}"]`);
+    const place = (placement: string) => {
+      const button = view.container.querySelector<HTMLButtonElement>(`[data-testid="panel-place-${placement}"]`);
+      if (button === null) throw new Error(`missing place button ${placement}`);
+      interact(() => button.click());
+    };
+    const floatPanel = (id: string) =>
+      view.container.querySelector<HTMLElement>(`[data-testid="host-floating-panel"][data-panel="${id}"]`);
+
+    interact(() => chip('run')?.click());
+    place('float');
+    expect(api()?.getState().floats.map((window) => window.id)).toContain('run');
+    expect(floatPanel('run')?.querySelectorAll('[data-testid^="host-float-resize-"]').length).toBe(8);
+    expect(view.container.querySelector('[data-testid="layout-float-editor"]')).not.toBeNull();
+
+    interact(() => chip('plan')?.click());
+    place('float');
+    expect(api()?.getState().floats).toHaveLength(2);
+    const runFloat = api()?.getState().floats.find((window) => window.id === 'run');
+    const planFloat = api()?.getState().floats.find((window) => window.id === 'plan');
+    expect(planFloat?.z).toBeGreaterThan(runFloat?.z ?? 0);
+
+    // 几何输入框可精确摆放并限制在视口内。
+    interact(() => chip('run')?.click());
+    const widthInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-w"]');
+    const xInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-x"]');
+    const yInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-y"]');
+    const heightInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-h"]');
+    if (widthInput === null || xInput === null || yInput === null || heightInput === null) {
+      throw new Error('missing float geometry inputs');
+    }
+    typeInto(xInput, '100');
+    typeInto(yInput, '90');
+    typeInto(widthInput, '400');
+    typeInto(heightInput, '300');
+    const moved = api()?.getState().floats.find((window) => window.id === 'run');
+    expect([moved?.x, moved?.y, moved?.width, moved?.height]).toEqual([100, 90, 400, 300]);
+
+    // 拖动标题栏移动窗口。
+    const runElement = floatPanel('run');
+    const header = runElement?.querySelector<HTMLElement>('.mo-host-floating-head');
+    if (runElement === null || header === null || header === undefined) throw new Error('missing float window');
+    interact(() => {
+      header.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 130 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 175, clientY: 160 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 175, clientY: 160 }));
+    });
+    const dragged = api()?.getState().floats.find((window) => window.id === 'run');
+    expect(dragged?.x).toBe(155);
+    expect(dragged?.y).toBe(120);
+    expect(dragged?.z).toBeGreaterThan(planFloat?.z ?? 0);
+
+    // 右下角手柄缩放窗口。
+    const seHandle = floatPanel('run')?.querySelector<HTMLElement>('[data-testid="host-float-resize-se"]');
+    if (seHandle === null || seHandle === undefined) throw new Error('missing se resize handle');
+    interact(() => {
+      seHandle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 500, clientY: 420 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 540, clientY: 450 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 540, clientY: 450 }));
+    });
+    const resized = api()?.getState().floats.find((window) => window.id === 'run');
+    expect(resized?.width).toBe(440);
+    expect(resized?.height).toBe(330);
+
+    // 拖动三栏尺寸滑杆。
+    const rightSize = view.container.querySelector<HTMLInputElement>('[data-testid="layout-size-right"]');
+    if (rightSize === null) throw new Error('missing right size slider');
+    typeInto(rightSize, '320');
+    expect(api()?.getState().sizes.right).toBe(320);
+
+    // 保存自定义布局、应用、重命名、删除。
+    const nameInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-name-input"]');
+    if (nameInput === null) throw new Error('missing layout name input');
+    typeInto(nameInput, '我的工作区');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-save"]')?.click());
+    expect(api()?.getState().savedLayouts.map((item) => item.name)).toEqual(['我的工作区']);
+    expect(view.container.querySelectorAll('.mo-saved-layout')).toHaveLength(1);
+
+    interact(() => chip('run')?.click());
+    place('closed');
+    expect(api()?.getState().floats.map((window) => window.id)).toEqual(['plan']);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-saved-apply"]')?.click());
+    expect(api()?.getState().floats.map((window) => window.id).sort()).toEqual(['plan', 'run']);
+    expect(api()?.getState().sizes.right).toBe(320);
+
+    const renameButton = view.container.querySelector<HTMLButtonElement>('.mo-saved-layout button[title="重命名"]');
+    if (renameButton === null) throw new Error('missing saved layout rename button');
+    interact(() => renameButton.click());
+    const renameInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-saved-rename-input"]');
+    if (renameInput === null) throw new Error('missing saved layout rename input');
+    typeInto(renameInput, '改名后的布局');
+    interact(() => renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(api()?.getState().savedLayouts[0]?.name).toBe('改名后的布局');
+
+    // 导出文本可用于再次导入。
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-export-toggle"]')?.click());
+    await flush();
+    const exportText = view.container.querySelector<HTMLTextAreaElement>('[data-testid="layout-export-text"]');
+    if (exportText === null) throw new Error('missing export text');
+    expect(exportText.value).toContain('"kind":"h-agent-host-layout"');
+    const payload = JSON.parse(exportText.value) as {
+      v: number;
+      kind: string;
+      snapshot: { right: string[]; activeRight: string | null; floats: unknown[]; bottom: string[]; bottomOpen: boolean };
+      savedLayouts: { id: string; name: string }[];
+    };
+    payload.snapshot.right = ['files', 'run', 'plan'];
+    payload.snapshot.activeRight = 'run';
+    payload.snapshot.floats = [];
+    payload.snapshot.bottom = [];
+    payload.snapshot.bottomOpen = false;
+    payload.savedLayouts = [];
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-import-toggle"]')?.click());
+    const importText = view.container.querySelector<HTMLTextAreaElement>('[data-testid="layout-import-text"]');
+    if (importText === null) throw new Error('missing import textarea');
+    typeInto(importText, '{bad-json');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-import-submit"]')?.click());
+    expect(view.container.querySelector('.mo-layout-notice')?.textContent).toContain('导入失败');
+    expect(api()?.getState().right).not.toEqual(['files', 'run', 'plan']);
+    typeInto(importText, JSON.stringify(payload));
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-import-submit"]')?.click());
+    expect(api()?.getState().right).toEqual(['files', 'run', 'plan']);
+    expect(api()?.getState().floats).toHaveLength(0);
+    expect(api()?.getState().activeRight).toBe('run');
+
+    const savedDelete = view.container.querySelector<HTMLButtonElement>('.mo-saved-layout button[title="删除"]');
+    if (savedDelete === null) throw new Error('missing saved layout delete button');
+    interact(() => savedDelete.click());
+    expect(api()?.getState().savedLayouts).toHaveLength(0);
+    expect(view.container.querySelectorAll('.mo-saved-layout')).toHaveLength(0);
+    view.unmount();
+  });
+
+  it('reorders dock panels with buttons and drags a chip into a zone', () => {
+    localStorage.clear();
+    const view = mountHost(null);
+    const opener = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('.mo-host-action.mo-host-desktop-only'),
+    ).find((node) => (node.textContent ?? '').startsWith('面板'));
+    if (opener === undefined) throw new Error('missing panel opener');
+    interact(() => opener.click());
+    const studioOpen = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-studio-open"]');
+    if (studioOpen === null) throw new Error('missing layout studio opener');
+    interact(() => studioOpen.click());
+    const api = () => (window as Window & { workspaceHost?: import('./morrowHostLayout').WorkspaceHostApi }).workspaceHost;
+    const initialRight = [...(api()?.getState().right ?? [])];
+    expect(initialRight.length).toBeGreaterThan(1);
+
+    const planChip = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-panel-chip"][data-panel="plan"][data-zone="right"]',
+    );
+    if (planChip === null) throw new Error('missing plan chip in right dock');
+    const planIndex = initialRight.indexOf('plan');
+    if (planIndex > 0) {
+      interact(() => planChip.click());
+      const up = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-order-up"]');
+      if (up === null || up.disabled) throw new Error('order up unavailable');
+      interact(() => up.click());
+      expect(api()?.getState().right.indexOf('plan')).toBe(planIndex - 1);
+      const down = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-order-down"]');
+      if (down === null || down.disabled) throw new Error('order down unavailable');
+      interact(() => down.click());
+      expect(api()?.getState().right.indexOf('plan')).toBe(planIndex);
+    }
+
+    const runChip = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-panel-chip"][data-panel="run"][data-zone="right"]',
+    );
+    const floatZone = view.container.querySelector<HTMLElement>('[data-testid="layout-zone-float"]');
+    if (runChip === null || floatZone === null) throw new Error('missing drag source or target');
+    const store = new Map<string, string>();
+    const dataTransfer = {
+      effectAllowed: 'move',
+      dropEffect: 'move',
+      setData: (type: string, value: string) => store.set(type, value),
+      getData: (type: string) => store.get(type) ?? '',
+    };
+    interact(() => {
+      const start = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(start, 'dataTransfer', { value: dataTransfer });
+      runChip.dispatchEvent(start);
+    });
+    interact(() => {
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: dataTransfer });
+      floatZone.dispatchEvent(over);
+    });
+    expect(floatZone.classList.contains('is-drop-target')).toBe(true);
+    interact(() => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer });
+      floatZone.dispatchEvent(drop);
+    });
+    expect(api()?.getState().floats.map((window) => window.id)).toContain('run');
+    expect(
+      view.container.querySelector('[data-testid="layout-panel-chip"][data-panel="run"][data-zone="float"]'),
+    ).not.toBeNull();
+
+    // 拖到右栏已有面板之前，自动进入右栏并排到目标前面。
+    const floatChip = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-panel-chip"][data-panel="run"][data-zone="float"]',
+    );
+    const planChipAgain = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-panel-chip"][data-panel="plan"][data-zone="right"]',
+    );
+    if (floatChip === null || planChipAgain === null) throw new Error('missing chips for reorder drag');
+    store.clear();
+    interact(() => {
+      const start = new Event('dragstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(start, 'dataTransfer', { value: dataTransfer });
+      floatChip.dispatchEvent(start);
+    });
+    interact(() => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, 'dataTransfer', { value: dataTransfer });
+      planChipAgain.dispatchEvent(drop);
+    });
+    const right = api()?.getState().right ?? [];
+    expect(right.indexOf('run')).toBeGreaterThanOrEqual(0);
+    expect(right.indexOf('run')).toBeLessThan(right.indexOf('plan'));
+    expect(api()?.getState().floats.map((window) => window.id)).not.toContain('run');
     view.unmount();
   });
 

@@ -483,8 +483,15 @@ UTF-8 边界截断）。结果：
 `GET /api/plugins`，对每个 `enabled !== false` 且带 `client` 的插件动态
 `import(<baseUrl>/api/periphery/client/<id>/<entry>)`，注入可选 CSS，并调用模块导出的
 `activate(ctx)`（或 default）。模块卸载时调用注册函数返回的 disposer 并移除 link。
+停用插件与 DSH 卸载语义一致：`pluginRuntime.sync` 跳过 `enabled === false` 的插件，撤销
+其槽位、locale、模型目录、右栏页、preset/widget/planMode/codemode 与已打开页；若停用发生在
+模块 `import()` 或异步 `activate()` 期间，加载完成后会回滚刚注册的贡献并删除样式 link。
+旧 `contributes.ui` 静态面板入口同样受 `enabled` 约束：停用插件会隐藏“打开面板”并关闭已打开的
+面板层，宿主整体兜底，不依赖插件自己清理。
 
 `ctx` 提供：`React`、`plugin`（`{ id, name?, version?, description? }`）、
+`effect(execute, label?)`（立即执行并自动登记返回的 disposer，便于按 DSH 习惯包裹一组注册，
+卸载时统一撤销）、
 `registerSlot(slot, { id?, label?, title?, lead?, icon?, group?, order?, page?, tool?, render })`
 （返回 disposer）、`settings.registerSection(section)`（`settings.section` 的别名）、
 `locale.register(namespace, { zh?, en? })` / `locale.t(namespace, key, params?)` /

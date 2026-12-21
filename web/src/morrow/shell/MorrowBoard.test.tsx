@@ -225,6 +225,33 @@ describe('MorrowHostShell board variant', () => {
     view.unmount();
   });
 
+  it('opens the layout studio from the board directly in the dockable workbench', () => {
+    const view = mountBoard();
+    const opener = [...view.container.querySelectorAll<HTMLButtonElement>('.bd-chat-head button')]
+      .find((node) => node.textContent === '面板');
+    if (opener === undefined) throw new Error('missing board panel opener');
+    interact(() => opener.click());
+    const studio = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-studio-open"]');
+    if (studio === null) throw new Error('missing layout studio opener');
+    interact(() => studio.click());
+    expect(view.container.querySelector('.mo-board')).toBeNull();
+    expect(view.container.querySelector('.mo-host')).not.toBeNull();
+    expect(view.container.querySelector('.mo-host-menu.is-layout-studio')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="panel-position-picker"]')).not.toBeNull();
+
+    // 现在已在可停靠工作台里，放置浮动窗后布局工作台保持打开，可继续摆第二个。
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="panel-place-float"]')?.click());
+    expect(view.container.querySelectorAll('[data-testid="host-floating-panel"]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-testid="panel-position-picker"]')).not.toBeNull();
+    const planChip = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-panel-chip"][data-panel="plan"]',
+    );
+    interact(() => planChip?.click());
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="panel-place-float"]')?.click());
+    expect(view.container.querySelectorAll('[data-testid="host-floating-panel"]')).toHaveLength(2);
+    view.unmount();
+  });
+
   it('refreshes the live subagent list when a turn finishes', async () => {
     const base = demoModel(DEMO_PRIMARY_ID);
     const liveModel = {

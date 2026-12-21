@@ -135,4 +135,50 @@ describe('plugin runtime extension points', () => {
     window.removeEventListener('h-agent:open-dock-tab', onOpen);
     window.removeEventListener('h-agent:close-dock-tab', onClose);
   });
+
+  it('tracks DSH-style ctx.effect disposers and removes every contribution when disabled', async () => {
+    const store = new PluginRuntimeStore();
+    const api = fakeApi();
+    let cleaned = 0;
+    let effectResult: string | undefined;
+    await store.registerModule({ id: 'demo', name: 'Demo' }, api, {
+      activate(ctx) {
+        ctx.effect(() => {
+          ctx.registerSlot('plugins.item', { id: 'row', render: () => null });
+          ctx.locale.register('ns', { zh: { title: '演示' } });
+          ctx.presets.register({ id: 'doctor', name: '排障', workbench: 'coding' });
+          return () => {
+            cleaned += 1;
+          };
+        }, 'register-ui');
+        effectResult = ctx.effect(() => 'effect-value');
+        ctx.effect(() => {
+          ctx.sidebarRight.openTab('hub');
+        });
+        ctx.sidebarRight.openTab('hub', { props: { source: 'effect' } });
+      },
+    });
+    expect(effectResult).toBe('effect-value');
+    expect(store.getSnapshot().contributions).toHaveLength(1);
+    expect(store.getSnapshot().presets).toHaveLength(1);
+    expect(store.getSnapshot().openedTabs['plugin:demo:hub']).toEqual({ source: 'effect' });
+
+    // 目录里该插件已停用：sync 必须卸载并撤销所有贡献，不再保留任何入口。
+    await store.sync(api, [
+      {
+        id: 'demo',
+        name: 'Demo',
+        source: 'process',
+        status: 'ready',
+        enabled: false,
+        description: '',
+        client: { entry: 'client.js' },
+      },
+    ]);
+    expect(cleaned).toBe(1);
+    const snapshot = store.getSnapshot();
+    expect(snapshot.contributions).toEqual([]);
+    expect(snapshot.presets).toEqual([]);
+    expect(snapshot.openedTabs).toEqual({});
+  });
 });

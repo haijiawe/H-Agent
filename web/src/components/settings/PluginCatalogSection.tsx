@@ -87,6 +87,16 @@ export function PluginCatalogSection({
     };
   }, [openPlugin]);
 
+  // 插件停用等同 DSH 卸载插件：清掉已经打开的静态界面层，不留下可交互残留。
+  useEffect(() => {
+    if (openPlugin === null) return;
+    if (catalog === null) return;
+    const fresh = catalog.plugins.find((plugin) => plugin.id === openPlugin.id);
+    if (fresh === undefined || !fresh.enabled || fresh.ui === undefined) {
+      setOpenPlugin(null);
+    }
+  }, [catalog, openPlugin]);
+
   useEffect(() => {
     if (openPlugin === null || openPlugin.ui === undefined) return;
     const pluginId = openPlugin.id;
@@ -192,6 +202,9 @@ export function PluginCatalogSection({
     setError(null);
     try {
       await setPluginEnabled(plugin.id, enabled);
+      if (!enabled) {
+        setOpenPlugin((current) => (current !== null && current.id === plugin.id ? null : current));
+      }
       setCatalog(await pluginCatalog());
       window.dispatchEvent(new Event('h-agent:plugins-changed'));
     } catch (failure) {
@@ -316,8 +329,9 @@ export function PluginCatalogSection({
                     const hasTools = plugin.tools !== undefined && plugin.tools.length > 0;
                     const hasPermissions =
                       plugin.permissions !== undefined && plugin.permissions.length > 0;
-                    const hasMeta = hasTools || hasPermissions || plugin.ui !== undefined;
-                    const hasPanel = plugin.ui !== undefined;
+                    const uiAvailable = plugin.enabled && plugin.ui !== undefined;
+                    const hasMeta = hasTools || hasPermissions || uiAvailable;
+                    const hasPanel = uiAvailable;
                     const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
                     const toggleable = plugin.source === 'process' || plugin.source === 'market';
                     const homepage = safeHomepage(plugin.homepage);
@@ -454,7 +468,7 @@ export function PluginCatalogSection({
                                 })}
                               </span>
                             )}
-                            {plugin.ui && (
+                            {uiAvailable && plugin.ui && (
                               <span>
                                 {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
                               </span>
@@ -486,7 +500,7 @@ export function PluginCatalogSection({
           })}
         </div>
       )}
-      {openPlugin !== null && openPlugin.ui !== undefined && (
+      {openPlugin !== null && openPlugin.enabled && openPlugin.ui !== undefined && (
         <div
           className="settings-plugin-panel-layer"
           data-testid="settings-plugin-panel-layer"
