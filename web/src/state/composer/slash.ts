@@ -1,4 +1,5 @@
 import { t as tx } from '../../i18n';
+import type { PluginInfo } from '../../api/core/protocol';
 // Slash commands typed into the composer.
 //
 // They are commands *of the surface*, not messages: a recognised command never
@@ -51,4 +52,43 @@ export function runSlash(text: string, plan: boolean): SlashOutcome {
     handled: true,
     message: tx("dyn.7623b6702b", { v1: text.trim(), v2: help, v3: literalPrefixHint() }),
   };
+}
+
+
+/** One external slash command surfaced by an installed plugin. */
+export interface ExternalSlashCommand {
+  /** Command name without the leading slash. */
+  name: string;
+  description: string;
+  argumentHint?: string;
+  /** Plugin id as listed by the host catalog. */
+  plugin: string;
+  /** Adapter tool that executes the command, e.g. `command_review`. */
+  tool: string;
+}
+
+/** Flatten enabled plugin commands from the host catalog into slash entries. */
+export function externalSlashCommands(plugins: readonly PluginInfo[]): ExternalSlashCommand[] {
+  const rows: ExternalSlashCommand[] = [];
+  for (const plugin of plugins) {
+    if (!plugin.enabled) continue;
+    for (const command of plugin.commands ?? []) {
+      const name = command.name.trim().replace(/^\/+/, '');
+      if (name === '' || rows.some((row) => row.name === name)) continue;
+      rows.push({
+        name,
+        description: command.description ?? '',
+        argumentHint: command.argumentHint,
+        plugin: plugin.id,
+        tool: command.tool,
+      });
+    }
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Draft inserted when an external command is picked; the user adds arguments. */
+export function externalCommandDraft(command: ExternalSlashCommand): string {
+  const hint = command.argumentHint ? ` (${command.argumentHint})` : '';
+  return `运行外部命令 /${command.name}${hint}：调用插件工具 ${command.plugin}.${command.tool}，参数：`;
 }

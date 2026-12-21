@@ -422,3 +422,126 @@ process.stdin.on('end', () => {
     drop(client);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imported_dsh_runtime_loads_typescript_restricts_tools_and_forwards_ask() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-ts");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/ts-kit",
+          "version": "1.0.0",
+          "description": "TS adapter kit",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.patch.yml"),
+        "- insert:\n    - id: ts-runtime\n      name: \"./lib/main.ts\"\n",
+    );
+    write(
+        &source.join("lib/helper.ts"),
+        r#"export enum Mode { On = 'on' }
+export function decorate(value: string): string {
+  return `${Mode.On}:${value}`;
+}
+"#,
+    );
+    write(
+        &source.join("lib/main.ts"),
+        r#"import { decorate } from './helper.js';
+export const inject = ['tools', 'missingService'];
+export function apply(ctx: any) {
+  ctx.logger.info('ts runtime booting');
+  ctx.missingService.doThing();
+  ctx.systemPrompt.register({ content: 'be brief' });
+  ctx.tools.presentAs('native');
+  ctx.tools.register({
+    name: 'ts_ok',
+    description: 'TS visible tool',
+    parameters: { text: { type: 'string', required: true } },
+    execute: async (args: { text: string }) => decorate(args.text),
+  });
+  ctx.tools.register({
+    name: 'ts_hidden',
+    description: 'TS restricted tool',
+    parameters: { text: { type: 'string' } },
+    execute: async () => 'hidden',
+  });
+  ctx.tools.restrict({ allow: ['ts_ok'], reason: 'only ts_ok is allowed' });
+  ctx.on('tools/pre-execute', async (exec: any, next: any) => {
+    if (exec.arguments.text === 'ask') return { kind: 'ask', reason: 'please confirm TS call' };
+    return next();
+  });
+}
+"#,
+    );
+    let adapter = import_source(&source, &root, "ts-kit");
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let tools = client.request("tools/list", json!({}));
+    let names: Vec<&str> = tools["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool name"))
+        .collect();
+    assert_eq!(
+        names,
+        vec!["ts_ok"],
+        "restrict should hide ts_hidden: {tools}"
+    );
+    let call = client.request(
+        "tools/call",
+        json!({"name": "ts_ok", "arguments": {"text": "hello"}}),
+    );
+    assert_eq!(call["isError"], json!(false), "TS call failed: {call}");
+    assert_eq!(call["output"], json!("on:hello"));
+    let hidden = client.request("tools/call", json!({"name": "ts_hidden", "arguments": {}}));
+    assert_eq!(hidden["isError"], json!(true));
+    assert!(
+        hidden["output"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ts_hidden"),
+        "{hidden}"
+    );
+    let ask = client.request(
+        "hooks/run",
+        json!({
+            "phase": "before_tool",
+            "payload": {"turn": 1, "step": 1, "callId": "c1", "tool": "ts-kit.ts_ok", "args": {"text": "ask"}}
+        }),
+    );
+    assert_eq!(
+        ask["payload"]["ask"],
+        json!(true),
+        "ask should be forwarded: {ask}"
+    );
+    assert_eq!(ask["payload"]["reason"], json!("please confirm TS call"));
+    assert_ne!(ask["payload"]["deny"], json!(true));
+    let allowed = client.request(
+        "hooks/run",
+        json!({
+            "phase": "before_tool",
+            "payload": {"turn": 1, "step": 1, "callId": "c1", "tool": "ts-kit.ts_ok", "args": {"text": "ok"}}
+        }),
+    );
+    assert_ne!(allowed["payload"]["ask"], json!(true));
+    assert_ne!(allowed["payload"]["deny"], json!(true));
+    let turn = client.request(
+        "hooks/run",
+        json!({"phase": "before_turn", "payload": {"turn": 1, "step": 0, "text": "hi"}}),
+    );
+    assert!(turn["payload"]["context"]
+        .as_str()
+        .expect("systemPrompt context")
+        .contains("be brief"));
+    drop(client);
+    let _ = fs::remove_dir_all(&root);
+}

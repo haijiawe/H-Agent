@@ -24,7 +24,8 @@ import { formatBytes, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../../state/
 import type { DraftAttachment } from '../../state/composer/attachments';
 import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraft';
 import { useInboxController } from '../../state/session/useInboxController';
-import type { SlashCommand } from '../../state/composer/slash';
+import { externalCommandDraft, externalSlashCommands, type ExternalSlashCommand } from '../../state/composer/slash';
+import { pluginCatalog } from '../../api/workspace/workbenches';
 import { t as ui } from '../../i18n';
 import { MorrowModelPicker } from './MorrowModelPicker';
 import { VoiceButton } from '../../components/session/VoiceButton';
@@ -118,9 +119,10 @@ interface QueueViewRow {
 }
 
 interface CommandRow {
-  name: SlashCommand | 'model' | 'permission' | 'compact' | 'download-log';
+  name: string;
   label: string;
   description: string;
+  external?: ExternalSlashCommand;
 }
 
 function PlusIcon(): JSX.Element {
@@ -608,6 +610,18 @@ export function MorrowComposer({
     }
   }, [blocked]);
 
+  const [externalCommands, setExternalCommands] = useState<readonly ExternalSlashCommand[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void pluginCatalog()
+      .then((catalog) => {
+        if (alive) setExternalCommands(externalSlashCommands(catalog.plugins));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
   const commands: readonly CommandRow[] = [
     { name: 'model', label: '/model', description: ui('composer.slash.model') },
     { name: 'permission', label: '/permission', description: ui('composer.slash.permission') },
@@ -619,6 +633,12 @@ export function MorrowComposer({
       : [{ name: 'download-log' as const, label: '/download-log', description: ui('composer.slash.downloadLog') }]),
     { name: 'plan', label: '/plan', description: ui('composer.slash.plan') },
     { name: 'help', label: '/help', description: ui('composer.slash.help') },
+    ...externalCommands.map((command) => ({
+      name: command.name,
+      label: `/${command.name}`,
+      description: command.description,
+      external: command,
+    })),
   ];
   const slashToken =
     draft.startsWith('/') && !/\s/.test(draft) ? draft.slice(1).toLowerCase() : null;
@@ -727,6 +747,10 @@ export function MorrowComposer({
   const chooseSlash = (row: CommandRow | undefined): void => {
     if (row === undefined) return;
     setSlashDismissed(true);
+    if (row.external !== undefined) {
+      onChange(externalCommandDraft(row.external));
+      return;
+    }
     if (runSurfaceCommand(`/${row.name}`)) return;
     void submit(`/${row.name}`);
   };

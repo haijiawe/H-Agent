@@ -337,6 +337,14 @@ export interface WorkbenchPluginDetail {
   ui?: PluginUi;
 }
 
+/** One slash command contributed by a plugin. */
+export interface PluginCommandInfo {
+  name: string;
+  description?: string;
+  argumentHint?: string;
+  tool: string;
+}
+
 /** One capability package in GET /api/plugins. */
 export interface PluginInfo {
   id: string;
@@ -350,6 +358,8 @@ export interface PluginInfo {
   /** Optional upstream/project page declared by the plugin manifest. */
   homepage?: string;
   tools?: string[];
+  /** Slash commands exposed by this plugin (imported external commands). */
+  commands?: PluginCommandInfo[];
   permissions?: string[];
   ui?: PluginUi;
   /** Native client module contribution; served from `/api/periphery/client/...`. */

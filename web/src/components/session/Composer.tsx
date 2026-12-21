@@ -33,6 +33,8 @@ import {
 import { onAskRequested, snippetFor } from '../../state/composer/ask';
 import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraft';
 import type { SlashCommand } from '../../state/composer/slash';
+import { externalCommandDraft, externalSlashCommands, type ExternalSlashCommand } from '../../state/composer/slash';
+import { pluginCatalog } from '../../api/workspace/workbenches';
 import { t as ui } from '../../i18n';
 import { VoiceButton } from './VoiceButton';
 import { PluginPlanModeHint, PluginSlot, pluginRuntime } from '../../plugins/runtime';
@@ -69,9 +71,11 @@ export interface ComposerProps {
 }
 
 interface CommandRow {
-  name: SlashCommand;
+  name: string;
   label: string;
   description: string;
+  /** Present when the row comes from an installed plugin rather than the surface. */
+  external?: ExternalSlashCommand;
 }
 
 function PlusIcon(): ReactNode {
@@ -228,9 +232,28 @@ export function Composer({
     if (blocked) setMenuOpen(false);
   }, [blocked]);
 
+  const [externalCommands, setExternalCommands] = useState<readonly ExternalSlashCommand[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void pluginCatalog()
+      .then((catalog) => {
+        if (alive) setExternalCommands(externalSlashCommands(catalog.plugins));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const commands: readonly CommandRow[] = [
     { name: 'plan', label: '/plan', description: ui('composer.slash.plan') },
     { name: 'help', label: '/help', description: ui('composer.slash.help') },
+    ...externalCommands.map((command) => ({
+      name: command.name,
+      label: `/${command.name}`,
+      description: command.description,
+      external: command,
+    })),
   ];
 
   // A slash token is a single word starting at the very beginning. A message
@@ -252,6 +275,10 @@ export function Composer({
   const chooseSlash = (row: CommandRow | undefined): void => {
     if (row === undefined) return;
     setSlashDismissed(true);
+    if (row.external !== undefined) {
+      setDraft(externalCommandDraft(row.external));
+      return;
+    }
     void submit(`/${row.name}`);
   };
 

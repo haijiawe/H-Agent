@@ -81,6 +81,9 @@ impl Host {
         if options.plan_review.is_none() {
             options.plan_review = runtime.plan_review();
         }
+        if options.tool_review.is_none() {
+            options.tool_review = runtime.tool_review();
+        }
         // The script tool is built once with the runtime; give it this agent's
         // cancellation token so a cancel stops a running script too.
         runtime.bind_cancel(&options.cancel);

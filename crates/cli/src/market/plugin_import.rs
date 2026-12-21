@@ -77,6 +77,7 @@ pub struct ImportReport {
     pub dry_run: bool,
     pub partial: bool,
     pub skills: Vec<String>,
+    pub experts: Vec<String>,
     pub mcp_servers: Vec<String>,
     pub hooks: Vec<String>,
     pub context: Option<String>,
@@ -139,6 +140,8 @@ struct ImportRecord {
     #[serde(default)]
     skills: Vec<String>,
     #[serde(default)]
+    experts: Vec<String>,
+    #[serde(default)]
     mcp_servers: Vec<String>,
     #[serde(default)]
     hooks: Vec<HookRecord>,
@@ -166,6 +169,14 @@ enum SkillPayload {
 struct SkillPlan {
     install_name: String,
     payload: SkillPayload,
+}
+
+/// One imported external agent role, installed as a native H-Agent expert so
+/// the runtime (not prose) enforces its tool allow-list and model override.
+#[derive(Debug, Clone)]
+struct ExpertPlan {
+    install_name: String,
+    markdown: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +210,7 @@ struct Plan {
     description: String,
     homepage: String,
     skills: Vec<SkillPlan>,
+    experts: Vec<ExpertPlan>,
     mcp: Vec<MCPServerConfig>,
     hooks: Vec<HookRecord>,
     context: Option<String>,
@@ -275,6 +287,70 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         }
     }
 
+    // Imported agent roles are installed as native experts under
+    // <dataDir>/experts. Replacing one is only allowed when the earlier import
+    // record owns it, the same ownership rule as skills above.
+    let expert_root = options.data_dir.join("experts");
+    let mut seen_experts = BTreeSet::new();
+    if let Some(base) = existing.as_ref() {
+        seen_experts.extend(base.experts.iter().cloned());
+    }
+    let mut planned_experts = BTreeSet::new();
+    for expert in &plan.experts {
+        let final_file = expert_root.join(format!("{}.md", expert.install_name));
+        if final_file.exists() && !seen_experts.contains(&expert.install_name) {
+            return Err(format!(
+                "{} already exists and was not installed by an earlier import of {}; \
+                 choose a different --as name or move the expert file away",
+                final_file.display(),
+                plan.name
+            ));
+        }
+        if !planned_experts.insert(expert.install_name.clone()) {
+            return Err(format!(
+                "planned expert name {} is duplicated",
+                expert.install_name
+            ));
+        }
+    }
+    // Imported agent roles are installed as native experts under
+    // <dataDir>/experts. Replacing one is only allowed when the earlier import
+    // record owns it, the same ownership rule as skills above.
+    let expert_root = options.data_dir.join("experts");
+    let mut seen_experts = BTreeSet::new();
+    if let Some(base) = existing.as_ref() {
+        seen_experts.extend(base.experts.iter().cloned());
+    }
+    let mut planned_experts = BTreeSet::new();
+    for expert in &plan.experts {
+        let final_file = expert_root.join(format!("{}.md", expert.install_name));
+        if final_file.exists() && !seen_experts.contains(&expert.install_name) {
+            return Err(format!(
+                "{} already exists and was not installed by an earlier import of {}; \
+                 choose a different --as name or move the expert file away",
+                final_file.display(),
+                plan.name
+            ));
+        }
+        if !planned_experts.insert(expert.install_name.clone()) {
+            return Err(format!(
+                "planned expert name {} is duplicated",
+                expert.install_name
+            ));
+        }
+    }
+    let stale_experts: Vec<String> = existing
+        .as_ref()
+        .map(|record| {
+            record
+                .experts
+                .iter()
+                .filter(|name| !planned_experts.contains(*name) && is_simple_component(name))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+
     let report_mcp: Vec<String> = kept_mcp.iter().map(|server| server.name.clone()).collect();
     let report_hooks: Vec<String> = {
         let mut hooks = BTreeSet::new();
@@ -287,6 +363,11 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         .skills
         .iter()
         .map(|skill| skill.install_name.clone())
+        .collect();
+    let report_experts: Vec<String> = plan
+        .experts
+        .iter()
+        .map(|expert| expert.install_name.clone())
         .collect();
     let planned_skill_names: BTreeSet<&str> = report_skills.iter().map(String::as_str).collect();
     // Owned skills that the new version no longer ships are moved aside with
@@ -315,6 +396,7 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         dry_run: options.dry_run,
         partial: plan.partial,
         skills: report_skills.clone(),
+        experts: report_experts.clone(),
         mcp_servers: report_mcp.clone(),
         hooks: report_hooks,
         context: plan.context.clone(),
@@ -332,6 +414,8 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         .map_err(|err| format!("create {}: {err}", options.plugin_root.display()))?;
     fs::create_dir_all(&skill_root)
         .map_err(|err| format!("create {}: {err}", skill_root.display()))?;
+    fs::create_dir_all(&expert_root)
+        .map_err(|err| format!("create {}: {err}", expert_root.display()))?;
 
     let stamp = format!("{}-{}", std::process::id(), nanos());
     let plugin_staging = options
@@ -349,10 +433,18 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
             }
             stage_skill(&staged, skill)?;
         }
+        for expert in &plan.experts {
+            let staged = expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name));
+            if staged.exists() {
+                let _ = fs::remove_file(&staged);
+            }
+            fs::write(&staged, expert.markdown.as_bytes())
+                .map_err(|err| format!("write {}: {err}", staged.display()))?;
+        }
         Ok(())
     })();
     if let Err(err) = stage_result {
-        cleanup_plugin_staging(&plugin_staging, &skill_root, &plan, &stamp);
+        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
         return Err(err);
     }
 
@@ -367,6 +459,7 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         description: plan.description.clone(),
         imported_at_unix: unix_now(),
         skills: report_skills,
+        experts: report_experts.clone(),
         mcp_servers: report_mcp.clone(),
         hooks: plan.hooks.clone(),
         context: plan.context.clone(),
@@ -380,7 +473,7 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
     let marker_bytes = serde_json::to_vec_pretty(&record)
         .map_err(|err| format!("serialize import marker: {err}"))?;
     if let Err(err) = fs::write(&marker_path, marker_bytes) {
-        cleanup_plugin_staging(&plugin_staging, &skill_root, &plan, &stamp);
+        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
         return Err(format!("write {}: {err}", marker_path.display()));
     }
 
@@ -393,6 +486,8 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
     let mut plugin_had_backup = false;
     let mut installed_skills: Vec<PathBuf> = Vec::new();
     let mut skill_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut installed_experts: Vec<PathBuf> = Vec::new();
+    let mut expert_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
 
     let commit_result = (|| -> Result<(), String> {
         if target.exists() {
@@ -422,6 +517,28 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
                 let backup = skill_root.join(format!(".import-{}-previous-{stamp}.tmp", name));
                 move_path(&final_dir, &backup)?;
                 skill_backups.push((final_dir, backup));
+            }
+        }
+        for expert in &plan.experts {
+            let final_file = expert_root.join(format!("{}.md", expert.install_name));
+            let staged = expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name));
+            if final_file.exists() {
+                let backup = expert_root.join(format!(
+                    ".import-{}-previous-{stamp}.tmp",
+                    expert.install_name
+                ));
+                move_path(&final_file, &backup)?;
+                expert_backups.push((final_file.clone(), backup));
+            }
+            move_path(&staged, &final_file)?;
+            installed_experts.push(final_file);
+        }
+        for name in &stale_experts {
+            let final_file = expert_root.join(format!("{name}.md"));
+            if final_file.exists() {
+                let backup = expert_root.join(format!(".import-{}-previous-{stamp}.tmp", name));
+                move_path(&final_file, &backup)?;
+                expert_backups.push((final_file, backup));
             }
         }
 
@@ -462,13 +579,20 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
             let _ = fs::remove_dir_all(final_dir);
             let _ = fs::rename(backup, final_dir);
         }
+        for file in installed_experts.iter().rev() {
+            let _ = fs::remove_file(file);
+        }
+        for (final_file, backup) in expert_backups.iter().rev() {
+            let _ = fs::remove_file(final_file);
+            let _ = fs::rename(backup, final_file);
+        }
         if plugin_installed {
             let _ = fs::remove_dir_all(&target);
         }
         if plugin_had_backup {
             let _ = fs::rename(&plugin_backup, &target);
         }
-        cleanup_plugin_staging(&plugin_staging, &skill_root, &plan, &stamp);
+        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
         return Err(err);
     }
 
@@ -478,21 +602,41 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
     for (_, backup) in &skill_backups {
         let _ = fs::remove_dir_all(backup);
     }
+    for (_, backup) in &expert_backups {
+        let _ = fs::remove_file(backup);
+    }
     for skill in &plan.skills {
         let staged = skill_root.join(format!(".import-{}-{stamp}.tmp", skill.install_name));
         if staged.exists() {
             let _ = fs::remove_dir_all(&staged);
         }
     }
+    for expert in &plan.experts {
+        let staged = expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name));
+        if staged.exists() {
+            let _ = fs::remove_file(&staged);
+        }
+    }
 
     Ok(report)
 }
 
-fn cleanup_plugin_staging(staging: &Path, skill_root: &Path, plan: &Plan, stamp: &str) {
+fn cleanup_plugin_staging(
+    staging: &Path,
+    skill_root: &Path,
+    expert_root: &Path,
+    plan: &Plan,
+    stamp: &str,
+) {
     let _ = fs::remove_dir_all(staging);
     for skill in &plan.skills {
         let _ = fs::remove_dir_all(
             skill_root.join(format!(".import-{}-{stamp}.tmp", skill.install_name)),
+        );
+    }
+    for expert in &plan.experts {
+        let _ = fs::remove_file(
+            expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name)),
         );
     }
 }
@@ -529,6 +673,24 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
             } else {
                 plan.version.as_str()
             };
+            let commands: Vec<Value> = plan
+                .commands
+                .iter()
+                .map(|command| {
+                    let mut item = serde_json::Map::new();
+                    item.insert("name".into(), json!(command.name));
+                    item.insert("description".into(), json!(command.description));
+                    item.insert("tool".into(), json!(command_tool_name(&command.name)));
+                    if let Some(hint) = command
+                        .argument_hint
+                        .as_deref()
+                        .filter(|hint| !hint.trim().is_empty())
+                    {
+                        item.insert("argumentHint".into(), json!(hint));
+                    }
+                    Value::Object(item)
+                })
+                .collect();
             let manifest = json!({
                 "name": plan.name,
                 "version": version,
@@ -537,6 +699,7 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
                 "runtime": "node",
                 "entry": "adapter.mjs",
                 "permissions": generated_permissions(plan),
+                "commands": commands,
             });
             let manifest_path = staging.join("plugin.json");
             fs::write(
@@ -776,6 +939,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             description: manifest.description.clone(),
             homepage: manifest.homepage.clone(),
             skills: Vec::new(),
+            experts: Vec::new(),
             mcp: Vec::new(),
             hooks: Vec::new(),
             context: None,
@@ -883,6 +1047,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         description,
         homepage,
         skills: Vec::new(),
+        experts: Vec::new(),
         mcp: Vec::new(),
         hooks: Vec::new(),
         context: None,
@@ -913,6 +1078,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     }
 
     if plan.skills.is_empty()
+        && plan.experts.is_empty()
         && plan.mcp.is_empty()
         && plan.hooks.is_empty()
         && plan.context.is_none()
@@ -1221,6 +1387,11 @@ fn collect_agents(
 ) -> Result<(), String> {
     let roots = collect_manifest_paths(source, manifest, "agents", &["agents", "subagents"], plan);
     let mut names: BTreeSet<String> = plan.skills.iter().map(|s| s.install_name.clone()).collect();
+    let mut expert_names: BTreeSet<String> = plan
+        .experts
+        .iter()
+        .map(|e| e.install_name.clone())
+        .collect();
     let mut seen_files: BTreeSet<PathBuf> = BTreeSet::new();
     let mut converted = 0usize;
     for root in roots {
@@ -1277,24 +1448,69 @@ fn collect_agents(
             );
             let model = fields
                 .get("model")
-                .cloned()
-                .filter(|value| !value.trim().is_empty());
-            let mut role_notes = String::new();
-            if !allowed_tools.is_empty() {
-                role_notes.push_str(&format!(
-                    "Imported role constraint — preferred tools: {}.\n",
-                    allowed_tools.join(", ")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("inherit"));
+            let (mapped_tools, mapping_notes) = map_imported_agent_tools(&allowed_tools, &raw);
+            for note in &mapping_notes {
+                plan.warnings.push(format!("agent {raw:?}: {note}"));
+            }
+
+            // Install the role as a native expert under <dataDir>/experts. The
+            // runtime's ExpertAwareSubagent/Team apply the tool allow-list and
+            // model automatically when `persona` names this slug.
+            let expert_suffix = sanitize_expert_slug(&raw);
+            let expert_slug = unique_skill_name(
+                &sanitize_expert_slug(plugin),
+                &format!("agent-{expert_suffix}"),
+                &mut expert_names,
+            );
+            let mut front = String::new();
+            front.push_str("---\n");
+            front.push_str(&format!("name: {}\n", yaml_scalar(&raw)));
+            front.push_str(&format!("slug: {expert_slug}\n"));
+            front.push_str(&format!("description: {}\n", yaml_scalar(&description)));
+            front.push_str("enabled: true\n");
+            if let Some(tools) = &mapped_tools {
+                front.push_str(&format!("tools: {}\n", json_inline_list(tools)));
+            }
+            if let Some(model) = model.as_deref() {
+                front.push_str(&format!("model: {}\n", yaml_scalar(model)));
+            }
+            front.push_str("---\n\n");
+            front.push_str(&body);
+            if !body.ends_with('\n') {
+                front.push('\n');
+            }
+            plan.experts.push(ExpertPlan {
+                install_name: expert_slug.clone(),
+                markdown: front,
+            });
+
+            let mut constraint_notes = String::new();
+            if let Some(tools) = &mapped_tools {
+                constraint_notes.push_str(&format!(
+                    "Runtime-enforced tool allow-list: {}.\n",
+                    if tools.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        tools.join(", ")
+                    }
                 ));
             }
             if let Some(model) = model.as_deref() {
-                role_notes.push_str(&format!(
-                    "Imported role preference — requested model: {model} (the active H-Agent session model is kept).\n"
-                ));
+                constraint_notes.push_str(&format!("Runtime-enforced model: {model}.\n"));
             }
-            if !role_notes.is_empty() {
-                role_notes.push('\n');
+            if !constraint_notes.is_empty() {
+                constraint_notes.push('\n');
             }
-            let body = format!("{role_notes}{body}");
+            let skill_body = format!(
+                "Imported agent role `{raw}` is installed as a native H-Agent expert `{expert_slug}`.\n\n\
+                 {constraint_notes}To delegate work to this role, call the `subagent` tool with \
+                 `persona: \"{expert_slug}\"`; the runtime applies the role brief, tool allow-list and \
+                 model automatically (an explicit `tools` list can only narrow the role's list). \
+                 Do not copy the role constraints into prose only.\n\n\
+                 ---\n\n{body}"
+            );
             let install_name = unique_skill_name(
                 plugin,
                 &format!("agent-{}", sanitize_slug(&raw)),
@@ -1302,19 +1518,143 @@ fn collect_agents(
             );
             plan.skills.push(SkillPlan {
                 install_name,
-                payload: SkillPayload::Generated { description, body },
+                payload: SkillPayload::Generated {
+                    description,
+                    body: skill_body,
+                },
             });
             converted += 1;
         }
     }
     if converted > 0 {
         plan.warnings.push(format!(
-            "{converted} agent definition(s) were converted to skills: the role prompt, description, \
-             preferred tools and requested model travel as instructions, but H-Agent cannot enforce \
-             per-role tool isolation or switch the model for a skill"
+            "{converted} agent definition(s) were installed as native experts under \
+             <dataDir>/experts with runtime-enforced tool allow-lists and model overrides; \
+             they are invoked through `subagent(persona=\"<expert-slug>\")`"
         ));
     }
     Ok(())
+}
+
+/// Map external agent tool names to H-Agent's advertised tool names.
+///
+/// `None` means the source declared no restriction (or `*`), so the expert
+/// inherits the caller's tool surface. `Some(vec![])` means the source listed
+/// tools but none were recognised: fail closed rather than silently widening.
+fn map_imported_agent_tools(raw: &[String], agent: &str) -> (Option<Vec<String>>, Vec<String>) {
+    if raw.is_empty() {
+        return (None, Vec::new());
+    }
+    let mut mapped: Vec<String> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut wildcard = false;
+    for item in raw {
+        let cleaned = item.trim().split('(').next().unwrap_or(item).trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if cleaned == "*" {
+            wildcard = true;
+            continue;
+        }
+        let lower = cleaned.to_ascii_lowercase();
+        let target = if lower.starts_with("mcp__") {
+            Some(cleaned.to_string())
+        } else {
+            imported_tool_alias(&lower).map(str::to_string)
+        };
+        match target {
+            Some(name) => {
+                if !mapped.iter().any(|existing| existing == &name) {
+                    mapped.push(name);
+                }
+            }
+            None => unknown.push(cleaned.to_string()),
+        }
+    }
+    let mut notes = Vec::new();
+    if !unknown.is_empty() {
+        notes.push(format!(
+            "tool name(s) {} have no H-Agent equivalent and were omitted from the enforced allow-list",
+            unknown.join(", ")
+        ));
+    }
+    if wildcard {
+        notes.push(
+            "tools includes `*`; the role inherits the caller's full tool surface".to_string(),
+        );
+        return (None, notes);
+    }
+    if mapped.is_empty() {
+        notes.push(
+            "no listed tools map to H-Agent tools; the role is installed with an empty allow-list (no tools)"
+                .to_string(),
+        );
+        return (Some(Vec::new()), notes);
+    }
+    if mapped.len() != raw.len() {
+        notes.push(format!(
+            "role {agent:?} tool allow-list mapped to: {}",
+            mapped.join(", ")
+        ));
+    }
+    (Some(mapped), notes)
+}
+
+fn imported_tool_alias(lower: &str) -> Option<&'static str> {
+    Some(match lower {
+        "read" | "read_file" | "readfile" | "view" | "view_file" | "fs_read" => "fs_read",
+        "write" | "write_file" | "writefile" | "create_file" | "fs_write" => "fs_write",
+        "edit" | "multiedit" | "multi_edit" | "str_replace" | "str_replace_editor" | "replace"
+        | "replace_in_file" | "fs_edit" | "notebookedit" | "notebook_edit" => "fs_edit",
+        "apply_patch" | "fs_apply_patch" => "fs_apply_patch",
+        "glob" | "list_dir" | "list_files" | "find_files" | "fs_glob" => "fs_glob",
+        "grep" | "search" | "search_file_content" | "ripgrep" | "fs_grep" => "fs_grep",
+        "bash" | "shell" | "run_shell_command" | "terminal" | "exec" => "shell",
+        "webfetch" | "web_fetch" | "fetch" | "read_webpage" => "web_fetch",
+        "websearch" | "web_search" | "google_web_search" => "web_search",
+        "task" | "agent" | "subagent" => "subagent",
+        "skill" => "skill",
+        "askuserquestion" | "ask_user" | "ask_user_question" => "ask_user_question",
+        "todowrite" | "todo_write" | "todo" => "todo_write",
+        "exitplanmode" | "exit_plan_mode" => "exit_plan_mode",
+        "present" | "present_files" => "present",
+        "computer" | "computer_use" => "computer",
+        "repo_map" | "repomap" => "repo_map",
+        "read_pdf" | "readpdf" => "read_pdf",
+        "read_image" | "readimage" => "read_image",
+        "office_read" | "officeread" => "office_read",
+        "chart" => "chart",
+        "data_query" | "dataquery" => "data_query",
+        "data_inspect" | "datainspect" => "data_inspect",
+        _ => return None,
+    })
+}
+
+/// Slugs accept lowercase ASCII letters, digits and dashes only.
+fn sanitize_expert_slug(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut dash = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            slug.push(ch);
+            dash = false;
+        } else if !dash {
+            slug.push('-');
+            dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "agent".to_string()
+    } else {
+        slug
+    }
+}
+
+fn json_inline_list(items: &[String]) -> String {
+    let values: Vec<String> = items.iter().map(|item| yaml_scalar(item)).collect();
+    format!("[{}]", values.join(", "))
 }
 
 fn collect_context(
@@ -2227,7 +2567,13 @@ fn package_entry_file(package_dir: &Path, package: &Value) -> Option<PathBuf> {
             return Some(file);
         }
     }
-    for fallback in ["index.js", "index.mjs", "index.cjs"] {
+    for fallback in [
+        "index.js",
+        "index.mjs",
+        "index.cjs",
+        "index.ts",
+        "index.mts",
+    ] {
         let path = package_dir.join(fallback);
         if path.is_file() {
             return Some(path);
@@ -2268,7 +2614,13 @@ fn resolve_file_candidate(path: &Path) -> Option<PathBuf> {
                 return Some(file);
             }
         }
-        for fallback in ["index.js", "index.mjs", "index.cjs"] {
+        for fallback in [
+            "index.js",
+            "index.mjs",
+            "index.cjs",
+            "index.ts",
+            "index.mts",
+        ] {
             let candidate = path.join(fallback);
             if candidate.is_file() {
                 return Some(candidate);
@@ -2277,7 +2629,7 @@ fn resolve_file_candidate(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let raw = path.as_os_str();
-    for extension in ["js", "mjs", "cjs"] {
+    for extension in ["js", "mjs", "cjs", "ts", "mts"] {
         let mut candidate = raw.to_os_string();
         candidate.push(".");
         candidate.push(extension);
@@ -3527,7 +3879,7 @@ mod tests {
             preview
                 .warnings
                 .iter()
-                .any(|item| item.contains("per-role tool isolation")),
+                .any(|item| item.contains("native experts") && item.contains("enforced")),
             "agent semantics warning: {:?}",
             preview.warnings
         );
@@ -3553,6 +3905,16 @@ mod tests {
         assert!(target.join(MARKER).is_file());
         assert!(manifest.permissions.contains(&"read_tool".to_string()));
         assert!(!manifest.permissions.contains(&"read_prompt".to_string()));
+        let raw_manifest: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(target.join("plugin.json")).expect("manifest bytes"),
+        )
+        .expect("manifest json");
+        let commands = raw_manifest["commands"]
+            .as_array()
+            .expect("commands metadata");
+        assert_eq!(commands[0]["name"], serde_json::json!("fix"));
+        assert_eq!(commands[0]["tool"], serde_json::json!("command_fix"));
+        assert_eq!(commands[0]["argumentHint"], serde_json::json!("[files...]"));
 
         let skills_root = root.join("data").join("skills");
         assert!(skills_root
@@ -3571,13 +3933,22 @@ mod tests {
             fs::read_to_string(skills_root.join("review-kit-agent-helper").join("SKILL.md"))
                 .expect("agent skill");
         assert!(agent_skill.contains("You are a careful helper."));
-        assert!(agent_skill.contains("preferred tools: Read, Grep"));
-        assert!(agent_skill.contains("requested model: opus"));
-        assert!(agent_skill.contains("active H-Agent session model is kept"));
+        assert!(agent_skill.contains("native H-Agent expert `review-kit-agent-helper`"));
+        assert!(agent_skill.contains("Runtime-enforced tool allow-list: fs_read, fs_grep"));
+        assert!(agent_skill.contains("Runtime-enforced model: opus"));
+        assert!(agent_skill.contains("persona: \"review-kit-agent-helper\""));
+        let expert_file = fs::read_to_string(root.join("data/experts/review-kit-agent-helper.md"))
+            .expect("agent role installed as a native expert");
+        assert!(expert_file.contains("slug: review-kit-agent-helper"));
+        assert!(expert_file.contains("tools: [fs_read, fs_grep]"));
+        assert!(expert_file.contains("model: opus"));
+        assert!(expert_file.contains("You are a careful helper."));
+        assert_eq!(report.experts, vec!["review-kit-agent-helper"]);
 
         let marker = read_json(&target.join(MARKER));
         assert_eq!(marker["source"], "claude-code");
         assert_eq!(marker["skills"].as_array().map(Vec::len), Some(3));
+        assert_eq!(marker["experts"], json!(["review-kit-agent-helper"]));
         assert_eq!(marker["commands"][0]["name"], "fix");
         assert_eq!(marker["commands"][0]["argumentHint"], "[files...]");
         assert_eq!(marker["commands"][0]["model"], "sonnet");

@@ -44,6 +44,10 @@ pub struct WorkerSpec {
     pub tools: Option<Vec<String>>,
     /// The expert/persona slug recorded on the child, when one was named.
     pub persona: Option<String>,
+    /// A per-worker model override. The dispatcher carries it; the subagent
+    /// runner applies it to the child and any runner that cannot honour it
+    /// must not claim the role's model was enforced.
+    pub model: Option<String>,
     /// When true the runner may claim further ready tasks from [`Call::tasks`]
     /// while it is running, not only the task assigned before dispatch.
     pub pull: bool,
@@ -63,6 +67,7 @@ impl WorkerSpec {
             isolate: false,
             tools: None,
             persona: None,
+            model: None,
             pull: false,
             timeout_ms: None,
         }
@@ -78,6 +83,12 @@ impl WorkerSpec {
     /// Record which expert/persona this worker was given.
     pub fn persona(mut self, persona: Option<String>) -> Self {
         self.persona = persona;
+        self
+    }
+
+    /// Pin the model this worker runs on.
+    pub fn model(mut self, model: Option<String>) -> Self {
+        self.model = model;
         self
     }
 

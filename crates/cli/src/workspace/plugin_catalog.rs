@@ -11,7 +11,8 @@
 use std::path::Path;
 
 use h_agent_protocol::{
-    PluginCatalog, PluginClient, PluginInfo, PluginUi, WorkbenchDetail, WorkbenchPluginDetail,
+    PluginCatalog, PluginClient, PluginCommandInfo, PluginInfo, PluginUi, WorkbenchDetail,
+    WorkbenchPluginDetail,
 };
 use h_agent_workbench::Workbench;
 
@@ -39,6 +40,53 @@ fn ui_for_plugin_dir(dir: &Path, name: &str) -> Option<PluginUi> {
         title,
         revision: ui_plugins::dir_revision(&root),
     })
+}
+
+fn commands_for_plugin_dir(dir: &Path) -> Vec<PluginCommandInfo> {
+    let Ok(bytes) = std::fs::read(dir.join("plugin.json")) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Vec::new();
+    };
+    let Some(items) = value.get("commands").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item
+                .get("name")?
+                .as_str()?
+                .trim()
+                .trim_start_matches('/')
+                .to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let tool = item
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("command_{}", name.replace('-', "_")));
+            Some(PluginCommandInfo {
+                name,
+                description: item
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                argument_hint: item
+                    .get("argumentHint")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.trim().is_empty())
+                    .map(str::to_string),
+                tool,
+            })
+        })
+        .collect()
 }
 
 fn client_for_plugin_dir(dir: &Path, _name: &str) -> Option<PluginClient> {
@@ -76,6 +124,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
                 .iter()
                 .map(|tool| (*tool).to_string())
                 .collect(),
+            commands: Vec::new(),
             permissions: Vec::new(),
             ui: None,
             client: None,
@@ -113,6 +162,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             version: manifest.version.clone(),
             homepage: manifest.homepage.clone(),
             tools: Vec::new(),
+            commands: commands_for_plugin_dir(&manifest.directory),
             permissions: manifest.permissions.clone(),
             ui,
             client,
@@ -147,6 +197,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             version: ui_plugin.version.clone(),
             homepage: String::new(),
             tools: Vec::new(),
+            commands: Vec::new(),
             permissions: Vec::new(),
             ui: Some(contribution),
             client: None,

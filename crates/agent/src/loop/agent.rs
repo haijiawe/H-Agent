@@ -51,6 +51,15 @@ pub enum PlanDecision {
 /// granting themselves write access.
 pub type PlanReview =
     Arc<dyn Fn(&str, &str) -> std::result::Result<PlanDecision, String> + Send + Sync>;
+/// Asks the host approval surface whether a pre-tool hook's `AskTool` may run.
+///
+/// Arguments are the call id, tool name, raw arguments and the hook's reason.
+/// `Ok(true)` lets the call continue to the executor (its own policy still
+/// applies); `Ok(false)` denies it; `Err` is an approval-surface failure and
+/// fails closed. `None` in [`Options::tool_review`] denies with a clear code.
+pub type ToolReview = Arc<
+    dyn Fn(&str, &str, &serde_json::Value, &str) -> std::result::Result<bool, String> + Send + Sync,
+>;
 
 /// Supplies image parts for one projected message, or nothing when the caller has
 /// no bytes for it. Named rather than inlined: a closure type written twice is a
@@ -236,6 +245,10 @@ pub struct Options {
     /// `exit_plan_mode`. `None` fails closed: the tool says no reviewer is
     /// configured and the turn keeps observing.
     pub plan_review: Option<PlanReview>,
+    /// Called when a pre-tool hook returns `HookOutcome::AskTool`. `None` fails
+    /// closed (the call is denied) so headless hosts never silently grant a
+    /// plugin-requested approval.
+    pub tool_review: Option<ToolReview>,
     /// The HTTP layer already wrote `turn/start` and `user/message`.
     pub prompt_recorded: bool,
     /// The event this turn's `user/message` answers, written as `quoteSeq`.
@@ -349,6 +362,7 @@ impl Options {
             reasoning_effort: None,
             plan_mode: Arc::new(AtomicBool::new(false)),
             plan_review: None,
+            tool_review: None,
             prompt_recorded: false,
             quote: None,
             turn_attempt: 0,

@@ -262,6 +262,12 @@ impl Tool for ExpertTool {
             .iter()
             .find(|expert| expert.enabled && expert.slug == name)
         {
+            if let Some(model) = &expert.model {
+                out.meta.insert("model".into(), json!(model));
+                out.output.push_str(&format!(
+                    "\n\nThis expert pins model `{model}`; the subagent runner uses it automatically when persona is {name:?}."
+                ));
+            }
             match &expert.tools {
                 Some(tools) => {
                     out.meta.insert("tools".into(), json!(tools));
@@ -344,6 +350,9 @@ impl ExpertAwareSubagent {
                 None => allowed.clone(),
             };
             object.insert("tools".into(), json!(effective));
+        }
+        if let Some(model) = &expert.model {
+            object.insert("model".into(), json!(model));
         }
         Some(expert.slug.clone())
     }
@@ -441,6 +450,9 @@ impl ExpertAwareTeam {
                 };
                 object.insert("tools".into(), json!(effective));
             }
+            if let Some(model) = &expert.model {
+                object.insert("model".into(), json!(model));
+            }
             object.insert("persona".into(), json!(expert.slug));
             applied.push(expert.slug.clone());
         }
@@ -516,6 +528,9 @@ struct TeamMemberArg {
     tools: Option<Vec<String>>,
     #[serde(default)]
     persona: Option<String>,
+    /// Internal: written by `ExpertAwareTeam`, not advertised in the schema.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 /// One tool that dispatches workers over a shared board.
@@ -707,7 +722,8 @@ impl Tool for TeamTool {
                     .isolate(isolate)
                     .pull(pull)
                     .tools(member.tools.clone())
-                    .persona(member.persona.clone()),
+                    .persona(member.persona.clone())
+                    .model(member.model.clone()),
             );
             specs.push((name, member.task.trim().to_string()));
         }
@@ -915,7 +931,9 @@ impl SubagentWorkers {
             inherit: h_agent_subagent::Inherit::Fresh,
             steering,
         };
-        let ran = self.runner.run(&ctx, prompt, "", "");
+        let ran = self
+            .runner
+            .run(&ctx, prompt, "", call.spec.model.as_deref().unwrap_or(""));
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = watcher.join();
         match ran {
@@ -1110,6 +1128,7 @@ impl h_agent_tool::ptc::ScriptAgents for WorkerAgents {
         let mut worker =
             h_agent_team::WorkerSpec::new(worker_name(&spec.name), spec.prompt.clone());
         worker.tools = spec.tools.clone();
+        worker.model = None;
         worker.persona = Some(spec.persona.clone()).filter(|slug| !slug.trim().is_empty());
         worker.isolate = spec.isolate;
         if let Err(err) = worker.validate() {
@@ -1263,6 +1282,19 @@ fn run_plugin_hook(
                 "args": call.args,
             });
             let returned = call_hook(host, plugin, "before_tool", payload)?;
+            let ask = returned
+                .get("ask")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if ask {
+                let reason = returned
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                return Ok(h_agent_agent::HookOutcome::AskTool { message: reason });
+            }
             let deny = returned
                 .get("deny")
                 .and_then(Value::as_bool)

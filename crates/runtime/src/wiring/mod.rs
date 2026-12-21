@@ -487,6 +487,30 @@ impl WiredTools {
         }))
     }
 
+    /// Tool-approval closure backed by the configured approver, when there is
+    /// one. A pre-tool hook's `ask` (for example DSH's `tools/pre-execute`
+    /// `{ kind: "ask" }`) goes through the same approval surface as policy asks.
+    /// Without an approver the closure is absent and the agent fails closed.
+    pub fn tool_review(&self) -> Option<h_agent_agent::ToolReview> {
+        let approver = self.approver.clone()?;
+        let workspace = self.workspace.clone();
+        Some(Arc::new(
+            move |call_id: &str, tool: &str, args: &serde_json::Value, reason: &str| {
+                let call = h_agent_tool::Call::new(call_id, tool, args.clone(), workspace.clone());
+                let request = h_agent_tool::ApprovalRequest {
+                    call,
+                    reason: if reason.trim().is_empty() {
+                        format!("Approve the call to {tool}?")
+                    } else {
+                        reason.to_string()
+                    },
+                    approval_id: String::new(),
+                };
+                approver.approve(request)
+            },
+        ))
+    }
+
     /// Close every MCP client. Idempotent; children are killed here, so it must
     /// run before the process exits even on the error paths.
     pub fn close(&mut self) {

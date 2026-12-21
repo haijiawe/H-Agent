@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 
 use crate::dispatch::Dispatch;
 use crate::err::cancelled_error;
-use crate::hooks::{Hooks, CODE_HOOK_FAILED};
+use crate::hooks::{Hooks, CODE_HOOK_ASK, CODE_HOOK_DENIED, CODE_HOOK_FAILED};
 use crate::payload::{CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META};
 use crate::repeat::Decision;
 use crate::tool::{
@@ -22,6 +22,7 @@ use super::*;
 /// `hook/rewrite` rows for calls nested inside `batch` and `run_script`.
 pub(super) struct HookBridge {
     hooks: Hooks,
+    tool_review: Option<crate::ToolReview>,
     log: Arc<dyn EventLog>,
     dispatch: Dispatch,
     session_id: String,
@@ -58,11 +59,69 @@ impl HookBridge {
     }
 }
 
+/// Resolve a pre-tool hook's synthetic result. `hook_ask` is the only code that
+/// consults the approval surface; an allowed ask returns `None` so the call
+/// proceeds to the executor (whose own policy/approval still runs). Every deny
+/// or failure path returns a model-visible error result.
+pub(super) fn resolve_pre_tool_result(
+    review: Option<&crate::ToolReview>,
+    call: &ToolCall,
+    result: ToolResult,
+) -> Option<ToolResult> {
+    if result.code != CODE_HOOK_ASK {
+        return Some(result);
+    }
+    let reason = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("reason"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(result.output.as_str())
+        .to_string();
+    let hook = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("hook"))
+        .and_then(Value::as_str)
+        .unwrap_or("plugin");
+    let deny = |code: &str, message: String| ToolResult {
+        output: message,
+        is_error: true,
+        code: code.to_string(),
+        meta: Some(json!({"hook": hook, "ask": true})),
+        ..ToolResult::default()
+    };
+    let Some(review) = review else {
+        return Some(deny(
+            CODE_HOOK_DENIED,
+            format!(
+                "approval required ({reason}), but this session has no approval surface; \
+                 the call was denied"
+            ),
+        ));
+    };
+    match review(&call.id, &call.name, &call.args, &reason) {
+        Ok(true) => None,
+        Ok(false) => Some(deny(
+            CODE_HOOK_DENIED,
+            format!("the user denied approval for {}: {reason}", call.name),
+        )),
+        Err(err) => Some(deny(
+            CODE_HOOK_FAILED,
+            format!(
+                "approval for {} failed: {err}; the call was denied",
+                call.name
+            ),
+        )),
+    }
+}
+
 impl ToolInterceptor for HookBridge {
     fn before(&self, call: &ToolCall) -> Option<ToolResult> {
         match self.hooks.run_pre_tool(self.turn, self.step, call) {
             Ok(None) => None,
-            Ok(Some(result)) => Some(result),
+            Ok(Some(result)) => resolve_pre_tool_result(self.tool_review.as_ref(), call, result),
             Err(err) => Some(Agent::tool_hook_failure("pre-tool", &err)),
         }
     }
@@ -98,6 +157,7 @@ impl Agent {
     pub(super) fn tool_interceptor(&self, turn: u32, step: u32) -> Arc<dyn ToolInterceptor> {
         Arc::new(HookBridge {
             hooks: self.opt.hooks.clone(),
+            tool_review: self.opt.tool_review.clone(),
             log: Arc::clone(&self.opt.log),
             dispatch: self.opt.dispatch.clone(),
             session_id: self.opt.session_id.clone(),
@@ -388,7 +448,16 @@ impl Agent {
                 }
                 match self.opt.hooks.run_pre_tool(turn, step, &calls[index]) {
                     Ok(None) => allowed.push(index),
-                    Ok(Some(result)) => outcomes[index] = Some(Ok(result)),
+                    Ok(Some(result)) => {
+                        match resolve_pre_tool_result(
+                            self.opt.tool_review.as_ref(),
+                            &calls[index],
+                            result,
+                        ) {
+                            Some(result) => outcomes[index] = Some(Ok(result)),
+                            None => allowed.push(index),
+                        }
+                    }
                     Err(err) => {
                         outcomes[index] = Some(Ok(Self::tool_hook_failure("pre-tool", &err)));
                     }

@@ -465,6 +465,10 @@ pub struct PluginInfo {
     pub homepage: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Slash commands contributed by the plugin (`commands` in plugin.json,
+    /// written by `plugin import` for external commands).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<PluginCommandInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,6 +478,19 @@ pub struct PluginInfo {
     pub client: Option<PluginClient>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
+}
+
+/// One slash command exposed by a plugin. Selecting it in the composer inserts
+/// a prompt that asks the model to run `tool` (the adapter's `command_<slug>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCommandInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_hint: Option<String>,
+    pub tool: String,
 }
 
 /// `GET /api/plugins`: the host's plugin catalog.

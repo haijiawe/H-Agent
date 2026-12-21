@@ -56,8 +56,9 @@ pub mod inbox_sidecar;
 pub use agent::{
     exit_plan_spec, pending_from_log, plan_allows, Agent, AttachmentHook, Clock, ContextBudget,
     DeltaHook, InboxCursor, ModelSelection, Options, PlanDecision, PlanReview, PromptSections,
-    PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook, CODE_BATCH_WITH_HOOKS,
-    CODE_PLAN_READ_ONLY, CODE_PLAN_REVIEW, CODE_SCRIPT_WITH_HOOKS, EXIT_PLAN_TOOL, PLAN_TOOLS,
+    PruneOptions, Pruned, ReasoningHook, RunResult, SteeringHook, TextHook, ToolReview,
+    CODE_BATCH_WITH_HOOKS, CODE_PLAN_READ_ONLY, CODE_PLAN_REVIEW, CODE_SCRIPT_WITH_HOOKS,
+    EXIT_PLAN_TOOL, PLAN_TOOLS,
 };
 pub use agent::{DistillError, DistillReport, Distiller, TitleRefresh, Wanted};
 pub use cancel::{Cancel, Cause};
@@ -75,8 +76,8 @@ pub use history::{
     to_llm_messages_with_parts, ImageBudget, OffloadedImage,
 };
 pub use hooks::{
-    is_hook_phase, Hook, HookCall, HookOutcome, Hooks, CODE_HOOK_DENIED, CODE_HOOK_FAILED,
-    HOOK_PHASES,
+    is_hook_phase, Hook, HookCall, HookOutcome, Hooks, CODE_HOOK_ASK, CODE_HOOK_DENIED,
+    CODE_HOOK_FAILED, HOOK_PHASES,
 };
 pub use inbox::{Inbox, Msg, Target};
 pub use payload::{

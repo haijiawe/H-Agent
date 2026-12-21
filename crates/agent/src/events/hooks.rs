@@ -53,6 +53,10 @@ pub const CODE_HOOK_DENIED: &str = "hook_denied";
 /// exists — a tool/call without a result is an orphan — but it did not run, or
 /// its output was withheld, depending on the phase.
 pub const CODE_HOOK_FAILED: &str = "hook_failed";
+/// Internal code on the synthetic pre-tool result that asks the agent's
+/// approval callback. If the callback is missing or denies, the result is
+/// converted into `hook_denied` before it reaches the model.
+pub const CODE_HOOK_ASK: &str = "hook_ask";
 
 /// Whether `phase` is one the loop knows how to run.
 pub fn is_hook_phase(phase: &str) -> bool {
@@ -171,6 +175,11 @@ pub enum HookOutcome {
     /// `allow`: the policy and approval layers own permission, and a plugin hook
     /// is not a second, wider policy.
     DenyTool { code: String, message: String },
+    /// `pre-tool`: ask the host approval surface before running the call. The
+    /// loop resolves it through `Options::tool_review`; without a reviewer (or
+    /// when the human says no) the call is denied. Approval is additive only to
+    /// the hook gate: the executor's policy still runs and may deny/ask too.
+    AskTool { message: String },
     /// `post-tool`: replace the result the loop is about to record. The image
     /// parts travel separately and are never part of this value, so a hook
     /// cannot lose or forge them.
@@ -320,6 +329,9 @@ impl Hooks {
                 HookOutcome::DenyTool { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "pre-tool deny"));
                 }
+                HookOutcome::AskTool { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "pre-step", "pre-tool ask"));
+                }
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "pre-step", "post-tool result"));
                 }
@@ -395,6 +407,9 @@ impl Hooks {
                 HookOutcome::DenyTool { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "request", "pre-tool deny"));
                 }
+                HookOutcome::AskTool { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "request", "pre-tool ask"));
+                }
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(&hook.name, "request", "post-tool result"));
                 }
@@ -467,6 +482,13 @@ impl Hooks {
                         "pre-tool deny",
                     ));
                 }
+                HookOutcome::AskTool { .. } => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "request-error",
+                        "pre-tool ask",
+                    ));
+                }
                 HookOutcome::ToolResult(_) => {
                     return Err(hook_wrong_phase(
                         &hook.name,
@@ -526,6 +548,20 @@ impl Hooks {
                         is_error: true,
                         code,
                         meta: Some(json!({"hook": hook.name})),
+                        ..ToolResult::default()
+                    }));
+                }
+                HookOutcome::AskTool { message } => {
+                    let reason = if message.trim().is_empty() {
+                        format!("hook {:?} asked for approval", hook.name)
+                    } else {
+                        message
+                    };
+                    return Ok(Some(ToolResult {
+                        output: reason.clone(),
+                        is_error: false,
+                        code: CODE_HOOK_ASK.to_string(),
+                        meta: Some(json!({"hook": hook.name, "ask": true, "reason": reason})),
                         ..ToolResult::default()
                     }));
                 }
@@ -640,6 +676,9 @@ impl Hooks {
                 HookOutcome::DenyTool { .. } => {
                     return Err(hook_wrong_phase(&hook.name, "post-tool", "pre-tool deny"));
                 }
+                HookOutcome::AskTool { .. } => {
+                    return Err(hook_wrong_phase(&hook.name, "post-tool", "pre-tool ask"));
+                }
                 HookOutcome::Context(_) => {
                     return Err(hook_wrong_phase(
                         &hook.name,
@@ -701,6 +740,13 @@ impl Hooks {
                         &hook.name,
                         "turn-stopping",
                         "pre-tool deny",
+                    ));
+                }
+                HookOutcome::AskTool { .. } => {
+                    return Err(hook_wrong_phase(
+                        &hook.name,
+                        "turn-stopping",
+                        "pre-tool ask",
                     ));
                 }
                 HookOutcome::ToolResult(_) => {

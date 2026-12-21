@@ -7,8 +7,8 @@
 // deliberately a compatibility subset, not a reimplementation of DSH's full
 // in-process service graph.
 
-import { existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function isObject(value) {
@@ -203,16 +203,186 @@ function normalizeConfig(plugin, rawConfig) {
   return rawConfig === undefined ? {} : rawConfig;
 }
 
+function globMatches(pattern, name) {
+  if (pattern === '*') return true;
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`).test(name);
+}
+
+function normalizeNameList(value) {
+  if (value === undefined || value === null) return undefined;
+  const list = Array.isArray(value) ? value : [value];
+  const names = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const name = item.trim();
+    if (name !== '') names.push(name);
+  }
+  return names;
+}
+
+function normalizeRestriction(filter) {
+  if (Array.isArray(filter) || typeof filter === 'string') {
+    const allow = normalizeNameList(filter);
+    if (!allow || allow.length === 0) {
+      throw new TypeError('ctx.tools.restrict expects a non-empty allow or deny filter');
+    }
+    return { allow, deny: [] };
+  }
+  if (!isObject(filter)) {
+    throw new TypeError('ctx.tools.restrict expects an object, array or string');
+  }
+  const allow = normalizeNameList(filter.allow);
+  const deny = normalizeNameList(filter.deny) || [];
+  if ((!allow || allow.length === 0) && deny.length === 0) {
+    throw new TypeError('ctx.tools.restrict expects a non-empty allow or deny filter');
+  }
+  return {
+    allow: allow && allow.length > 0 ? allow : undefined,
+    deny,
+    reason: typeof filter.reason === 'string' && filter.reason.trim() !== '' ? filter.reason.trim() : '',
+  };
+}
+
+let tsHookInstalled = false;
+async function installTypeScriptHook(warn) {
+  if (tsHookInstalled) return;
+  tsHookInstalled = true;
+  let moduleApi;
+  try {
+    moduleApi = await import('node:module');
+  } catch (error) {
+    warn('[dsh] node:module is unavailable; TypeScript plugin sources cannot be loaded');
+    return;
+  }
+  if (typeof moduleApi.registerHooks !== 'function' || typeof moduleApi.stripTypeScriptTypes !== 'function') {
+    warn('[dsh] this Node.js runtime lacks module.registerHooks/stripTypeScriptTypes; TypeScript sources need a build step');
+    return;
+  }
+  moduleApi.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        if (typeof specifier === 'string' && (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:'))) {
+          const attempts = [];
+          if (/\.js$/.test(specifier)) {
+            attempts.push(specifier.replace(/\.js$/, '.ts'), specifier.replace(/\.js$/, '.mts'));
+          } else if (extname(specifier) === '') {
+            attempts.push(`${specifier}.ts`, `${specifier}.mts`);
+          }
+          for (const attempt of attempts) {
+            try {
+              return nextResolve(attempt, context);
+            } catch (inner) {
+              // try the next candidate
+            }
+          }
+        }
+        throw error;
+      }
+    },
+    load(url, context, nextLoad) {
+      if (typeof url === 'string' && url.startsWith('file:') && /\.(ts|mts)$/.test(new URL(url).pathname)) {
+        const source = readFileSync(new URL(url), 'utf8');
+        const transformed = moduleApi.stripTypeScriptTypes(source, { mode: 'transform' });
+        return { format: 'module', source: transformed, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
+
 export async function startCordis({ root, entries, log }) {
   const listeners = new Map();
   const guards = [];
   const disposers = [];
   const tools = new Map();
   const toolLog = [];
+  const toolRestrictions = [];
+  const promptSections = [];
+  const presentationModes = new Map();
+  const missingServiceProxies = new Map();
   let sequence = 0;
   const warn = (message) => {
     if (typeof log === 'function') log(message);
   };
+  await installTypeScriptHook(warn);
+
+  function isToolVisible(name) {
+    for (const mask of toolRestrictions) {
+      if (mask.deny.some((pattern) => globMatches(pattern, name))) {
+        return { visible: false, reason: mask.reason };
+      }
+      if (mask.allow && !mask.allow.some((pattern) => globMatches(pattern, name))) {
+        return { visible: false, reason: mask.reason };
+      }
+    }
+    return { visible: true, reason: '' };
+  }
+
+  function inertMissingService(entryId, name) {
+    const key = `${entryId}:${name}`;
+    if (missingServiceProxies.has(key)) return missingServiceProxies.get(key);
+    let warned = false;
+    const note = () => {
+      if (warned) return;
+      warned = true;
+      warn(
+        `[dsh:${entryId}] service ${name} is not implemented by the H-Agent Cordis adapter; ` +
+          'using an inert compatibility proxy (property reads and calls are no-ops)',
+      );
+    };
+    let proxy;
+    const target = function cordisMissingService() {};
+    proxy = new Proxy(target, {
+      get(_target, property) {
+        if (property === 'then') return undefined;
+        if (property === 'catch' || property === 'finally') return undefined;
+        if (property === Symbol.toPrimitive) return () => `[dsh missing service ${name}]`;
+        if (property === 'toString') return () => `[dsh missing service ${name}]`;
+        if (property === 'toJSON') return () => ({ service: name, unavailable: true });
+        if (property === 'dispose' || property === 'stop' || property === 'close') return () => {};
+        if (property === 'ready' || property === 'initialized') return true;
+        if (typeof property === 'symbol') return undefined;
+        note();
+        return proxy;
+      },
+      apply() {
+        note();
+        return proxy;
+      },
+      construct() {
+        note();
+        return proxy;
+      },
+    });
+    missingServiceProxies.set(key, proxy);
+    return proxy;
+  }
+
+  function renderPromptSections() {
+    return promptSections
+      .map((record) => systemPromptSectionText(record.section))
+      .filter((text) => text.trim() !== '')
+      .join('\n\n');
+  }
+
+  function systemPromptSectionText(section) {
+    if (typeof section === 'string') return section;
+    if (!isObject(section)) return '';
+    if (typeof section.render === 'function') {
+      try {
+        const rendered = section.render();
+        if (typeof rendered === 'string') return rendered;
+      } catch (error) {
+        // fall through to fields
+      }
+    }
+    if (typeof section.content === 'string') return section.content;
+    if (typeof section.text === 'string') return section.text;
+    return flattenContent(section.content);
+  }
 
   function addListener(event, listener, once) {
     if (!listeners.has(event)) listeners.set(event, []);
@@ -310,24 +480,53 @@ export async function startCordis({ root, entries, log }) {
   }
 
   function createServices(entryId, getCtx, config, depth) {
-    const logger = (scope) => {
+    const writeLog = (scope, args) => {
       const prefix = scope ? `[dsh:${entryId}:${scope}]` : `[dsh:${entryId}]`;
-      return {
-        info: (...args) => warn(`${prefix} ${args.map(String).join(' ')}`),
-        warn: (...args) => warn(`${prefix} ${args.map(String).join(' ')}`),
-        error: (...args) => warn(`${prefix} ${args.map(String).join(' ')}`),
-        debug: () => {},
-      };
+      warn(`${prefix} ${args.map(String).join(' ')}`);
+    };
+    const logger = (scope) => ({
+      info: (...args) => writeLog(scope, args),
+      warn: (...args) => writeLog(scope, args),
+      error: (...args) => writeLog(scope, args),
+      debug: () => {},
+      child: (childScope) => logger(scope ? `${scope}:${childScope}` : childScope),
+    });
+    Object.assign(logger, logger(''));
+    const systemPrompt = {
+      register: (section) => {
+        const record = { section, entryId };
+        promptSections.push(record);
+        return () => {
+          const index = promptSections.indexOf(record);
+          if (index >= 0) promptSections.splice(index, 1);
+        };
+      },
+      add: (section) => systemPrompt.register(section),
+      remove: (section) => {
+        const index = promptSections.findIndex((record) => record.section === section);
+        if (index >= 0) promptSections.splice(index, 1);
+      },
+      text: () =>
+        promptSections
+          .map((record) => systemPromptSectionText(record.section))
+          .filter((text) => text.trim() !== '')
+          .join('\n\n'),
     };
     return {
       tools: {
         register: (definition) => registerTool(entryId, definition, getCtx(), depth),
-        get: (name) => (tools.has(name) ? tools.get(name).definition : undefined),
-        schemas: () => [...tools.values()].map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.inputSchema,
-        })),
+        get: (name) => {
+          if (!tools.has(name) || !isToolVisible(name).visible) return undefined;
+          return tools.get(name).definition;
+        },
+        schemas: () =>
+          [...tools.values()]
+            .filter((tool) => isToolVisible(tool.name).visible)
+            .map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.inputSchema,
+            })),
         guard: (guard) => {
           if (typeof guard !== 'function') return () => {};
           const record = { guard, entryId };
@@ -337,14 +536,42 @@ export async function startCordis({ root, entries, log }) {
             if (index >= 0) guards.splice(index, 1);
           };
         },
-        restrict: () => {
-          warn(`[dsh:${entryId}] ctx.tools.restrict is not supported in H-Agent's adapter; ignored`);
-          return () => {};
+        restrict: (filter) => {
+          const mask = normalizeRestriction(filter);
+          const record = { ...mask, entryId };
+          toolRestrictions.push(record);
+          return () => {
+            const index = toolRestrictions.indexOf(record);
+            if (index >= 0) toolRestrictions.splice(index, 1);
+          };
         },
-        presentAs: () => {
-          warn(`[dsh:${entryId}] ctx.tools.presentAs is not supported in H-Agent's adapter; ignored`);
-          return () => {};
+        presentAs: (mode) => {
+          if (mode !== 'native' && mode !== 'ptc' && mode !== 'both') {
+            throw new TypeError(
+              `ctx.tools.presentAs expects "native", "ptc" or "both" (got ${stringifyValue(mode)})`,
+            );
+          }
+          if (presentationModes.has(entryId)) {
+            throw new Error(`ctx.tools.presentAs was already called in the same scope (entry ${entryId})`);
+          }
+          presentationModes.set(entryId, mode);
+          if (mode === 'ptc') {
+            warn(
+              `[dsh:${entryId}] ctx.tools.presentAs("ptc") was requested; H-Agent's plugin protocol ` +
+                'presents plugin tools natively, so the model still sees native schemas',
+            );
+          }
+          return () => {
+            if (presentationModes.get(entryId) === mode) presentationModes.delete(entryId);
+          };
         },
+      },
+      systemPrompt,
+      prompt: systemPrompt,
+      session: {
+        id: entryId,
+        cwd: process.cwd(),
+        messages: [],
       },
       workspace: {
         cwd: process.cwd(),
@@ -357,7 +584,10 @@ export async function startCordis({ root, entries, log }) {
         set: async () => {},
       },
       approval: {
-        ask: async () => ({ kind: 'deny', reason: 'H-Agent adapter has no DSH approval prompt' }),
+        ask: async () => ({
+          kind: 'deny',
+          reason: 'ctx.approval.ask called inside the plugin process cannot reach the H-Agent prompt; denied',
+        }),
       },
       logger,
       console,
@@ -403,9 +633,17 @@ export async function startCordis({ root, entries, log }) {
       waterfall: (event, ...args) => dispatchWaterfall(event, args, () => undefined),
       inject(deps, callback) {
         const list = Array.isArray(deps) ? deps : [deps];
-        const missing = list.filter((dep) => !(dep in services));
+        const missing = list.filter((dep) => typeof dep === 'string' && !(dep in services));
         if (missing.length > 0) {
-          warn(`[dsh:${entryId}] inject ${missing.join(', ')} is not provided by the H-Agent adapter`);
+          for (const dep of missing) {
+            const proxy = inertMissingService(entryId, dep);
+            services[dep] = proxy;
+            if (!(dep in ctx)) ctx[dep] = proxy;
+          }
+          warn(
+            `[dsh:${entryId}] inject ${missing.join(', ')} is not implemented by the H-Agent adapter; ` +
+              'injected inert compatibility proxies',
+          );
         }
         if (typeof callback === 'function') {
           try {
@@ -423,7 +661,9 @@ export async function startCordis({ root, entries, log }) {
         return dispose;
       },
       get(name) {
-        return services[name];
+        if (name in services) return services[name];
+        if (typeof name === 'string' && name !== '') return inertMissingService(entryId, name);
+        return undefined;
       },
       provide(name, value) {
         services[name] = value;
@@ -443,7 +683,8 @@ export async function startCordis({ root, entries, log }) {
       get(target, property, receiver) {
         if (property in target) return Reflect.get(target, property, receiver);
         if (typeof property === 'symbol') return undefined;
-        return undefined;
+        if (property === 'then' || property === 'toJSON') return undefined;
+        return inertMissingService(entryId, String(property));
       },
     });
   }
@@ -570,11 +811,26 @@ export async function startCordis({ root, entries, log }) {
           services.config = config;
         }
       }
-      const supported = new Set(['tools', 'workspace', 'config', 'settings', 'approval', 'logger', 'console']);
+      const supported = new Set([
+        'tools',
+        'workspace',
+        'config',
+        'settings',
+        'approval',
+        'logger',
+        'console',
+        'systemPrompt',
+        'prompt',
+        'session',
+      ]);
       for (const dep of inject) {
-        if (typeof dep === 'string' && !supported.has(dep)) {
-          warn(`[dsh:${entryId}] injected service ${dep} is not provided by the H-Agent adapter`);
-        }
+        if (typeof dep !== 'string' || supported.has(dep)) continue;
+        const proxy = inertMissingService(entryId, dep);
+        services[dep] = proxy;
+        warn(
+          `[dsh:${entryId}] injected service ${dep} is not implemented by the H-Agent adapter; ` +
+            'using an inert compatibility proxy',
+        );
       }
       const ctx = createContext(entryId, undefined, services, 0);
       ctxRef = ctx;
@@ -648,12 +904,23 @@ export async function startCordis({ root, entries, log }) {
 
   return {
     tools: () =>
-      [...tools.values()].map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      })),
+      [...tools.values()]
+        .filter((tool) => isToolVisible(tool.name).visible)
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        })),
     async invoke(name, args) {
+      const visibility = isToolVisible(name);
+      if (!visibility.visible) {
+        return {
+          output:
+            visibility.reason ||
+            `DSH tool ${name} is hidden by an active ctx.tools.restrict mask`,
+          isError: true,
+        };
+      }
       const tool = tools.get(name);
       if (!tool) return { output: `unknown DSH tool ${name}`, isError: true };
       let resolvedArgs = isObject(args) ? args : {};
@@ -714,13 +981,26 @@ export async function startCordis({ root, entries, log }) {
                   : flattenContent(message.content);
             if (content.trim() !== '' && content !== payload.text) contexts.push(content.trim());
           }
+          const sections = renderPromptSections();
+          if (sections !== '') contexts.unshift(sections);
           if (contexts.length > 0) return { context: contexts.join('\n\n') };
         }
       }
+      const sections = renderPromptSections();
+      if (sections !== '') return { context: sections };
       return null;
     },
     async beforeTool(payload) {
       const { full, short, tool } = toolNamesFor(payload);
+      const visibility = isToolVisible(tool ? tool.name : short || full);
+      if (!visibility.visible) {
+        return {
+          deny: true,
+          reason:
+            visibility.reason ||
+            `tool ${full || short} is hidden by an active ctx.tools.restrict mask`,
+        };
+      }
       const exec = makeExec(payload, tool);
       const decision = await dispatchWaterfall('tools/pre-execute', [exec], () => ({ kind: 'allow' }));
       if (decision && typeof decision === 'object') {
@@ -735,11 +1015,11 @@ export async function startCordis({ root, entries, log }) {
         }
         if (decision.kind === 'ask') {
           return {
-            deny: true,
+            ask: true,
             reason:
               typeof decision.reason === 'string' && decision.reason.trim() !== ''
-                ? `${decision.reason.trim()} (DSH ask cannot be shown by H-Agent's plugin hook; treated as deny)`
-                : 'DSH tools/pre-execute asked for approval; H-Agent plugin hooks cannot prompt, so the call was denied',
+                ? decision.reason.trim()
+                : `DSH tools/pre-execute asked for approval for ${full || short}`,
           };
         }
       }

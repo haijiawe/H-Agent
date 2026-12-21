@@ -359,6 +359,9 @@ fn import_plugin(
     if !report.skills.is_empty() {
         let _ = writeln!(stdout, "  skills: {}", report.skills.join(", "));
     }
+    if !report.experts.is_empty() {
+        let _ = writeln!(stdout, "  experts: {}", report.experts.join(", "));
+    }
     if !report.mcp_servers.is_empty() {
         let _ = writeln!(stdout, "  mcp: {}", report.mcp_servers.join(", "));
     }
@@ -380,7 +383,7 @@ fn import_plugin(
         let _ = writeln!(
             stdout,
             "next: restart `h-agent web` or start a new session, then check `h-agent plugin list`, \
-             `h-agent skill list` and `h-agent mcp list`"
+             `h-agent skill list`, `h-agent expert list` and `h-agent mcp list`"
         );
     }
     EXIT_OK

@@ -85,6 +85,7 @@ impl FakeAdmin {
                     version: "1.0.1".into(),
                     homepage: String::new(),
                     tools: vec!["fs_read".into()],
+                    commands: Vec::new(),
                     permissions: Vec::new(),
                     ui: None,
                     client: None,
@@ -100,6 +101,7 @@ impl FakeAdmin {
                     version: "0.2.0".into(),
                     homepage: "https://example.invalid/weather".into(),
                     tools: Vec::new(),
+                    commands: Vec::new(),
                     permissions: vec!["read_prompt".into()],
                     ui: Some(h_agent_protocol::PluginUi {
                         entry: "index.html".into(),

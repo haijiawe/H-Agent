@@ -42,13 +42,14 @@ const MAX_DEPTH: usize = 32;
 const SLUG_MAX: usize = 64;
 
 /// Fields an expert file may carry. Anything else is refused, not ignored.
-const EXPERT_KEYS: [&str; 6] = [
+const EXPERT_KEYS: [&str; 7] = [
     "name",
     "slug",
     "description",
     "division",
     "enabled",
     "tools",
+    "model",
 ];
 
 /// Fields a team file may carry.
@@ -76,6 +77,10 @@ pub struct Expert {
     /// may call no tool at all". The two are different instructions and the
     /// assembled prompt says so.
     pub tools: Option<Vec<String>>,
+    /// The `model:` override for children that run this expert, when stated.
+    /// The runtime applies it to `subagent(persona=...)` and `team` members so
+    /// an imported role's model is enforced instead of being a prose hint.
+    pub model: Option<String>,
     /// The file body, byte for byte, exactly as `frontmatter::parse` sliced it.
     pub prompt: String,
     /// Where the definition came from, for messages.
@@ -552,6 +557,7 @@ fn read_expert(fm: &Frontmatter, path: &Path) -> Result<Expert> {
         None => None,
         Some(value) => Some(read_string_list(value, path, "tools")?),
     };
+    let model = optional_scalar(fm, "model", path, "expert")?;
 
     // A division named "all" or an empty one is a typo, not a statement.
     if let Some(division) = &division {
@@ -572,6 +578,7 @@ fn read_expert(fm: &Frontmatter, path: &Path) -> Result<Expert> {
         division,
         enabled,
         tools,
+        model,
         prompt: fm.body.clone(),
         path: path.to_path_buf(),
     })
@@ -1073,6 +1080,7 @@ mod tests {
             division: None,
             enabled: true,
             tools: None,
+            model: None,
             prompt: String::new(),
             path: PathBuf::from(format!("{slug}.md")),
         }

@@ -171,6 +171,12 @@ impl Runtime {
         self.inner.plan_review()
     }
 
+    /// The runtime approver adapted for pre-tool hook approval asks; `None`
+    /// when this runtime has no approver and such asks must fail closed.
+    pub fn tool_review(&self) -> Option<h_agent_agent::ToolReview> {
+        self.inner.tool_review()
+    }
+
     /// Warnings collected while wiring (skipped MCP servers, skill problems).
     pub fn notes(&self) -> &[String] {
         &self.inner.notes

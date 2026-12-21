@@ -687,6 +687,11 @@ async function runPhase(phase, payload) {
       current.deny = true;
       current.reason = dshDecision.reason || `blocked by DSH tools/pre-execute hook for ${current.tool}`;
       changed = true;
+    } else if (dshDecision && dshDecision.ask) {
+      current.ask = true;
+      current.reason =
+        dshDecision.reason || `DSH tools/pre-execute asked for approval for ${current.tool}`;
+      changed = true;
     }
   }
   if (phase === 'after_tool' && dshRuntime) {

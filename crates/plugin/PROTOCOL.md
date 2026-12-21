@@ -555,6 +555,8 @@ preset/widget/planMode/codemode 数量；`modelDirectories` 的模型并入模�
 **`before_tool`**：payload 是 `{turn, step, callId, tool, args}`，`tool` 是宿主命名空间里的
 全名（例如 `reference.echo`）。钩子可以返回同一个对象并加上 `deny: true` 与一个
 `reason` 字符串，这一次调用就不会启动；结果是 `hook_denied`，不是 JSON-RPC 错误。
+它也可以返回 `ask: true` 与 `reason` 请求宿主审批：宿主通过当前审批面板询问操作者，
+同意后继续走工具自身的策略与审批，拒绝、无审批通道或审批失败都按 `hook_denied` 结束。
 它**不能**改写 `args`（`tool/call` 已经把模型给的参数写进日志），也**不能**放行一次
 被策略拒绝的调用：这个钩子在策略与审批之前跑，插件只能收窄，不能扩大权限。
 

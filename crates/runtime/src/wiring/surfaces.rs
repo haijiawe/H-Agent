@@ -28,13 +28,20 @@ use super::{
 /// resolve differently depending on which root happened to load.
 pub(super) fn find_experts(options: &BuildOptions<'_>, notes: &mut Notes) -> Option<ExpertSet> {
     let mut expert_set: Option<ExpertSet> = None;
-    let expert_roots: Vec<PathBuf> = options
+    let mut expert_roots: Vec<PathBuf> = options
         .cfg
         .expert_roots()
         .iter()
         .map(|root| PathBuf::from(root.trim()))
         .filter(|root| !root.as_os_str().is_empty())
         .collect();
+    // Match the CLI's documented fallback (and skills/workbenches): a machine
+    // with no configured roster still looks in `<dataDir>/experts`, which is
+    // where `plugin import` installs external agent roles. An explicitly
+    // configured root list stays authoritative.
+    if expert_roots.is_empty() && !options.data_dir.as_os_str().is_empty() {
+        expert_roots.push(options.data_dir.join("experts"));
+    }
     if !expert_roots.is_empty() {
         for root in &expert_roots {
             match h_agent_experts::scan(root) {

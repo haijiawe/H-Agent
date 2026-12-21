@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runSlash, slashHelp } from './slash';
+import { externalCommandDraft, externalSlashCommands, runSlash, slashHelp } from './slash';
 
 describe('runSlash', () => {
   it('leaves an ordinary message alone', () => {
@@ -39,5 +39,26 @@ describe('runSlash', () => {
 
   it('treats a leading space as an escape, so a message may begin with a slash', () => {
     expect(runSlash(' /etc/hosts 是哪个进程写的？', false)).toEqual({ handled: false });
+  });
+
+  it('surfaces enabled plugin commands in the slash menu and builds a tool draft', () => {
+    const rows = externalSlashCommands([
+      {
+        id: 'review-kit', name: 'review-kit', source: 'process', status: 'ready', enabled: true,
+        description: 'review', commands: [
+          { name: '/fix', description: 'Fix issues', argumentHint: '[files...]', tool: 'command_fix' },
+        ],
+      },
+      {
+        id: 'disabled-kit', name: 'disabled-kit', source: 'process', status: 'ready', enabled: false,
+        description: 'off', commands: [{ name: 'hidden', tool: 'command_hidden' }],
+      },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: 'fix', plugin: 'review-kit', tool: 'command_fix' });
+    const draft = externalCommandDraft(rows[0]);
+    expect(draft).toContain('review-kit.command_fix');
+    expect(draft).toContain('[files...]');
+    expect(draft.startsWith('/')).toBe(false);
   });
 });
