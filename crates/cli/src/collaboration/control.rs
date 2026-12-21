@@ -870,7 +870,9 @@ impl Admin for Control {
         }
         let tool = request.tool.trim();
         if tool.is_empty() {
-            return Err(Problem::Invalid("a plugin tool name is required".to_string()));
+            return Err(Problem::Invalid(
+                "a plugin tool name is required".to_string(),
+            ));
         }
         let catalog = self.plugin_catalog();
         let plugin = catalog
@@ -903,7 +905,10 @@ impl Admin for Control {
                 },
             )
             .map_err(|error| {
-                Problem::Io(format!("failed to start plugin {name:?}: {}", error.message()))
+                Problem::Io(format!(
+                    "failed to start plugin {name:?}: {}",
+                    error.message()
+                ))
             })?;
             hosts.insert(name.to_string(), host);
         }

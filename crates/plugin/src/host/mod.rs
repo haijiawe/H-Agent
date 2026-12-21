@@ -35,8 +35,9 @@ use crate::error::{Error, Kind, Result};
 use crate::manifest::{self, Manifest};
 use crate::protocol::{
     self, Capabilities, Handshake, PreparedProviderRequest, PromptSpec, ProviderAccountSelection,
-    ProviderAccounts, ProviderAuthState, ProviderSpec, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
-    DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
+    ProviderAccounts, ProviderAuthState, ProviderFailureRequest, ProviderModelCatalog,
+    ProviderRetryAdvice, ProviderSpec, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS,
+    PROTOCOL_VERSION,
 };
 
 /// What a loaded plugin turned out to be.
@@ -976,6 +977,78 @@ impl Host {
             )
         })?;
         Ok(prepared)
+    }
+
+    /// Ask a plugin for a provider's current model catalogue. Used by
+    /// `plugin sync-providers` and model pickers when the static descriptor is
+    /// only a fallback; a malformed or empty answer is a protocol error rather
+    /// than a silent overwrite of the saved models.
+    pub fn provider_models(&self, name: &str, provider: &str) -> Result<ProviderModelCatalog> {
+        self.require_provider_method(name, provider, |c| c.provider_models, "providerModels")?;
+        let value = self.call_method(
+            name,
+            "providers/models/list",
+            Some(json!({ "provider": provider })),
+        )?;
+        let catalog: ProviderModelCatalog = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/models/list answered a malformed catalogue: {error}"),
+            )
+        })?;
+        catalog.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/models/list answered an invalid catalogue: {message}"),
+            )
+        })?;
+        Ok(catalog)
+    }
+
+    /// Report a failed model request to the plugin and accept optional
+    /// retry/backoff/code advice. This is a best-effort classification hook:
+    /// callers must keep the original upstream error if the plugin is down or
+    /// answers late.
+    pub fn provider_request_failure(
+        &self,
+        name: &str,
+        provider: &str,
+        request: &ProviderFailureRequest,
+    ) -> Result<ProviderRetryAdvice> {
+        self.require_provider_method(name, provider, |c| c.provider_retry, "providerRetry")?;
+        if request.provider != provider {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                "providers/request/failure request.provider must match the provider argument"
+                    .to_string(),
+            ));
+        }
+        request.validate().map_err(|message| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("providers/request/failure request is invalid: {message}"),
+            )
+        })?;
+        let params = serde_json::to_value(request).map_err(|error| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("providers/request/failure request could not be encoded: {error}"),
+            )
+        })?;
+        let value = self.call_method(name, "providers/request/failure", Some(params))?;
+        let advice: ProviderRetryAdvice = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/failure answered malformed advice: {error}"),
+            )
+        })?;
+        advice.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/failure answered invalid advice: {message}"),
+            )
+        })?;
+        Ok(advice)
     }
 
     /// Run a hook, if the plugin claims that phase.

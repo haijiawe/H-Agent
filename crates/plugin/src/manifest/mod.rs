@@ -414,7 +414,12 @@ mod tests {
         let parsed = parse(manifest, Path::new("."), Path::new("plugin.json")).expect("valid");
         assert_eq!(parsed.homepage, "https://github.com/example/plugin");
 
-        for bad in ["javascript:alert(1)", "file:///tmp/x", "github.com/example", "https://"] {
+        for bad in [
+            "javascript:alert(1)",
+            "file:///tmp/x",
+            "github.com/example",
+            "https://",
+        ] {
             let mut manifest = raw("example", "node", "index.js");
             manifest.homepage = bad.to_string();
             let error = parse(manifest, Path::new("."), Path::new("plugin.json"))

@@ -230,6 +230,10 @@ pub struct Options {
     /// URL and extra headers; it is invoked for both chat and model-catalogue
     /// requests.
     pub request_preparer: Option<RequestPreparer>,
+    /// Called after an upstream/stream failure when set. It can override the
+    /// host's retryable flag, retry delay, error code and message before the
+    /// agent loop sees the error.
+    pub error_advisor: Option<crate::ProviderErrorAdvisor>,
     /// Prepended as a system message for the Anthropic dialect when the
     /// credential is a subscription OAuth token. Claude Code's OAuth accepts
     /// only requests that identify themselves as the official client.
@@ -258,6 +262,7 @@ impl Clone for Options {
             api_key_provider: self.api_key_provider.clone(),
             base_url_provider: self.base_url_provider.clone(),
             request_preparer: self.request_preparer.clone(),
+            error_advisor: self.error_advisor.clone(),
             system_prefix: self.system_prefix.clone(),
             extra_headers: self.extra_headers.clone(),
             api: self.api,
@@ -278,6 +283,7 @@ impl std::fmt::Debug for Options {
             .field("api_key_provider", &self.api_key_provider.is_some())
             .field("base_url_provider", &self.base_url_provider.is_some())
             .field("request_preparer", &self.request_preparer.is_some())
+            .field("error_advisor", &self.error_advisor.is_some())
             .field("api", &self.api)
             .field("ca_file", &self.ca_file)
             .field("cache", &self.cache)
@@ -300,6 +306,7 @@ pub struct Client {
     api_key_provider: Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>>,
     base_url_provider: Option<Arc<dyn Fn() -> std::result::Result<String, String> + Send + Sync>>,
     request_preparer: Option<RequestPreparer>,
+    error_advisor: Option<crate::ProviderErrorAdvisor>,
     system_prefix: String,
     extra_headers: Vec<(String, String)>,
     api: Api,
@@ -344,6 +351,7 @@ impl Client {
             api_key_provider: options.api_key_provider,
             base_url_provider: options.base_url_provider,
             request_preparer: options.request_preparer,
+            error_advisor: options.error_advisor,
             system_prefix: options.system_prefix,
             extra_headers: options.extra_headers,
             api: options.api.unwrap_or_else(Api::from_env),
@@ -392,7 +400,13 @@ impl Client {
             let mut body = vec![0u8; MAX_ERROR_BODY + 1];
             let read = connected.body.read(&mut body).unwrap_or(0);
             body.truncate(read);
-            return Err(status_error(connected.status, &body, connected.retry_after));
+            return Err(self.http_error(
+                "",
+                "models",
+                connected.status,
+                &body,
+                connected.retry_after,
+            ));
         }
         let mut body = Vec::new();
         connected
@@ -441,6 +455,43 @@ impl Client {
             .map_err(|message| transport_error(&format!("provider request prepare: {message}"))),
             None => Ok(PreparedRequest::default()),
         }
+    }
+
+    /// Let an optional advisor override retry/code/message after a provider
+    /// failure. Never called for a user cancellation.
+    fn apply_error_advisor(&self, model: &str, phase: &str, error: &mut crate::ProviderError) {
+        let Some(advisor) = &self.error_advisor else {
+            return;
+        };
+        let context = crate::ProviderErrorContext {
+            model: model.to_string(),
+            phase: phase.to_string(),
+            error: error.clone(),
+        };
+        let Some(advice) = advisor(&context) else {
+            return;
+        };
+        apply_error_advice(error, advice);
+    }
+
+    fn http_error(
+        &self,
+        model: &str,
+        phase: &str,
+        status: u16,
+        body: &[u8],
+        retry_after: Duration,
+    ) -> Error {
+        let mut error = pe(
+            &error_code(status, body),
+            status as i32,
+            retryable_status(status),
+            retry_after,
+            clip(body),
+            String::new(),
+        );
+        self.apply_error_advisor(model, phase, &mut error);
+        provider_error_with(ErrorKind::Io, error)
     }
 
     /// Resolve the endpoint for this request. A request preparer's explicit
@@ -875,7 +926,13 @@ impl Client {
             let mut body = vec![0u8; MAX_ERROR_BODY + 1];
             let read = connected.body.read(&mut body).unwrap_or(0);
             body.truncate(read);
-            return Err(status_error(connected.status, &body, connected.retry_after));
+            return Err(self.http_error(
+                &request.model,
+                "chat",
+                connected.status,
+                &body,
+                connected.retry_after,
+            ));
         }
 
         let canceller = Canceller {
@@ -890,6 +947,8 @@ impl Client {
             queue: VecDeque::new(),
             terminal: None,
             done: false,
+            error_advisor: self.error_advisor.clone(),
+            model: request.model.clone(),
         })
     }
 }
@@ -939,6 +998,8 @@ pub struct OpenAiStream {
     queue: VecDeque<Delta>,
     terminal: Option<Terminal>,
     done: bool,
+    error_advisor: Option<crate::ProviderErrorAdvisor>,
+    model: String,
 }
 
 impl OpenAiStream {
@@ -953,7 +1014,7 @@ impl OpenAiStream {
 
     fn fail(&mut self, err: Error) -> Error {
         let kind = err.kind();
-        let provider_error = match provider_error(&err) {
+        let mut provider_error = match provider_error(&err) {
             Some(existing) => existing.clone(),
             None if self.canceller.is_closed() => pe(
                 CODE_CLOSED,
@@ -972,6 +1033,18 @@ impl OpenAiStream {
                 err.to_string(),
             ),
         };
+        if !self.canceller.is_closed() {
+            if let Some(advisor) = &self.error_advisor {
+                let context = crate::ProviderErrorContext {
+                    model: self.model.clone(),
+                    phase: "chat".to_string(),
+                    error: provider_error.clone(),
+                };
+                if let Some(advice) = advisor(&context) {
+                    apply_error_advice(&mut provider_error, advice);
+                }
+            }
+        }
         self.terminal = Some(Terminal::Failed(kind, provider_error.clone()));
         provider_error_with(kind, provider_error)
     }
@@ -1385,16 +1458,19 @@ fn error_code(status: u16, body: &[u8]) -> String {
     status_slug(status)
 }
 
-fn status_error(status: u16, body: &[u8], retry_after: Duration) -> Error {
-    let error = pe(
-        &error_code(status, body),
-        status as i32,
-        retryable_status(status),
-        retry_after,
-        clip(body),
-        String::new(),
-    );
-    provider_error_with(ErrorKind::Io, error)
+fn apply_error_advice(error: &mut ProviderError, advice: crate::ProviderErrorAdvice) {
+    if let Some(retryable) = advice.retryable {
+        error.retryable = retryable;
+    }
+    if let Some(retry_after) = advice.retry_after {
+        error.retry_after = retry_after;
+    }
+    if let Some(code) = advice.code.filter(|value| !value.is_empty()) {
+        error.code = code;
+    }
+    if let Some(message) = advice.message.filter(|value| !value.is_empty()) {
+        error.message = message;
+    }
 }
 
 /// Decode the common shapes of `GET /models`.

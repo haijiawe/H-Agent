@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use h_agent_plugin::{Host, Kind, Stopped};
+use h_agent_plugin::{Host, Kind, ProviderFailureRequest, Stopped};
 use serde_json::json;
 
 /// The directory the reference plugin lives in, at build time.
@@ -166,6 +166,8 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert!(loaded.handshake.capabilities.providers);
     assert!(loaded.handshake.capabilities.provider_auth);
     assert!(loaded.handshake.capabilities.provider_middleware);
+    assert!(loaded.handshake.capabilities.provider_models);
+    assert!(loaded.handshake.capabilities.provider_retry);
     assert!(loaded.handshake.capabilities.runs_hook("before_turn"));
     assert!(loaded.handshake.capabilities.runs_hook("before_tool"));
     assert!(loaded.handshake.capabilities.runs_hook("after_tool"));
@@ -200,6 +202,55 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert_eq!(providers[0].api, "openai");
     assert_eq!(providers[0].models[0].id, "echo-1");
     assert!(providers[0].plugin_managed_auth());
+
+    let catalog = host
+        .provider_models("reference", "reference__echo")
+        .expect("models/list");
+    assert_eq!(catalog.models.len(), 2);
+    assert_eq!(catalog.models[1].id, "echo-2");
+    assert!(host.provider_models("reference", "other__echo").is_err());
+
+    let failure = ProviderFailureRequest {
+        provider: "reference__echo".to_string(),
+        model: "echo-1".to_string(),
+        phase: "chat".to_string(),
+        status: 418,
+        code: "teapot".to_string(),
+        retryable: false,
+        retry_after_ms: 0,
+        body: "short and stout".to_string(),
+        message: String::new(),
+    };
+    let advice = host
+        .provider_request_failure("reference", "reference__echo", &failure)
+        .expect("request/failure");
+    assert_eq!(advice.retryable, Some(true));
+    assert_eq!(advice.retry_after_ms, Some(1500));
+    assert_eq!(advice.code.as_deref(), Some("echo_teapot"));
+    assert_eq!(
+        advice.message.as_deref(),
+        Some("the echo endpoint asks for one retry after a teapot")
+    );
+    let plain = ProviderFailureRequest {
+        status: 503,
+        ..failure.clone()
+    };
+    let empty = host
+        .provider_request_failure("reference", "reference__echo", &plain)
+        .expect("empty advice");
+    assert_eq!(empty.retryable, None);
+    let mismatched = ProviderFailureRequest {
+        provider: "reference__echo".to_string(),
+        ..failure
+    };
+    assert!(mismatched.validate().is_ok());
+    let mut bad_phase = mismatched.clone();
+    bad_phase.phase = "other".to_string();
+    assert!(bad_phase.validate().is_err());
+    // A provider id outside this plugin's namespace is refused before the call.
+    assert!(host
+        .provider_request_failure("reference", "other__echo", &mismatched)
+        .is_err());
 
     let started = host
         .provider_auth_start("reference", "reference__echo", None)

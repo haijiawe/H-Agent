@@ -856,6 +856,65 @@ fn error_body_is_clipped() {
 }
 
 #[test]
+fn error_advisor_can_override_retry_code_and_message() {
+    let response = http_response(
+        418,
+        b"{\"error\":{\"message\":\"teapot\",\"type\":\"teapot_error\"}}",
+        "",
+        false,
+    );
+    let server = raw_server(move |mut socket| {
+        socket.write_all(&response).unwrap();
+    });
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorder = seen.clone();
+    let client = new_client(Options {
+        base_url: server.url(),
+        api_key: TEST_KEY.to_string(),
+        api_key_provider: None,
+        api: None,
+        ca_file: None,
+        error_advisor: Some(Arc::new(move |context| {
+            recorder.lock().unwrap().push((
+                context.model.clone(),
+                context.phase.clone(),
+                context.error.status,
+                context.error.retryable,
+                context.error.body.clone(),
+            ));
+            if context.error.status != 418 {
+                return None;
+            }
+            Some(h_agent_llm::ProviderErrorAdvice {
+                retryable: Some(true),
+                retry_after: Some(Duration::from_millis(1500)),
+                code: Some("provider_retry_later".to_string()),
+                message: Some("retry after a short pause".to_string()),
+            })
+        })),
+        ..Options::default()
+    });
+    let err = client
+        .stream(&request("advisor-model"))
+        .err()
+        .expect("expected error");
+    let pe = provider_error(&err);
+    assert_eq!(pe.status, 418);
+    assert!(pe.retryable, "advisor made this retryable");
+    assert_eq!(pe.retry_after, Duration::from_millis(1500));
+    assert_eq!(pe.code, "provider_retry_later");
+    assert_eq!(pe.message, "retry after a short pause");
+    assert!(pe.body.contains("teapot"));
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "advisor-model");
+    assert_eq!(calls[0].1, "chat");
+    assert_eq!(calls[0].2, 418);
+    assert!(!calls[0].3);
+    assert!(calls[0].4.contains("teapot_error"));
+}
+
+#[test]
 fn retry_after_seconds_and_http_date() {
     assert_eq!(parse_retry_after("7"), Duration::from_secs(7));
     assert_eq!(parse_retry_after("soon-ish"), Duration::ZERO);
@@ -1168,6 +1227,7 @@ fn anthropic_oauth_gets_identity_headers_and_a_system_prefix() {
         ],
         cache: Default::default(),
         request_preparer: None,
+        error_advisor: None,
     });
     let mut stream = client.stream(&request("claude")).unwrap();
     let _ = drain(&mut *stream);

@@ -630,28 +630,173 @@ impl ProviderSpec {
                     .to_string(),
             );
         }
-        if self.models.is_empty() {
-            return Err("models must contain at least one model".to_string());
+        validate_provider_models(&self.models)?;
+        Ok(())
+    }
+}
+
+/// Response from `providers/models/list`.
+///
+/// A plugin that claims `providerModels` returns the provider's current model
+/// list. The host validates it with the same rules as a `providers/list`
+/// descriptor, so a malformed catalogue cannot erase a working config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderModelCatalog {
+    pub models: Vec<ProviderModelSpec>,
+}
+
+const PROVIDER_CATALOG_MODELS_MAX: usize = 500;
+
+/// Validate a provider's model rows. Shared by `ProviderSpec` and the dynamic
+/// `providers/models/list` answer.
+pub fn validate_provider_models(models: &[ProviderModelSpec]) -> std::result::Result<(), String> {
+    if models.is_empty() {
+        return Err("models must contain at least one model".to_string());
+    }
+    if models.len() > PROVIDER_CATALOG_MODELS_MAX {
+        return Err(format!(
+            "models may contain at most {PROVIDER_CATALOG_MODELS_MAX} entries"
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for model in models {
+        let model_id = model.id.trim();
+        if model_id.is_empty()
+            || model_id.len() > 200
+            || model.id != model_id
+            || model_id.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "model id {:?} must be non-empty, at most 200 bytes and have no control characters or surrounding spaces",
+                model.id
+            ));
         }
-        let mut seen = std::collections::BTreeSet::new();
-        for model in &self.models {
-            let model_id = model.id.trim();
-            if model_id.is_empty()
-                || model_id.len() > 200
-                || model.id != model_id
-                || model_id.chars().any(char::is_control)
+        if !seen.insert(model_id) {
+            return Err(format!("model id {model_id:?} appears more than once"));
+        }
+        if model.name.len() > 200 || model.name.chars().any(char::is_control) {
+            return Err(format!(
+                "model {model_id:?} name must be at most 200 bytes and have no control characters"
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl ProviderModelCatalog {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        validate_provider_models(&self.models)
+    }
+}
+
+/// One failed model request reported to `providers/request/failure`.
+///
+/// The host never includes request headers, API keys or prompt text: only the
+/// upstream status, clipped error body, classification fields and model/phase.
+/// A plugin may inspect this to suggest retry/backoff or a better error code.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderFailureRequest {
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub status: i32,
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub retryable: bool,
+    #[serde(default)]
+    pub retry_after_ms: u64,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+const PROVIDER_FAILURE_BODY_MAX: usize = 16_384;
+const PROVIDER_FAILURE_MESSAGE_MAX: usize = 1_000;
+
+impl ProviderFailureRequest {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.provider.is_empty()
+            || self.provider.len() > 64
+            || self.provider.chars().any(char::is_control)
+        {
+            return Err("provider must be 1..=64 bytes with no control characters".to_string());
+        }
+        if self.model.len() > 200 || self.model.chars().any(char::is_control) {
+            return Err("model must be at most 200 bytes with no control characters".to_string());
+        }
+        if !matches!(self.phase.as_str(), "chat" | "models") {
+            return Err("phase must be chat or models".to_string());
+        }
+        if !(0..=599).contains(&self.status) {
+            return Err("status must be within 0..=599".to_string());
+        }
+        if self.code.len() > 128 || self.code.chars().any(char::is_control) {
+            return Err("code must be at most 128 bytes with no control characters".to_string());
+        }
+        if self.retry_after_ms > 3_600_000 {
+            return Err("retryAfterMs must be at most 3600000".to_string());
+        }
+        if self.body.len() > PROVIDER_FAILURE_BODY_MAX
+            || self.message.len() > PROVIDER_FAILURE_MESSAGE_MAX
+            || self
+                .body
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+            || self
+                .message
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+        {
+            return Err(format!(
+                "body must be at most {PROVIDER_FAILURE_BODY_MAX} bytes, message at most {PROVIDER_FAILURE_MESSAGE_MAX} bytes, with no binary control characters"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Answer from `providers/request/failure`. Every field is optional: an empty
+/// object means "keep the host's own classification".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderRetryAdvice {
+    #[serde(default)]
+    pub retryable: Option<bool>,
+    #[serde(default)]
+    pub retry_after_ms: Option<u64>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl ProviderRetryAdvice {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if let Some(delay) = self.retry_after_ms {
+            if delay > 3_600_000 {
+                return Err("retryAfterMs must be at most 3600000".to_string());
+            }
+        }
+        if let Some(code) = &self.code {
+            if code.len() > 128 || code.chars().any(char::is_control) {
+                return Err("code must be at most 128 bytes with no control characters".to_string());
+            }
+        }
+        if let Some(message) = &self.message {
+            if message.len() > PROVIDER_FAILURE_MESSAGE_MAX
+                || message
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
             {
                 return Err(format!(
-                    "model id {:?} must be non-empty, at most 200 bytes and have no control characters or surrounding spaces",
-                    model.id
-                ));
-            }
-            if !seen.insert(model_id) {
-                return Err(format!("model id {model_id:?} appears more than once"));
-            }
-            if model.name.len() > 200 || model.name.chars().any(char::is_control) {
-                return Err(format!(
-                    "model {model_id:?} name must be at most 200 bytes and have no control characters"
+                    "message must be at most {PROVIDER_FAILURE_MESSAGE_MAX} bytes with no binary control characters"
                 ));
             }
         }
@@ -690,6 +835,14 @@ pub struct Capabilities {
     /// `providers/request/prepare`.
     #[serde(default)]
     pub provider_middleware: bool,
+    /// The plugin can answer `providers/models/list` with the provider's
+    /// current model catalogue (for example after a live `/models` refresh).
+    #[serde(default)]
+    pub provider_models: bool,
+    /// The plugin can answer `providers/request/failure` to classify a failed
+    /// request and suggest whether/how the host should retry it.
+    #[serde(default)]
+    pub provider_retry: bool,
 }
 
 impl Capabilities {
@@ -831,10 +984,14 @@ mod tests {
             providers: true,
             provider_auth: true,
             provider_middleware: true,
+            provider_models: true,
+            provider_retry: true,
         };
         assert!(capabilities.providers);
         assert!(capabilities.provider_auth);
         assert!(capabilities.provider_middleware);
+        assert!(capabilities.provider_models);
+        assert!(capabilities.provider_retry);
         assert!(capabilities.runs_hook("before_turn"));
         assert!(!capabilities.runs_hook("after_tool"));
         // A phase that is not in the closed set is not a hook, whatever the

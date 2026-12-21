@@ -5,6 +5,7 @@
 //! A provider that needs a new method must first prove the agent uses it.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use h_agent_core::{Error, ErrorKind, Result};
@@ -515,6 +516,31 @@ pub fn retryable(err: &ProviderError) -> bool {
 pub fn retry_after_of(err: &ProviderError) -> Duration {
     err.retry_after
 }
+
+/// A failed provider request handed to an optional error advisor before the
+/// error is returned to the agent loop. `phase` is `"chat"` or `"models"`.
+#[derive(Debug, Clone)]
+pub struct ProviderErrorContext {
+    pub model: String,
+    pub phase: String,
+    pub error: ProviderError,
+}
+
+/// Optional overrides returned by an error advisor. `None` keeps the host's
+/// own classification. Cancellation is never overridden by an advisor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderErrorAdvice {
+    pub retryable: Option<bool>,
+    pub retry_after: Option<Duration>,
+    pub code: Option<String>,
+    pub message: Option<String>,
+}
+
+/// Generic provider-error policy hook. A plugin-managed provider uses it to
+/// classify upstream errors the host's HTTP status table does not know (for
+/// example quota/context-overflow bodies or provider-specific retry windows).
+pub type ProviderErrorAdvisor =
+    Arc<dyn Fn(&ProviderErrorContext) -> Option<ProviderErrorAdvice> + Send + Sync>;
 
 /// Joins streamed tool-call fragments into final calls, preserving arrival
 /// order by index and tolerating providers that emit `[0,1,0,1]`.

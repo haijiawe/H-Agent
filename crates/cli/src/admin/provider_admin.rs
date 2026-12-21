@@ -970,6 +970,14 @@ impl Admin for ProviderAdmin {
         // Reuse the real custom-platform runtime path: a temporary row carries
         // the form's endpoint/protocol, and its id lets the credential helper
         // fall back to an existing token file when the form leaves the key blank.
+        // A plugin-managed row keeps its `auth`/`plugin` owner so "fetch models"
+        // runs through providers/request/prepare instead of a direct,
+        // unauthenticated call to the displayed base URL.
+        let plugin_owner = existing
+            .as_ref()
+            .filter(|provider| provider.auth.trim() == "plugin")
+            .map(|provider| provider.plugin.trim().to_string())
+            .filter(|plugin| !plugin.is_empty());
         let draft = CustomProviderConfig {
             id: provider.clone(),
             label: existing
@@ -981,8 +989,12 @@ impl Admin for ProviderAdmin {
             base_url,
             api_key_env,
             models: Vec::new(),
-            auth: String::new(),
-            plugin: String::new(),
+            auth: if plugin_owner.is_some() {
+                "plugin".to_string()
+            } else {
+                String::new()
+            },
+            plugin: plugin_owner.unwrap_or_default(),
         };
         cfg.custom_providers
             .retain(|platform| platform.id != provider);

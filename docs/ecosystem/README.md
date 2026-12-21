@@ -40,7 +40,7 @@ h-agent plugin doctor                    # 插件根目录，以及机器上有�
 
 插件是**独立进程**，通过 stdio 上的 JSON 协议与主机通信。主机的工具注册表在会话建立时装配；一个会话的插件集合不会在 turn 中途变化。这是有意的：运行中的 agent 不应因为磁盘上多了一个目录就换掉工具。
 
-除了工具、提示词与钩子，声明 `providers` 能力的插件还能回答 `providers/list`，向宿主贡献模型平台定义（`openai` / `responses` / `anthropic` 三种线协议之一）。`ProviderSpec.auth` 默认是 `host`（凭据在宿主面板填写）；设为 `plugin` 时，声明 `providerAuth` / `providerMiddleware` 的插件自己负责设备码 OAuth 登录、账号池、令牌刷新与每请求凭据，宿主只通过 `providers/auth/*`、`providers/accounts/*` 与 `providers/request/prepare` 这条通用 JSON-RPC 通道调用它：`h-agent plugin auth ...`、`h-agent plugin accounts ...`、`h-agent plugin sync-providers <name>` 与 `h-agent plugin providers <name>` 是现成入口。插件返回的凭据材料只用于本次 HTTP 请求，不写进 `config.json`，宿主内核不知道任何订阅线路细节。协议细节见 [crates/plugin/PROTOCOL.md](../../crates/plugin/PROTOCOL.md)。
+除了工具、提示词与钩子，声明 `providers` 能力的插件还能回答 `providers/list`，向宿主贡献模型平台定义（`openai` / `responses` / `anthropic` 三种线协议之一）。`ProviderSpec.auth` 默认是 `host`（凭据在宿主面板填写）；设为 `plugin` 时，声明 `providerAuth` / `providerMiddleware` 的插件自己负责设备码 OAuth 登录、账号池、令牌刷新与每请求凭据，宿主只通过 `providers/auth/*`、`providers/accounts/*` 与 `providers/request/prepare` 这条通用 JSON-RPC 通道调用它：`h-agent plugin auth ...`、`h-agent plugin accounts ...`、`h-agent plugin sync-providers <name>` 与 `h-agent plugin providers <name>` 是现成入口。声明 `providerModels` 的插件还能用 `providers/models/list` 提供可刷新的动态模型目录（同步配置时替换静态 `models`），声明 `providerRetry` 的插件通过 `providers/request/failure` 对失败请求给出重试/退避/错误码建议；两者分别解除“模型目录写死”和“重试只看 HTTP 状态表”的宿主限制。插件返回的凭据材料只用于本次 HTTP 请求，不写进 `config.json`，宿主内核不知道任何订阅线路细节。协议细节见 [crates/plugin/PROTOCOL.md](../../crates/plugin/PROTOCOL.md)。
 
 ### 市场包
 

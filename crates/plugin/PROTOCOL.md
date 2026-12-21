@@ -172,7 +172,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
   "protocolVersion": 1,
   "name": "example",
   "version": "1.0.0",
-  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false }
+  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false, "providerModels": false, "providerRetry": false }
 }
 ```
 
@@ -190,6 +190,8 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `providers` | `false` | 插件会答 `providers/list`，向宿主贡献模型平台（见下文） |
 | `providerAuth` | `false` | 插件会答 `providers/auth/*` 与 `providers/accounts/*`，自己管理平台凭据与账号池（见下文） |
 | `providerMiddleware` | `false` | 插件会答 `providers/request/prepare`，在宿主每次模型请求前提供短期凭据、baseUrl 或请求头（见下文） |
+| `providerModels` | `false` | 插件会答 `providers/models/list`，为贡献的平台提供可刷新的动态模型目录（见下文） |
+| `providerRetry` | `false` | 插件会答 `providers/request/failure`，对失败请求给出重试/退避/错误码建议（见下文） |
 
 省略了 `prompts` 的插件永远不会被要提示词。调用一个插件没有声明的方法，是宿主的 bug，
 不是插件的 bug。
@@ -344,6 +346,67 @@ refresh token、cookie、设备码本身）只能留在插件私有 `dataDir` �
 请求的 HTTP 客户端，不写入 `config.json`、不进入日志或工具输出。宿主侧通过 CLI
 `h-agent plugin auth start|poll|complete` 与 `h-agent plugin accounts [select]` 暴露这些能力；
 Web 的 `/api/providers/oauth` 也会对 `auth: "plugin"` 的自定义平台委托给同样的插件方法。
+
+### `providers/models/list`
+
+声明 `providerModels` 的插件可以为自己的平台返回**实时或缓存的模型目录**。宿主在
+`h-agent plugin providers <name>` 展示、`h-agent plugin sync-providers <name>` 写入
+`config.json` 时先取 `providers/list` 的静态描述，再用本方法替换其中的 `models`；模型面板
+对插件托管平台执行“获取模型”时也会经 `providers/request/prepare` 走同一个平台运行时。
+
+参数：`{ "provider": "<插件命名空间>__<本地 id>" }`。结果：
+
+```json
+{
+  "models": [
+    { "id": "qwen3-coder-plus", "name": "Qwen3 Coder Plus" },
+    { "id": "glm-4.6", "name": "GLM-4.6" }
+  ]
+}
+```
+
+约束与 `providers/list` 的 `models` 完全一致：至少 1 项、最多 500 项，`id` 非空、无首尾
+空白、不重复，`name` 最多 200 字节。返回空数组、重复 id 或格式错误会判为 `bad_response`，
+宿主不会用它覆盖已有配置。插件应尽量从本地缓存或内置目录回答，不要在这个调用里做长时间
+网络探测；需要刷新时由插件自己的面板/工具触发并写回缓存。
+
+### `providers/request/failure`
+
+声明 `providerRetry` 的插件会在宿主一次模型请求失败后收到错误归类询问。宿主传入的是已经
+裁剪过的上游错误摘要——**不会传请求头、API Key、提示词或用户内容**：
+
+参数：
+
+```json
+{
+  "provider": "subscription-hub__qoder",
+  "model": "qwen3-coder-plus",
+  "phase": "chat",
+  "status": 429,
+  "code": "rate_limit_exceeded",
+  "retryable": true,
+  "retryAfterMs": 1200,
+  "body": "{\"error\":{\"message\":\"...\"}}",
+  "message": ""
+}
+```
+
+`phase` 为 `chat` 或 `models`；`body` 最多 16384 字节、`message` 最多 1000 字节（均会按
+UTF-8 边界截断）。结果：
+
+```json
+{
+  "retryable": true,
+  "retryAfterMs": 3000,
+  "code": "upstream_queue_full",
+  "message": "上游排队已满，稍后重试"
+}
+```
+
+每个字段都可省略，空对象 `{}` 表示保留宿主自己的 HTTP 状态分类。`retryAfterMs` 必须
+≤ 3600000；`code` 最多 128 字节；`message` 最多 1000 字节。这个回调是**尽力而为**的：插件
+未声明能力、进程退出、超时或返回格式错误时，宿主继续抛出原始上游错误，不会因为归类回调
+把一次请求失败替换成另一种失败。用户主动取消的请求不会触发该回调。
 
 ### `hooks/run`
 

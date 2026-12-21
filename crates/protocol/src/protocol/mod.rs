@@ -468,6 +468,16 @@ pub struct PluginCatalog {
     pub notes: Vec<String>,
 }
 
+/// `POST /api/plugins/{name}/call`: one tool result from an installed process
+/// plugin. `is_error` is a tool that ran and reported a problem; transport or
+/// lifecycle failures arrive as HTTP errors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCallReply {
+    pub output: String,
+    pub is_error: bool,
+}
+
 /// The editable fields of one agent definition.
 ///
 /// This is the workbench pack format seen from a form: a new pack is written to

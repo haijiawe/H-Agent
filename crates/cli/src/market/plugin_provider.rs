@@ -8,10 +8,28 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use h_agent_config::{Config, CustomProviderConfig};
-use h_agent_llm::{PreparedRequest, RequestPrepContext, RequestPreparer};
-use h_agent_plugin::{Host, LoadOptions};
+use h_agent_llm::{
+    PreparedRequest, ProviderErrorAdvice, ProviderErrorAdvisor, ProviderErrorContext,
+    RequestPrepContext, RequestPreparer,
+};
+use h_agent_plugin::{Host, LoadOptions, ProviderFailureRequest, ProviderModelSpec};
+
+const ADVISOR_BODY_MAX: usize = 16_384;
+const ADVISOR_MESSAGE_MAX: usize = 1_000;
+
+fn clip_utf8(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_string()
+}
 
 /// Start a host rooted at the config's plugin directories and load one plugin
 /// with its persistent `<dataDir>/plugin-data/<name>` data directory.
@@ -133,5 +151,67 @@ impl PluginProviderRuntime {
         Arc::new(move |context: &RequestPrepContext| {
             runtime.prepare(&context.model, &context.phase)
         })
+    }
+
+    /// Ask the plugin for the provider's live model catalogue when it claims
+    /// `providerModels`.
+    pub fn models(&self) -> Result<Vec<ProviderModelSpec>, String> {
+        let mut guard = self
+            .state
+            .host
+            .lock()
+            .map_err(|_| "plugin provider lock is poisoned".to_string())?;
+        let host = {
+            self.ensure_host(&mut guard)?;
+            let Some(host) = guard.as_ref() else {
+                return Err("plugin provider host is not available".to_string());
+            };
+            host
+        };
+        host.provider_models(&self.state.plugin, &self.state.provider)
+            .map(|catalog| catalog.models)
+            .map_err(|error| error.message().to_string())
+    }
+
+    /// Best-effort retry/error classification hook. Any plugin failure, timeout
+    /// or protocol mistake leaves the host's original upstream error untouched.
+    fn advise_failure(&self, context: &ProviderErrorContext) -> Option<ProviderErrorAdvice> {
+        let mut guard = self.state.host.lock().ok()?;
+        if self.ensure_host(&mut guard).is_err() {
+            return None;
+        }
+        let host = guard.as_ref()?;
+        if !host
+            .capabilities(&self.state.plugin)
+            .is_some_and(|capabilities| capabilities.provider_retry)
+        {
+            return None;
+        }
+        let error = &context.error;
+        let request = ProviderFailureRequest {
+            provider: self.state.provider.clone(),
+            model: clip_utf8(&context.model, 200),
+            phase: context.phase.clone(),
+            status: error.status.clamp(0, 599),
+            code: clip_utf8(&error.code, 128),
+            retryable: error.retryable,
+            retry_after_ms: error.retry_after.as_millis().min(3_600_000) as u64,
+            body: clip_utf8(&error.body, ADVISOR_BODY_MAX),
+            message: clip_utf8(&error.message, ADVISOR_MESSAGE_MAX),
+        };
+        let advice = host
+            .provider_request_failure(&self.state.plugin, &self.state.provider, &request)
+            .ok()?;
+        Some(ProviderErrorAdvice {
+            retryable: advice.retryable,
+            retry_after: advice.retry_after_ms.map(Duration::from_millis),
+            code: advice.code,
+            message: advice.message,
+        })
+    }
+
+    pub fn error_advisor(&self) -> ProviderErrorAdvisor {
+        let runtime = self.clone();
+        Arc::new(move |context: &ProviderErrorContext| runtime.advise_failure(context))
     }
 }

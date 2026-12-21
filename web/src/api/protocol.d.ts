@@ -177,6 +177,11 @@ export interface PluginCatalog {
   notes?: string[];
 }
 
+export interface PluginCallReply {
+  output: string;
+  isError: boolean;
+}
+
 export interface WorkbenchDraft {
   slug: string;
   name: string;

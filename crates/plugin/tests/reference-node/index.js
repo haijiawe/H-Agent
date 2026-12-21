@@ -133,6 +133,8 @@ function handleInitialize(id, params) {
       providers: true,
       providerAuth: true,
       providerMiddleware: true,
+      providerModels: true,
+      providerRetry: true,
     },
   });
 }
@@ -297,6 +299,13 @@ function handleProviderRequest(id, method, params) {
         return failRequest(id, INVALID_PARAMS, 'no account named ' + JSON.stringify(record.account));
       }
       return reply(id, { activeAccount: 'default' });
+    case 'providers/models/list':
+      return reply(id, {
+        models: [
+          { id: 'echo-1', name: 'Echo 1' },
+          { id: 'echo-2', name: 'Echo 2' },
+        ],
+      });
     case 'providers/request/prepare':
       if (typeof record.model !== 'string' || (record.phase !== 'chat' && record.phase !== 'models')) {
         return failRequest(id, INVALID_PARAMS, 'providers/request/prepare needs model and phase');
@@ -307,6 +316,23 @@ function handleProviderRequest(id, method, params) {
         baseUrl: 'https://example.com/v1',
         headers: { 'X-Echo-Plugin': '1' },
       });
+    case 'providers/request/failure':
+      if (
+        typeof record.model !== 'string' ||
+        (record.phase !== 'chat' && record.phase !== 'models') ||
+        typeof record.status !== 'number'
+      ) {
+        return failRequest(id, INVALID_PARAMS, 'providers/request/failure needs model, phase and status');
+      }
+      if (record.status === 418) {
+        return reply(id, {
+          retryable: true,
+          retryAfterMs: 1500,
+          code: 'echo_teapot',
+          message: 'the echo endpoint asks for one retry after a teapot',
+        });
+      }
+      return reply(id, {});
     default:
       return failRequest(id, METHOD_NOT_FOUND, 'no method named ' + JSON.stringify(method));
   }
@@ -335,7 +361,9 @@ function handleMessage(message) {
       case 'providers/auth/complete':
       case 'providers/accounts/list':
       case 'providers/accounts/select':
+      case 'providers/models/list':
       case 'providers/request/prepare':
+      case 'providers/request/failure':
         return handleProviderRequest(message.id, method, message.params);
       case 'hooks/run':
         return handleHook(message.id, message.params);

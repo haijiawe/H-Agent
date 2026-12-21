@@ -810,9 +810,7 @@ impl Server {
             (3, "POST") if segments[2] == "disable" => {
                 self.handle_plugin_toggle(request, segments[1], false)
             }
-            (3, "POST") if segments[2] == "call" => {
-                self.handle_plugin_call(request, segments[1])
-            }
+            (3, "POST") if segments[2] == "call" => self.handle_plugin_call(request, segments[1]),
             (1, _) => Err(method_not_allowed("GET")),
             (2, _) | (3, _) => Err(method_not_allowed("POST")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),

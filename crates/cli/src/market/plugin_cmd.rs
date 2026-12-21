@@ -463,6 +463,8 @@ fn start_report(
             "providers": loaded.handshake.capabilities.providers,
             "providerAuth": loaded.handshake.capabilities.provider_auth,
             "providerMiddleware": loaded.handshake.capabilities.provider_middleware,
+            "providerModels": loaded.handshake.capabilities.provider_models,
+            "providerRetry": loaded.handshake.capabilities.provider_retry,
         },
         "tools": tools,
         "toolSpecs": specs,
@@ -499,7 +501,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
             );
             let _ = writeln!(
                 stdout,
-                "  tools:{}  prompts:{}  hooks:{}  providers:{}  providerAuth:{}  providerMiddleware:{}",
+                "  tools:{}  prompts:{}  hooks:{}  providers:{}  providerAuth:{}  providerMiddleware:{}  providerModels:{}  providerRetry:{}",
                 if loaded.handshake.capabilities.tools {
                     String::new()
                 } else {
@@ -526,6 +528,16 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
                     " (none)"
                 },
                 if loaded.handshake.capabilities.provider_middleware {
+                    ""
+                } else {
+                    " (none)"
+                },
+                if loaded.handshake.capabilities.provider_models {
+                    ""
+                } else {
+                    " (none)"
+                },
+                if loaded.handshake.capabilities.provider_retry {
                     ""
                 } else {
                     " (none)"
@@ -674,7 +686,7 @@ fn providers(
         Ok(loaded) => loaded,
         Err(err) => return fail(stderr, &format!("h-agent plugin: load {name:?}: {err}")),
     };
-    let specs = match host.providers(&name) {
+    let mut specs = match host.providers(&name) {
         Ok(specs) => specs,
         Err(err) => {
             return fail(
@@ -687,6 +699,24 @@ fn providers(
             )
         }
     };
+    if loaded.handshake.capabilities.provider_models {
+        for spec in &mut specs {
+            match host.provider_models(&name, &spec.id) {
+                Ok(catalog) => spec.models = catalog.models,
+                Err(err) => {
+                    return fail(
+                        stderr,
+                        &format!(
+                            "h-agent plugin: models {name:?} {}: {} ({})",
+                            spec.id,
+                            err.message(),
+                            err.code()
+                        ),
+                    )
+                }
+            }
+        }
+    }
     if opt.json {
         return crate::write_json(
             stdout,
@@ -749,7 +779,7 @@ fn sync_providers(
             &format!("h-agent plugin: {name:?} does not declare the providers capability"),
         );
     }
-    let specs = match host.providers(&name) {
+    let mut specs = match host.providers(&name) {
         Ok(specs) => specs,
         Err(err) => {
             return fail(
@@ -762,6 +792,24 @@ fn sync_providers(
             )
         }
     };
+    if loaded.handshake.capabilities.provider_models {
+        for spec in &mut specs {
+            match host.provider_models(&name, &spec.id) {
+                Ok(catalog) => spec.models = catalog.models,
+                Err(err) => {
+                    return fail(
+                        stderr,
+                        &format!(
+                            "h-agent plugin: models {name:?} {}: {} ({})",
+                            spec.id,
+                            err.message(),
+                            err.code()
+                        ),
+                    )
+                }
+            }
+        }
+    }
     if specs.is_empty() {
         let _ = writeln!(
             stdout,
@@ -1369,6 +1417,8 @@ mod tests {
                     providers: false,
                     provider_auth: false,
                     provider_middleware: false,
+                    provider_models: false,
+                    provider_retry: false,
                 },
             },
         };

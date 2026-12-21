@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+pub use h_agent_protocol::PluginCallReply;
 use h_agent_protocol::{
     PluginCatalog, WorkbenchDetail, WorkbenchDraft, WorkbenchInfo, WorkbenchPluginsConfig,
     WorkbenchPluginsDraft,
@@ -116,15 +117,6 @@ pub struct PluginCallRequest {
     pub tool: String,
     #[serde(default)]
     pub arguments: serde_json::Value,
-}
-
-/// The plugin's own answer to one tool call. `isError` is a tool that ran and
-/// reported a problem; transport or lifecycle failures arrive as HTTP errors.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginCallReply {
-    pub output: String,
-    pub is_error: bool,
 }
 
 /// Why a control action could not answer.

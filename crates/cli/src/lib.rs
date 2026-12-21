@@ -810,16 +810,18 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         .map(|provider| provider.api_key_env.trim().to_string())
         .filter(|name| !name.is_empty());
     let plugin_managed = custom.is_some_and(|provider| provider.auth.trim() == "plugin");
+    let mut plugin_error_advisor: Option<h_agent_llm::ProviderErrorAdvisor> = None;
     let plugin_preparer: Option<h_agent_llm::RequestPreparer> = if plugin_managed {
         let provider = custom.expect("plugin-managed custom provider");
-        Some(
-            match crate::pluginprovider::PluginProviderRuntime::new(cfg, provider) {
-                Ok(runtime) => runtime.preparer(),
-                Err(message) => std::sync::Arc::new(move |_: &h_agent_llm::RequestPrepContext| {
-                    Err(message.clone())
-                }),
-            },
-        )
+        match crate::pluginprovider::PluginProviderRuntime::new(cfg, provider) {
+            Ok(runtime) => {
+                plugin_error_advisor = Some(runtime.error_advisor());
+                Some(runtime.preparer())
+            }
+            Err(message) => Some(std::sync::Arc::new(
+                move |_: &h_agent_llm::RequestPrepContext| Err(message.clone()),
+            )),
+        }
     } else {
         None
     };
@@ -838,6 +840,7 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         ca_file: cfg.ca_file.as_deref().map(PathBuf::from),
         cache,
         request_preparer: plugin_preparer,
+        error_advisor: plugin_error_advisor,
         api_key_provider: if plugin_managed {
             None
         } else if let Some(name) = custom_key_env {
