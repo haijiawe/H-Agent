@@ -100,7 +100,7 @@ agent <command> [flags]
 | `h-agent job kill <id> [flags]` | — | stdout 上的 kill 请求行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job stop [flags]` | — | stdout 上的停止行或 JSON | `0`、`1` 或 `2` |
 | `h-agent job prune [flags]` | — | stdout 上的清理结果或 JSON | `0`、`1` 或 `2` |
-| `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出或 doctor 报告 | `0`、`1` 或 `2` |
+| `h-agent plugin <command>` | — | stdout 上生成的骨架、清单列举、握手、工具输出、doctor 报告或导入摘要 | `0`、`1` 或 `2` |
 | `h-agent source <command>` | — | stdout 上暂存/验证/提升的状态或回滚摘要 | `0`、`1` 或 `2` |
 | `h-agent expert <command>` | — | stdout 上的名册表格、一条提示词或 JSON | `0`、`1` 或 `2` |
 | `h-agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
@@ -2350,6 +2350,9 @@ usage: h-agent plugin <command> [flags]
 commands:
   new <name>           write a working plugin skeleton under the plugin root
   dev <name>           watch the plugin directory and restart on file changes
+  import <path>        import a plugin written for another agent (H-Agent
+                       native, Agent Plugins/Codex, Claude Code, Gemini CLI,
+                       or the declarative parts of a DSH/Cordis bundle)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2368,7 +2371,11 @@ flags:
   --once               let `dev` handshake once, print, and exit
   --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
-  --force              let `new` replace a directory that already exists
+  --as <name>          install an imported plugin under this H-Agent name
+  --dry-run            let `import` report what it would do without writing
+  --force              let `new`/`import` replace a directory that already
+                       exists (for `import`, only a directory created by an
+                       earlier import)
   -h, --help           this message
 ```
 
@@ -2389,8 +2396,9 @@ flags:
 
 ### 哪些子命令会拉起进程
 
-`start`、`call` 与 `dev` 会 spawn 插件。`list`、`doctor` 与 `new` 不会：一个为了描述而跑遍每个已安装
-插件的列举，等于一个执行了操作者只想看看的代码的列举。`doctor` 用 `<program> --version` 探测
+`start`、`call` 与 `dev` 会 spawn 插件。`list`、`doctor`、`new` 与 `import` 不会：一个为了描述而跑遍每个已安装
+插件的列举，等于一个执行了操作者只想看看的代码的列举。`import` 只读取文件并写出转换后的包，
+不会运行源包里的任何东西。`doctor` 用 `<program> --version` 探测
 解释器，那是对*解释器*的一次 spawn，从不是对插件的。`dev --once` 启动一代、打印握手后停止；
 不带 `--once` 的 `dev` 在监听目录期间保持该子进程存活。
 
@@ -2467,9 +2475,46 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 **或者**出现在某个模式的 `WORKBENCH.md` 的 `plugins:` 列表里，就会在对应范围启用。这两件事实
 都作为后续步骤打印出来，因为从文件里看不出任何一件。
 
+### `import`
+
+把一个面向其它编码 agent 的插件目录导入 H-Agent 的原生扩展目录。导入过程不会执行源包里的
+任何代码。
+
+| 识别的格式 | 导入内容 |
+| --- | --- |
+| H-Agent 原生（`plugin.json` 含 `runtime` 与 `entry`/`command`） | 整目录原样复制并用 `h_agent_plugin::manifest::read` 校验；清单名就是身份，因此拒绝 `--as` 改名 |
+| Agent Plugins 1.0 / OpenAI Codex（`plugin.json` 或 `.codex-plugin/plugin.json`、`skills/`、`mcp.json`/`.mcp.json`、`hooks/hooks.json`） | 技能、清单声明的 context、MCP 服务器、command 钩子 |
+| Claude Code（`.claude-plugin/plugin.json`，或自动发现的 `commands/`、`agents/`、`skills/`、`hooks/hooks.json`、`.mcp.json`） | 技能复制到 `<dataDir>/skills/`；`commands/*.md` 与 `agents/*.md` 转为生成技能（`<plugin>-cmd-*`、`<plugin>-agent-*`）；MCP 与钩子 |
+| Gemini CLI（`gemini-extension.json`） | `contextFileName`（默认 `GEMINI.md`）作为适配器 context 提示词；`commands/**/*.toml` 转为技能；导入 `skills/`、`agents/` 与内联 `mcpServers`（含 `httpUrl`）；`excludeTools` 报告为不可迁移 |
+| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.client` 或 `dsh.server`） | 只导入声明式资产（技能、命令、agent、context、MCP、钩子）；报告标记 `partial: true`，并警告进程内 Cordis 运行时模块不能在 H-Agent 中执行 |
+
+落盘位置：插件目录在 `<pluginRoot>/<name>/`（非原生布局会生成 Node 适配器的 `plugin.json`，
+原有清单若存在则保留为 `.h-agent-upstream-plugin.json`）；生成或复制的技能在
+`<dataDir>/skills/`——目录名与 `SKILL.md` 的 `name:` 都会改写为 `<plugin>-<skill>`，避免两个包
+互相遮蔽；所有格式都支持清单里的 `commands` / `agents` 路径字段（字符串或路径列表，单文件或目录）。
+MCP 服务器合并进 `config.json` 的 `mcp.servers`，名字固定加 `<plugin>-`
+前缀（SSE 传输与未解析的 `${...}` 占位符被跳过）。`.h-agent-import.json` 标记记录来源、拥有的
+技能、MCP 服务器名与钩子，后续 `--force` 只替换导入器自己拥有的内容。同名的手写技能、非导入
+创建的插件目录、或不属于此前导入的已有 MCP 名会被拒绝或跳过，而不是覆盖。
+
+钩子只映射到 H-Agent 插件协议支持的三个阶段：`PreToolUse -> before_tool`、
+`PostToolUse -> after_tool`、`UserPromptSubmit -> before_turn`（只能追加 context；适配器会警告
+无法阻断一轮）。其它事件与非 command 钩子条目记入 `skipped`。源目录复制有 5000 文件 / 128 MiB
+上限，并拒绝符号链接。
+
+`--dry-run` 只做规划与报告，不写插件目录、技能和 `config.json`。`--as <name>` 为非原生布局
+覆盖派生名。`--force` 只替换此前由 `plugin import` 创建的目录，且在任一提交步骤失败时回滚
+插件目录、技能目录与配置 patch；新版本不再提供的已拥有技能会被清理，重复的钩子文档只计一次。
+
+带 `--json` 时 stdout 是一个对象：
+`{source, name, version, description, pluginDir, dryRun, partial, skills,
+mcpServers, hooks, context, skipped, warnings}`。
+
 ### stdout / stderr
 
-stdout 承载列举、握手、工具输出、doctor 报告，或者 `new` 写了什么。诊断去 stderr。带 `--json`
+stdout 承载列举、握手、工具输出、doctor 报告、`new` 写了什么，或者 `import` 规划/安装了
+什么。`import` 的 warning 与 skipped 项在文本模式下走 stderr，在 `--json` 模式下包含在 JSON
+对象里。诊断去 stderr。带 `--json`
 时，一次性命令的 stdout 是一个 JSON 值（`new` 输出 `{name, runtime, directory, files, ui}`，其中
 `files` 已排序）；`dev --json` 是逐行 JSON，每行一个事件。
 

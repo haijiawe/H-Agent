@@ -107,7 +107,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent job kill <id> [flags]` | — | a kill request line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job stop [flags]` | — | a stopped line or JSON on stdout | `0`, `1` or `2` |
 | `h-agent job prune [flags]` | — | a prune summary or JSON on stdout | `0`, `1` or `2` |
-| `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output or a doctor report on stdout | `0`, `1` or `2` |
+| `h-agent plugin <command>` | — | a generated skeleton, a manifest listing, a handshake, tool output, a doctor report or an import summary on stdout | `0`, `1` or `2` |
 | `h-agent source <command>` | — | staging/verification/promotion status or a rollback summary on stdout | `0`, `1` or `2` |
 | `h-agent expert <command>` | — | a roster table, one prompt, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
@@ -2806,6 +2806,9 @@ usage: h-agent plugin <command> [flags]
 commands:
   new <name>           write a working plugin skeleton under the plugin root
   dev <name>           watch the plugin directory and restart on file changes
+  import <path>        import a plugin written for another agent (H-Agent
+                       native, Agent Plugins/Codex, Claude Code, Gemini CLI,
+                       or the declarative parts of a DSH/Cordis bundle)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2824,7 +2827,11 @@ flags:
   --once               let `dev` handshake once, print, and exit
   --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
-  --force              let `new` replace a directory that already exists
+  --as <name>          install an imported plugin under this H-Agent name
+  --dry-run            let `import` report what it would do without writing
+  --force              let `new`/`import` replace a directory that already
+                       exists (for `import`, only a directory created by an
+                       earlier import)
   -h, --help           this message
 ```
 
@@ -2849,9 +2856,10 @@ normal case (nothing installed yet) and is not an error.
 
 ### Which subcommands start a process
 
-`start`, `call` and `dev` spawn the plugin. `list`, `doctor` and `new` do not: a listing
+`start`, `call` and `dev` spawn the plugin. `list`, `doctor`, `new` and `import` do not: a listing
 that ran every installed plugin to describe it would be a listing that executes
-code the operator only wanted to inspect. `doctor` probes interpreters with
+code the operator only wanted to inspect. `import` reads files and writes the
+converted package without running anything from the source package. `doctor` probes interpreters with
 `<program> --version`, which is a spawn of the *interpreter*, never of a plugin.
 `dev --once` starts one generation, prints its handshake, and stops it again;
 `dev` without `--once` keeps that child alive while it watches the directory.
@@ -2946,10 +2954,58 @@ appears in `plugins.enabled` in `config.json` **or** in a mode's `plugins:` list
 in `WORKBENCH.md`. Both facts are printed as next steps, because neither is obvious
 from the files.
 
+### `import`
+
+Imports a plugin directory written for another coding agent into H-Agent's
+native extension directories. Nothing in the source package is executed during
+import.
+
+| Layout recognized | What is imported |
+| --- | --- |
+| H-Agent native (`plugin.json` with `runtime` and `entry`/`command`) | the directory is copied as-is and validated with `h_agent_plugin::manifest::read`; `--as` is refused because the manifest name is the identity |
+| Agent Plugins 1.0 / OpenAI Codex (`plugin.json` or `.codex-plugin/plugin.json`, `skills/`, `mcp.json`/`.mcp.json`, `hooks/hooks.json`) | skills, manifest-declared context, MCP servers, command hooks |
+| Claude Code (`.claude-plugin/plugin.json` or auto-discovered `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`) | skills copied under `<dataDir>/skills/`; `commands/*.md` and `agents/*.md` converted to generated skills (`<plugin>-cmd-*`, `<plugin>-agent-*`); MCP servers and hooks |
+| Gemini CLI (`gemini-extension.json`) | `contextFileName` (default `GEMINI.md`) as an adapter context prompt; `commands/**/*.toml` converted to skills; `skills/`, `agents/` and inline `mcpServers` (including `httpUrl`) imported; `excludeTools` reported as not transferable |
+| DSH / Cordis (`package.json` with `dsh.bundle`, `dsh.client` or `dsh.server`) | only declarative assets (skills, commands, agents, context, MCP, hooks) are imported; the report sets `partial: true` and warns that in-process Cordis runtime modules cannot execute in H-Agent |
+
+Install layout: the plugin directory goes under `<pluginRoot>/<name>/`
+(non-native layouts receive a generated `plugin.json` with a Node adapter and
+the original manifest, when present, is kept as `.h-agent-upstream-plugin.json`);
+generated or copied skills go under `<dataDir>/skills/` — the directory and the
+`SKILL.md` `name:` are rewritten to `<plugin>-<skill>` so two packages cannot
+shadow each other. `commands` and `agents` may also be declared as a path string
+or path list in the manifest (single file or directory) for every layout. MCP
+servers are merged into `mcp.servers` in `config.json` with names prefixed by
+`<plugin>-` (SSE transport and unresolved `${...}` placeholders are skipped). A marker
+`.h-agent-import.json` records the source, owned skills, MCP server names and
+hooks; it is what lets a later `--force` replace only what the importer owns.
+A hand-written skill with the same name, an unowned plugin directory, or an
+existing MCP name not owned by an earlier import is refused or skipped rather
+than overwritten.
+
+Hooks map only to the three H-Agent plugin phases: `PreToolUse -> before_tool`,
+`PostToolUse -> after_tool`, `UserPromptSubmit -> before_turn` (append context
+only; the adapter warns that it cannot block a turn). Other events and
+non-command hook entries are reported in `skipped`. The source tree is copied
+with a bound of 5000 files / 128 MiB and symbolic links are refused.
+
+`--dry-run` plans and reports without writing the plugin directory, skills or
+`config.json`. `--as <name>` overrides the derived name for non-native layouts.
+`--force` replaces a directory previously created by `plugin import`, rolling
+back the plugin, skills and config patch if any commit step fails; owned skills
+dropped by the new version are removed, and duplicate hook documents are
+counted once.
+
+With `--json`, stdout is one object:
+`{source, name, version, description, pluginDir, dryRun, partial, skills,
+mcpServers, hooks, context, skipped, warnings}`.
+
 ### stdout / stderr
 
-stdout carries the listing, the handshake, the tool output, the doctor report, or
-what `new` wrote. Diagnostics go to stderr. With `--json`, stdout is one JSON
+stdout carries the listing, the handshake, the tool output, the doctor report,
+what `new` wrote, or what `import` planned/installed. Warnings and skipped items
+from `import` go to stderr in text mode and inside the JSON object in `--json`
+mode. Diagnostics go to stderr. With `--json`, stdout is one JSON
 value for one-shot commands (`new` emits `{name, runtime, directory, files, ui}`
 with `files` sorted); `dev --json` is newline-delimited JSON with one event per
 line.

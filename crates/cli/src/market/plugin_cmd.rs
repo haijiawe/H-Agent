@@ -37,6 +37,9 @@ listing a directory must never run the code in it.
 commands:
   new <name>           write a working plugin skeleton under the plugin root
   dev <name>           watch the plugin directory and restart on file changes
+  import <path>        import a plugin written for another agent (H-Agent
+                       native, Agent Plugins/Codex, Claude Code, Gemini CLI,
+                       or the declarative parts of a DSH/Cordis bundle)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -70,7 +73,9 @@ flags:
   --once               let `dev` handshake once, print, and exit
   --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
-  --force              let `new` replace a directory that already exists
+  --as <name>          install an imported plugin under this H-Agent name
+  --dry-run            let `import` report what it would do without writing
+  --force              let `new`/`import` replace a directory that already exists
   --sandboxed          start/call run the plugin under the OS sandbox according
                        to its manifest permissions (environment isolation always)
   -h, --help           this message
@@ -98,6 +103,7 @@ const VALUE_FLAGS: &[&str] = &[
     "runtime",
     "description",
     "interval",
+    "as",
 ];
 
 #[derive(Debug, Default)]
@@ -112,7 +118,9 @@ struct Options {
     runtime: String,
     description: String,
     interval: u64,
+    rename: String,
     force: bool,
+    dry_run: bool,
     ui: bool,
     once: bool,
     sandboxed: bool,
@@ -136,6 +144,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match command.as_str() {
         "new" => new_plugin(&opt, &reordered, stdout, stderr),
         "dev" => dev(&opt, &reordered, stdout, stderr),
+        "import" => import_plugin(&opt, &reordered, stdout, stderr),
         "list" => list(&opt, stdout, stderr),
         "start" => start(&opt, &reordered, stdout, stderr),
         "stop" => stop(&opt, &reordered, stdout, stderr),
@@ -168,7 +177,9 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "code" => opt.code = parser.value(&flag)?,
             "runtime" => opt.runtime = parser.value(&flag)?,
             "description" => opt.description = parser.value(&flag)?,
+            "as" => opt.rename = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
+            "dry-run" if flag.inline.is_none() => opt.dry_run = true,
             "ui" if flag.inline.is_none() => opt.ui = true,
             "once" if flag.inline.is_none() => opt.once = true,
             "sandboxed" if flag.inline.is_none() => opt.sandboxed = true,
@@ -291,6 +302,88 @@ fn load_plugin(
     }
     host.load_with(name, options)
         .map_err(|error| error.message().to_string())
+}
+
+/// `import`: bring a plugin written for another agent into H-Agent's native
+/// plugin, skill and MCP directories.
+fn import_plugin(
+    opt: &Options,
+    args: &[String],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(path) = crate::positional::positional(args, "import", VALUE_FLAGS)
+        .first()
+        .map(|value| (*value).to_string())
+    else {
+        return usage_error(stderr, "import needs a plugin directory");
+    };
+    let plugin_root = match root_of(opt) {
+        Ok(root) => root,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let data_dir = match data_dir_of(opt) {
+        Ok(dir) => dir,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {}", err.message())),
+    };
+    let config_path = match crate::configio::config_path() {
+        Ok(path) => path,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {err}")),
+    };
+    let options = crate::pluginimport::ImportOptions {
+        source: PathBuf::from(&path),
+        plugin_root,
+        data_dir,
+        config_path,
+        name_override: opt.rename.clone(),
+        force: opt.force,
+        dry_run: opt.dry_run,
+    };
+    let report = match crate::pluginimport::import_plugin(&options) {
+        Ok(report) => report,
+        Err(err) => return fail(stderr, &format!("h-agent plugin: {err}")),
+    };
+    if opt.json {
+        return crate::write_json(stdout, stderr, "plugin import", &report);
+    }
+    let verb = if report.dry_run {
+        "would import"
+    } else {
+        "imported"
+    };
+    let _ = writeln!(
+        stdout,
+        "{verb} {} plugin {:?} {} into {}",
+        report.source, report.name, report.version, report.plugin_dir
+    );
+    if !report.skills.is_empty() {
+        let _ = writeln!(stdout, "  skills: {}", report.skills.join(", "));
+    }
+    if !report.mcp_servers.is_empty() {
+        let _ = writeln!(stdout, "  mcp: {}", report.mcp_servers.join(", "));
+    }
+    if !report.hooks.is_empty() {
+        let _ = writeln!(stdout, "  hooks: {}", report.hooks.join(", "));
+    }
+    if let Some(context) = &report.context {
+        let _ = writeln!(stdout, "  context: {context}");
+    }
+    for warning in &report.warnings {
+        let _ = writeln!(stderr, "h-agent plugin import: warning: {warning}");
+    }
+    for skipped in &report.skipped {
+        let _ = writeln!(stderr, "h-agent plugin import: skipped: {skipped}");
+    }
+    if report.dry_run {
+        let _ = writeln!(stdout, "dry run: nothing was written");
+    } else {
+        let _ = writeln!(
+            stdout,
+            "next: restart `h-agent web` or start a new session, then check `h-agent plugin list`, \
+             `h-agent skill list` and `h-agent mcp list`"
+        );
+    }
+    EXIT_OK
 }
 
 /// `new`: write a plugin, then say what to do with it.
@@ -1603,12 +1696,16 @@ mod tests {
 
     #[test]
     fn the_usage_names_every_command() {
-        for command in ["new", "dev", "list", "start", "stop", "call", "doctor"] {
+        for command in [
+            "new", "dev", "import", "list", "start", "stop", "call", "doctor",
+        ] {
             assert!(USAGE.contains(command), "usage must name {command}");
         }
         for flag in [
             "--runtime",
             "--description",
+            "--as",
+            "--dry-run",
             "--force",
             "--interval",
             "--once",
