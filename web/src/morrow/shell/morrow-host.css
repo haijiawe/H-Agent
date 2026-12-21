@@ -2766,10 +2766,10 @@ body.mo-host-resizing-float * {
 .mo-host-canvas-tray {
   position: fixed;
   bottom: 12px;
-  left: 50%;
+  left: 12px;
   z-index: 36;
   display: flex;
-  max-width: calc(100vw - 32px);
+  max-width: min(420px, calc(100vw - 24px));
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -2777,7 +2777,6 @@ body.mo-host-resizing-float * {
   border-radius: var(--r-sm);
   background: var(--bg-elev);
   box-shadow: 0 12px 32px rgb(0 0 0 / 42%);
-  transform: translateX(-50%);
   overflow-x: auto;
 }
 
@@ -3123,6 +3122,10 @@ body.mo-host-resizing-float * {
   font-size: 9px;
 }
 
+.mo-layout-canvas-item-state:empty {
+  display: none;
+}
+
 .mo-layout-canvas-palette {
   display: flex;
   flex-direction: column;
@@ -3210,6 +3213,38 @@ body.mo-host-resizing-float * {
   outline: none;
 }
 
+.mo-layout-advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  color: var(--text-2);
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mo-layout-advanced-toggle:hover,
+.mo-layout-advanced-toggle:focus-visible {
+  color: var(--gold-bright);
+  outline: none;
+}
+
+.mo-layout-advanced-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mo-layout-advanced-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .mo-layout-snap-section {
   display: flex;
   flex-direction: column;
@@ -3267,6 +3302,8 @@ body.mo-host-resizing-float * {
 
   .mo-host-canvas-tray {
     bottom: 8px;
+    left: 8px;
+    max-width: calc(100vw - 16px);
   }
 }
 

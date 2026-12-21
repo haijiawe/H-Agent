@@ -50,6 +50,8 @@ export const ZH_MORROW: Record<string, string> = {
   "morrow.host.panelPosition": "面板位置",
   "morrow.host.positionSkeleton": "面板位置骨架",
   "morrow.host.layoutStudio": "布局与位置",
+  "morrow.host.advanced": "高级",
+  "morrow.host.resetDefault": "恢复默认",
   "morrow.host.layoutStudioLead": "拖放、拼接或进入自由画布，像桌面一样摆放每个面板",
   "morrow.host.layoutMode": "布局模式",
   "morrow.host.layoutModeHint": "停靠工作台适合固定分栏；自由画布不受栏位限制",

@@ -161,6 +161,7 @@ export function LayoutStudio({
   const [importText, setImportText] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [exportCopied, setExportCopied] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasMode = layout.mode === 'canvas';
   const viewportWidth = viewport?.width ?? ((typeof window === 'undefined' ? 1280 : window.innerWidth) || 1280);
@@ -627,7 +628,6 @@ export function LayoutStudio({
                           <span />
                           <span />
                           <span />
-                          <em>{window.width} × {window.height}</em>
                         </div>
                       </div>
                     );
@@ -660,7 +660,7 @@ export function LayoutStudio({
                           ? ui('morrow.host.minimized')
                           : window.maximized === true
                             ? ui('morrow.host.maximized')
-                            : `${String(window.width)}×${String(window.height)}`}
+                            : ''}
                         {window.locked === true ? ' · ' + ui('morrow.host.locked') : ''}
                       </span>
                     </button>
@@ -833,6 +833,16 @@ export function LayoutStudio({
                       </button>
                     ))}
                   </div>
+                  <div className="mo-layout-window-controls" role="group" aria-label={ui('morrow.host.windowActions')}>
+                    <button
+                      type="button"
+                      className="mo-layout-mini-btn"
+                      data-testid="layout-close-window"
+                      onClick={() => onPlace(selectedId, 'closed')}
+                    >
+                      {ui('morrow.host.closeWindow')}
+                    </button>
+                  </div>
                 </div>
               )
             ) : (
@@ -879,111 +889,7 @@ export function LayoutStudio({
               </div>
             ) : null}
 
-            {placement === 'float' && selectedFloat !== null ? (
-              <div className="mo-layout-float-editor" data-testid="layout-float-editor">
-                <div className="mo-layout-inspector-row">
-                  <span className="mo-pos-section-label">{ui('morrow.host.floatingGeometry')}</span>
-                  <button type="button" className="mo-layout-mini-btn" onClick={centerFloat}>
-                    {ui('morrow.host.centerFloat')}
-                  </button>
-                </div>
-                <div className="mo-layout-window-controls" role="group" aria-label={ui('morrow.host.windowActions')}>
-                  {selectedFloat.minimized === true ? (
-                    <button
-                      type="button"
-                      className="mo-layout-mini-btn"
-                      data-testid="layout-float-restore"
-                      onClick={() => onRestoreFloat(selectedId)}
-                    >
-                      {ui('morrow.host.restoreWindow')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="mo-layout-mini-btn"
-                      data-testid="layout-float-minimize"
-                      onClick={() => onMinimizeFloat(selectedId)}
-                    >
-                      {ui('morrow.host.minimize')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="mo-layout-mini-btn"
-                    data-testid="layout-float-maximize"
-                    aria-pressed={selectedFloat.maximized === true}
-                    onClick={() => onMaximizeFloat(selectedId)}
-                  >
-                    {selectedFloat.maximized === true ? ui('morrow.host.restoreWindow') : ui('morrow.host.maximize')}
-                  </button>
-                  <button
-                    type="button"
-                    className={'mo-layout-mini-btn' + (selectedFloat.locked === true ? ' is-active' : '')}
-                    data-testid="layout-float-lock"
-                    aria-pressed={selectedFloat.locked === true}
-                    onClick={() => onLockFloat(selectedId)}
-                  >
-                    {selectedFloat.locked === true ? ui('morrow.host.unlock') : ui('morrow.host.lock')}
-                  </button>
-                  <button
-                    type="button"
-                    className="mo-layout-mini-btn"
-                    data-testid="layout-float-front"
-                    onClick={() => onFloatToFront(selectedId)}
-                  >
-                    {ui('morrow.host.bringFront')}
-                  </button>
-                  <button
-                    type="button"
-                    className="mo-layout-mini-btn"
-                    data-testid="layout-float-back"
-                    onClick={() => onFloatToBack(selectedId)}
-                  >
-                    {ui('morrow.host.sendBack')}
-                  </button>
-                  <button
-                    type="button"
-                    className="mo-layout-mini-btn"
-                    data-testid="layout-close-window"
-                    onClick={() => onPlace(selectedId, 'closed')}
-                  >
-                    {ui('morrow.host.closeWindow')}
-                  </button>
-                </div>
-                <div className="mo-layout-geometry-grid">
-                  {(
-                    [
-                      { key: 'x', field: 'x', label: ui('morrow.host.floatX') },
-                      { key: 'y', field: 'y', label: ui('morrow.host.floatY') },
-                      { key: 'w', field: 'width', label: ui('morrow.host.floatW') },
-                      { key: 'h', field: 'height', label: ui('morrow.host.floatH') },
-                    ] as const
-                  ).map((field) => {
-                    const value = selectedFloat[field.field];
-                    return (
-                      <label className="mo-layout-geometry-field" key={field.key}>
-                        <span>{field.label}</span>
-                        <input
-                          type="number"
-                          data-testid={'layout-float-' + field.key}
-                          value={value}
-                          disabled={selectedFloat.locked === true}
-                          onChange={(event) => {
-                            const next = Number(event.target.value);
-                            if (!Number.isFinite(next)) return;
-                            adjustFloat({ [field.field]: next });
-                          }}
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="mo-layout-hint">
-                  {selectedFloat.locked === true ? ui('morrow.host.windowLockedHint') : ui('morrow.host.floatHint')}
-                </p>
-              </div>
-            ) : null}
-          </section>
+            </section>
 
           {!canvasMode ? (
           <section className="mo-layout-inspector-section">
@@ -1009,63 +915,17 @@ export function LayoutStudio({
           </section>
           ) : null}
 
-          <section className="mo-layout-inspector-section mo-layout-snap-section">
-            <span className="mo-pos-section-label">{ui('morrow.host.snapSettings')}</span>
-            <label className="mo-layout-snap-row">
-              <input
-                type="checkbox"
-                data-testid="layout-snap-edges"
-                checked={layout.snapEdges}
-                onChange={(event) => onSetSnap(layout.gridSize, event.target.checked)}
-              />
-              <span>{ui('morrow.host.snapEdges')}</span>
-            </label>
-            <label className="mo-layout-snap-row">
-              <span>{ui('morrow.host.snapGrid')}</span>
-              <input
-                type="number"
-                data-testid="layout-grid-size"
-                min={0}
-                max={HOST_GRID_MAX}
-                step={1}
-                value={layout.gridSize}
-                aria-label={ui('morrow.host.snapGrid')}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (!Number.isFinite(next)) return;
-                  onSetSnap(Math.min(HOST_GRID_MAX, Math.max(0, Math.round(next))), layout.snapEdges);
-                }}
-              />
-              <span className="mo-layout-hint">{ui('morrow.host.snapGridUnit')}</span>
-            </label>
-            <p className="mo-layout-hint">{ui('morrow.host.snapHint')}</p>
-          </section>
-
           <section className="mo-layout-inspector-section">
             <div className="mo-layout-inspector-row">
               <span className="mo-pos-section-label">{ui('morrow.host.myLayouts')}</span>
-              <span className="mo-layout-library-actions">
-                <button
-                  type="button"
-                  className="mo-layout-mini-btn"
-                  data-testid="layout-export-toggle"
-                  onClick={exportAndCopy}
-                >
-                  {exportCopied ? ui('morrow.host.copied') : ui('morrow.host.exportLayout')}
-                </button>
-                <button
-                  type="button"
-                  className="mo-layout-mini-btn"
-                  data-testid="layout-import-toggle"
-                  onClick={() => {
-                    setImportOpen((value) => !value);
-                    setExportOpen(false);
-                    setLayoutNotice('');
-                  }}
-                >
-                  {ui('morrow.host.importLayout')}
-                </button>
-              </span>
+              <button
+                type="button"
+                className="mo-layout-mini-btn"
+                data-testid="layout-reset-default"
+                onClick={() => onApplyPreset('general')}
+              >
+                {ui('morrow.host.resetDefault')}
+              </button>
             </div>
             <div className="mo-layout-save-row">
               <input
@@ -1098,50 +958,6 @@ export function LayoutStudio({
             {layoutNotice === '' ? null : (
               <p className="mo-layout-notice" role="status">{layoutNotice}</p>
             )}
-            {exportOpen ? (
-              <div className="mo-layout-transfer">
-                <textarea
-                  readOnly
-                  className="mo-layout-transfer-text"
-                  data-testid="layout-export-text"
-                  value={exportLayoutJson()}
-                  aria-label={ui('morrow.host.exportLayout')}
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-                <span className="mo-layout-hint">{ui('morrow.host.layoutExportHint')}</span>
-              </div>
-            ) : null}
-            {importOpen ? (
-              <div className="mo-layout-transfer">
-                <textarea
-                  className="mo-layout-transfer-text"
-                  data-testid="layout-import-text"
-                  value={importText}
-                  placeholder={ui('morrow.host.importPlaceholder')}
-                  aria-label={ui('morrow.host.importLayout')}
-                  onChange={(event) => {
-                    setImportText(event.target.value);
-                    setLayoutNotice('');
-                  }}
-                />
-                <div className="mo-layout-transfer-actions">
-                  <button type="button" className="mo-layout-save-btn" data-testid="layout-import-submit" onClick={doImport}>
-                    {ui('morrow.host.doImport')}
-                  </button>
-                  <button
-                    type="button"
-                    className="mo-layout-mini-btn"
-                    onClick={() => {
-                      setImportOpen(false);
-                      setImportText('');
-                      setLayoutNotice('');
-                    }}
-                  >
-                    {ui('morrow.host.cancel')}
-                  </button>
-                </div>
-              </div>
-            ) : null}
             {layout.savedLayouts.length === 0 ? (
               <p className="mo-layout-hint">{ui('morrow.host.noSavedLayouts')}</p>
             ) : (
@@ -1177,6 +993,220 @@ export function LayoutStudio({
                 );
               })}
             </div>
+          </section>
+
+          <section className="mo-layout-inspector-section mo-layout-advanced-section">
+            <button
+              type="button"
+              className="mo-layout-advanced-toggle"
+              data-testid="layout-advanced-toggle"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((value) => !value)}
+            >
+              <span>{ui('morrow.host.advanced')}</span>
+              <span aria-hidden="true">{advancedOpen ? '▾' : '▸'}</span>
+            </button>
+            {advancedOpen ? (
+              <div className="mo-layout-advanced-panel" data-testid="layout-advanced-panel">
+                {placement === 'float' && selectedFloat !== null ? (
+                  <div className="mo-layout-float-editor" data-testid="layout-float-editor">
+                    <div className="mo-layout-inspector-row">
+                      <span className="mo-pos-section-label">{ui('morrow.host.floatingGeometry')}</span>
+                      <button type="button" className="mo-layout-mini-btn" onClick={centerFloat}>
+                        {ui('morrow.host.centerFloat')}
+                      </button>
+                    </div>
+                    <div className="mo-layout-window-controls" role="group" aria-label={ui('morrow.host.windowActions')}>
+                      {selectedFloat.minimized === true ? (
+                        <button
+                          type="button"
+                          className="mo-layout-mini-btn"
+                          data-testid="layout-float-restore"
+                          onClick={() => onRestoreFloat(selectedId)}
+                        >
+                          {ui('morrow.host.restoreWindow')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="mo-layout-mini-btn"
+                          data-testid="layout-float-minimize"
+                          onClick={() => onMinimizeFloat(selectedId)}
+                        >
+                          {ui('morrow.host.minimize')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mo-layout-mini-btn"
+                        data-testid="layout-float-maximize"
+                        aria-pressed={selectedFloat.maximized === true}
+                        onClick={() => onMaximizeFloat(selectedId)}
+                      >
+                        {selectedFloat.maximized === true ? ui('morrow.host.restoreWindow') : ui('morrow.host.maximize')}
+                      </button>
+                      <button
+                        type="button"
+                        className={'mo-layout-mini-btn' + (selectedFloat.locked === true ? ' is-active' : '')}
+                        data-testid="layout-float-lock"
+                        aria-pressed={selectedFloat.locked === true}
+                        onClick={() => onLockFloat(selectedId)}
+                      >
+                        {selectedFloat.locked === true ? ui('morrow.host.unlock') : ui('morrow.host.lock')}
+                      </button>
+                      <button
+                        type="button"
+                        className="mo-layout-mini-btn"
+                        data-testid="layout-float-front"
+                        onClick={() => onFloatToFront(selectedId)}
+                      >
+                        {ui('morrow.host.bringFront')}
+                      </button>
+                      <button
+                        type="button"
+                        className="mo-layout-mini-btn"
+                        data-testid="layout-float-back"
+                        onClick={() => onFloatToBack(selectedId)}
+                      >
+                        {ui('morrow.host.sendBack')}
+                      </button>
+                    </div>
+                    <div className="mo-layout-geometry-grid">
+                      {(
+                        [
+                          { key: 'x', field: 'x', label: ui('morrow.host.floatX') },
+                          { key: 'y', field: 'y', label: ui('morrow.host.floatY') },
+                          { key: 'w', field: 'width', label: ui('morrow.host.floatW') },
+                          { key: 'h', field: 'height', label: ui('morrow.host.floatH') },
+                        ] as const
+                      ).map((field) => {
+                        const value = selectedFloat[field.field];
+                        return (
+                          <label className="mo-layout-geometry-field" key={field.key}>
+                            <span>{field.label}</span>
+                            <input
+                              type="number"
+                              data-testid={'layout-float-' + field.key}
+                              value={value}
+                              disabled={selectedFloat.locked === true}
+                              onChange={(event) => {
+                                const next = Number(event.target.value);
+                                if (!Number.isFinite(next)) return;
+                                adjustFloat({ [field.field]: next });
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="mo-layout-hint">
+                      {selectedFloat.locked === true ? ui('morrow.host.windowLockedHint') : ui('morrow.host.floatHint')}
+                    </p>
+                  </div>
+                ) : null}
+
+                <div className="mo-layout-snap-section">
+                  <span className="mo-pos-section-label">{ui('morrow.host.snapSettings')}</span>
+                  <label className="mo-layout-snap-row">
+                    <input
+                      type="checkbox"
+                      data-testid="layout-snap-edges"
+                      checked={layout.snapEdges}
+                      onChange={(event) => onSetSnap(layout.gridSize, event.target.checked)}
+                    />
+                    <span>{ui('morrow.host.snapEdges')}</span>
+                  </label>
+                  <label className="mo-layout-snap-row">
+                    <span>{ui('morrow.host.snapGrid')}</span>
+                    <input
+                      type="number"
+                      data-testid="layout-grid-size"
+                      min={0}
+                      max={HOST_GRID_MAX}
+                      step={1}
+                      value={layout.gridSize}
+                      aria-label={ui('morrow.host.snapGrid')}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        if (!Number.isFinite(next)) return;
+                        onSetSnap(Math.min(HOST_GRID_MAX, Math.max(0, Math.round(next))), layout.snapEdges);
+                      }}
+                    />
+                    <span className="mo-layout-hint">{ui('morrow.host.snapGridUnit')}</span>
+                  </label>
+                  <p className="mo-layout-hint">{ui('morrow.host.snapHint')}</p>
+                </div>
+
+                <div className="mo-layout-advanced-transfer">
+                  <span className="mo-layout-library-actions">
+                    <button
+                      type="button"
+                      className="mo-layout-mini-btn"
+                      data-testid="layout-export-toggle"
+                      onClick={exportAndCopy}
+                    >
+                      {exportCopied ? ui('morrow.host.copied') : ui('morrow.host.exportLayout')}
+                    </button>
+                    <button
+                      type="button"
+                      className="mo-layout-mini-btn"
+                      data-testid="layout-import-toggle"
+                      onClick={() => {
+                        setImportOpen((value) => !value);
+                        setExportOpen(false);
+                        setLayoutNotice('');
+                      }}
+                    >
+                      {ui('morrow.host.importLayout')}
+                    </button>
+                  </span>
+                  {exportOpen ? (
+                    <div className="mo-layout-transfer">
+                      <textarea
+                        readOnly
+                        className="mo-layout-transfer-text"
+                        data-testid="layout-export-text"
+                        value={exportLayoutJson()}
+                        aria-label={ui('morrow.host.exportLayout')}
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                      <span className="mo-layout-hint">{ui('morrow.host.layoutExportHint')}</span>
+                    </div>
+                  ) : null}
+                  {importOpen ? (
+                    <div className="mo-layout-transfer">
+                      <textarea
+                        className="mo-layout-transfer-text"
+                        data-testid="layout-import-text"
+                        value={importText}
+                        placeholder={ui('morrow.host.importPlaceholder')}
+                        aria-label={ui('morrow.host.importLayout')}
+                        onChange={(event) => {
+                          setImportText(event.target.value);
+                          setLayoutNotice('');
+                        }}
+                      />
+                      <div className="mo-layout-transfer-actions">
+                        <button type="button" className="mo-layout-save-btn" data-testid="layout-import-submit" onClick={doImport}>
+                          {ui('morrow.host.doImport')}
+                        </button>
+                        <button
+                          type="button"
+                          className="mo-layout-mini-btn"
+                          onClick={() => {
+                            setImportOpen(false);
+                            setImportText('');
+                            setLayoutNotice('');
+                          }}
+                        >
+                          {ui('morrow.host.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </section>
         </aside>
       </div>

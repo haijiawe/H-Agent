@@ -49,6 +49,8 @@ export const EN_EXTRA_MORROW: Record<string, string> = {
   "morrow.host.panelPosition": "Panel position",
   "morrow.host.positionSkeleton": "Panel position skeleton",
   "morrow.host.layoutStudio": "Layout & position",
+  "morrow.host.advanced": "Advanced",
+  "morrow.host.resetDefault": "Reset to default",
   "morrow.host.layoutStudioLead": "Drag, snap or open the free canvas to arrange every panel like a desktop",
   "morrow.host.layoutMode": "Layout mode",
   "morrow.host.layoutModeHint": "Dock workbench for fixed rails; free canvas removes the slot limits",

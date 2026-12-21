@@ -173,6 +173,15 @@ describe('MorrowHostShell retry prompt', () => {
     expect(view.container.querySelector('[data-testid="panel-position-picker"]')).not.toBeNull();
     expect(view.container.querySelector('[data-testid="layout-zone-right"]')).not.toBeNull();
     expect(view.container.querySelector('[data-testid="layout-zone-float"]')).not.toBeNull();
+    // 高级调试项默认折叠，普通用户层只保留可视化摆放与布局保存。
+    expect(view.container.querySelector('[data-testid="layout-advanced-panel"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-export-toggle"]')).toBeNull();
+    const advancedToggle = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-advanced-toggle"]');
+    if (advancedToggle === null) throw new Error('missing advanced toggle');
+    expect(advancedToggle.getAttribute('aria-expanded')).toBe('false');
+    interact(() => advancedToggle.click());
+    expect(advancedToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(view.container.querySelector('[data-testid="layout-advanced-panel"]')).not.toBeNull();
 
     const api = () => (window as Window & { workspaceHost?: import('./morrowHostLayout').WorkspaceHostApi }).workspaceHost;
     const chip = (id: string) =>
@@ -306,6 +315,12 @@ describe('MorrowHostShell retry prompt', () => {
     interact(() => savedDelete.click());
     expect(api()?.getState().savedLayouts).toHaveLength(0);
     expect(view.container.querySelectorAll('.mo-saved-layout')).toHaveLength(0);
+
+    const resetDefault = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-reset-default"]');
+    if (resetDefault === null) throw new Error('missing reset default button');
+    interact(() => resetDefault.click());
+    expect(api()?.getState().preset).toBe('general');
+    expect(view.container.querySelector('[data-testid="panel-position-picker"]')).toBeNull();
     view.unmount();
   });
 
@@ -880,7 +895,7 @@ describe('MorrowHostShell free canvas', () => {
       interact(() => item.click());
     };
     selectRun();
-    expect(view.container.querySelector('[data-testid="layout-float-editor"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-float-editor"]')).toBeNull();
 
     // Quick left half places the selected window in the left half of the viewport.
     interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-slot-left"]')?.click());
@@ -894,6 +909,9 @@ describe('MorrowHostShell free canvas', () => {
       height: height - 20,
     });
 
+    // 高级调试项默认折叠；展开后才能改吸附、锁定与坐标。
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-advanced-toggle"]')?.click());
+    expect(view.container.querySelector('[data-testid="layout-float-editor"]')).not.toBeNull();
     // Snap settings are editable from the canvas inspector.
     const snapEdges = view.container.querySelector<HTMLInputElement>('[data-testid="layout-snap-edges"]');
     const gridSize = view.container.querySelector<HTMLInputElement>('[data-testid="layout-grid-size"]');
