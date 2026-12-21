@@ -2352,7 +2352,7 @@ commands:
   dev <name>           watch the plugin directory and restart on file changes
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
-                       or the declarative parts of a DSH/Cordis bundle)
+                       or a DSH/Cordis bundle with an out-of-process runtime)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2484,9 +2484,9 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | --- | --- |
 | H-Agent 原生（`plugin.json` 含 `runtime` 与 `entry`/`command`） | 整目录原样复制并用 `h_agent_plugin::manifest::read` 校验；清单名就是身份，因此拒绝 `--as` 改名 |
 | Agent Plugins 1.0 / OpenAI Codex（`plugin.json` 或 `.codex-plugin/plugin.json`、`skills/`、`mcp.json`/`.mcp.json`、`hooks/hooks.json`） | 技能、清单声明的 context、MCP 服务器、command 钩子 |
-| Claude Code（`.claude-plugin/plugin.json`，或自动发现的 `commands/`、`agents/`、`skills/`、`hooks/hooks.json`、`.mcp.json`） | 技能复制到 `<dataDir>/skills/`；`commands/*.md` 与 `agents/*.md` 转为生成技能（`<plugin>-cmd-*`、`<plugin>-agent-*`）；MCP 与钩子 |
-| Gemini CLI（`gemini-extension.json`） | `contextFileName`（默认 `GEMINI.md`）作为适配器 context 提示词；`commands/**/*.toml` 转为技能；导入 `skills/`、`agents/` 与内联 `mcpServers`（含 `httpUrl`）；`excludeTools` 报告为不可迁移 |
-| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.client` 或 `dsh.server`） | 只导入声明式资产（技能、命令、agent、context、MCP、钩子）；报告标记 `partial: true`，并警告进程内 Cordis 运行时模块不能在 H-Agent 中执行 |
+| Claude Code（`.claude-plugin/plugin.json`，或自动发现的 `commands/`、`agents/`、`skills/`、`hooks/hooks.json`、`.mcp.json`） | 技能复制到 `<dataDir>/skills/`；`commands/*.md` 保留为生成技能并提供 `command_<slug>` 工具（参数展开、行内 shell、`allowed-tools`）；`agents/*.md` 转为生成技能（`<plugin>-agent-*`）并保留角色元数据说明；MCP 与钩子 |
+| Gemini CLI（`gemini-extension.json`） | `contextFileName`（默认 `GEMINI.md`）作为适配器 context 提示词；`commands/**/*.toml` 为生成技能加 `command_<slug>` 工具；导入 `skills/`、`agents/` 与内联 `mcpServers`（含 `httpUrl` 和 `includeTools`/`excludeTools`）；`excludeTools` 由适配器强制生效 |
+| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.server` 或 `dsh.client`） | 声明式资产（技能、命令、agent、context、MCP、钩子）加进程外 Cordis 运行时子集：bundle patch YAML（`insert`/`disable`/`remove`），可加载的 Node/JS 模块复制进适配器插件，生成 `cordis_runtime.mjs` 与 `@deepseek-ai/{dsh-tools,cordis,schemastery}` shim；工具、工具守卫、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step` 经 JSON-RPC 桥接；缺失/动态条目或不支持的运行时部分保持 `partial: true` 并给出 warning |
 
 落盘位置：插件目录在 `<pluginRoot>/<name>/`（非原生布局会生成 Node 适配器的 `plugin.json`，
 原有清单若存在则保留为 `.h-agent-upstream-plugin.json`）；生成或复制的技能在
@@ -2497,10 +2497,23 @@ MCP 服务器合并进 `config.json` 的 `mcp.servers`，名字固定加 `<plugi
 技能、MCP 服务器名与钩子，后续 `--force` 只替换导入器自己拥有的内容。同名的手写技能、非导入
 创建的插件目录、或不属于此前导入的已有 MCP 名会被拒绝或跳过，而不是覆盖。
 
-钩子只映射到 H-Agent 插件协议支持的三个阶段：`PreToolUse -> before_tool`、
-`PostToolUse -> after_tool`、`UserPromptSubmit -> before_turn`（只能追加 context；适配器会警告
-无法阻断一轮）。其它事件与非 command 钩子条目记入 `skipped`。源目录复制有 5000 文件 / 128 MiB
-上限，并拒绝符号链接。
+钩子映射到 H-Agent 插件协议支持的三个阶段：`PreToolUse -> before_tool`、
+`PostToolUse -> after_tool`、`UserPromptSubmit -> before_turn`。`before_turn`
+在一轮的 step 0 执行，既可追加 context，也可阻断该轮（`block: true` 加 `reason`；
+step > 0 忽略），与插件协议的 hook payload 一致。同一个 `before_tool` 阶段还负责
+执行 Gemini `excludeTools`（精确、通配及 `run_shell_command(git)` 这类命令前缀）、
+MCP 服务器 `includeTools`/`excludeTools` 过滤（匹配 `mcp__<server>__<tool>`），以及
+命令的 `allowed-tools` 限制（调用该命令的这一轮生效，下一个 `before_turn` 重置）。
+外部命令展开 `$ARGUMENTS`、`$1`..`$9`、`${N}`、插件根占位符和 `` !`cmd` `` 行内
+shell；外部 agent 只保留为角色说明（H-Agent 不能按 agent 切换模型或做每角色工具
+隔离）。其它事件与非 command 钩子条目记入 `skipped`。源目录复制有 5000 文件 /
+128 MiB 上限，并拒绝符号链接。
+
+DSH 运行时兼容是有意为之的子集，不是完整的 Cordis 服务图：只复制可加载的
+Node/JS 模块，未构建的 TypeScript 源不能直接运行；未知 Cordis 服务可能告警或
+在运行时失败；宿主协议没有审批弹窗，因此 DSH `ask` 按 deny 处理；
+`ctx.tools.restrict` 与 `presentAs` 仅告警不生效。导入过程不执行源包，只有安装后
+启动生成的适配器才会加载它。
 
 `--dry-run` 只做规划与报告，不写插件目录、技能和 `config.json`。`--as <name>` 为非原生布局
 覆盖派生名。`--force` 只替换此前由 `plugin import` 创建的目录，且在任一提交步骤失败时回滚

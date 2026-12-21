@@ -1343,14 +1343,65 @@ fn run_before_turn(
     let before = messages[index].content.clone();
     let payload = json!({ "turn": turn, "step": step, "text": before });
     let returned = call_hook(host, plugin, "before_turn", payload)?;
-    match returned.get("text").and_then(|v| v.as_str()) {
-        Some(text) if text != before => {
-            let mut next = messages.to_vec();
-            next[index].content = text.to_string();
-            Ok(h_agent_agent::HookOutcome::Messages(next))
-        }
-        _ => Ok(h_agent_agent::HookOutcome::Unchanged),
+    // UserPromptSubmit-style blocking belongs to prompt submission, which is
+    // step 0. A hook that keeps returning `block: true` on later steps must not
+    // derail the tool loop mid-turn.
+    if step == 0
+        && returned
+            .get("block")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        let reason = returned
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("blocked by before_turn plugin hook");
+        return Ok(h_agent_agent::HookOutcome::Reject {
+            code: Some(h_agent_agent::CODE_HOOK_DENIED.to_string()),
+            message: reason.to_string(),
+        });
     }
+    let changed_text = returned
+        .get("text")
+        .and_then(Value::as_str)
+        .filter(|text| *text != before);
+    // Additional context is separate from the user's text so the original
+    // prompt stays intact; append it once at prompt submission (step 0).
+    let context = if step == 0 {
+        returned
+            .get("context")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|context| !context.is_empty())
+    } else {
+        None
+    };
+    if changed_text.is_none() && context.is_none() {
+        return Ok(h_agent_agent::HookOutcome::Unchanged);
+    }
+    let mut next = messages.to_vec();
+    if let Some(text) = changed_text {
+        next[index].content = text.to_string();
+    }
+    if let Some(context) = context {
+        next.push(h_agent_llm::Message::user(format!(
+            "[hook context]\n{}",
+            truncate_plugin_context(context)
+        )));
+    }
+    Ok(h_agent_agent::HookOutcome::Messages(next))
+}
+
+fn truncate_plugin_context(text: &str) -> String {
+    const MAX_CHARS: usize = 16_000;
+    if text.chars().count() <= MAX_CHARS {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(MAX_CHARS).collect();
+    out.push_str("\n[... hook context truncated ...]");
+    out
 }
 
 fn call_hook(

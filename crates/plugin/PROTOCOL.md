@@ -542,8 +542,15 @@ preset/widget/planMode/codemode 数量；`modelDirectories` 的模型并入模�
 
 三个阶段是一个封闭集合。一个回答了它没有声明的阶段的插件，是宿主永远不会去问的插件。
 
-**`before_turn`**：payload 是 `{turn, step, text}`，`text` 是这一轮的用户原文；返回同一个
-对象并把 `text` 换掉，就是这一轮改写。
+**`before_turn`**：payload 是 `{turn, step, text}`，`text` 是这一轮的用户原文。返回同一个
+对象并把 `text` 换掉，就是这一轮改写。`step == 0`（提示词提交）时还可以返回：
+
+- `block: true` 与可选 `reason`：拒绝这一轮并以 `hook_denied` 结束；后续步骤上的
+  `block` 被忽略，避免在工具循环中途把已经开始的回合打断。
+- `context` 字符串：宿主把它作为独立的 `[hook context]` 用户消息追加一次（上限
+  16,000 字符），不修改原始用户文本；只在 `step == 0` 生效。
+
+`block` 优先于文本改写与上下文。
 
 **`before_tool`**：payload 是 `{turn, step, callId, tool, args}`，`tool` 是宿主命名空间里的
 全名（例如 `reference.echo`）。钩子可以返回同一个对象并加上 `deny: true` 与一个

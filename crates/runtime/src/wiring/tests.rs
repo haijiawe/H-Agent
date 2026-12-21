@@ -1857,6 +1857,97 @@ fn a_plugin_before_turn_hook_rewrites_the_turn_and_is_logged() {
 }
 
 #[test]
+fn a_plugin_before_turn_hook_can_block_and_inject_context() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so no plugin can start");
+        return;
+    }
+    let root = plugin_root("turnblockplugins");
+    let data_dir = root.parent().expect("root has a parent").to_path_buf();
+    let mut cfg = Config::defaults();
+    cfg.plugins.enabled = vec!["reference".to_string()];
+    cfg.plugins.dir = root.to_str().expect("utf-8 path").to_string();
+    let wired = build(build_options(&cfg, &data_dir, ".")).expect("build");
+
+    // 1. `block: true` rejects the prompt with hook_denied and never reaches the model.
+    let store = Arc::new(
+        h_agent_session::Store::open(
+            data_dir.join("s_block.jsonl"),
+            h_agent_session::store::configured(),
+        )
+        .expect("open the store"),
+    );
+    let recorder = Arc::new(RecordingProvider::new());
+    let mut opts = AgentOptions::new(
+        recorder.clone(),
+        Arc::clone(&store) as Arc<dyn h_agent_agent::EventLog>,
+        "fake-model".to_string(),
+        "s_block".to_string(),
+        ".".to_string(),
+    );
+    opts.hooks = wired.hooks().clone();
+    let agent = Agent::new(opts).expect("build the agent");
+    let (blocked, err) = agent.run("block me");
+    assert!(
+        err.is_none(),
+        "blocked prompt closes the turn as blocked: {err:?}"
+    );
+    assert_eq!(
+        blocked.reason,
+        h_agent_agent::TURN_BLOCKED,
+        "blocked prompt must close the turn as blocked, not completed"
+    );
+    assert_eq!(blocked.steps, 0, "a blocked prompt opens no model step");
+    assert!(
+        recorder.last.lock().expect("recording lock").is_empty(),
+        "a blocked prompt must not reach the provider"
+    );
+
+    // 2. `context` arrives as a separate hook-context user message after the prompt.
+    let store = Arc::new(
+        h_agent_session::Store::open(
+            data_dir.join("s_context.jsonl"),
+            h_agent_session::store::configured(),
+        )
+        .expect("open the store"),
+    );
+    let recorder = Arc::new(RecordingProvider::new());
+    let mut opts = AgentOptions::new(
+        recorder.clone(),
+        Arc::clone(&store) as Arc<dyn h_agent_agent::EventLog>,
+        "fake-model".to_string(),
+        "s_context".to_string(),
+        ".".to_string(),
+    );
+    opts.hooks = wired.hooks().clone();
+    let agent = Agent::new(opts).expect("build the agent");
+    let (_result, err) = agent.run("context please");
+    assert!(
+        err.is_none(),
+        "run error: {}",
+        err.expect("no error").message()
+    );
+    let messages = recorder.last.lock().expect("recording lock").clone();
+    let user_texts: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.role == h_agent_llm::Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        user_texts[0], "context please",
+        "original prompt stays intact"
+    );
+    assert!(
+        user_texts
+            .iter()
+            .any(|text| text.contains("[hook context]\nreference context line")),
+        "hook context must arrive as its own message: {user_texts:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}
+
+#[test]
 fn without_a_hook_plugin_the_log_has_no_rewrite_and_the_text_is_untouched() {
     let root = scratch("nohookplugins");
     let data_dir = root.clone();

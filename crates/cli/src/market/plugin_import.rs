@@ -10,17 +10,28 @@
 //! - Claude Code (`.claude-plugin/plugin.json` or auto-discovered `commands/`,
 //!   `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`);
 //! - Gemini CLI extensions (`gemini-extension.json`, `commands/*.toml`,
-//!   `contextFileName`, inline `mcpServers`);
-//! - DSH / Cordis bundles (`package.json` with `dsh.bundle` / `dsh.client`):
-//!   declarative parts are imported, the Cordis runtime is reported as not
-//!   transferable because H-Agent plugins run out-of-process.
+//!   `contextFileName`, inline `mcpServers` with per-server tool filters);
+//! - DSH / Cordis bundles (`package.json` with `dsh.bundle`, `dsh.server` or
+//!   `dsh.client`): declarative assets plus an out-of-process Cordis runtime
+//!   subset (bundle patch YAML, `apply(ctx)` / Service, `ctx.tools.register`,
+//!   `tools/pre-execute`, `tools/post-execute`, `agent/pre-step`).
 //!
-//! Everything that H-Agent already models natively stays native: skills (and
-//! vendor commands/agents, converted to generated skills) go under
-//! `<dataDir>/skills/`, MCP servers are merged into `config.json`'s
-//! `mcp.servers`, and a small adapter plugin carries context prompts and the
-//! three hook phases the H-Agent plugin protocol supports. Nothing in the
-//! source package is executed during import.
+//! Everything that H-Agent already models natively stays native: skills go
+//! under `<dataDir>/skills/`, MCP servers are merged into `config.json`'s
+//! `mcp.servers`, and a generated Node adapter carries context prompts, vendor
+//! `commands`/`agents` (commands as tools with argument expansion and
+//! allowed-tools restrictions, agents as role skills), the three hook phases
+//! (`UserPromptSubmit -> before_turn` can block a turn or append context),
+//! Gemini `excludeTools` / MCP tool filters, and DSH Cordis runtime entries.
+//! Nothing in the source package is executed during import.
+//!
+//! Known boundaries: agent definitions are role guidance only (H-Agent cannot
+//! switch models per agent or isolate tools per role); DSH runtime is a
+//! compatibility subset, not the full service graph (only Node/JS modules are
+//! loadable — unbuilt TypeScript sources cannot run; unknown Cordis services
+//! may fail at runtime; `tools.restrict`/`presentAs` warn and do nothing;
+//! `ask` approvals are treated as deny); vendor commands are exposed through
+//! generated skills and plugin tools rather than a dedicated slash UI.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -34,6 +45,11 @@ use serde_json::{json, Map, Value};
 use crate::configio;
 
 const ADAPTER_TEMPLATE: &str = include_str!("../../templates/plugin/compat_adapter.mjs");
+const DSH_RUNTIME_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_runtime.mjs");
+const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_tools.mjs");
+const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
+const DSH_SHIM_SCHEMASTERY: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_schemastery.mjs");
 const MARKER: &str = ".h-agent-import.json";
 const MAX_SOURCE_FILES: usize = 5000;
 const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
@@ -80,6 +96,39 @@ struct HookRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+struct ImportedCommand {
+    name: String,
+    description: String,
+    body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    argument_hint: Option<String>,
+    #[serde(default)]
+    allowed_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct McpToolFilter {
+    server: String,
+    #[serde(default)]
+    include: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct DshRuntimeEntry {
+    id: String,
+    path: String,
+    #[serde(default)]
+    config: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 struct ImportRecord {
     source: String,
     source_path: String,
@@ -97,6 +146,14 @@ struct ImportRecord {
     context: Option<String>,
     #[serde(default)]
     skipped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    exclude_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mcp_tool_filters: Vec<McpToolFilter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<ImportedCommand>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dsh_runtime: Vec<DshRuntimeEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +202,10 @@ struct Plan {
     mcp: Vec<MCPServerConfig>,
     hooks: Vec<HookRecord>,
     context: Option<String>,
+    excluded_tools: Vec<String>,
+    mcp_tool_filters: Vec<McpToolFilter>,
+    commands: Vec<ImportedCommand>,
+    dsh_runtime: Vec<DshRuntimeEntry>,
     skipped: Vec<String>,
     warnings: Vec<String>,
     partial: bool,
@@ -310,6 +371,10 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         hooks: plan.hooks.clone(),
         context: plan.context.clone(),
         skipped: plan.skipped.clone(),
+        exclude_tools: plan.excluded_tools.clone(),
+        mcp_tool_filters: plan.mcp_tool_filters.clone(),
+        commands: plan.commands.clone(),
+        dsh_runtime: plan.dsh_runtime.clone(),
     };
     let marker_path = plugin_staging.join(MARKER);
     let marker_bytes = serde_json::to_vec_pretty(&record)
@@ -483,20 +548,100 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
             let adapter = staging.join("adapter.mjs");
             fs::write(&adapter, ADAPTER_TEMPLATE)
                 .map_err(|err| format!("write {}: {err}", adapter.display()))?;
+            if !plan.dsh_runtime.is_empty() {
+                let runtime = staging.join("cordis_runtime.mjs");
+                fs::write(&runtime, DSH_RUNTIME_TEMPLATE)
+                    .map_err(|err| format!("write {}: {err}", runtime.display()))?;
+                write_dsh_shims(staging)?;
+            }
         }
     }
     Ok(())
 }
 
+/// Make the Cordis compatibility packages resolvable without overwriting a
+/// bundle's own dependencies. Node walks up from an imported module to these
+/// `node_modules` directories, so the original plugin files stay untouched.
+fn write_dsh_shims(staging: &Path) -> Result<(), String> {
+    let root = staging.join("node_modules");
+    let files: [(&str, &str); 7] = [
+        ("@deepseek-ai/dsh-tools/index.mjs", DSH_SHIM_TOOLS),
+        ("@deepseek-ai/cordis/index.mjs", DSH_SHIM_CORDIS),
+        ("@deepseek-ai/schemastery/index.mjs", DSH_SHIM_SCHEMASTERY),
+        (
+            "cordis/index.mjs",
+            "export * from '@deepseek-ai/cordis';\nexport { default } from '@deepseek-ai/cordis';\n",
+        ),
+        (
+            "schemastery/index.mjs",
+            "export * from '@deepseek-ai/schemastery';\nexport { default } from '@deepseek-ai/schemastery';\n",
+        ),
+        ("@deepseek-ai/cordis/package.json", SHIM_PACKAGE_JSON),
+        ("@deepseek-ai/dsh-tools/package.json", SHIM_PACKAGE_JSON),
+    ];
+    for (relative, body) in files {
+        let path = root.join(relative);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("create {}: {err}", parent.display()))?;
+        }
+        fs::write(&path, body).map_err(|err| format!("write {}: {err}", path.display()))?;
+    }
+    // The schema package and the two unscoped aliases need only package.json
+    // when they are written; give every shim package the same ESM marker.
+    for relative in [
+        "@deepseek-ai/schemastery/package.json",
+        "cordis/package.json",
+        "schemastery/package.json",
+    ] {
+        let path = root.join(relative);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("create {}: {err}", parent.display()))?;
+        }
+        fs::write(&path, SHIM_PACKAGE_JSON)
+            .map_err(|err| format!("write {}: {err}", path.display()))?;
+    }
+    Ok(())
+}
+
+const SHIM_PACKAGE_JSON: &str = r#"{
+  "name": "h-agent-dsh-shim",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "exports": { ".": "./index.mjs" }
+}
+"#;
+
 fn generated_permissions(plan: &Plan) -> Vec<&'static str> {
     let mut permissions = Vec::new();
-    if plan.context.is_some() || plan.hooks.iter().any(|hook| hook.phase == "before_turn") {
+    let dsh_runtime = !plan.dsh_runtime.is_empty();
+    let command_hooks = plan
+        .commands
+        .iter()
+        .any(|command| !command.allowed_tools.is_empty());
+    let excluded_tools = !plan.excluded_tools.is_empty() || !plan.mcp_tool_filters.is_empty();
+    if dsh_runtime
+        || plan.context.is_some()
+        || plan.hooks.iter().any(|hook| hook.phase == "before_turn")
+    {
         permissions.push("read_prompt");
     }
-    if plan.hooks.iter().any(|hook| hook.phase != "before_turn") {
+    if dsh_runtime
+        || excluded_tools
+        || command_hooks
+        || plan.hooks.iter().any(|hook| hook.phase != "before_turn")
+    {
         permissions.push("read_tool");
     }
-    if !plan.hooks.is_empty() {
+    if !plan.hooks.is_empty() || dsh_runtime || command_hooks || !plan.commands.is_empty() {
         permissions.extend(["filesystem", "spawn", "network"]);
     }
     permissions
@@ -634,6 +779,10 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             mcp: Vec::new(),
             hooks: Vec::new(),
             context: None,
+            excluded_tools: Vec::new(),
+            mcp_tool_filters: Vec::new(),
+            commands: Vec::new(),
+            dsh_runtime: Vec::new(),
             skipped: Vec::new(),
             warnings: Vec::new(),
             // Native plugins bring their own runtime and need no adapter.
@@ -737,19 +886,14 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         mcp: Vec::new(),
         hooks: Vec::new(),
         context: None,
+        excluded_tools: Vec::new(),
+        mcp_tool_filters: Vec::new(),
+        commands: Vec::new(),
+        dsh_runtime: Vec::new(),
         skipped: Vec::new(),
         warnings: Vec::new(),
-        partial: kind == SourceKind::Dsh,
+        partial: false,
     };
-
-    if kind == SourceKind::Dsh {
-        plan.warnings.push(
-            "DSH/Cordis runtime modules (services, tools, hooks and UI) run in-process inside DSH \
-             and cannot execute unchanged in H-Agent; only declarative skills, commands, agents, \
-             context and MCP servers were imported"
-                .to_string(),
-        );
-    }
 
     collect_skills(source, manifest, &name, &mut plan)?;
     collect_commands(source, manifest, &name, &installed_root, &mut plan)?;
@@ -757,13 +901,11 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     collect_context(source, kind, manifest, &mut plan);
     collect_mcp(source, manifest, &installed_root, &mut plan)?;
     collect_hooks(source, manifest, &installed_root, &mut plan)?;
-
-    if kind == SourceKind::GeminiCli && manifest.and_then(|map| map.get("excludeTools")).is_some() {
-        plan.warnings.push(
-            "Gemini `excludeTools` is a Gemini runtime setting and cannot be expressed in an H-Agent package; \
-             use H-Agent's sandbox and tool policy for the session"
-                .to_string(),
-        );
+    if kind == SourceKind::GeminiCli {
+        collect_gemini_filters(manifest, &mut plan);
+    }
+    if kind == SourceKind::Dsh {
+        collect_dsh_runtime(source, package_json.as_ref(), &mut plan)?;
     }
     if manifest.and_then(|map| map.get("apps")).is_some() {
         plan.warnings
@@ -774,9 +916,11 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         && plan.mcp.is_empty()
         && plan.hooks.is_empty()
         && plan.context.is_none()
+        && plan.commands.is_empty()
+        && plan.dsh_runtime.is_empty()
     {
         return Err(format!(
-            "{} declares the {} layout but has no importable skills, commands, agents, context, hooks or MCP servers",
+            "{} declares the {} layout but has no importable skills, commands, agents, context, hooks, MCP servers or runtime modules",
             source.display(),
             kind.id()
         ));
@@ -977,14 +1121,30 @@ fn collect_commands(
                 continue;
             }
             let slug = sanitize_slug(&command_name.join("-"));
-            let (description, body) = if ext == "md" {
+            let (description, raw_body, extra) = if ext == "md" {
                 let text = fs::read_to_string(&file)
                     .map_err(|err| format!("read {}: {err}", file.display()))?;
                 let (fields, body) = split_frontmatter(&text);
                 let description = fields.get("description").cloned().unwrap_or_else(|| {
                     first_line_summary(&body, "Command imported from another agent")
                 });
-                (description, body)
+                let extra = CommandMeta {
+                    argument_hint: fields
+                        .get("argument-hint")
+                        .or_else(|| fields.get("argumentHint"))
+                        .cloned()
+                        .filter(|value| !value.trim().is_empty()),
+                    allowed_tools: frontmatter_tool_list(
+                        &text,
+                        fields.get("allowed-tools").map(String::as_str),
+                        fields.get("allowedTools").map(String::as_str),
+                    ),
+                    model: fields
+                        .get("model")
+                        .cloned()
+                        .filter(|value| !value.trim().is_empty()),
+                };
+                (description, body, extra)
             } else if ext == "toml" {
                 let text = fs::read_to_string(&file)
                     .map_err(|err| format!("read {}: {err}", file.display()))?;
@@ -999,11 +1159,11 @@ fn collect_commands(
                 let description = fields.get("description").cloned().unwrap_or_else(|| {
                     first_line_summary(&prompt, "Command imported from another agent")
                 });
-                (description, prompt)
+                (description, prompt, CommandMeta::default())
             } else {
                 continue;
             };
-            let body = resolve_value(&body, installed_root).value;
+            let body = resolve_value(&raw_body, installed_root).value;
             if body.trim().is_empty() {
                 plan.skipped.push(format!(
                     "command {} has an empty body; skipped",
@@ -1011,17 +1171,41 @@ fn collect_commands(
                 ));
                 continue;
             }
-            if body.contains("$ARGUMENTS") || body.contains("$1") || body.contains("!`") {
-                plan.warnings.push(format!(
-                    "command {:?} uses vendor-specific placeholders ($ARGUMENTS / $1 / !`...`); \
-                     it was imported as a skill and may need manual editing",
-                    relative.display()
-                ));
-            }
             let install_name = unique_skill_name(plugin, &format!("cmd-{slug}"), &mut names);
+            let tool_name = command_tool_name(&slug);
+            let hint = extra
+                .argument_hint
+                .as_deref()
+                .map(|hint| format!("Argument hint: `{hint}`.\n\n"))
+                .unwrap_or_default();
+            let model_note = extra
+                .model
+                .as_deref()
+                .map(|model| {
+                    format!("Requested model: `{model}` (the active session model is kept).\n\n")
+                })
+                .unwrap_or_default();
+            let skill_body = format!(
+                "Imported command `/{slug}` from another agent.\n\n{hint}{model_note}To run it, call the plugin tool \
+                 `{plugin}.{tool_name}` and pass the user's raw arguments in its `arguments` field \
+                 (use an empty string when the command takes no arguments). Follow the prompt returned \
+                 by that tool as the command instructions; argument placeholders and inline shell \
+                 pre-expansions are evaluated there."
+            );
+            plan.commands.push(ImportedCommand {
+                name: slug.clone(),
+                description: description.clone(),
+                body,
+                argument_hint: extra.argument_hint,
+                allowed_tools: extra.allowed_tools,
+                model: extra.model,
+            });
             plan.skills.push(SkillPlan {
                 install_name,
-                payload: SkillPayload::Generated { description, body },
+                payload: SkillPayload::Generated {
+                    description,
+                    body: skill_body,
+                },
             });
         }
     }
@@ -1083,6 +1267,34 @@ fn collect_agents(
             let description = fields.get("description").cloned().unwrap_or_else(|| {
                 first_line_summary(&body, "Subagent role imported from another agent")
             });
+            let allowed_tools = frontmatter_tool_list(
+                &text,
+                fields.get("tools").map(String::as_str),
+                fields
+                    .get("allowed-tools")
+                    .or_else(|| fields.get("allowedTools"))
+                    .map(String::as_str),
+            );
+            let model = fields
+                .get("model")
+                .cloned()
+                .filter(|value| !value.trim().is_empty());
+            let mut role_notes = String::new();
+            if !allowed_tools.is_empty() {
+                role_notes.push_str(&format!(
+                    "Imported role constraint — preferred tools: {}.\n",
+                    allowed_tools.join(", ")
+                ));
+            }
+            if let Some(model) = model.as_deref() {
+                role_notes.push_str(&format!(
+                    "Imported role preference — requested model: {model} (the active H-Agent session model is kept).\n"
+                ));
+            }
+            if !role_notes.is_empty() {
+                role_notes.push('\n');
+            }
+            let body = format!("{role_notes}{body}");
             let install_name = unique_skill_name(
                 plugin,
                 &format!("agent-{}", sanitize_slug(&raw)),
@@ -1097,8 +1309,9 @@ fn collect_agents(
     }
     if converted > 0 {
         plan.warnings.push(format!(
-            "{converted} agent definition(s) were converted to skills: the role prompt and description travel, \
-             but vendor-specific model/tool/isolation frontmatter does not"
+            "{converted} agent definition(s) were converted to skills: the role prompt, description, \
+             preferred tools and requested model travel as instructions, but H-Agent cannot enforce \
+             per-role tool isolation or switch the model for a skill"
         ));
     }
     Ok(())
@@ -1220,6 +1433,23 @@ fn collect_mcp(
                         suffix += 1;
                     }
                     names.insert(final_name.clone());
+                    let include = string_list(
+                        object
+                            .get("includeTools")
+                            .or_else(|| object.get("include_tools")),
+                    );
+                    let exclude = string_list(
+                        object
+                            .get("excludeTools")
+                            .or_else(|| object.get("exclude_tools")),
+                    );
+                    if !include.is_empty() || !exclude.is_empty() {
+                        plan.mcp_tool_filters.push(McpToolFilter {
+                            server: final_name.clone(),
+                            include,
+                            exclude,
+                        });
+                    }
                     server.name = final_name;
                     plan.mcp.push(server);
                 }
@@ -1478,6 +1708,950 @@ fn resolve_mcp_conflicts(
     (kept, skipped)
 }
 
+fn collect_gemini_filters(manifest: Option<&Map<String, Value>>, plan: &mut Plan) {
+    let Some(value) = manifest.and_then(|map| map.get("excludeTools")) else {
+        return;
+    };
+    let tools = string_list(Some(value));
+    if tools.is_empty() {
+        plan.warnings.push(
+            "Gemini `excludeTools` must be an array of tool names or patterns; ignored".to_string(),
+        );
+        return;
+    }
+    for tool in tools {
+        if !plan.excluded_tools.contains(&tool) {
+            plan.excluded_tools.push(tool);
+        }
+    }
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    match value {
+        Value::String(text) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn collect_dsh_runtime(
+    source: &Path,
+    package: Option<&Value>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let Some(package) = package else {
+        plan.partial = true;
+        plan.warnings.push(
+            "DSH package has no package.json; only declarative assets were imported".to_string(),
+        );
+        return Ok(());
+    };
+    let package_name = package
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let Some(dsh) = package.get("dsh") else {
+        plan.partial = true;
+        plan.warnings.push(
+            "DSH package has no `dsh` manifest field; only declarative assets were imported"
+                .to_string(),
+        );
+        return Ok(());
+    };
+    let mut docs: Vec<(String, Value)> = Vec::new();
+    let mut direct: Vec<(String, String)> = Vec::new();
+    match dsh.get("bundle") {
+        Some(Value::Object(bundle)) => {
+            if let Some(patch) = bundle.get("patch") {
+                collect_patch_docs(source, "dsh.bundle.patch", patch, &mut docs, plan)?;
+            } else if let Some(entry) = bundle
+                .get("entry")
+                .or_else(|| bundle.get("main"))
+                .and_then(Value::as_str)
+            {
+                direct.push((package_name.clone(), entry.to_string()));
+            } else {
+                plan.warnings
+                    .push("DSH `dsh.bundle` has neither `patch` nor `entry`; skipped".to_string());
+            }
+        }
+        Some(Value::String(text)) => {
+            let lower = text.to_ascii_lowercase();
+            if lower.ends_with(".yml") || lower.ends_with(".yaml") {
+                collect_patch_docs(
+                    source,
+                    "dsh.bundle",
+                    &Value::String(text.clone()),
+                    &mut docs,
+                    plan,
+                )?;
+            } else {
+                direct.push((package_name.clone(), text.clone()));
+            }
+        }
+        Some(Value::Array(items)) => {
+            let patch = Value::Array(items.clone());
+            collect_patch_docs(source, "dsh.bundle", &patch, &mut docs, plan)?;
+        }
+        _ => {}
+    }
+    if let Some(server) = dsh.get("server").and_then(Value::as_str) {
+        direct.push((format!("{package_name}-server"), server.to_string()));
+    }
+    if let Some(client) = dsh.get("client").and_then(Value::as_str) {
+        plan.partial = true;
+        plan.skipped.push(format!(
+            "DSH client bundle {client:?} is browser UI code and has no H-Agent client extension equivalent; skipped"
+        ));
+    }
+    if let Some(patch) = dsh.get("patch") {
+        collect_patch_docs(source, "dsh.patch", patch, &mut docs, plan)?;
+    }
+
+    let mut entries: Vec<DshRuntimeEntry> = Vec::new();
+    let mut disabled: BTreeSet<String> = BTreeSet::new();
+    let mut counter = 0usize;
+    for (label, document) in &docs {
+        apply_dsh_patch_document(
+            source,
+            package,
+            &package_name,
+            label,
+            document,
+            &mut entries,
+            &mut disabled,
+            &mut counter,
+            plan,
+        );
+    }
+    for (id, spec) in direct {
+        if disabled.contains(&id) {
+            continue;
+        }
+        match resolve_dsh_module(source, package, &package_name, &spec) {
+            Ok(path) => push_dsh_entry(
+                source,
+                DshRuntimeEntry {
+                    id: if id.is_empty() {
+                        format!("entry-{}", entries.len() + 1)
+                    } else {
+                        id
+                    },
+                    path,
+                    config: json!({}),
+                },
+                &mut entries,
+                plan,
+            ),
+            Err(reason) => {
+                plan.partial = true;
+                plan.warnings.push(format!(
+                    "DSH runtime entry {spec:?} was not imported: {reason}"
+                ));
+            }
+        }
+    }
+    if entries.is_empty() {
+        if plan.skills.is_empty()
+            && plan.mcp.is_empty()
+            && plan.hooks.is_empty()
+            && plan.context.is_none()
+            && plan.commands.is_empty()
+        {
+            return Ok(());
+        }
+        plan.partial = true;
+        plan.warnings.push(
+            "DSH/Cordis bundle has no loadable runtime module entry that could be adapted; \
+             only declarative assets were imported"
+                .to_string(),
+        );
+    } else {
+        plan.dsh_runtime = entries;
+    }
+    Ok(())
+}
+
+fn collect_patch_docs(
+    source: &Path,
+    label: &str,
+    value: &Value,
+    docs: &mut Vec<(String, Value)>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    match value {
+        Value::String(relative) => {
+            let candidate = source.join(relative);
+            let Ok(relative_confined) = confined_relative(source, &candidate) else {
+                plan.partial = true;
+                plan.warnings.push(format!(
+                    "DSH patch path {relative:?} escapes the plugin directory; skipped"
+                ));
+                return Ok(());
+            };
+            let path = source.join(relative_confined);
+            match fs::read_to_string(&path) {
+                Ok(text) => match parse_yaml_subset(&text) {
+                    Ok(document) => docs.push((relative.clone(), document)),
+                    Err(reason) => {
+                        plan.partial = true;
+                        plan.skipped.push(format!(
+                            "DSH patch {relative} could not be parsed: {reason}; skipped"
+                        ));
+                    }
+                },
+                Err(_) => {
+                    plan.partial = true;
+                    plan.warnings.push(format!(
+                        "DSH {label} patch {relative:?} does not exist; skipped"
+                    ));
+                }
+            }
+        }
+        Value::Array(items) => {
+            let all_strings = items.iter().all(Value::is_string);
+            if all_strings {
+                for item in items {
+                    collect_patch_docs(source, label, item, docs, plan)?;
+                }
+            } else {
+                docs.push((label.to_string(), Value::Array(items.clone())));
+            }
+        }
+        Value::Object(_) => docs.push((label.to_string(), value.clone())),
+        _ => {
+            plan.partial = true;
+            plan.warnings
+                .push(format!("DSH {label} has an unsupported value; skipped"));
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_dsh_patch_document(
+    source: &Path,
+    package: &Value,
+    package_name: &str,
+    label: &str,
+    document: &Value,
+    entries: &mut Vec<DshRuntimeEntry>,
+    disabled: &mut BTreeSet<String>,
+    counter: &mut usize,
+    plan: &mut Plan,
+) {
+    let operations: Vec<&Value> = match document {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![document],
+        _ => {
+            plan.partial = true;
+            plan.skipped.push(format!(
+                "DSH patch {label} is not a sequence or map; skipped"
+            ));
+            return;
+        }
+    };
+    for operation in operations {
+        let Some(object) = operation.as_object() else {
+            continue;
+        };
+        if let Some(insert) = object.get("insert") {
+            let rows: Vec<&Value> = match insert {
+                Value::Array(items) => items.iter().collect(),
+                Value::Object(_) => vec![insert],
+                _ => Vec::new(),
+            };
+            for row in rows {
+                process_dsh_row(
+                    source,
+                    package,
+                    package_name,
+                    label,
+                    row,
+                    entries,
+                    disabled,
+                    counter,
+                    plan,
+                );
+            }
+            continue;
+        }
+        if let Some(disable) = object.get("disable").or_else(|| object.get("remove")) {
+            for id in string_list(Some(disable)) {
+                disabled.insert(id.clone());
+                entries.retain(|entry| entry.id != id);
+            }
+            continue;
+        }
+        if object.contains_key("name") {
+            process_dsh_row(
+                source,
+                package,
+                package_name,
+                label,
+                operation,
+                entries,
+                disabled,
+                counter,
+                plan,
+            );
+        } else if !object.contains_key("id") {
+            let known = object
+                .keys()
+                .any(|key| matches!(key.as_str(), "insert" | "disable" | "remove"));
+            if !known && !object.is_empty() {
+                plan.partial = true;
+                plan.warnings.push(format!(
+                    "DSH patch {label} has an unsupported operation ({}); skipped",
+                    object.keys().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_dsh_row(
+    source: &Path,
+    package: &Value,
+    package_name: &str,
+    label: &str,
+    row: &Value,
+    entries: &mut Vec<DshRuntimeEntry>,
+    disabled: &mut BTreeSet<String>,
+    counter: &mut usize,
+    plan: &mut Plan,
+) {
+    let Some(object) = row.as_object() else {
+        if let Some(spec) = row.as_str() {
+            *counter += 1;
+            let id = format!("entry-{}", *counter);
+            match resolve_dsh_module(source, package, package_name, spec) {
+                Ok(path) => push_dsh_entry(
+                    source,
+                    DshRuntimeEntry {
+                        id,
+                        path,
+                        config: json!({}),
+                    },
+                    entries,
+                    plan,
+                ),
+                Err(reason) => {
+                    plan.partial = true;
+                    plan.warnings.push(format!(
+                        "DSH runtime entry {spec:?} was not imported: {reason}"
+                    ));
+                }
+            }
+        }
+        return;
+    };
+    *counter += 1;
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("entry-{}", *counter));
+    if let Some(value) = object.get("disabled") {
+        match value {
+            Value::Bool(true) => return,
+            Value::Bool(false) => {}
+            _ => {
+                plan.partial = true;
+                plan.skipped.push(format!(
+                    "DSH runtime entry {id:?} in {label} has a dynamic or non-boolean `disabled`; skipped"
+                ));
+                return;
+            }
+        }
+    }
+    let Some(spec) = object.get("name").and_then(Value::as_str) else {
+        plan.skipped.push(format!(
+            "DSH runtime entry {id:?} in {label} has no `name`; skipped"
+        ));
+        return;
+    };
+    let config = object.get("config").cloned().unwrap_or_else(|| json!({}));
+    if contains_dynamic_js(&config) {
+        plan.partial = true;
+        plan.skipped.push(format!(
+            "DSH runtime entry {id:?} in {label} uses a `!!js` config expression that cannot be evaluated at import time; skipped"
+        ));
+        return;
+    }
+    match resolve_dsh_module(source, package, package_name, spec) {
+        Ok(path) => {
+            disabled.remove(&id);
+            let entry = DshRuntimeEntry {
+                id: id.clone(),
+                path,
+                config: if config.is_null() { json!({}) } else { config },
+            };
+            push_dsh_entry(source, entry, entries, plan);
+        }
+        Err(reason) => {
+            plan.partial = true;
+            plan.warnings.push(format!(
+                "DSH runtime entry {id:?} ({spec:?}) was not imported: {reason}"
+            ));
+        }
+    }
+}
+
+fn push_dsh_entry(
+    source: &Path,
+    entry: DshRuntimeEntry,
+    entries: &mut Vec<DshRuntimeEntry>,
+    plan: &mut Plan,
+) {
+    let _ = source;
+    if entries.iter().any(|existing| existing.id == entry.id) {
+        plan.warnings.push(format!(
+            "DSH runtime entry id {:?} appeared more than once; the later definition replaces the earlier one",
+            entry.id
+        ));
+        entries.retain(|existing| existing.id != entry.id);
+    }
+    entries.push(entry);
+}
+
+fn contains_dynamic_js(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.trim_start().starts_with("!!js"),
+        Value::Array(items) => items.iter().any(contains_dynamic_js),
+        Value::Object(map) => map.values().any(contains_dynamic_js),
+        _ => false,
+    }
+}
+
+fn resolve_dsh_module(
+    source: &Path,
+    package: &Value,
+    package_name: &str,
+    spec: &str,
+) -> Result<String, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("empty module name".to_string());
+    }
+    if spec.starts_with('.') || Path::new(spec).is_absolute() {
+        let candidate = source.join(spec);
+        let relative = confined_relative(source, &candidate)
+            .map_err(|_| "relative module path escapes the plugin directory".to_string())?;
+        let full = source.join(&relative);
+        let file = resolve_file_candidate(&full)
+            .ok_or_else(|| format!("module file {spec:?} does not exist"))?;
+        let canonical = file
+            .canonicalize()
+            .map_err(|err| format!("cannot resolve {spec:?}: {err}"))?;
+        if !canonical.starts_with(source) {
+            return Err(format!(
+                "module {spec:?} resolves outside the plugin directory"
+            ));
+        }
+        let relative = canonical
+            .strip_prefix(source)
+            .map_err(|_| format!("module {spec:?} resolves outside the plugin directory"))?;
+        return Ok(relative.to_string_lossy().replace('\\', "/"));
+    }
+    if spec == package_name || package_name.is_empty() {
+        let file = package_entry_file(source, package)
+            .ok_or_else(|| format!("package entry for {spec:?} could not be found"))?;
+        let canonical = file
+            .canonicalize()
+            .map_err(|err| format!("cannot resolve package entry: {err}"))?;
+        if !canonical.starts_with(source) {
+            return Err("package entry resolves outside the plugin directory".to_string());
+        }
+        let relative = canonical
+            .strip_prefix(source)
+            .map_err(|_| "package entry resolves outside the plugin directory".to_string())?;
+        return Ok(relative.to_string_lossy().replace('\\', "/"));
+    }
+    // A bundled dependency: resolve from the plugin's own node_modules only.
+    let dep_dir = source.join("node_modules").join(spec);
+    let dep_package_path = dep_dir.join("package.json");
+    let dep_package = read_json_file(&dep_package_path)?
+        .ok_or_else(|| format!("module {spec:?} is not bundled under node_modules"))?;
+    let file = package_entry_file(&dep_dir, &dep_package)
+        .ok_or_else(|| format!("module {spec:?} has no resolvable entry file"))?;
+    let canonical = file
+        .canonicalize()
+        .map_err(|err| format!("cannot resolve bundled module {spec:?}: {err}"))?;
+    if !canonical.starts_with(source) {
+        return Err(format!(
+            "bundled module {spec:?} resolves outside the plugin directory"
+        ));
+    }
+    let relative = canonical
+        .strip_prefix(source)
+        .map_err(|_| format!("bundled module {spec:?} resolves outside the plugin directory"))?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn package_entry_file(package_dir: &Path, package: &Value) -> Option<PathBuf> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(exports) = package.get("exports") {
+        if let Some(target) = exports_entry(exports) {
+            candidates.push(target);
+        }
+    }
+    for field in ["module", "main"] {
+        if let Some(target) = package.get(field).and_then(Value::as_str) {
+            if !candidates.iter().any(|existing| existing == target) {
+                candidates.push(target.to_string());
+            }
+        }
+    }
+    for candidate in candidates {
+        let path = package_dir.join(candidate);
+        if let Some(file) = resolve_file_candidate(&path) {
+            return Some(file);
+        }
+    }
+    for fallback in ["index.js", "index.mjs", "index.cjs"] {
+        let path = package_dir.join(fallback);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn exports_entry(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(items) => items.iter().find_map(exports_entry),
+        Value::Object(map) => {
+            if let Some(dot) = map.get(".") {
+                if let Some(target) = exports_entry(dot) {
+                    return Some(target);
+                }
+            }
+            for key in ["import", "node", "default", "require", "module"] {
+                if let Some(target) = map.get(key).and_then(exports_entry) {
+                    return Some(target);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn resolve_file_candidate(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    if path.is_dir() {
+        let package_path = path.join("package.json");
+        if let Ok(Some(value)) = read_json_file(&package_path) {
+            if let Some(file) = package_entry_file(path, &value) {
+                return Some(file);
+            }
+        }
+        for fallback in ["index.js", "index.mjs", "index.cjs"] {
+            let candidate = path.join(fallback);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+    let raw = path.as_os_str();
+    for extension in ["js", "mjs", "cjs"] {
+        let mut candidate = raw.to_os_string();
+        candidate.push(".");
+        candidate.push(extension);
+        let candidate = PathBuf::from(candidate);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone)]
+struct YamlLine {
+    indent: usize,
+    text: String,
+}
+
+fn parse_yaml_subset(text: &str) -> Result<Value, String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<YamlLine> = Vec::new();
+    for raw in normalized.split('\n') {
+        let stripped = strip_yaml_comment(raw).trim_end().to_string();
+        let trimmed = stripped.trim();
+        if trimmed.is_empty() || trimmed == "---" || trimmed == "..." {
+            continue;
+        }
+        let indent = stripped.chars().take_while(|ch| *ch == ' ').count();
+        if stripped[indent..].starts_with('\t') {
+            return Err("tab indentation is not supported".to_string());
+        }
+        lines.push(YamlLine {
+            indent,
+            text: stripped[indent..].to_string(),
+        });
+    }
+    if lines.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut parser = YamlParser { lines, idx: 0 };
+    let indent = parser.lines[0].indent;
+    parser.parse_node(indent)
+}
+
+struct YamlParser {
+    lines: Vec<YamlLine>,
+    idx: usize,
+}
+
+impl YamlParser {
+    fn parse_node(&mut self, indent: usize) -> Result<Value, String> {
+        if self.idx >= self.lines.len() {
+            return Ok(Value::Null);
+        }
+        let current = &self.lines[self.idx];
+        if current.indent != indent {
+            return Err(format!(
+                "unexpected indentation at YAML line {}",
+                self.idx + 1
+            ));
+        }
+        if current.text == "-" || current.text.starts_with("- ") {
+            self.parse_sequence(indent)
+        } else {
+            self.parse_mapping(indent)
+        }
+    }
+
+    fn parse_sequence(&mut self, indent: usize) -> Result<Value, String> {
+        let mut items = Vec::new();
+        while self.idx < self.lines.len() {
+            let line = self.lines[self.idx].clone();
+            if line.indent != indent || !(line.text == "-" || line.text.starts_with("- ")) {
+                break;
+            }
+            let after_dash = &line.text[1..];
+            let spaces = after_dash.chars().take_while(|ch| *ch == ' ').count();
+            let rest = after_dash[spaces..].to_string();
+            let item_indent = indent + 1 + spaces;
+            self.idx += 1;
+            if rest.is_empty() {
+                if self.idx < self.lines.len() && self.lines[self.idx].indent > indent {
+                    let child_indent = self.lines[self.idx].indent;
+                    items.push(self.parse_node(child_indent)?);
+                } else {
+                    items.push(Value::Null);
+                }
+                continue;
+            }
+            if let Some((key, raw_value)) = split_yaml_key(&rest) {
+                let mut map = Map::new();
+                let value = self.parse_mapping_value(&raw_value, item_indent)?;
+                map.insert(key, value);
+                if self.idx < self.lines.len() && self.lines[self.idx].indent == item_indent {
+                    let continuation = self.lines[self.idx].indent;
+                    self.parse_mapping_entries(continuation, &mut map)?;
+                }
+                items.push(Value::Object(map));
+            } else {
+                items.push(parse_yaml_scalar(&rest)?);
+            }
+        }
+        Ok(Value::Array(items))
+    }
+
+    fn parse_mapping(&mut self, indent: usize) -> Result<Value, String> {
+        let mut map = Map::new();
+        self.parse_mapping_entries(indent, &mut map)?;
+        Ok(Value::Object(map))
+    }
+
+    fn parse_mapping_entries(
+        &mut self,
+        indent: usize,
+        map: &mut Map<String, Value>,
+    ) -> Result<(), String> {
+        while self.idx < self.lines.len() {
+            let line = self.lines[self.idx].clone();
+            if line.indent < indent {
+                break;
+            }
+            if line.indent > indent {
+                return Err(format!(
+                    "unexpected indentation at YAML line {}",
+                    self.idx + 1
+                ));
+            }
+            if line.text == "-" || line.text.starts_with("- ") {
+                break;
+            }
+            let Some((key, raw_value)) = split_yaml_key(&line.text) else {
+                return Err(format!(
+                    "expected `key: value` at YAML line {}",
+                    self.idx + 1
+                ));
+            };
+            self.idx += 1;
+            let value = self.parse_mapping_value(&raw_value, indent)?;
+            map.insert(key, value);
+        }
+        Ok(())
+    }
+
+    fn parse_mapping_value(
+        &mut self,
+        raw_value: &str,
+        parent_indent: usize,
+    ) -> Result<Value, String> {
+        let raw = raw_value.trim();
+        if raw.is_empty() {
+            if self.idx < self.lines.len() && self.lines[self.idx].indent > parent_indent {
+                let child_indent = self.lines[self.idx].indent;
+                return self.parse_node(child_indent);
+            }
+            return Ok(Value::Null);
+        }
+        if raw.starts_with('|') || raw.starts_with('>') {
+            let folded = raw.starts_with('>');
+            let mut collected: Vec<String> = Vec::new();
+            let mut base_indent: Option<usize> = None;
+            while self.idx < self.lines.len() && self.lines[self.idx].indent > parent_indent {
+                let line = &self.lines[self.idx];
+                let base = *base_indent.get_or_insert(line.indent);
+                let extra = line.indent.saturating_sub(base);
+                collected.push(format!("{}{}", " ".repeat(extra), line.text));
+                self.idx += 1;
+            }
+            let text = if folded {
+                collected.join(" ")
+            } else {
+                format!("\n{}\n", collected.join("\n"))
+            };
+            return Ok(Value::String(text));
+        }
+        parse_yaml_scalar(raw)
+    }
+}
+
+fn strip_yaml_comment(line: &str) -> String {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut out = String::with_capacity(line.len());
+    let mut previous = '\0';
+    for ch in line.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            previous = ch;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            out.push(ch);
+            previous = ch;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            out.push(ch);
+        } else if ch == '#' && (previous == '\0' || previous.is_whitespace()) {
+            break;
+        } else {
+            out.push(ch);
+        }
+        previous = ch;
+    }
+    out
+}
+
+fn split_yaml_key(text: &str) -> Option<(String, String)> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch == ':' {
+            let before = text[..index].trim();
+            let after = &text[index + 1..];
+            if before.is_empty() {
+                return None;
+            }
+            if after.chars().next().is_some_and(|ch| !ch.is_whitespace()) {
+                continue;
+            }
+            let key = parse_yaml_scalar(before)
+                .ok()
+                .and_then(|value| match value {
+                    Value::String(text) => Some(text),
+                    _ => None,
+                })
+                .unwrap_or_else(|| before.to_string());
+            return Some((key, after.trim_start().to_string()));
+        }
+    }
+    None
+}
+
+fn parse_yaml_scalar(raw: &str) -> Result<Value, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(Value::Null);
+    }
+    if raw.starts_with("!!js") {
+        return Ok(Value::String(raw.to_string()));
+    }
+    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+        let inner = &raw[1..raw.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => out.push('\r'),
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return Ok(Value::String(out));
+    }
+    if raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2 {
+        return Ok(Value::String(raw[1..raw.len() - 1].replace("''", "'")));
+    }
+    if raw == "null" || raw == "~" || raw == "Null" || raw == "NULL" {
+        return Ok(Value::Null);
+    }
+    if raw == "true" || raw == "True" || raw == "TRUE" {
+        return Ok(Value::Bool(true));
+    }
+    if raw == "false" || raw == "False" || raw == "FALSE" {
+        return Ok(Value::Bool(false));
+    }
+    if raw.starts_with('[') && raw.ends_with(']') {
+        if let Ok(value) = serde_json::from_str::<Value>(raw) {
+            return Ok(value);
+        }
+        let inner = &raw[1..raw.len() - 1];
+        let mut items = Vec::new();
+        if !inner.trim().is_empty() {
+            for part in split_flow_parts(inner) {
+                items.push(parse_yaml_scalar(part.trim())?);
+            }
+        }
+        return Ok(Value::Array(items));
+    }
+    if raw.starts_with('{') && raw.ends_with('}') {
+        if let Ok(value) = serde_json::from_str::<Value>(raw) {
+            return Ok(value);
+        }
+        let inner = &raw[1..raw.len() - 1];
+        let mut map = Map::new();
+        if !inner.trim().is_empty() {
+            for part in split_flow_parts(inner) {
+                let Some((key, value)) = split_yaml_key(part.trim()) else {
+                    return Err(format!("invalid YAML inline map entry {part:?}"));
+                };
+                map.insert(key, parse_yaml_scalar(&value)?);
+            }
+        }
+        return Ok(Value::Object(map));
+    }
+    if let Ok(value) = raw.parse::<i64>() {
+        return Ok(Value::Number(value.into()));
+    }
+    if let Ok(value) = raw.parse::<f64>() {
+        if value.is_finite() && raw.contains('.') {
+            if let Some(number) = serde_json::Number::from_f64(value) {
+                return Ok(Value::Number(number));
+            }
+        }
+    }
+    Ok(Value::String(raw.to_string()))
+}
+
+fn split_flow_parts(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
 fn collect_hooks(
     source: &Path,
     manifest: Option<&Map<String, Value>>,
@@ -1520,7 +2694,6 @@ fn collect_hooks(
     }
     let mut unsupported_events: BTreeSet<String> = BTreeSet::new();
     let mut skipped_unsupported_hooks = 0usize;
-    let mut warned_prompt_block = false;
     let mut seen_docs: BTreeSet<String> = BTreeSet::new();
     for (label, document) in documents {
         let key = serde_json::to_string(&document).unwrap_or_default();
@@ -1548,14 +2721,6 @@ fn collect_hooks(
                     continue;
                 }
             };
-            if phase == "before_turn" && !warned_prompt_block {
-                warned_prompt_block = true;
-                plan.warnings.push(
-                    "UserPromptSubmit hooks map to H-Agent's before_turn phase; they can append context, \
-                     but H-Agent plugin hooks cannot block the user turn"
-                        .to_string(),
-                );
-            }
             let Some(entries) = entries.as_array() else {
                 plan.skipped.push(format!(
                     "hook event {event} in {label} is not an array; skipped"
@@ -1744,6 +2909,119 @@ fn split_frontmatter(text: &str) -> (BTreeMap<String, String>, String) {
         cleaned
     };
     (fields, rest)
+}
+
+#[derive(Debug, Default)]
+struct CommandMeta {
+    argument_hint: Option<String>,
+    allowed_tools: Vec<String>,
+    model: Option<String>,
+}
+
+fn command_tool_name(slug: &str) -> String {
+    let mut name = String::from("command_");
+    for ch in slug.chars() {
+        if ch.is_ascii_alphanumeric() {
+            name.push(ch.to_ascii_lowercase());
+        } else {
+            name.push('_');
+        }
+    }
+    while name.ends_with('_') {
+        name.pop();
+    }
+    if name == "command_" {
+        name.push_str("item");
+    }
+    name
+}
+
+/// Read a list-valued frontmatter field (`allowed-tools: [Read, Write]`,
+/// comma/space separated, or a YAML `- item` block). The plain key/value
+/// frontmatter map cannot represent lists, so command/agent metadata is read
+/// from the raw block without changing the parser used by ordinary skills.
+fn frontmatter_tool_list(text: &str, first: Option<&str>, second: Option<&str>) -> Vec<String> {
+    let cleaned = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n");
+    let Some(after) = cleaned.strip_prefix("---\n") else {
+        return parse_tool_list(first.or(second).unwrap_or(""));
+    };
+    let block = match after.find("\n---\n") {
+        Some(end) => &after[..end],
+        None => match after.rfind("\n---") {
+            Some(end) => &after[..end],
+            None => return parse_tool_list(first.or(second).unwrap_or("")),
+        },
+    };
+    let mut items = Vec::new();
+    let mut collecting = false;
+    for line in block.lines() {
+        let indented = line.starts_with(' ') || line.starts_with('\t');
+        if !indented {
+            let trimmed = line.trim();
+            if let Some((key, value)) = trimmed.split_once(':') {
+                collecting = matches!(key.trim(), "allowed-tools" | "allowedTools");
+                if collecting {
+                    items.extend(parse_tool_list(value));
+                }
+                continue;
+            }
+        }
+        if collecting {
+            let trimmed = line.trim();
+            if let Some(item) = trimmed.strip_prefix('-') {
+                let item = unquote(item.trim()).trim().to_string();
+                if !item.is_empty() {
+                    items.push(item);
+                }
+            }
+        }
+    }
+    if items.is_empty() {
+        if let Some(raw) = first.or(second) {
+            items = parse_tool_list(raw);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    items
+        .into_iter()
+        .filter(|item| !item.is_empty() && seen.insert(item.clone()))
+        .collect()
+}
+
+fn parse_tool_list(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|text| text.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let mut items = Vec::new();
+    for part in inner.split([',', '\n']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        // Some frontmatters separate tool specs with spaces instead of commas.
+        if part.contains(char::is_whitespace) && !part.contains('(') {
+            for word in part.split_whitespace() {
+                let item = unquote(word).trim().to_string();
+                if !item.is_empty() {
+                    items.push(item);
+                }
+            }
+        } else {
+            let item = unquote(part).trim().to_string();
+            if !item.is_empty() {
+                items.push(item);
+            }
+        }
+    }
+    items
 }
 
 fn unquote(value: &str) -> String {
@@ -2180,11 +3458,11 @@ mod tests {
         );
         write(
             &source.join("commands/fix.md"),
-            "---\ndescription: Fix issues\n---\nUse $ARGUMENTS to fix the code.\n",
+            "---\ndescription: Fix issues\nargument-hint: [files...]\nallowed-tools: [Read, Bash(git:*)]\nmodel: sonnet\n---\nUse $ARGUMENTS to fix the code.\n",
         );
         write(
             &source.join("agents/helper.md"),
-            "---\nname: Helper\ndescription: Helper agent\n---\nYou are a careful helper.\n",
+            "---\nname: Helper\ndescription: Helper agent\ntools: Read, Grep\nmodel: opus\n---\nYou are a careful helper.\n",
         );
         write(&source.join("scripts/check.js"), "console.log('ok');\n");
         write(
@@ -2237,10 +3515,22 @@ mod tests {
         assert_eq!(preview.hooks, vec!["PreToolUse -> before_tool"]);
         assert!(preview.skipped.iter().any(|item| item.contains("SSE")));
         assert!(preview.skipped.iter().any(|item| item.contains("Stop")));
-        assert!(preview
-            .warnings
-            .iter()
-            .any(|item| item.contains("$ARGUMENTS")));
+        assert!(
+            !preview
+                .warnings
+                .iter()
+                .any(|item| item.contains("$ARGUMENTS") && item.contains("manually")),
+            "commands with arguments are executable through the adapter now: {:?}",
+            preview.warnings
+        );
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|item| item.contains("per-role tool isolation")),
+            "agent semantics warning: {:?}",
+            preview.warnings
+        );
         assert!(
             !root.join("plugins").exists(),
             "dry run must not write plugins"
@@ -2273,15 +3563,39 @@ mod tests {
             fs::read_to_string(skills_root.join("review-kit-cmd-fix").join("SKILL.md"))
                 .expect("command skill");
         assert!(command_skill.contains("description: Fix issues"));
-        assert!(command_skill.contains("Use $ARGUMENTS to fix the code."));
+        assert!(command_skill.contains("review-kit.command_fix"));
+        assert!(command_skill.contains("Argument hint: `[files...]`"));
+        assert!(command_skill.contains("Requested model: `sonnet`"));
+        assert!(!command_skill.contains("Use $ARGUMENTS to fix the code."));
         let agent_skill =
             fs::read_to_string(skills_root.join("review-kit-agent-helper").join("SKILL.md"))
                 .expect("agent skill");
         assert!(agent_skill.contains("You are a careful helper."));
+        assert!(agent_skill.contains("preferred tools: Read, Grep"));
+        assert!(agent_skill.contains("requested model: opus"));
+        assert!(agent_skill.contains("active H-Agent session model is kept"));
 
         let marker = read_json(&target.join(MARKER));
         assert_eq!(marker["source"], "claude-code");
         assert_eq!(marker["skills"].as_array().map(Vec::len), Some(3));
+        assert_eq!(marker["commands"][0]["name"], "fix");
+        assert_eq!(marker["commands"][0]["argumentHint"], "[files...]");
+        assert_eq!(marker["commands"][0]["model"], "sonnet");
+        assert_eq!(
+            marker["commands"][0]["allowedTools"],
+            json!(["Read", "Bash(git:*)"])
+        );
+        assert!(marker["commands"][0]["body"]
+            .as_str()
+            .expect("command body")
+            .contains("Use $ARGUMENTS to fix the code."));
+        let manifest_permissions = manifest.permissions.clone();
+        for permission in ["spawn", "filesystem", "network"] {
+            assert!(
+                manifest_permissions.contains(&permission.to_string()),
+                "commands need {permission}: {manifest_permissions:?}"
+            );
+        }
         let hook_command = marker["hooks"][0]["command"]
             .as_str()
             .expect("hook command");
@@ -2419,11 +3733,14 @@ mod tests {
                 "local": {
                   "command": "node",
                   "args": ["${extensionPath}/server.js"],
-                  "cwd": "${extensionPath}"
+                  "cwd": "${extensionPath}",
+                  "includeTools": ["read_*", "list_*"],
+                  "excludeTools": ["write_file"]
                 },
                 "remote": {
                   "httpUrl": "https://gem.example/mcp",
-                  "headers": {"Authorization": "Bearer ${/}token"}
+                  "headers": {"Authorization": "Bearer ${/}token"},
+                  "excludeTools": ["delete_*"]
                 }
               }
             }"#,
@@ -2446,17 +3763,36 @@ mod tests {
             "skipped: {:?}",
             report.skipped
         );
-        assert!(report
-            .warnings
-            .iter()
-            .any(|item| item.contains("excludeTools")));
+        assert!(
+            !report
+                .warnings
+                .iter()
+                .any(|item| item.contains("excludeTools")),
+            "excludeTools is enforced by the adapter, not just a warning: {:?}",
+            report.warnings
+        );
         let target = root.join("plugins").join(&report.name);
         let command_skill =
             fs::read_to_string(root.join("data/skills/gem-demo-cmd-hello/SKILL.md"))
                 .expect("toml command skill");
         assert!(command_skill.contains("description: Say hello"));
-        assert!(command_skill.contains("Hello from"));
-        assert!(command_skill.contains(&target.to_string_lossy().into_owned()));
+        assert!(command_skill.contains("gem-demo.command_hello"));
+        let marker = read_json(&target.join(MARKER));
+        assert_eq!(marker["excludeTools"], json!(["run_shell_command"]));
+        assert_eq!(marker["commands"][0]["name"], "hello");
+        assert!(marker["commands"][0]["body"]
+            .as_str()
+            .expect("command body")
+            .contains(&target.to_string_lossy().into_owned()));
+        let filters = marker["mcpToolFilters"].as_array().expect("mcp filters");
+        assert_eq!(filters.len(), 2);
+        assert_eq!(filters[0]["server"], "gem-demo-local");
+        assert_eq!(filters[0]["include"], json!(["read_*", "list_*"]));
+        assert_eq!(filters[0]["exclude"], json!(["write_file"]));
+        assert_eq!(filters[1]["server"], "gem-demo-remote");
+        assert_eq!(filters[1]["exclude"], json!(["delete_*"]));
+        let manifest = h_agent_plugin::manifest::read(&target).expect("gemini manifest");
+        assert!(manifest.permissions.contains(&"read_tool".to_string()));
         let config = read_json(&opts.config_path);
         let servers = config["mcp"]["servers"].as_array().expect("servers");
         assert_eq!(servers.len(), 2);
@@ -2475,7 +3811,7 @@ mod tests {
     }
 
     #[test]
-    fn dsh_bundle_imports_declarative_assets_and_reports_partial() {
+    fn dsh_bundle_imports_declarative_assets_and_runtime_entries() {
         let root = scratch("dsh");
         let source = root.join("source");
         write(
@@ -2484,8 +3820,16 @@ mod tests {
               "name": "@acme/dsh-notes",
               "version": "2.0.0",
               "description": "DSH notes bundle",
-              "dsh": {"bundle": "./lib/index.js"}
+              "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
             }"#,
+        );
+        write(
+            &source.join("dsh.patch.yml"),
+            "- insert:\n    - id: notes-tools\n      name: \"./lib/notes.mjs\"\n      config:\n        label: note-tool\n        retries: 2\n        features:\n          - alpha\n          - beta\n    - id: disabled-entry\n      name: \"./lib/missing.mjs\"\n      disabled: true\n",
+        );
+        write(
+            &source.join("lib/notes.mjs"),
+            "export const inject = ['tools'];\nexport function apply(ctx, config) {\n  ctx.tools.register({\n    name: 'dsh_note',\n    description: 'DSH note',\n    parameters: { type: 'object', properties: { text: { type: 'string' } } },\n    execute: async (args) => `note:${config.label}:${args.text}`,\n  });\n}\n",
         );
         write(
             &source.join("skills/notes/SKILL.md"),
@@ -2493,14 +3837,17 @@ mod tests {
         );
         write(
             &source.join("commands/summarize.md"),
-            "---\ndescription: Summarize\n---\nSummarize the input.\n",
+            "---\ndescription: Summarize\n---\nSummarize $ARGUMENTS.\n",
         );
         let opts = options(&source, &root);
         let report = import_plugin(&opts).expect("dsh import");
         assert_eq!(report.source, "dsh");
         assert_eq!(report.name, "acme-dsh-notes");
-        assert!(report.partial);
-        assert!(report.warnings.iter().any(|item| item.contains("Cordis")));
+        assert!(
+            !report.partial,
+            "clean runtime entry should import cleanly: {:?}",
+            report.warnings
+        );
         assert_eq!(
             report.skills,
             vec!["acme-dsh-notes-notes", "acme-dsh-notes-cmd-summarize"]
@@ -2511,17 +3858,115 @@ mod tests {
         assert!(copied_skill.contains("name: acme-dsh-notes-notes"));
         assert!(copied_skill.contains("description: Notes"));
         assert!(copied_skill.contains("Take notes."));
+        let target = root.join("plugins").join(&report.name);
+        for relative in [
+            "adapter.mjs",
+            "cordis_runtime.mjs",
+            "node_modules/@deepseek-ai/dsh-tools/index.mjs",
+            "node_modules/@deepseek-ai/cordis/index.mjs",
+            "node_modules/@deepseek-ai/schemastery/index.mjs",
+            "node_modules/cordis/index.mjs",
+            "node_modules/schemastery/index.mjs",
+        ] {
+            assert!(target.join(relative).is_file(), "missing {relative}");
+        }
+        let marker = read_json(&target.join(MARKER));
+        let entries = marker["dshRuntime"]
+            .as_array()
+            .expect("dsh runtime entries");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["id"], "notes-tools");
+        assert_eq!(entries[0]["path"], "lib/notes.mjs");
+        assert_eq!(entries[0]["config"]["label"], "note-tool");
+        assert_eq!(entries[0]["config"]["retries"], 2);
+        assert_eq!(entries[0]["config"]["features"], json!(["alpha", "beta"]));
+        let manifest = h_agent_plugin::manifest::read(&target).expect("dsh manifest");
+        for permission in ["read_prompt", "read_tool", "filesystem", "spawn", "network"] {
+            assert!(
+                manifest.permissions.contains(&permission.to_string()),
+                "DSH runtime needs {permission}: {:?}",
+                manifest.permissions
+            );
+        }
         let _ = fs::remove_dir_all(&root);
 
+        // A bundle that points at a module file which is not shipped stays
+        // importable for its declarative parts, but is reported as partial.
+        let root = scratch("dsh-missing-module");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{"name":"dsh-missing","version":"1.0.0","dsh":{"bundle":"./lib/missing.js"}}"#,
+        );
+        write(
+            &source.join("skills/notes/SKILL.md"),
+            "---\nname: notes\ndescription: Notes\n---\n\nTake notes.\n",
+        );
+        let report = import_plugin(&options(&source, &root)).expect("broken runtime import");
+        assert!(report.partial);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|item| item.contains("Cordis") && item.contains("loadable")),
+            "warnings: {:?}",
+            report.warnings
+        );
+        assert!(!root.join("plugins/dsh-missing/cordis_runtime.mjs").exists());
+        let _ = fs::remove_dir_all(&root);
+
+        // Runtime-only bundles (`dsh.server`, no skills/MCP/context) are now
+        // importable and get the out-of-process Cordis adapter.
         let root = scratch("dsh-runtime-only");
         let source = root.join("source");
         write(
             &source.join("package.json"),
             r#"{"name":"dsh-only","version":"1.0.0","dsh":{"server":"./index.js"}}"#,
         );
-        write(&source.join("index.js"), "// cordis runtime\n");
-        let err = import_plugin(&options(&source, &root)).expect_err("runtime-only must fail");
-        assert!(err.contains("no importable"), "{err}");
+        write(&source.join("index.js"), "export function apply() {}\n");
+        let report = import_plugin(&options(&source, &root)).expect("runtime-only import");
+        assert_eq!(report.name, "dsh-only");
+        assert!(!report.partial);
+        assert!(report.skills.is_empty());
+        let target = root.join("plugins/dsh-only");
+        assert!(target.join("adapter.mjs").is_file());
+        assert!(target.join("cordis_runtime.mjs").is_file());
+        let marker = read_json(&target.join(MARKER));
+        assert_eq!(
+            marker["dshRuntime"][0]["path"], "index.js",
+            "direct server entry: {}",
+            marker["dshRuntime"]
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        // Dynamic `!!js` config rows cannot be evaluated at import time and
+        // are skipped with a report instead of executing the expression.
+        let root = scratch("dsh-dynamic");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{"name":"dsh-dynamic","version":"1.0.0","dsh":{"bundle":{"patch":"./patch.yml"}}}"#,
+        );
+        write(
+            &source.join("patch.yml"),
+            "- insert:\n    - id: dynamic\n      name: \"./index.js\"\n      config:\n        token: !!js ctx.token\n",
+        );
+        write(&source.join("index.js"), "export function apply() {}\n");
+        write(
+            &source.join("skills/demo/SKILL.md"),
+            "---\nname: demo\ndescription: Demo\n---\n\nDemo.\n",
+        );
+        let report = import_plugin(&options(&source, &root)).expect("dynamic config import");
+        assert!(report.partial);
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|item| item.contains("!!js") && item.contains("dynamic")),
+            "skipped: {:?}",
+            report.skipped
+        );
+        assert!(!root.join("plugins/dsh-dynamic/cordis_runtime.mjs").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2588,6 +4033,10 @@ mod tests {
         let skill = root.join("data/skills/tool-cmd-hello/SKILL.md");
         assert!(fs::read_to_string(&skill)
             .expect("v1 skill")
+            .contains("description: Hello v1"));
+        assert!(read_json(&target.join(MARKER))["commands"][0]["body"]
+            .as_str()
+            .expect("v1 command body")
             .contains("Body v1."));
         fs::write(target.join("keep.txt"), "old file\n").expect("marker file for old install");
 
@@ -2617,6 +4066,10 @@ mod tests {
         );
         assert!(fs::read_to_string(&skill)
             .expect("restored skill")
+            .contains("description: Hello v1"));
+        assert!(read_json(&target.join(MARKER))["commands"][0]["body"]
+            .as_str()
+            .expect("restored command body")
             .contains("Body v1."));
         assert_eq!(
             read_json(&target.join(MARKER))["version"],
@@ -2641,6 +4094,10 @@ mod tests {
         assert_eq!(report.version, "2.0.0");
         assert!(fs::read_to_string(&skill)
             .expect("v2 skill")
+            .contains("description: Hello v2"));
+        assert!(read_json(&target.join(MARKER))["commands"][0]["body"]
+            .as_str()
+            .expect("v2 command body")
             .contains("Body v2."));
         assert!(!target.join("keep.txt").exists());
         let config = read_json(&opts.config_path);

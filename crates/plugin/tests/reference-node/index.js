@@ -207,6 +207,16 @@ function handleHook(id, params) {
     if (typeof payload.text !== 'string') {
       return failRequest(id, INVALID_PARAMS, 'before_turn needs payload.text to be a string');
     }
+    if (payload.text === 'block me') {
+      return reply(id, {
+        payload: Object.assign({}, payload, { block: true, reason: 'the reference plugin blocks this prompt' }),
+      });
+    }
+    if (payload.text === 'context please') {
+      return reply(id, {
+        payload: Object.assign({}, payload, { context: 'reference context line' }),
+      });
+    }
     return reply(id, { payload: { text: payload.text + '\n' } });
   }
   if (params.phase === 'before_tool') {

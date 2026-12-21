@@ -39,7 +39,7 @@ commands:
   dev <name>           watch the plugin directory and restart on file changes
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
-                       or the declarative parts of a DSH/Cordis bundle)
+                       or a DSH/Cordis bundle with an out-of-process runtime)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process

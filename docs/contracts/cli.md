@@ -2808,7 +2808,7 @@ commands:
   dev <name>           watch the plugin directory and restart on file changes
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
-                       or the declarative parts of a DSH/Cordis bundle)
+                       or a DSH/Cordis bundle with an out-of-process runtime)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2964,9 +2964,9 @@ import.
 | --- | --- |
 | H-Agent native (`plugin.json` with `runtime` and `entry`/`command`) | the directory is copied as-is and validated with `h_agent_plugin::manifest::read`; `--as` is refused because the manifest name is the identity |
 | Agent Plugins 1.0 / OpenAI Codex (`plugin.json` or `.codex-plugin/plugin.json`, `skills/`, `mcp.json`/`.mcp.json`, `hooks/hooks.json`) | skills, manifest-declared context, MCP servers, command hooks |
-| Claude Code (`.claude-plugin/plugin.json` or auto-discovered `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`) | skills copied under `<dataDir>/skills/`; `commands/*.md` and `agents/*.md` converted to generated skills (`<plugin>-cmd-*`, `<plugin>-agent-*`); MCP servers and hooks |
-| Gemini CLI (`gemini-extension.json`) | `contextFileName` (default `GEMINI.md`) as an adapter context prompt; `commands/**/*.toml` converted to skills; `skills/`, `agents/` and inline `mcpServers` (including `httpUrl`) imported; `excludeTools` reported as not transferable |
-| DSH / Cordis (`package.json` with `dsh.bundle`, `dsh.client` or `dsh.server`) | only declarative assets (skills, commands, agents, context, MCP, hooks) are imported; the report sets `partial: true` and warns that in-process Cordis runtime modules cannot execute in H-Agent |
+| Claude Code (`.claude-plugin/plugin.json` or auto-discovered `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`) | skills copied under `<dataDir>/skills/`; `commands/*.md` preserved as generated skills plus `command_<slug>` tools (argument expansion, inline shell, `allowed-tools`); `agents/*.md` converted to generated skills (`<plugin>-agent-*`) with role metadata notes; MCP servers and hooks |
+| Gemini CLI (`gemini-extension.json`) | `contextFileName` (default `GEMINI.md`) as an adapter context prompt; `commands/**/*.toml` as generated skills plus `command_<slug>` tools; `skills/`, `agents/` and inline `mcpServers` (including `httpUrl` and `includeTools`/`excludeTools`) imported; `excludeTools` enforced by the adapter |
+| DSH / Cordis (`package.json` with `dsh.bundle`, `dsh.server` or `dsh.client`) | declarative assets (skills, commands, agents, context, MCP, hooks) plus an out-of-process Cordis runtime subset: bundle patch YAML (`insert`/`disable`/`remove`), loadable Node/JS modules copied into an adapter plugin, generated `cordis_runtime.mjs` and `@deepseek-ai/{dsh-tools,cordis,schemastery}` shims; tools, tool guards, `tools/pre-execute`, `tools/post-execute` and `agent/pre-step` are bridged over JSON-RPC; missing/dynamic entries or unsupported runtime pieces keep `partial: true` with warnings |
 
 Install layout: the plugin directory goes under `<pluginRoot>/<name>/`
 (non-native layouts receive a generated `plugin.json` with a Node adapter and
@@ -2983,11 +2983,28 @@ A hand-written skill with the same name, an unowned plugin directory, or an
 existing MCP name not owned by an earlier import is refused or skipped rather
 than overwritten.
 
-Hooks map only to the three H-Agent plugin phases: `PreToolUse -> before_tool`,
-`PostToolUse -> after_tool`, `UserPromptSubmit -> before_turn` (append context
-only; the adapter warns that it cannot block a turn). Other events and
+Hooks map to the three H-Agent plugin phases: `PreToolUse -> before_tool`,
+`PostToolUse -> after_tool`, `UserPromptSubmit -> before_turn`.
+`before_turn` runs at step 0 of a turn and can either append context or block
+the turn (`block: true` with `reason`; step > 0 is ignored), matching the
+plugin protocol hook payload. The same `before_tool` phase enforces Gemini
+`excludeTools` (exact, wildcard, and command-prefix patterns such as
+`run_shell_command(git)`), MCP server `includeTools`/`excludeTools` filters
+over `mcp__<server>__<tool>`, and a command's `allowed-tools` list for the
+turn that invoked it (reset on the next `before_turn`). Vendor commands expand
+`$ARGUMENTS`, `$1`..`$9`, `${N}`, plugin-root placeholders and `` !`cmd` ``
+inline shell; vendor agents are role guidance only (H-Agent does not switch
+models per agent or enforce per-role tool isolation). Other events and
 non-command hook entries are reported in `skipped`. The source tree is copied
 with a bound of 5000 files / 128 MiB and symbolic links are refused.
+
+DSH runtime compatibility is a deliberate subset, not the full Cordis service
+graph: only loadable Node/JS modules are copied, so unbuilt TypeScript sources
+cannot run; unknown Cordis services may warn or fail at runtime; DSH `ask`
+approvals are treated as deny because the host protocol has no approval prompt;
+`ctx.tools.restrict` and `presentAs` are no-ops with warnings. Import never
+executes the source package; only the generated adapter starts it after
+installation.
 
 `--dry-run` plans and reports without writing the plugin directory, skills or
 `config.json`. `--as <name>` overrides the derived name for non-native layouts.
