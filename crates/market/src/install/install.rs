@@ -60,6 +60,15 @@ pub struct Installed {
     pub files: Vec<String>,
 }
 
+/// What [`replace_with`] did: the new install and the version it displaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub installed: Installed,
+    /// The version that was installed for the same name before this call, or
+    /// `None` when the bundle was not installed yet.
+    pub replaced_version: Option<String>,
+}
+
 /// What an uninstall removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {
@@ -93,6 +102,152 @@ pub fn install_with(
     tarball: &Path,
     policy: &SignaturePolicy<'_>,
 ) -> Result<Installed> {
+    validate_bundle(bundle)?;
+    store.ensure_absent(&bundle.name)?;
+    store.ensure_no_stray_directory(&bundle.name)?;
+
+    let prepared = prepare_install(store, bundle, tarball, policy)?;
+    let target = store.bundle_dir(&bundle.name);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Err(err) = move_into_place(&prepared.staging, &target) {
+        let _ = fs::remove_dir_all(&prepared.staging);
+        return Err(invalid_with(
+            ERR_UNSAFE_PATH,
+            format!(
+                "cannot move the extracted bundle to {}: {err}",
+                target.display()
+            ),
+        ));
+    }
+
+    // Record it. A failed record write is undone: files nobody recorded are
+    // files nobody can uninstall, and leaving them is worse than failing.
+    let record = record_for(bundle, prepared.signed_by.clone(), &prepared.unpacked);
+    let mut set = store.load()?;
+    set.put(record);
+    if let Err(err) = store.save(&set) {
+        let _ = fs::remove_dir_all(&target);
+        return Err(err);
+    }
+
+    Ok(Installed {
+        name: bundle.name.clone(),
+        version: bundle.version.clone(),
+        path: target,
+        signed_by: prepared.signed_by,
+        files: prepared
+            .unpacked
+            .into_iter()
+            .map(|file| file.path)
+            .collect(),
+    })
+}
+
+/// Install `bundle`, replacing an existing installation of the same name as a
+/// single transaction.
+///
+/// The old version is verified untouched before anything moves, the new
+/// tarball is verified and fully extracted before the old directory is moved
+/// aside, and a failure moving or recording the new version restores the old
+/// directory and leaves the record unchanged. The caller never loses a working
+/// installation because the replacement failed partway.
+pub fn replace_with(
+    store: &Store,
+    bundle: &Bundle,
+    tarball: &Path,
+    policy: &SignaturePolicy<'_>,
+) -> Result<Replaced> {
+    validate_bundle(bundle)?;
+    let set = store.load()?;
+    let existing = set.find(&bundle.name).cloned();
+    match &existing {
+        None => store.ensure_no_stray_directory(&bundle.name)?,
+        Some(record) => {
+            let dir = store.bundle_dir(&bundle.name);
+            if dir.exists() {
+                verify_installed(&dir, record, &bundle.name)?;
+            }
+        }
+    }
+
+    let prepared = prepare_install(store, bundle, tarball, policy)?;
+    let target = store.bundle_dir(&bundle.name);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    // Move the old directory aside instead of deleting it: until the new
+    // record is on disk, the backup is the only working copy of the old
+    // version. It lives under `.staging`, which no loader scans.
+    let backup = if target.exists() {
+        let backup = fresh_staging_slot(store, &format!("{}-previous", bundle.name))?;
+        if let Err(err) = move_into_place(&target, &backup) {
+            let _ = fs::remove_dir_all(&prepared.staging);
+            return Err(invalid_with(
+                ERR_UNSAFE_PATH,
+                format!(
+                    "cannot move the installed bundle at {} aside: {err}",
+                    target.display()
+                ),
+            ));
+        }
+        Some(backup)
+    } else {
+        None
+    };
+
+    if let Err(err) = move_into_place(&prepared.staging, &target) {
+        let _ = fs::remove_dir_all(&prepared.staging);
+        restore_backup(backup.as_deref(), &target);
+        return Err(invalid_with(
+            ERR_UNSAFE_PATH,
+            format!(
+                "cannot move the extracted bundle to {}: {err}",
+                target.display()
+            ),
+        ));
+    }
+
+    let record = record_for(bundle, prepared.signed_by.clone(), &prepared.unpacked);
+    let mut updated = match store.load() {
+        Ok(set) => set,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&target);
+            restore_backup(backup.as_deref(), &target);
+            return Err(err);
+        }
+    };
+    updated.put(record);
+    if let Err(err) = store.save(&updated) {
+        let _ = fs::remove_dir_all(&target);
+        restore_backup(backup.as_deref(), &target);
+        return Err(err);
+    }
+    if let Some(backup) = backup {
+        // Best effort: a backup left behind is under `.staging` and can no
+        // longer be reached by any loader or record.
+        let _ = fs::remove_dir_all(&backup);
+    }
+
+    Ok(Replaced {
+        installed: Installed {
+            name: bundle.name.clone(),
+            version: bundle.version.clone(),
+            path: target,
+            signed_by: prepared.signed_by,
+            files: prepared
+                .unpacked
+                .into_iter()
+                .map(|file| file.path)
+                .collect(),
+        },
+        replaced_version: existing.map(|record| record.version),
+    })
+}
+
+fn validate_bundle(bundle: &Bundle) -> Result<()> {
     // The index validated these, but a `Bundle` can also be built by hand (the
     // CLI, a mirror, a test). A name becomes a directory and a version becomes a
     // corner of the record, so both are re-checked where they are used.
@@ -119,10 +274,21 @@ pub fn install_with(
             ));
         }
     }
+    Ok(())
+}
 
-    store.ensure_absent(&bundle.name)?;
-    store.ensure_no_stray_directory(&bundle.name)?;
+struct Prepared {
+    signed_by: Option<String>,
+    staging: PathBuf,
+    unpacked: Vec<Unpacked>,
+}
 
+fn prepare_install(
+    store: &Store,
+    bundle: &Bundle,
+    tarball: &Path,
+    policy: &SignaturePolicy<'_>,
+) -> Result<Prepared> {
     // 0. Who says these bytes are the publisher's? Before the download is even
     // read: authenticity is a question about the index, and answering it after
     // unpacking would mean answering it too late.
@@ -174,31 +340,24 @@ pub fn install_with(
             return Err(err);
         }
     };
+    Ok(Prepared {
+        signed_by,
+        staging,
+        unpacked,
+    })
+}
 
-    // 3. Move into place.
-    let target = store.bundle_dir(&bundle.name);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    if let Err(err) = move_into_place(&staging, &target) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(invalid_with(
-            ERR_UNSAFE_PATH,
-            format!(
-                "cannot move the extracted bundle to {}: {err}",
-                target.display()
-            ),
-        ));
-    }
-
-    // 4. Record it. A failed record write is undone: files nobody recorded are
-    // files nobody can uninstall, and leaving them is worse than failing.
-    let record = InstalledRecord {
+fn record_for(
+    bundle: &Bundle,
+    signed_by: Option<String>,
+    unpacked: &[Unpacked],
+) -> InstalledRecord {
+    InstalledRecord {
         name: bundle.name.clone(),
         version: bundle.version.clone(),
         sha256: bundle.sha256.clone(),
         installed_at: now_rfc3339(),
-        signed_by: signed_by.clone(),
+        signed_by,
         files: unpacked
             .iter()
             .map(|file| InstalledFile {
@@ -206,21 +365,13 @@ pub fn install_with(
                 sha256: file.sha256.clone(),
             })
             .collect(),
-    };
-    let mut set = store.load()?;
-    set.put(record);
-    if let Err(err) = store.save(&set) {
-        let _ = fs::remove_dir_all(&target);
-        return Err(err);
     }
+}
 
-    Ok(Installed {
-        name: bundle.name.clone(),
-        version: bundle.version.clone(),
-        path: target,
-        signed_by,
-        files: unpacked.into_iter().map(|file| file.path).collect(),
-    })
+fn restore_backup(backup: Option<&Path>, target: &Path) {
+    if let Some(backup) = backup {
+        let _ = move_into_place(backup, target);
+    }
 }
 
 /// The root file a bundle of this kind must carry, when the kind promises one.
@@ -250,6 +401,13 @@ pub fn install_bytes(store: &Store, bundle: &Bundle, tarball: &[u8]) -> Result<I
 
 /// A staging directory that does not exist yet.
 fn fresh_staging(store: &Store, name: &str) -> Result<PathBuf> {
+    let candidate = fresh_staging_slot(store, name)?;
+    fs::create_dir_all(&candidate)?;
+    Ok(candidate)
+}
+
+/// A free path under `<root>/.staging`, without creating it.
+fn fresh_staging_slot(store: &Store, name: &str) -> Result<PathBuf> {
     fs::create_dir_all(store.staging_dir())?;
     let base = store
         .staging_dir()
@@ -266,7 +424,6 @@ fn fresh_staging(store: &Store, name: &str) -> Result<PathBuf> {
         }
         candidate = base.with_extension(attempt.to_string());
     }
-    fs::create_dir_all(&candidate)?;
     Ok(candidate)
 }
 
@@ -346,52 +503,7 @@ pub fn uninstall(store: &Store, name: &str) -> Result<Removed> {
     }
 
     // Everything the record should own, and everything that is actually there.
-    let recorded: BTreeSet<&str> = record.files.iter().map(|file| file.path.as_str()).collect();
-    let present = walk_files(&dir)?;
-    for path in &present {
-        if !recorded.contains(path.as_str()) {
-            return Err(conflict_with(
-                ERR_EXTRA_FILES,
-                format!(
-                    "{} is not in the record for {name}; move it away or reinstall before uninstalling",
-                    dir.join(path).display()
-                ),
-            ));
-        }
-    }
-
-    // Prove every file is intact before deleting any of them.
-    for file in &record.files {
-        let path = join_relative(&dir, &file.path)?;
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(conflict_with(
-                    ERR_FILE_MODIFIED,
-                    format!("{} is recorded but is missing", path.display()),
-                ))
-            }
-            Err(err) => return Err(err.into()),
-        };
-        if meta.file_type().is_symlink() {
-            return Err(conflict_with(
-                ERR_FILE_MODIFIED,
-                format!("{} was replaced by a symbolic link", path.display()),
-            ));
-        }
-        let actual = digest_of_file(&path)?;
-        if actual != file.sha256 {
-            return Err(conflict_with(
-                ERR_FILE_MODIFIED,
-                format!(
-                    "{} changed since it was installed (recorded {}, now {actual}); \
-                     refusing to delete it",
-                    path.display(),
-                    file.sha256
-                ),
-            ));
-        }
-    }
+    verify_installed(&dir, &record, name)?;
 
     // Delete the files, then only the directories that are now empty.
     let mut removed = Vec::with_capacity(record.files.len());
@@ -418,6 +530,61 @@ pub fn uninstall(store: &Store, name: &str) -> Result<Removed> {
         files: removed,
         directories,
     })
+}
+
+/// Prove that `dir` still holds exactly the files `record` owns, byte for byte.
+///
+/// Both uninstall and replacement run this before touching anything: a user edit
+/// or an extra file is data the record does not own, so neither deleting nor
+/// replacing may proceed.
+fn verify_installed(dir: &Path, record: &InstalledRecord, name: &str) -> Result<()> {
+    let recorded: BTreeSet<&str> = record.files.iter().map(|file| file.path.as_str()).collect();
+    let present = walk_files(dir)?;
+    for path in &present {
+        if !recorded.contains(path.as_str()) {
+            return Err(conflict_with(
+                ERR_EXTRA_FILES,
+                format!(
+                    "{} is not in the record for {name}; move it away or reinstall before replacing or uninstalling",
+                    dir.join(path).display()
+                ),
+            ));
+        }
+    }
+
+    // Prove every file is intact before moving or deleting any of them.
+    for file in &record.files {
+        let path = join_relative(dir, &file.path)?;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(conflict_with(
+                    ERR_FILE_MODIFIED,
+                    format!("{} is recorded but is missing", path.display()),
+                ))
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(conflict_with(
+                ERR_FILE_MODIFIED,
+                format!("{} was replaced by a symbolic link", path.display()),
+            ));
+        }
+        let actual = digest_of_file(&path)?;
+        if actual != file.sha256 {
+            return Err(conflict_with(
+                ERR_FILE_MODIFIED,
+                format!(
+                    "{} changed since it was installed (recorded {}, now {actual}); \
+                     refusing to replace or delete it",
+                    path.display(),
+                    file.sha256
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every installed bundle, sorted by name.
@@ -980,6 +1147,129 @@ mod tests {
         .expect("the third attempt");
         assert_eq!(moved, "moved");
         assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn a_replacement_swaps_the_files_and_the_record() {
+        let root = scratch("replace-ok");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a"), ("old.txt", b"removed")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+
+        let new = tarball(&[("a.txt", b"new a"), ("new.txt", b"added")]);
+        let new_path = write_tarball(&root, &new);
+        let replaced = replace_with(
+            &store,
+            &bundle_for("alpha", "2.0.0", &new),
+            &new_path,
+            &SignaturePolicy::default(),
+        )
+        .expect("replace");
+
+        assert_eq!(replaced.replaced_version.as_deref(), Some("1.0.0"));
+        assert_eq!(replaced.installed.version, "2.0.0");
+        assert_eq!(replaced.installed.files, vec!["a.txt", "new.txt"]);
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"new a".to_vec()
+        );
+        assert!(store.bundle_dir("alpha").join("new.txt").is_file());
+        assert!(!store.bundle_dir("alpha").join("old.txt").exists());
+        let records = list(&store).expect("list");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].version, "2.0.0");
+        assert_eq!(records[0].paths(), vec!["a.txt", "new.txt"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replacing_an_absent_bundle_installs_it_fresh() {
+        let root = scratch("replace-fresh");
+        let store = Store::new(&root);
+        let bytes = tarball(&[("a.txt", b"a")]);
+        let path = write_tarball(&root, &bytes);
+        let replaced = replace_with(
+            &store,
+            &bundle_for("alpha", "1.0.0", &bytes),
+            &path,
+            &SignaturePolicy::default(),
+        )
+        .expect("fresh");
+        assert_eq!(replaced.replaced_version, None);
+        assert_eq!(replaced.installed.version, "1.0.0");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_replacement_restores_the_previous_bundle_and_record() {
+        let root = scratch("replace-rollback");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+
+        let new = tarball(&[("a.txt", b"new a")]);
+        let new_path = write_tarball(&root, &new);
+        // A directory at the record's temporary path makes the final record
+        // rename fail after the new directory has already moved into place.
+        let blocker = root.join(format!("{}.tmp", crate::store::RECORD_NAME));
+        fs::create_dir_all(&blocker).expect("blocker");
+
+        let before = snapshot(&root);
+        let err = replace_with(
+            &store,
+            &bundle_for("alpha", "2.0.0", &new),
+            &new_path,
+            &SignaturePolicy::default(),
+        )
+        .expect_err("record save must fail");
+        assert!(!err.to_string().is_empty(), "{err}");
+        assert_eq!(
+            snapshot(&root),
+            before,
+            "a failed replacement changed the root"
+        );
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"old a".to_vec()
+        );
+        let records = list(&store).expect("list");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].version, "1.0.0");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_edited_installed_bundle_blocks_replacement() {
+        let root = scratch("replace-edited");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+        fs::write(store.bundle_dir("alpha").join("a.txt"), b"edited by user").expect("edit");
+
+        let new = tarball(&[("a.txt", b"new a")]);
+        let new_path = write_tarball(&root, &new);
+        let before = snapshot(&root);
+        let err = replace_with(
+            &store,
+            &bundle_for("alpha", "2.0.0", &new),
+            &new_path,
+            &SignaturePolicy::default(),
+        )
+        .expect_err("edited bundle must be kept");
+        assert!(
+            err.to_string().starts_with(crate::error::ERR_FILE_MODIFIED),
+            "{err}"
+        );
+        assert_eq!(snapshot(&root), before);
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"edited by user".to_vec()
+        );
+        assert_eq!(list(&store).expect("list")[0].version, "1.0.0");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

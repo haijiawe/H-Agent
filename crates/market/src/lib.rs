@@ -84,8 +84,8 @@ pub use index::{
 };
 pub use inflate::inflate;
 pub use install::{
-    extract_to, install, install_bytes, install_with, list, modified_files, uninstall, Installed,
-    Removed,
+    extract_to, install, install_bytes, install_with, list, modified_files, replace_with,
+    uninstall, Installed, Removed, Replaced,
 };
 pub use pack::{pack_dir, Packed};
 pub use signature::{

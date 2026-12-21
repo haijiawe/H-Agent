@@ -50,11 +50,12 @@ h-agent plugin doctor                    # 插件根目录，以及机器上有�
 ```bash
 h-agent market search <keyword>
 h-agent market install <name>
+h-agent market install <name>@<version> --force   # 升级或回滚到指定版本
 h-agent market verify <name>
 h-agent market remove <name>
 ```
 
-`install` 解包到 `<dataDir>/market`，并把包里的插件目录接到插件根。它不运行安装脚本，也不改用户的 `PATH`。一个包能做什么，在 `pack` 的清单里已经写死；装完之后能调用什么，由插件协议决定。
+`install` 解包到 `<dataDir>/market`，并把包里的插件目录接到插件根。它不运行安装脚本，也不改用户的 `PATH`。一个包能做什么，在 `pack` 的清单里已经写死；装完之后能调用什么，由插件协议决定。`--force` 是事务性替换：先校验新 tarball 并完整解包，再移开旧目录；旧版本若被用户改过则拒绝替换，任何一步失败都会恢复旧目录和安装记录。索引保留历史版本，所以显式安装旧版本就是回滚；`name` 不带版本只在索引里只有一个版本时成立（不支持区间，也不会替你猜“最新版”）。索引里的 `engines` 字段目前只是发布者声明，不参与解析或安装时的版本约束；插件与宿主的运行时兼容由插件握手里的 `protocolVersion` 强制把关。
 
 ### 技能与工作台
 

@@ -2527,7 +2527,7 @@ plugin, the only kind that existed before the field did.
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
-  install <name>       install a bundle (accepts name or name@version)
+  install <name>       install a bundle (accepts name or name@version; --force replaces the same name)
   remove <name>        uninstall a bundle, refusing if a file was edited
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
@@ -2537,7 +2537,8 @@ flags:
   --data-dir <dir>     data directory (default: the h home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
-  --force              uninstall before installing (refuses edits either way)
+  --force              replace an installed bundle after verifying it is unmodified;
+                       keeps the old version if the replacement fails
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -2555,7 +2556,14 @@ flags:
 不一致、短了的主体、或者比所声明更大的主体都拒绝；未知的 `kind` 以
 `market: bundle kind is not one this build knows` 拒绝，声明为 `skill` 或 `workbench`
 但 tarball 根缺少 `SKILL.md` 或 `WORKBENCH.md` 的 bundle 同样被拒绝。版本要求是一个确切
-版本或 `*`；区间按名字拒绝。
+版本或 `*`；区间按名字拒绝，且只有当索引里该名字只有一个版本时 `*` 才能解析，因此升级或回滚
+要显式写版本（`install <name>@<version> --force`）。
+
+带 `--force` 替换已安装名字是事务性的：当前 bundle 里被编辑过的文件或多出来的文件会被拒绝；
+新 tarball 先通过校验并完整解包，旧目录随后才被移到 `<root>/.staging` 下；如果移动或写入
+新记录失败，旧目录会恢复，`installed.json` 保持不变。由于旧版本保留在索引里，
+`install <name>@<older-version> --force` 就是回滚路径。`--json` 把被替换的版本报告为
+`replaced`（全新安装为 `null`）。
 
 索引 URL 由操作者提供。没有账号、没有托管商店、也没有签名层；安装只写文件，从不执行 bundle
 里的代码。插件宿主只在 `plugin start`、`call` 或 `dev` 要求时才启动插件。

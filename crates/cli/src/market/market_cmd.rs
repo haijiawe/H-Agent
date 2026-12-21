@@ -44,7 +44,8 @@ flags:
   --data-dir <dir>     data directory (default: the h home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
-  --force              uninstall before installing (refuses edits either way)
+  --force              replace an installed bundle after verifying it is unmodified;
+                       keeps the old version if the replacement fails
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -407,17 +408,6 @@ fn install(
         Ok(bundle) => bundle.clone(),
         Err(err) => return fail(stderr, "h-agent market", &err),
     };
-    if opt.force {
-        // `install` refuses an existing directory outright, and it is right to:
-        // deleting a directory no record describes is the loss the crate exists
-        // to prevent. So `--force` is an explicit uninstall first, not an
-        // overwrite — and the uninstall keeps its own tamper check.
-        match h_agent_market::uninstall(store, &bundle.name) {
-            Ok(removed) => report_removed(stdout, &removed),
-            Err(err) if err.kind() == h_agent_core::ErrorKind::NotFound => {}
-            Err(err) => return fail(stderr, "h-agent market", &err),
-        }
-    }
     let client = match market_client() {
         Ok(client) => client,
         Err(err) => return fail(stderr, "h-agent market", &err),
@@ -446,10 +436,30 @@ fn install(
         Ok(path) => path,
         Err(err) => return fail(stderr, "h-agent market", &err),
     };
-    let installed = match h_agent_market::install_with(store, &bundle, &tarball, &policy) {
-        Ok(installed) => installed,
-        Err(err) => return fail(stderr, "h-agent market", &err),
+    let replaced = if opt.force {
+        // `--force` is a transactional replacement: the new tarball is
+        // downloaded, verified and unpacked before the old bundle is moved
+        // aside, and a failure restores the old directory and record.
+        match h_agent_market::replace_with(store, &bundle, &tarball, &policy) {
+            Ok(replaced) => replaced,
+            Err(err) => {
+                let _ = std::fs::remove_file(&tarball);
+                return fail(stderr, "h-agent market", &err);
+            }
+        }
+    } else {
+        match h_agent_market::install_with(store, &bundle, &tarball, &policy) {
+            Ok(installed) => h_agent_market::Replaced {
+                installed,
+                replaced_version: None,
+            },
+            Err(err) => {
+                let _ = std::fs::remove_file(&tarball);
+                return fail(stderr, "h-agent market", &err);
+            }
+        }
     };
+    let installed = replaced.installed;
     // The tarball has done its job: keeping it would double the disk cost of
     // every install and give a stale copy a chance to be reinstalled later.
     let _ = std::fs::remove_file(&tarball);
@@ -461,19 +471,33 @@ fn install(
             &serde_json::json!({
                 "name": installed.name,
                 "version": installed.version,
+                "replaced": replaced.replaced_version,
                 "path": installed.path.display().to_string(),
                 "signedBy": installed.signed_by,
                 "files": installed.files,
             }),
         );
     }
-    let _ = writeln!(
-        stdout,
-        "{} {} installed ({} file(s))",
-        installed.name,
-        installed.version,
-        installed.files.len()
-    );
+    match &replaced.replaced_version {
+        Some(previous) => {
+            let _ = writeln!(
+                stdout,
+                "{} {} installed ({} file(s)), replacing {previous}",
+                installed.name,
+                installed.version,
+                installed.files.len()
+            );
+        }
+        None => {
+            let _ = writeln!(
+                stdout,
+                "{} {} installed ({} file(s))",
+                installed.name,
+                installed.version,
+                installed.files.len()
+            );
+        }
+    }
     let _ = writeln!(stdout, "  {}", installed.path.display());
     EXIT_OK
 }

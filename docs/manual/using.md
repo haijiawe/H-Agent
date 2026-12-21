@@ -331,7 +331,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 
 #### 市场：本地插件包
 
-`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。索引条目的 `kind` 声明它是插件（`plugin.json`）、技能（`SKILL.md`）还是工作台（`WORKBENCH.md`），缺省是插件；安装后对应的加载器会从 `<dataDir>/market/bundles` 发现它。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。
+`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。索引条目的 `kind` 声明它是插件（`plugin.json`）、技能（`SKILL.md`）还是工作台（`WORKBENCH.md`），缺省是插件；安装后对应的加载器会从 `<dataDir>/market/bundles` 发现它。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。`market install <name>@<version> --force` 用事务性替换完成升级或回滚：先验证并解包新版本，再移开旧目录；当前版本被用户改过会拒绝，失败会恢复旧目录和记录。版本要求只接受精确版本或 `*`（仅当索引里该名字只有一个版本时可用），不猜“最新版”。
 
 设置页把能力与扩展拆成独立面板，左侧按「偏好 / 配置 / 扩展 / 系统」分组：「配置」放模型、智能体、技能、MCP；「扩展」放插件、插件市场、接入与扩展、开发示例；「系统」放能力总览与诊断维护。其中「插件」只显示插件列表（内置/外部可折叠），「插件市场」只负责本地 bundle 的搜索、安装与卸载，「技能」「MCP」各自管理自己的配置，「接入与扩展」放连接器、Webhook、IM 桥、分享、Forge、桌面策略与语音，「能力总览」是只读快照，不再和插件列表挤在同一页。每个面板都带示例：技能给出代码审查、自我进化复盘、文档交付三个可编辑模板，MCP 给出文件系统、记忆、顺序思考和一个自写服务器的配置起点，插件市场给出 `plugin new` 脚手架命令。开发示例把工具、插件、页面三个最小样例和可点击的状态控件放在同一页，方便照着扩展。示例只填表单或展示本地代码，不安装、不连接、不写盘，点保存前仍可逐字段修改。
 
@@ -344,6 +344,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 h-agent market list
 h-agent market search hello --index https://example.com/index.json
 h-agent market install hello --index https://example.com/index.json
+h-agent market install hello@1.2.0 --force --index https://example.com/index.json
 h-agent market verify hello
 h-agent market remove hello
 h-agent market pack examples/plugins/hello --out dist

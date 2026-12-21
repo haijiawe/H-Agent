@@ -2,7 +2,7 @@
 dir: crates/market
 layer: L2
 role: plugin market — index fetch, resolve, checksummed download, tar/tar.gz pack and unpack, install record
-public: [Index, Bundle, Engines, Platform, host_platform, KNOWN_OS, KNOWN_ARCH, KNOWN_KINDS, INDEX_VERSION, Store, InstalledSet, InstalledRecord, InstalledFile, install, install_bytes, uninstall, list, modified_files, extract_to, Installed, Removed, download, verify_file, open_tarball, pack_dir, Packed, parse_tar, Archive, Entry, MAX_ENTRIES, unpack, Unpacked, gunzip, gunzip_limited, is_gzip, inflate, inflate_from, sha256_hex, is_sha256_hex, digest_of_file, crc32, crc16_from_crc32, is_safe_name, is_safe_version, is_safe_relative_path, is_absolute_http_url, now_rfc3339, rfc3339_from_epoch, BUNDLES_DIR, RECORD_NAME, RECORD_VERSION, STAGING_DIR, DEFAULT_MAX_OUTPUT, DEFAULT_MAX_GZIP_OUTPUT]
+public: [Index, Bundle, Engines, Platform, host_platform, KNOWN_OS, KNOWN_ARCH, KNOWN_KINDS, INDEX_VERSION, Store, InstalledSet, InstalledRecord, InstalledFile, install, install_bytes, replace_with, uninstall, list, modified_files, extract_to, Installed, Removed, Replaced, download, verify_file, open_tarball, pack_dir, Packed, parse_tar, Archive, Entry, MAX_ENTRIES, unpack, Unpacked, gunzip, gunzip_limited, is_gzip, inflate, inflate_from, sha256_hex, is_sha256_hex, digest_of_file, crc32, crc16_from_crc32, is_safe_name, is_safe_version, is_safe_relative_path, is_absolute_http_url, now_rfc3339, rfc3339_from_epoch, BUNDLES_DIR, RECORD_NAME, RECORD_VERSION, STAGING_DIR, DEFAULT_MAX_OUTPUT, DEFAULT_MAX_GZIP_OUTPUT]
 may_import: [h-agent-core, h-agent-net]
 must_not:
   - import any crate above L2
@@ -56,7 +56,7 @@ gate: cargo test -p h-agent-market --offline
 
 `Store`（`new`、`record_path`、`bundles_dir`、`staging_dir`、`bundle_dir`、`load`、`save`、`list`、`get`、`ensure_absent`、`ensure_no_stray_directory`、`digest_of_file`），配 `InstalledSet`、`InstalledRecord`、`InstalledFile`，以及常量 `RECORD_NAME` / `RECORD_VERSION` / `BUNDLES_DIR`。
 
-`install`、`install_bytes`、`uninstall`、`list`、`modified_files`、`extract_to`，返回 `Installed` 与 `Removed`。
+`install`、`install_bytes`、`replace_with`、`uninstall`、`list`、`modified_files`、`extract_to`，返回 `Installed`、`Replaced` 与 `Removed`。`replace_with` 是事务性替换：先验证当前安装未被改动、验证并解包新包到暂存区，再把旧目录移入 `.staging`，最后写记录；任何一步失败都会恢复旧目录与旧记录。
 
 `open_tarball`、`parse_tar` 配 `Archive` / `Entry` / `MAX_ENTRIES`、`unpack` 配 `Unpacked`、`gunzip` / `is_gzip`、`inflate`。
 

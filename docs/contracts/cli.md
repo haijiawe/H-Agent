@@ -3010,7 +3010,7 @@ plugin, the only kind that existed before the field did.
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
-  install <name>       install a bundle (accepts name or name@version)
+  install <name>       install a bundle (accepts name or name@version; --force replaces the same name)
   remove <name>        uninstall a bundle, refusing if a file was edited
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
@@ -3020,7 +3020,8 @@ flags:
   --data-dir <dir>     data directory (default: the h home's configured one)
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
-  --force              uninstall before installing (refuses edits either way)
+  --force              replace an installed bundle after verifying it is unmodified;
+                       keeps the old version if the replacement fails
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -3040,7 +3041,18 @@ mismatch, a short body, or a body larger than declared; an unknown `kind` is
 refused with `market: bundle kind is not one this build knows`, and a bundle
 declared as `skill` or `workbench` whose tarball root lacks `SKILL.md` or
 `WORKBENCH.md` is refused the same way. A requirement is an exact version or
-`*`; ranges are refused by name.
+`*`; ranges are refused by name, and `*` resolves only when the index lists one
+version of that name, so upgrading or rolling back names the version explicitly
+(`install <name>@<version> --force`).
+
+With `--force`, replacing an installed name is transactional: an edited file or
+an extra file in the current bundle is refused, the new tarball is verified and
+fully extracted before the old directory is moved aside under `<root>/.staging`,
+and a failure while moving or recording the new version restores the old
+directory and leaves `installed.json` unchanged. Because older versions stay in
+the index, `install <name>@<older-version> --force` is the rollback path.
+`--json` reports the displaced version as `replaced` (`null` for a fresh
+install).
 
 The index URL is operator-supplied. There is no account, hosted store or
 signature layer; installation writes files only and never executes bundle code.
