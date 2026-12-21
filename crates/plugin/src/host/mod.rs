@@ -36,8 +36,8 @@ use crate::manifest::{self, Manifest};
 use crate::protocol::{
     self, Capabilities, Handshake, PreparedProviderRequest, PromptSpec, ProviderAccountSelection,
     ProviderAccounts, ProviderAuthState, ProviderFailureRequest, ProviderModelCatalog,
-    ProviderRetryAdvice, ProviderSpec, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS,
-    PROTOCOL_VERSION,
+    ProviderRetryAdvice, ProviderSpec, ProviderStatus, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
+    DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
 };
 
 /// What a loaded plugin turned out to be.
@@ -1049,6 +1049,31 @@ impl Host {
             )
         })?;
         Ok(advice)
+    }
+
+    /// Ask a plugin for its provider health/status card. Used by the settings
+    /// panel to render plugin-provided status natively; a malformed answer is a
+    /// protocol error and the caller may ignore it (status is best-effort).
+    pub fn provider_status(&self, name: &str, provider: &str) -> Result<ProviderStatus> {
+        self.require_provider_method(name, provider, |c| c.provider_status, "providerStatus")?;
+        let value = self.call_method(
+            name,
+            "providers/status",
+            Some(json!({ "provider": provider })),
+        )?;
+        let status: ProviderStatus = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/status answered a malformed status: {error}"),
+            )
+        })?;
+        status.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/status answered an invalid status: {message}"),
+            )
+        })?;
+        Ok(status)
     }
 
     /// Run a hook, if the plugin claims that phase.

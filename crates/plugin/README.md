@@ -90,13 +90,13 @@ JSON-RPC 2.0，一行一个对象，UTF-8，`\n` 结尾。协议写在 `PROTOCOL
 `Manifest`+`Runtime`（`read`、`command_line`、`is_valid_name`）、`Connection`+`Stopped`
 （自己搭测试用）、`Handshake`/`Capabilities`/`ToolSpec`/`ToolOutput`/`PromptSpec`/
 `Request`/`Message`/`ProviderSpec`/`ProviderModelSpec`/`ProviderModelCatalog`/
-`ProviderFailureRequest`/`ProviderRetryAdvice`、`Error`+`Kind`（`Kind::code()` 是 CLI 打印的稳定字符串）、
+`ProviderFailureRequest`/`ProviderRetryAdvice`/`ProviderStatus`、`Error`+`Kind`（`Kind::code()` 是 CLI 打印的稳定字符串）、
 `is_hook_phase`、`validate_provider_models`、`PROTOCOL_VERSION`/`DEFAULT_MAX_BYTES`/`DEFAULT_TIMEOUT_MS`/
 `HOOK_PHASES`/`CLOSE_GRACE`。
 
 `Host` 的 provider 相关方法：`providers`、`provider_auth_start`、`provider_auth_poll`、
 `provider_auth_complete`、`provider_accounts`、`provider_account_select`、
-`provider_prepare_request`、`provider_models`、`provider_request_failure`。
+`provider_prepare_request`、`provider_models`、`provider_request_failure`、`provider_status`。
 
 `Manifest.permissions` 是一个闭集，解析时校验、运行时可查询（`Host::permissions`）：
 `read_prompt` 允许 `before_turn` 看到用户消息，`read_tool` 允许 `before_tool`/`after_tool`

@@ -2011,6 +2011,50 @@
   color: var(--danger, #d9534f) !important;
 }
 
+.settings-provider-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  margin: 7px 0 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.settings-provider-status-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted, #888);
+}
+
+.settings-provider-status.is-ok .settings-provider-status-dot {
+  background: var(--accent);
+}
+
+.settings-provider-status.is-warn .settings-provider-status-dot {
+  background: #d99a2b;
+}
+
+.settings-provider-status.is-error .settings-provider-status-dot {
+  background: var(--danger, #d9534f);
+}
+
+.settings-provider-status-summary {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-provider-status-details {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
 .settings-custom-card-actions {
   display: flex;
   flex-wrap: wrap;

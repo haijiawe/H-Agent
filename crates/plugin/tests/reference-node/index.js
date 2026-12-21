@@ -135,6 +135,7 @@ function handleInitialize(id, params) {
       providerMiddleware: true,
       providerModels: true,
       providerRetry: true,
+      providerStatus: true,
     },
   });
 }
@@ -333,6 +334,16 @@ function handleProviderRequest(id, method, params) {
         });
       }
       return reply(id, {});
+    case 'providers/status':
+      if (typeof record.provider !== 'string' || record.provider === '') {
+        return failRequest(id, INVALID_PARAMS, 'providers/status needs a provider');
+      }
+      return reply(id, {
+        level: 'ok',
+        summary: 'Echo endpoint is reachable',
+        details: ['accounts: 1', 'mode: mock'],
+        updatedAt: 1700000000000,
+      });
     default:
       return failRequest(id, METHOD_NOT_FOUND, 'no method named ' + JSON.stringify(method));
   }
@@ -364,6 +375,7 @@ function handleMessage(message) {
       case 'providers/models/list':
       case 'providers/request/prepare':
       case 'providers/request/failure':
+      case 'providers/status':
         return handleProviderRequest(message.id, method, message.params);
       case 'hooks/run':
         return handleHook(message.id, message.params);

@@ -101,6 +101,12 @@ describe('parseCustomProviders', () => {
           models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: '' }],
           active: true,
           activeModel: 'deepseek-chat',
+          providerStatus: {
+            level: 'warn',
+            summary: '账号即将到期',
+            details: ['1 个账号', '建议重新登录'],
+            updatedAt: 1700000000000,
+          },
         },
         { label: 'no id' },
       ],
@@ -109,7 +115,29 @@ describe('parseCustomProviders', () => {
     expect(reply.providers[0]?.models.map((model) => model.id)).toEqual(['deepseek-chat']);
     expect(reply.providers[0]?.activeModel).toBe('deepseek-chat');
     expect(reply.providers[0]?.credential).toBe('');
+    expect(reply.providers[0]?.providerStatus).toEqual({
+      level: 'warn',
+      summary: '账号即将到期',
+      details: ['1 个账号', '建议重新登录'],
+      updatedAt: 1700000000000,
+    });
     expect(reply.restartRequired).toBe(false);
+  });
+
+  it('ignores empty status summaries and unknown levels fall back to info', () => {
+    const reply = parseCustomProviders({
+      providers: [
+        { id: 'a', providerStatus: { level: 'weird', summary: 'ok', details: ['x', 3, ''] } },
+        { id: 'b', providerStatus: { level: 'ok', summary: '   ' } },
+      ],
+    });
+    expect(reply.providers[0]?.providerStatus).toEqual({
+      level: 'info',
+      summary: 'ok',
+      details: ['x'],
+      updatedAt: undefined,
+    });
+    expect(reply.providers[1]?.providerStatus).toBeUndefined();
   });
 });
 

@@ -39,8 +39,8 @@ pub use protocol::{
     is_hook_phase, provider_namespace, validate_provider_models, Capabilities, Handshake, Message,
     PreparedProviderRequest, PromptSpec, ProviderAccount, ProviderAccountSelection,
     ProviderAccounts, ProviderAuthState, ProviderFailureRequest, ProviderModelCatalog,
-    ProviderModelSpec, ProviderRetryAdvice, ProviderSpec, Request, ToolOutput, ToolSpec,
-    DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, HOOK_PHASES, PROTOCOL_VERSION, PROVIDER_APIS,
+    ProviderModelSpec, ProviderRetryAdvice, ProviderSpec, ProviderStatus, Request, ToolOutput,
+    ToolSpec, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, HOOK_PHASES, PROTOCOL_VERSION, PROVIDER_APIS,
     PROVIDER_AUTH_MODES, PROVIDER_AUTH_SCHEMES,
 };
 

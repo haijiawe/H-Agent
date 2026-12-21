@@ -804,6 +804,58 @@ impl ProviderRetryAdvice {
     }
 }
 
+/// Status card from `providers/status`.
+///
+/// A plugin that claims `providerStatus` answers with a small human-readable
+/// health summary for one provider. The host renders it in the settings panel;
+/// it never contains credentials or prompt text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderStatus {
+    /// One of `ok`, `info`, `warn` or `error`.
+    pub level: String,
+    /// One-line summary (1..=200 bytes).
+    pub summary: String,
+    /// Optional detail rows (at most 16, each at most 200 bytes).
+    #[serde(default)]
+    pub details: Vec<String>,
+    /// Unix milliseconds when the plugin produced this snapshot, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
+}
+
+const PROVIDER_STATUS_DETAILS_MAX: usize = 16;
+const PROVIDER_STATUS_TEXT_MAX: usize = 200;
+
+impl ProviderStatus {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !matches!(self.level.as_str(), "ok" | "info" | "warn" | "error") {
+            return Err("level must be one of ok, info, warn, error".to_string());
+        }
+        if self.summary.trim().is_empty()
+            || self.summary.len() > PROVIDER_STATUS_TEXT_MAX
+            || self.summary.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "summary must be non-empty, at most {PROVIDER_STATUS_TEXT_MAX} bytes and have no control characters"
+            ));
+        }
+        if self.details.len() > PROVIDER_STATUS_DETAILS_MAX {
+            return Err(format!(
+                "details may contain at most {PROVIDER_STATUS_DETAILS_MAX} entries"
+            ));
+        }
+        for detail in &self.details {
+            if detail.len() > PROVIDER_STATUS_TEXT_MAX || detail.chars().any(char::is_control) {
+                return Err(format!(
+                    "each detail must be at most {PROVIDER_STATUS_TEXT_MAX} bytes and have no control characters"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A prompt a plugin contributes. A prompt is text, addressed by name; the host
 /// concatenates it into the system prompt, it does not run anything.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -843,6 +895,10 @@ pub struct Capabilities {
     /// request and suggest whether/how the host should retry it.
     #[serde(default)]
     pub provider_retry: bool,
+    /// The plugin can answer `providers/status` with a health/status card for
+    /// its provider, rendered natively by the host settings panel.
+    #[serde(default)]
+    pub provider_status: bool,
 }
 
 impl Capabilities {
@@ -986,12 +1042,14 @@ mod tests {
             provider_middleware: true,
             provider_models: true,
             provider_retry: true,
+            provider_status: true,
         };
         assert!(capabilities.providers);
         assert!(capabilities.provider_auth);
         assert!(capabilities.provider_middleware);
         assert!(capabilities.provider_models);
         assert!(capabilities.provider_retry);
+        assert!(capabilities.provider_status);
         assert!(capabilities.runs_hook("before_turn"));
         assert!(!capabilities.runs_hook("after_tool"));
         // A phase that is not in the closed set is not a hook, whatever the
@@ -1022,6 +1080,24 @@ mod tests {
             serde_json::from_str(r#"{"output":"42","isError":false}"#).expect("parse");
         assert_eq!(output.output, "42");
         assert!(!output.is_error);
+    }
+
+    #[test]
+    fn provider_status_rejects_unknown_levels_and_oversized_details() {
+        let ok: ProviderStatus = serde_json::from_str(
+            r#"{"level":"warn","summary":"expires soon","details":["one"],"updatedAt":10}"#,
+        )
+        .expect("parse");
+        assert!(ok.validate().is_ok());
+        let mut bad = ok.clone();
+        bad.level = "fatal".to_string();
+        assert!(bad.validate().is_err());
+        let mut too_many = ok.clone();
+        too_many.details = (0..17).map(|_| "row".to_string()).collect();
+        assert!(too_many.validate().is_err());
+        let mut blank = ok;
+        blank.summary = "  ".to_string();
+        assert!(blank.validate().is_err());
     }
 
     #[test]

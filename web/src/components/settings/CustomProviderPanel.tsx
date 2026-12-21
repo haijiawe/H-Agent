@@ -420,6 +420,24 @@ export function CustomProviderPanel({
                   </dd>
                 </div>
               </dl>
+              {provider.providerStatus !== undefined ? (
+                <div
+                  className={`settings-provider-status is-${provider.providerStatus.level}`}
+                  data-testid={`settings-custom-status-${provider.id}`}
+                  data-level={provider.providerStatus.level}
+                  role="status"
+                >
+                  <span className="settings-provider-status-dot" aria-hidden="true" />
+                  <span className="settings-provider-status-summary">
+                    {provider.providerStatus.summary}
+                  </span>
+                  {provider.providerStatus.details.length > 0 ? (
+                    <span className="settings-provider-status-details">
+                      {provider.providerStatus.details.join(' · ')}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               {login !== null && login.provider === provider.id ? (
                 <div
                   className="settings-provider-login"

@@ -412,6 +412,19 @@ pub struct CustomModel {
     pub name: String,
 }
 
+/// Health/status card contributed by a plugin through `providers/status`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderStatus {
+    /// `ok`, `info`, `warn` or `error`.
+    pub level: String,
+    pub summary: String,
+    #[serde(default)]
+    pub details: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
+}
+
 /// One operator-defined platform, as the settings panel sees it. The key is
 /// never part of this shape; `credential` only says where it was found.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +454,10 @@ pub struct CustomProvider {
     /// Plugin that owns the credentials when `auth` is `plugin`.
     #[serde(default)]
     pub plugin: String,
+    /// Plugin-contributed status card (`providers/status`); absent when the
+    /// plugin does not claim `providerStatus` or could not be reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_status: Option<ProviderStatus>,
 }
 
 /// `POST /api/providers/custom`: create or update one custom platform. `id` is

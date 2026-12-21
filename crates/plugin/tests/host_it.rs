@@ -168,6 +168,7 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert!(loaded.handshake.capabilities.provider_middleware);
     assert!(loaded.handshake.capabilities.provider_models);
     assert!(loaded.handshake.capabilities.provider_retry);
+    assert!(loaded.handshake.capabilities.provider_status);
     assert!(loaded.handshake.capabilities.runs_hook("before_turn"));
     assert!(loaded.handshake.capabilities.runs_hook("before_tool"));
     assert!(loaded.handshake.capabilities.runs_hook("after_tool"));
@@ -251,6 +252,15 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert!(host
         .provider_request_failure("reference", "other__echo", &mismatched)
         .is_err());
+
+    let status = host
+        .provider_status("reference", "reference__echo")
+        .expect("providers/status");
+    assert_eq!(status.level, "ok");
+    assert_eq!(status.summary, "Echo endpoint is reachable");
+    assert_eq!(status.details, vec!["accounts: 1", "mode: mock"]);
+    assert_eq!(status.updated_at, Some(1_700_000_000_000));
+    assert!(host.provider_status("reference", "other__echo").is_err());
 
     let started = host
         .provider_auth_start("reference", "reference__echo", None)

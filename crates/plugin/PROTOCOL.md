@@ -172,7 +172,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
   "protocolVersion": 1,
   "name": "example",
   "version": "1.0.0",
-  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false, "providerModels": false, "providerRetry": false }
+  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false, "providerModels": false, "providerRetry": false, "providerStatus": false }
 }
 ```
 
@@ -192,6 +192,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `providerMiddleware` | `false` | 插件会答 `providers/request/prepare`，在宿主每次模型请求前提供短期凭据、baseUrl 或请求头（见下文） |
 | `providerModels` | `false` | 插件会答 `providers/models/list`，为贡献的平台提供可刷新的动态模型目录（见下文） |
 | `providerRetry` | `false` | 插件会答 `providers/request/failure`，对失败请求给出重试/退避/错误码建议（见下文） |
+| `providerStatus` | `false` | 插件会答 `providers/status`，向宿主设置面板提供平台健康状态卡（见下文） |
 
 省略了 `prompts` 的插件永远不会被要提示词。调用一个插件没有声明的方法，是宿主的 bug，
 不是插件的 bug。
@@ -407,6 +408,28 @@ UTF-8 边界截断）。结果：
 ≤ 3600000；`code` 最多 128 字节；`message` 最多 1000 字节。这个回调是**尽力而为**的：插件
 未声明能力、进程退出、超时或返回格式错误时，宿主继续抛出原始上游错误，不会因为归类回调
 把一次请求失败替换成另一种失败。用户主动取消的请求不会触发该回调。
+
+### `providers/status`
+
+声明 `providerStatus` 的插件为某个平台返回一张**健康状态卡**。宿主在设置页的“自定义平台”
+列表里原生渲染它（不需要插件 iframe/HTML），用来展示账号数、登录是否过期、配额、最近一次
+探测结果等插件自己知道的状态。它是只读、尽力而为的：宿主不会因为状态失败而阻止列表加载。
+
+参数：`{ "provider": "<插件命名空间>__<本地 id>" }`。结果：
+
+```json
+{
+  "level": "warn",
+  "summary": "2 个账号中 1 个令牌已过期",
+  "details": ["当前账号：default", "最近探测：HTTP 401"],
+  "updatedAt": 1735689600000
+}
+```
+
+`level` 只能是 `ok`、`info`、`warn` 或 `error`；`summary` 必须非空且不超过 200 字节；`details`
+最多 16 项、每项不超过 200 字节；三者都不能包含控制字符。`updatedAt`（Unix 毫秒）可选。
+状态卡里**不能**出现 API Key、令牌、邮箱以外的敏感标识或提示词内容。插件未声明能力、进程
+退出、超时或返回非法形状时，宿主只是不显示状态卡，不影响平台列表与模型请求。
 
 ### `hooks/run`
 

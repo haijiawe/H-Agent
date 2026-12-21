@@ -22,7 +22,8 @@ use h_agent_server::providers_route::{
     Admin, AdminError, CatalogModel, CatalogReply, CatalogRequest, CurrentModelReply, CustomModel,
     CustomProvider, CustomProviderRequest, CustomProvidersReply, DefaultsReply, DefaultsRequest,
     DraftCatalogRequest, EffortReply, EffortRequest, KeyRequest, ModelDefaults, ModelSwitchReply,
-    Mutation, OAuthRequest, OAuthStart, OAuthStatus, ProbeReply, ProbeRequest, SelectRequest,
+    Mutation, OAuthRequest, OAuthStart, OAuthStatus, ProbeReply, ProbeRequest, ProviderStatus,
+    SelectRequest,
 };
 #[cfg(test)]
 use serde_json::json;
@@ -297,6 +298,59 @@ impl ProviderAdmin {
             credential: Self::custom_credential(cfg, custom).to_string(),
             auth: custom.auth.clone(),
             plugin: custom.plugin.clone(),
+            provider_status: None,
+        }
+    }
+
+    /// Ask each distinct plugin for the status cards of its managed rows.
+    /// Status is best-effort: a missing plugin, missing capability, timeout or
+    /// malformed answer only leaves the card absent.
+    fn attach_plugin_statuses(cfg: &Config, views: &mut [CustomProvider]) {
+        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, view) in views.iter().enumerate() {
+            if view.auth.trim() == "plugin" && !view.plugin.trim().is_empty() {
+                groups
+                    .entry(view.plugin.trim().to_string())
+                    .or_default()
+                    .push(index);
+            }
+        }
+        for (plugin, indices) in groups {
+            let Ok(host) = crate::pluginprovider::load_plugin_host(cfg, &plugin) else {
+                continue;
+            };
+            if !host
+                .capabilities(&plugin)
+                .is_some_and(|capabilities| capabilities.provider_status)
+            {
+                continue;
+            }
+            for index in indices {
+                let provider_id = views[index].id.clone();
+                let Ok(status) = host.provider_status(&plugin, &provider_id) else {
+                    continue;
+                };
+                views[index].provider_status = Some(ProviderStatus {
+                    level: status.level,
+                    summary: status.summary,
+                    details: status.details,
+                    updated_at: status.updated_at,
+                });
+            }
+        }
+    }
+
+    fn custom_reply(cfg: &Config, message: String) -> CustomProvidersReply {
+        let mut providers: Vec<CustomProvider> = cfg
+            .custom_providers
+            .iter()
+            .map(|custom| Self::custom_view(cfg, custom))
+            .collect();
+        Self::attach_plugin_statuses(cfg, &mut providers);
+        CustomProvidersReply {
+            providers,
+            restart_required: true,
+            message,
         }
     }
 
@@ -635,16 +689,10 @@ impl Admin for ProviderAdmin {
 
     fn custom_providers(&self) -> Result<CustomProvidersReply, AdminError> {
         let cfg = self.lock_config()?.clone();
-        Ok(CustomProvidersReply {
-            providers: cfg
-                .custom_providers
-                .iter()
-                .map(|custom| Self::custom_view(&cfg, custom))
-                .collect(),
-            restart_required: true,
-            message: "自定义平台来自 config.json；切换后重启 h-agent web 才会重建客户端。"
-                .to_string(),
-        })
+        Ok(Self::custom_reply(
+            &cfg,
+            "自定义平台来自 config.json；切换后重启 h-agent web 才会重建客户端。".to_string(),
+        ))
     }
 
     fn save_custom_provider(
@@ -677,15 +725,10 @@ impl Admin for ProviderAdmin {
         let next =
             write_custom_provider(&self.inner.path, &custom).map_err(AdminError::internal)?;
         *cfg = next.clone();
-        Ok(CustomProvidersReply {
-            providers: next
-                .custom_providers
-                .iter()
-                .map(|provider| Self::custom_view(&next, provider))
-                .collect(),
-            restart_required: true,
-            message: "自定义平台已写入 config.json；重启 h-agent web 后生效。".to_string(),
-        })
+        Ok(Self::custom_reply(
+            &next,
+            "自定义平台已写入 config.json；重启 h-agent web 后生效。".to_string(),
+        ))
     }
 
     fn delete_custom_provider(&self, id: &str) -> Result<CustomProvidersReply, AdminError> {
@@ -718,19 +761,14 @@ impl Admin for ProviderAdmin {
             false
         };
         *cfg = next.clone();
-        Ok(CustomProvidersReply {
-            providers: next
-                .custom_providers
-                .iter()
-                .map(|provider| Self::custom_view(&next, provider))
-                .collect(),
-            restart_required: true,
-            message: if removed_credential {
+        Ok(Self::custom_reply(
+            &next,
+            if removed_credential {
                 "自定义平台及其凭据已删除。".to_string()
             } else {
                 "自定义平台已删除；oauth.tokenFile 是共享凭据文件，未改动。".to_string()
             },
-        })
+        ))
     }
 
     fn probe(&self, request: ProbeRequest) -> Result<ProbeReply, AdminError> {

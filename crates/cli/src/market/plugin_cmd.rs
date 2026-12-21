@@ -465,6 +465,7 @@ fn start_report(
             "providerMiddleware": loaded.handshake.capabilities.provider_middleware,
             "providerModels": loaded.handshake.capabilities.provider_models,
             "providerRetry": loaded.handshake.capabilities.provider_retry,
+            "providerStatus": loaded.handshake.capabilities.provider_status,
         },
         "tools": tools,
         "toolSpecs": specs,
@@ -501,7 +502,7 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
             );
             let _ = writeln!(
                 stdout,
-                "  tools:{}  prompts:{}  hooks:{}  providers:{}  providerAuth:{}  providerMiddleware:{}  providerModels:{}  providerRetry:{}",
+                "  tools:{}  prompts:{}  hooks:{}  providers:{}  providerAuth:{}  providerMiddleware:{}  providerModels:{}  providerRetry:{}  providerStatus:{}",
                 if loaded.handshake.capabilities.tools {
                     String::new()
                 } else {
@@ -538,6 +539,11 @@ fn start(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dy
                     " (none)"
                 },
                 if loaded.handshake.capabilities.provider_retry {
+                    ""
+                } else {
+                    " (none)"
+                },
+                if loaded.handshake.capabilities.provider_status {
                     ""
                 } else {
                     " (none)"
@@ -1419,6 +1425,7 @@ mod tests {
                     provider_middleware: false,
                     provider_models: false,
                     provider_retry: false,
+                    provider_status: false,
                 },
             },
         };

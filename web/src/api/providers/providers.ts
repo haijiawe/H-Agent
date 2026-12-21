@@ -36,6 +36,15 @@ export interface CustomProviderModel {
   name: string;
 }
 
+/** Health/status card contributed by a plugin (`providers/status`). */
+export interface ProviderStatus {
+  /** `ok`, `info`, `warn` or `error`; unknown values render as `info`. */
+  level: string;
+  summary: string;
+  details: string[];
+  updatedAt?: number;
+}
+
 /** A platform defined in `config.json`, never carrying its key. */
 export interface CustomProvider {
   id: string;
@@ -54,6 +63,8 @@ export interface CustomProvider {
   auth?: string;
   /** Plugin name that owns the credentials when `auth` is `plugin`. */
   plugin?: string;
+  /** Plugin-contributed status card, when the plugin claims `providerStatus`. */
+  providerStatus?: ProviderStatus;
 }
 
 /** The write shape for creating or updating one custom platform. */
@@ -412,6 +423,25 @@ function customModels(value: unknown): CustomProviderModel[] {
   return out;
 }
 
+function customProviderStatus(value: unknown): ProviderStatus | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const row = value as Record<string, unknown>;
+  const summary = text(row.summary).trim();
+  if (summary === '') return undefined;
+  const level = ['ok', 'info', 'warn', 'error'].includes(text(row.level)) ? text(row.level) : 'info';
+  return {
+    level,
+    summary,
+    details: Array.isArray(row.details)
+      ? row.details.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : [],
+    updatedAt:
+      typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) && row.updatedAt > 0
+        ? row.updatedAt
+        : undefined,
+  };
+}
+
 function customProvider(value: unknown): CustomProvider | null {
   if (typeof value !== 'object' || value === null) return null;
   const row = value as Record<string, unknown>;
@@ -429,6 +459,7 @@ function customProvider(value: unknown): CustomProvider | null {
     credential: text(row.credential),
     auth: text(row.auth),
     plugin: text(row.plugin),
+    providerStatus: customProviderStatus(row.providerStatus),
   };
 }
 
