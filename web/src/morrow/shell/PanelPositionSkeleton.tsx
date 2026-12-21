@@ -23,6 +23,9 @@ export interface PanelPositionSkeletonProps {
   /** Explicit dock presence for a full-layout preview (independent of one panel). */
   showRight?: boolean;
   showBottom?: boolean;
+  /** Full-workspace canvas snapshot: hide dock columns and position every window freely. */
+  canvas?: boolean;
+  viewport?: { width: number; height: number } | null;
 }
 
 export function PanelPositionSkeleton({
@@ -34,10 +37,16 @@ export function PanelPositionSkeleton({
   bottomCount,
   showRight,
   showBottom,
+  canvas = false,
+  viewport = null,
 }: PanelPositionSkeletonProps): JSX.Element {
   const chosen = preset !== null && preset !== 'custom' ? HOST_PRESETS[preset] : null;
-  const hasRight = showRight ?? (chosen === null ? placement === 'right' : chosen.right.length > 0);
-  const hasBottom = showBottom ?? (chosen === null ? placement === 'bottom' : chosen.bottom.length > 0);
+  const hasRight =
+    !canvas && (showRight ?? (chosen === null ? placement === 'right' : chosen.right.length > 0));
+  const hasBottom =
+    !canvas && (showBottom ?? (chosen === null ? placement === 'bottom' : chosen.bottom.length > 0));
+  const viewportWidth = viewport !== null && viewport.width > 0 ? viewport.width : 1280;
+  const viewportHeight = viewport !== null && viewport.height > 0 ? viewport.height : 800;
   const activeRight = chosen === null && placement === 'right' && hasRight;
   const activeBottom = chosen === null && placement === 'bottom' && hasBottom;
   const previewFloats: readonly HostFloatWindow[] =
@@ -57,12 +66,13 @@ export function PanelPositionSkeleton({
   const resolvedBottomCount = chosen === null ? (bottomCount ?? 0) : chosen.bottom.length;
   return (
     <div
-      className="mo-pos-skeleton"
+      className={'mo-pos-skeleton' + (canvas ? ' is-canvas' : '')}
       data-testid="panel-position-skeleton"
       data-placement={placement}
       data-right={hasRight ? '1' : '0'}
       data-bottom={hasBottom ? '1' : '0'}
       data-float-count={previewFloats.length}
+      data-mode={canvas ? 'canvas' : 'dock'}
       {...(chosen === null ? {} : { 'data-preset': preset ?? undefined })}
       role="img"
       aria-label={label ?? ui('morrow.host.positionSkeleton')}
@@ -103,15 +113,15 @@ export function PanelPositionSkeleton({
           <span className="mo-pos-block" />
         </div>
       ) : null}
-      {previewFloats.slice(0, 4).map((window, index) => {
+      {previewFloats.slice(0, canvas ? 6 : 4).map((window, index) => {
         const isDefault = window.width === 0 || window.height === 0;
         const style = isDefault
           ? { right: `${10 + index * 6}px`, bottom: `${10 + index * 6}px`, left: 'auto', top: 'auto', width: '46%', height: '44%' }
           : {
-              left: `${String(Math.max(2, Math.min(76, (window.x / 1280) * 100)))}%`,
-              top: `${String(Math.max(2, Math.min(72, (window.y / 800) * 100)))}%`,
-              width: `${String(Math.max(18, Math.min(66, (window.width / 1280) * 100)))}%`,
-              height: `${String(Math.max(18, Math.min(62, (window.height / 800) * 100)))}%`,
+              left: `${String(Math.max(2, Math.min(76, (window.x / viewportWidth) * 100)))}%`,
+              top: `${String(Math.max(2, Math.min(72, (window.y / viewportHeight) * 100)))}%`,
+              width: `${String(Math.max(18, Math.min(66, (window.width / viewportWidth) * 100)))}%`,
+              height: `${String(Math.max(18, Math.min(62, (window.height / viewportHeight) * 100)))}%`,
             };
         return (
           <div

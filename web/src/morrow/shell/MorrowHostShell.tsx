@@ -51,31 +51,45 @@ import {
   HOST_STORAGE_KEY,
   applyHostPreset,
   applyHostSavedLayout,
+  autoTileHostFloats,
   captureHostLayoutSnapshot,
   clampHostFloatRect,
   clampHostSize,
   closeHostPanel,
   defaultHostLayout,
   deleteHostSavedLayout,
+  enterHostCanvasMode,
+  exitHostCanvasMode,
   exportHostLayout,
   floatHostPanel,
   floatWindowOf,
   focusHostFloat,
   importHostLayout,
   loadHostLayout,
+  minimizeHostFloat,
   moveHostFloat,
+  moveHostFloatSnapped,
   moveHostPanel,
   openHostPanel,
+  placeHostFloatInSlot,
   placementOfPanel,
   renameHostSavedLayout,
+  resizeHostFloatSnapped,
+  restoreHostFloat,
   saveHostLayout,
   saveHostSavedLayout,
+  sendHostFloatToBack,
   setHostActive,
   setHostDockOpen,
   setHostPanelPlacement,
   setHostSizes,
+  setHostSnapSettings,
+  switchHostLayoutMode,
+  toggleHostFloatLocked,
+  toggleHostFloatMaximized,
   type HostDock,
   type HostFloatRect,
+  type HostFloatSlot,
   type HostLayoutState,
   type HostPanelId,
   type HostPlacement,
@@ -909,7 +923,7 @@ export function MorrowHostShell({
       commitLayout((current) => {
         const opened = current.right.includes(id) || current.bottom.includes(id)
           ? current
-          : openHostPanel(current, id);
+          : openHostPanel(current, id, viewportRef.current);
         return dock === undefined ? opened : moveHostPanel(opened, id, dock);
       });
       // 命令面和 UI 菜单面走同一条打开路径：窄屏下也要把 sheet 拉起来，
@@ -930,7 +944,25 @@ export function MorrowHostShell({
       commitLayout((current) => moveHostFloat(current, id, rect, viewportRef.current)),
     resizeFloat: (id, size) =>
       commitLayout((current) => moveHostFloat(current, id, size, viewportRef.current)),
+    moveFloatSnapped: (id, rect) =>
+      commitLayout((current) => moveHostFloatSnapped(current, id, rect, viewportRef.current)),
+    resizeFloatSnapped: (id, size) =>
+      commitLayout((current) => resizeHostFloatSnapped(current, id, size, viewportRef.current)),
     focusFloat: (id) => commitLayout((current) => focusHostFloat(current, id)),
+    enterCanvas: () => commitLayout((current) => enterHostCanvasMode(current, viewportRef.current)),
+    exitCanvas: () => commitLayout((current) => exitHostCanvasMode(current)),
+    autoTile: () => commitLayout((current) => autoTileHostFloats(current, viewportRef.current)),
+    minimizeFloat: (id) => commitLayout((current) => minimizeHostFloat(current, id)),
+    restoreFloat: (id) =>
+      commitLayout((current) => restoreHostFloat(focusHostFloat(current, id), id)),
+    toggleFloatMaximized: (id) =>
+      commitLayout((current) => toggleHostFloatMaximized(current, id)),
+    toggleFloatLocked: (id) => commitLayout((current) => toggleHostFloatLocked(current, id)),
+    placeFloatSlot: (id, slot) =>
+      commitLayout((current) => placeHostFloatInSlot(current, id, slot, viewportRef.current)),
+    sendFloatToBack: (id) => commitLayout((current) => sendHostFloatToBack(current, id)),
+    setSnap: (gridSize, snapEdges) =>
+      commitLayout((current) => setHostSnapSettings(current, { gridSize, snapEdges })),
     saveLayout: (name) => {
       const trimmed = name.trim().slice(0, 80);
       if (trimmed === '') return '';
@@ -1207,10 +1239,26 @@ export function MorrowHostShell({
     }
     setRightFullscreen(false);
     commitLayout((current) => {
-      if (current.right.length === 0) return openHostPanel(current, 'files');
+      if (current.mode === 'canvas') return exitHostCanvasMode(current);
+      if (current.right.length === 0) return openHostPanel(current, 'files', viewportRef.current);
       return setHostDockOpen(current, 'right', !current.rightOpen);
     });
   }, [compact, layout.right]);
+
+  const toggleCanvas = useCallback(() => {
+    if (compact) {
+      setMobilePanel((current) => current ?? 'run');
+      return;
+    }
+    setRightFullscreen(false);
+    commitLayout((current) =>
+      switchHostLayoutMode(
+        current,
+        current.mode === 'canvas' ? 'dock' : 'canvas',
+        viewportRef.current,
+      ),
+    );
+  }, [compact, commitLayout]);
 
   useEffect(() => {
     if (!rightFullscreen) return;
@@ -1344,7 +1392,7 @@ export function MorrowHostShell({
       const target = event.target as HTMLElement | null;
       if (target !== null && target.closest('button, input, textarea, select, a') !== null) return;
       const windowState = floatWindowOf(layoutRef.current, id);
-      if (windowState === null) return;
+      if (windowState === null || windowState.locked === true || windowState.maximized === true) return;
       event.preventDefault();
       commitLayout((current) => focusHostFloat(current, id));
       const startX = event.clientX;
@@ -1359,7 +1407,7 @@ export function MorrowHostShell({
       document.body.classList.add('mo-host-dragging-float');
       const onMove = (move: PointerEvent): void => {
         commitLayout((current) =>
-          moveHostFloat(
+          moveHostFloatSnapped(
             current,
             id,
             {
@@ -1393,7 +1441,7 @@ export function MorrowHostShell({
       event.preventDefault();
       event.stopPropagation();
       const windowState = floatWindowOf(layoutRef.current, id);
-      if (windowState === null) return;
+      if (windowState === null || windowState.locked === true || windowState.maximized === true) return;
       commitLayout((current) => focusHostFloat(current, id));
       const startX = event.clientX;
       const startY = event.clientY;
@@ -1423,7 +1471,7 @@ export function MorrowHostShell({
           y = base.y + base.height - height;
         }
         commitLayout((current) =>
-          moveHostFloat(current, id, { x, y, width, height }, viewportSize),
+          resizeHostFloatSnapped(current, id, { x, y, width, height }, viewportSize),
         );
       };
       const finish = (): void => {
@@ -1482,6 +1530,44 @@ export function MorrowHostShell({
   const studioFloatRect = useCallback((id: HostPanelId, rect: Partial<HostFloatRect>): void => {
     commitLayout((current) => moveHostFloat(current, id, rect, viewportRef.current));
   }, [commitLayout]);
+  const studioFloatRectSnapped = useCallback((id: HostPanelId, rect: Partial<HostFloatRect>): void => {
+    commitLayout((current) => moveHostFloatSnapped(current, id, rect, viewportRef.current));
+  }, [commitLayout]);
+  const studioPlaceSlot = useCallback((id: HostPanelId, slot: HostFloatSlot): void => {
+    commitLayout((current) => placeHostFloatInSlot(current, id, slot, viewportRef.current));
+    leaveBoardForLayout();
+  }, [commitLayout, leaveBoardForLayout]);
+  const studioEnterCanvas = useCallback((): void => {
+    commitLayout((current) => enterHostCanvasMode(current, viewportRef.current));
+    leaveBoardForLayout();
+  }, [commitLayout, leaveBoardForLayout]);
+  const studioExitCanvas = useCallback((): void => {
+    commitLayout((current) => exitHostCanvasMode(current));
+  }, [commitLayout]);
+  const studioAutoTile = useCallback((): void => {
+    commitLayout((current) => autoTileHostFloats(current, viewportRef.current));
+  }, [commitLayout]);
+  const studioMinimizeFloat = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => minimizeHostFloat(current, id));
+  }, [commitLayout]);
+  const studioRestoreFloat = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => restoreHostFloat(focusHostFloat(current, id), id));
+  }, [commitLayout]);
+  const studioMaximizeFloat = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => toggleHostFloatMaximized(current, id));
+  }, [commitLayout]);
+  const studioLockFloat = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => toggleHostFloatLocked(current, id));
+  }, [commitLayout]);
+  const studioFloatToFront = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => focusHostFloat(current, id));
+  }, [commitLayout]);
+  const studioFloatToBack = useCallback((id: HostPanelId): void => {
+    commitLayout((current) => sendHostFloatToBack(current, id));
+  }, [commitLayout]);
+  const studioSetSnap = useCallback((gridSize: number, snapEdges: boolean): void => {
+    commitLayout((current) => setHostSnapSettings(current, { gridSize, snapEdges }));
+  }, [commitLayout]);
   const studioSizes = useCallback((sizes: Partial<{ left: number; right: number; bottom: number }>): void => {
     commitLayout((current) => setHostSizes(current, sizes));
   }, [commitLayout]);
@@ -1535,6 +1621,18 @@ export function MorrowHostShell({
       onPlace={studioPlace}
       onMovePanel={studioMovePanel}
       onFloatRect={studioFloatRect}
+      onFloatRectSnapped={studioFloatRectSnapped}
+      onPlaceSlot={studioPlaceSlot}
+      onEnterCanvas={studioEnterCanvas}
+      onExitCanvas={studioExitCanvas}
+      onAutoTile={studioAutoTile}
+      onMinimizeFloat={studioMinimizeFloat}
+      onRestoreFloat={studioRestoreFloat}
+      onMaximizeFloat={studioMaximizeFloat}
+      onLockFloat={studioLockFloat}
+      onFloatToFront={studioFloatToFront}
+      onFloatToBack={studioFloatToBack}
+      onSetSnap={studioSetSnap}
       onSizes={studioSizes}
       onApplyPreset={studioApplyPreset}
       onSaveLayout={studioSaveLayout}
@@ -1548,7 +1646,8 @@ export function MorrowHostShell({
     />
   ) : null;
   const openLayoutStudio = useCallback((): void => {
-    const target = layout.activeRight ?? layout.right[0] ?? layout.activeBottom ?? layout.bottom[0] ?? 'run';
+    const topFloat = [...layout.floats].reverse().find((window) => window.minimized !== true) ?? layout.floats.at(-1);
+    const target = layout.activeRight ?? layout.right[0] ?? layout.activeBottom ?? layout.bottom[0] ?? topFloat?.id ?? 'run';
     // 布局工作台编辑的是可停靠工作台；从总览板打开时直接切到工作台并保持菜单打开，
     // 这样用户不用先点一次“进入工作台”才能连续摆放多个面板。
     if (boardMode) {
@@ -1621,13 +1720,14 @@ export function MorrowHostShell({
     return badges;
   }, [model.turnChanges, model.plan, model.planDetail, model.presents]);
 
+  const canvasMode = layout.mode === 'canvas';
   const gridStyle = {
     '--mo-host-left': compact || sidebarCollapsed ? '0px' : `${layout.sizes.left}px`,
-    '--mo-host-right': compact || !layout.rightOpen || layout.right.length === 0 ? '0px' : `${layout.sizes.right}px`,
-    '--mo-host-bottom': compact || !layout.bottomOpen || layout.bottom.length === 0 ? '0px' : `${layout.sizes.bottom}px`,
+    '--mo-host-right': compact || canvasMode || !layout.rightOpen || layout.right.length === 0 ? '0px' : `${layout.sizes.right}px`,
+    '--mo-host-bottom': compact || canvasMode || !layout.bottomOpen || layout.bottom.length === 0 ? '0px' : `${layout.sizes.bottom}px`,
   } as CSSProperties;
 
-  const rootClass = ['morrow-root', 'mo-host-root', sidebarOpen ? 'has-drawer' : '', compact ? 'is-compact' : '', sidebarCollapsed ? 'is-left-collapsed' : '', rightFullscreen && !compact && layout.rightOpen && layout.right.length > 0 ? 'is-right-fullscreen' : ''].filter(Boolean).join(' ');
+  const rootClass = ['morrow-root', 'mo-host-root', sidebarOpen ? 'has-drawer' : '', compact ? 'is-compact' : '', canvasMode ? 'is-canvas' : '', sidebarCollapsed ? 'is-left-collapsed' : '', rightFullscreen && !compact && layout.rightOpen && layout.right.length > 0 ? 'is-right-fullscreen' : ''].filter(Boolean).join(' ');
   const workspaceSource = model.workspace || workspace || workspaces?.[0] || '';
   const workspaceLabel = workspaceSource.split(/[\\/]/).filter(Boolean).pop() ?? workspaceSource;
   const titlebarModel = workspaceLabel === '' || model.workspace === workspaceLabel
@@ -2159,6 +2259,8 @@ export function MorrowHostShell({
             compact={compact}
             menuOpen={menuOpen}
             onApplyPreset={applyPreset}
+            canvas={canvasMode}
+            onToggleCanvas={toggleCanvas}
             onToggleMenu={() => setMenuOpen((value) => !value)}
             onToggleRight={toggleRight}
             onReset={reset}
@@ -2357,7 +2459,7 @@ export function MorrowHostShell({
             </div>
           </div>
 
-          {!compact && layout.rightOpen && layout.right.length > 0 ? (
+          {!compact && !canvasMode && layout.rightOpen && layout.right.length > 0 ? (
             <aside
               className="mo-host-right"
               aria-label={ui('morrow.host.right')}
@@ -2401,7 +2503,7 @@ export function MorrowHostShell({
             </aside>
           ) : null}
 
-          {!compact && layout.bottomOpen && layout.bottom.length > 0 ? (
+          {!compact && !canvasMode && layout.bottomOpen && layout.bottom.length > 0 ? (
             <section className="mo-host-bottom" aria-label={ui('morrow.host.bottom')}>
               <div
                 className="mo-host-resize mo-host-resize-top"
@@ -2457,75 +2559,232 @@ export function MorrowHostShell({
         </div>
 
         {!compact
-          ? layout.floats.map((window) => (
-            <section
-              key={window.id}
-              className={'mo-host-floating' + (layout.floating === window.id ? ' is-topmost' : '')}
-              role="dialog"
-              aria-label={panelLabel(window.id)}
-              data-testid="host-floating-panel"
-              data-panel={window.id}
-              data-z={window.z}
-              style={{
-                left: window.x,
-                top: window.y,
-                width: window.width,
-                height: window.height,
-                zIndex: 12 + Math.min(window.z, 7),
-              }}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                commitLayout((current) => focusHostFloat(current, window.id));
+          ? layout.floats.filter((window) => window.minimized !== true).map((window) => {
+            const windowStyle: CSSProperties = window.maximized === true
+              ? {
+                  left: 8,
+                  top: 8,
+                  width: Math.max(260, viewport.width - 16),
+                  height: Math.max(180, viewport.height - 16),
+                  zIndex: 12 + Math.min(window.z, 7),
+                }
+              : {
+                  left: window.x,
+                  top: window.y,
+                  width: window.width,
+                  height: window.height,
+                  zIndex: 12 + Math.min(window.z, 7),
+                };
+            const windowClass = [
+              'mo-host-floating',
+              layout.floating === window.id ? 'is-topmost' : '',
+              window.maximized === true ? 'is-maximized' : '',
+              window.locked === true ? 'is-locked' : '',
+              canvasMode ? 'is-canvas-window' : '',
+            ].filter(Boolean).join(' ');
+            return (
+              <section
+                key={window.id}
+                className={windowClass}
+                role="dialog"
+                aria-label={panelLabel(window.id)}
+                data-testid="host-floating-panel"
+                data-panel={window.id}
+                data-z={window.z}
+                data-maximized={window.maximized === true ? 'true' : 'false'}
+                data-locked={window.locked === true ? 'true' : 'false'}
+                style={windowStyle}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  commitLayout((current) => focusHostFloat(current, window.id));
+                }}
+              >
+                <header
+                  className="mo-host-floating-head"
+                  title={window.locked === true ? ui('morrow.host.lock') : ui('morrow.host.dragWindow')}
+                  onPointerDown={(event) => beginFloatDrag(event, window.id)}
+                  onDoubleClick={(event) => {
+                    if (window.locked === true) return;
+                    const target = event.target as HTMLElement | null;
+                    if (target !== null && target.closest('button, input, textarea, select, a') !== null) return;
+                    commitLayout((current) => toggleHostFloatMaximized(current, window.id));
+                  }}
+                >
+                  <span className="mo-host-floating-title">
+                    <span aria-hidden="true">{panelGlyph(window.id)}</span>
+                    {panelLabel(window.id)}
+                  </span>
+                  <div className="mo-host-floating-actions">
+                    <button
+                      type="button"
+                      className="mo-host-float-icon"
+                      data-testid="host-float-minimize"
+                      aria-label={ui('morrow.host.minimize')}
+                      title={ui('morrow.host.minimize')}
+                      onClick={() => commitLayout((current) => minimizeHostFloat(current, window.id))}
+                    >
+                      –
+                    </button>
+                    <button
+                      type="button"
+                      className="mo-host-float-icon"
+                      data-testid="host-float-maximize"
+                      aria-label={window.maximized === true ? ui('morrow.host.restoreWindow') : ui('morrow.host.maximize')}
+                      aria-pressed={window.maximized === true}
+                      title={window.maximized === true ? ui('morrow.host.restoreWindow') : ui('morrow.host.maximize')}
+                      onClick={() => commitLayout((current) => toggleHostFloatMaximized(current, window.id))}
+                    >
+                      {window.maximized === true ? '❐' : '□'}
+                    </button>
+                    <button
+                      type="button"
+                      className="mo-host-float-icon"
+                      data-testid="host-float-lock"
+                      aria-label={window.locked === true ? ui('morrow.host.unlock') : ui('morrow.host.lock')}
+                      aria-pressed={window.locked === true}
+                      title={window.locked === true ? ui('morrow.host.unlock') : ui('morrow.host.lock')}
+                      onClick={() => commitLayout((current) => toggleHostFloatLocked(current, window.id))}
+                    >
+                      {window.locked === true ? '锁' : '解'}
+                    </button>
+                    <button
+                      type="button"
+                      className="mo-host-float-icon"
+                      data-testid="host-float-front"
+                      aria-label={ui('morrow.host.bringFront')}
+                      title={ui('morrow.host.bringFront')}
+                      onClick={() => commitLayout((current) => focusHostFloat(current, window.id))}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="mo-host-float-icon"
+                      data-testid="host-float-back"
+                      aria-label={ui('morrow.host.sendBack')}
+                      title={ui('morrow.host.sendBack')}
+                      onClick={() => commitLayout((current) => sendHostFloatToBack(current, window.id))}
+                    >
+                      ↓
+                    </button>
+                    {!canvasMode ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="host-float-dock-right"
+                          onClick={() => commitLayout((current) => moveHostPanel(current, window.id, 'right'))}
+                        >
+                          {ui('morrow.host.dockRight')}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="host-float-dock-bottom"
+                          onClick={() => commitLayout((current) => moveHostPanel(current, window.id, 'bottom'))}
+                        >
+                          {ui('morrow.host.dockBottom')}
+                        </button>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid="host-float-close"
+                      onClick={() => close(window.id)}
+                    >
+                      {ui('morrow.host.close')} ×
+                    </button>
+                  </div>
+                </header>
+                <div className="mo-host-floating-body">
+                  <PanelBoundary label={panelLabel(window.id)}>{renderPanel(window.id)}</PanelBoundary>
+                </div>
+                {window.locked !== true && window.maximized !== true
+                  ? (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const).map((direction) => (
+                    <div
+                      key={direction}
+                      className={'mo-host-float-resize is-' + direction}
+                      data-testid={'host-float-resize-' + direction}
+                      data-resize={direction}
+                      aria-hidden="true"
+                      onPointerDown={(event) => beginFloatResize(event, window.id, direction)}
+                    />
+                  ))
+                  : null}
+              </section>
+            );
+          })
+          : null}
+
+        {!compact && canvasMode ? (
+          <div
+            className="mo-host-canvas-bar"
+            data-testid="host-canvas-bar"
+            role="toolbar"
+            aria-label={ui('morrow.host.freeCanvas')}
+          >
+            <span className="mo-host-canvas-bar-title" aria-hidden="true">
+              <span>❐</span>
+              {ui('morrow.host.freeCanvas')}
+            </span>
+            <button
+              type="button"
+              className="mo-host-float-icon"
+              data-testid="host-canvas-autotile"
+              title={ui('morrow.host.autoTile')}
+              onClick={() => commitLayout((current) => autoTileHostFloats(current, viewport))}
+            >
+              {ui('morrow.host.autoTile')}
+            </button>
+            <button
+              type="button"
+              className="mo-host-float-icon"
+              data-testid="host-canvas-studio"
+              title={ui('morrow.host.layoutStudio')}
+              onClick={() => {
+                setBoardMode(false);
+                setBoardPanel(null);
+                openLayoutStudio();
               }}
             >
-              <header
-                className="mo-host-floating-head"
-                onPointerDown={(event) => beginFloatDrag(event, window.id)}
+              {ui('morrow.host.layoutStudio')}
+            </button>
+            <button
+              type="button"
+              className="mo-host-float-icon"
+              data-testid="host-canvas-exit"
+              title={ui('morrow.host.exitCanvas')}
+              onClick={toggleCanvas}
+            >
+              {ui('morrow.host.exitCanvas')}
+            </button>
+          </div>
+        ) : null}
+
+        {!compact && layout.floats.some((window) => window.minimized === true) ? (
+          <div
+            className="mo-host-canvas-tray"
+            data-testid="host-canvas-tray"
+            role="toolbar"
+            aria-label={ui('morrow.host.canvasTray')}
+          >
+            <span className="mo-host-canvas-tray-label">{ui('morrow.host.canvasTray')}</span>
+            {layout.floats.filter((window) => window.minimized === true).map((window) => (
+              <button
+                key={window.id}
+                type="button"
+                className="mo-host-canvas-tray-item"
+                data-testid="host-canvas-restore"
+                data-panel={window.id}
+                title={ui('morrow.host.restoreWindow')}
+                onClick={() => {
+                  commitLayout((current) => restoreHostFloat(focusHostFloat(current, window.id), window.id));
+                }}
               >
-                <span className="mo-host-floating-title">
-                  <span aria-hidden="true">{panelGlyph(window.id)}</span>
-                  {panelLabel(window.id)}
-                </span>
-                <div className="mo-host-floating-actions">
-                  <button
-                    type="button"
-                    data-testid="host-float-dock-right"
-                    onClick={() => commitLayout((current) => moveHostPanel(current, window.id, 'right'))}
-                  >
-                    {ui('morrow.host.dockRight')}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="host-float-dock-bottom"
-                    onClick={() => commitLayout((current) => moveHostPanel(current, window.id, 'bottom'))}
-                  >
-                    {ui('morrow.host.dockBottom')}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="host-float-close"
-                    onClick={() => close(window.id)}
-                  >
-                    {ui('morrow.host.close')} ×
-                  </button>
-                </div>
-              </header>
-              <div className="mo-host-floating-body">
-                <PanelBoundary label={panelLabel(window.id)}>{renderPanel(window.id)}</PanelBoundary>
-              </div>
-              {(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const).map((direction) => (
-                <div
-                  key={direction}
-                  className={'mo-host-float-resize is-' + direction}
-                  data-testid={'host-float-resize-' + direction}
-                  data-resize={direction}
-                  aria-hidden="true"
-                  onPointerDown={(event) => beginFloatResize(event, window.id, direction)}
-                />
-              ))}
-            </section>
-          ))
-          : null}
+                <span aria-hidden="true">{panelGlyph(window.id)}</span>
+                {panelLabel(window.id)}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         {resizeHint !== null ? (
           <div

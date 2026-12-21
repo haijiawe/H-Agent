@@ -13,7 +13,9 @@ export interface HostConvHeaderProps {
   layout: HostLayoutState;
   compact: boolean;
   menuOpen: boolean;
+  canvas: boolean;
   onApplyPreset: (preset: HostPreset) => void;
+  onToggleCanvas: () => void;
   onToggleMenu: () => void;
   onToggleRight: () => void;
   onReset: () => void;
@@ -32,7 +34,9 @@ export function HostConvHeader({
   layout,
   compact,
   menuOpen,
+  canvas,
   onApplyPreset,
+  onToggleCanvas,
   onToggleMenu,
   onToggleRight,
   onReset,
@@ -76,6 +80,17 @@ export function HostConvHeader({
         {layout.right.length + layout.bottom.length === 0 ? null : (
           <span className="mo-host-count mo-mono">{layout.right.length + layout.bottom.length}</span>
         )}
+      </button>
+      <button
+        type="button"
+        className={'mo-host-action mo-host-desktop-only mo-host-canvas-toggle' + (canvas ? ' is-active' : '')}
+        data-testid="host-canvas-toggle"
+        aria-pressed={canvas}
+        title={canvas ? ui('morrow.host.exitCanvas') : ui('morrow.host.canvasHint')}
+        onClick={onToggleCanvas}
+      >
+        <span aria-hidden="true">❐</span>
+        {canvas ? ui('morrow.host.exitCanvas') : ui('morrow.host.freeCanvas')}
       </button>
       <button
         type="button"

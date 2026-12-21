@@ -4,11 +4,12 @@
 // 右列是当前面板的位置与浮动窗几何、三栏尺寸、我的布局（保存/应用/重命名/删除/
 // 导入导出）以及内置预设。这里只发命令，不直接改存储；所有状态变化都回到
 // morrowHostLayout 的纯函数，由 MorrowHostShell 统一提交并持久化。
-import { useEffect, useMemo, useState } from 'react';
-import type { DragEvent as ReactDragEvent, JSX } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent as ReactDragEvent, JSX, PointerEvent as ReactPointerEvent } from 'react';
 import { t as ui } from '../../i18n';
 import { PanelPositionSkeleton } from './PanelPositionSkeleton';
 import {
+  HOST_GRID_MAX,
   HOST_PANELS,
   HOST_PRESET_LABEL_KEYS,
   HOST_PRESET_ORDER,
@@ -18,6 +19,8 @@ import {
   placementOfPanel,
   type HostDock,
   type HostFloatRect,
+  type HostFloatSlot,
+  type HostFloatWindow,
   type HostLayoutSnapshot,
   type HostLayoutState,
   type HostPanelId,
@@ -62,10 +65,28 @@ function placementLabel(placement: HostPlacement): string {
 }
 
 function snapshotPlacement(snapshot: HostLayoutSnapshot): HostPlacement {
-  if (snapshot.floats.length > 0) return 'float';
+  if (snapshot.mode === 'canvas' || snapshot.floats.length > 0) return 'float';
   if (snapshot.bottomOpen && snapshot.bottom.length > 0) return 'bottom';
   if (snapshot.rightOpen && snapshot.right.length > 0) return 'right';
   return 'closed';
+}
+
+const FLOAT_SLOTS: readonly { id: HostFloatSlot; labelKey: string; glyph: string }[] = [
+  { id: 'left-half', labelKey: 'morrow.host.slotLeft', glyph: '◧' },
+  { id: 'right-half', labelKey: 'morrow.host.slotRight', glyph: '◨' },
+  { id: 'top-half', labelKey: 'morrow.host.slotTop', glyph: '⬒' },
+  { id: 'bottom-half', labelKey: 'morrow.host.slotBottom', glyph: '⬓' },
+];
+
+interface CanvasDragSession {
+  id: HostPanelId;
+  startX: number;
+  startY: number;
+  base: HostFloatWindow;
+  viewportWidth: number;
+  viewportHeight: number;
+  scaleX: number;
+  scaleY: number;
 }
 
 export interface LayoutStudioProps {
@@ -75,6 +96,18 @@ export interface LayoutStudioProps {
   onPlace: (id: HostPanelId, placement: HostPlacement) => void;
   onMovePanel: (id: HostPanelId, dock: HostDock, before?: HostPanelId | null) => void;
   onFloatRect: (id: HostPanelId, rect: Partial<HostFloatRect>) => void;
+  onFloatRectSnapped: (id: HostPanelId, rect: Partial<HostFloatRect>) => void;
+  onPlaceSlot: (id: HostPanelId, slot: HostFloatSlot) => void;
+  onEnterCanvas: () => void;
+  onExitCanvas: () => void;
+  onAutoTile: () => void;
+  onMinimizeFloat: (id: HostPanelId) => void;
+  onRestoreFloat: (id: HostPanelId) => void;
+  onMaximizeFloat: (id: HostPanelId) => void;
+  onLockFloat: (id: HostPanelId) => void;
+  onFloatToFront: (id: HostPanelId) => void;
+  onFloatToBack: (id: HostPanelId) => void;
+  onSetSnap: (gridSize: number, snapEdges: boolean) => void;
   onSizes: (sizes: Partial<HostSizes>) => void;
   onApplyPreset: (preset: HostPreset) => void;
   onSaveLayout: (name: string) => void;
@@ -94,6 +127,18 @@ export function LayoutStudio({
   onPlace,
   onMovePanel,
   onFloatRect,
+  onFloatRectSnapped,
+  onPlaceSlot,
+  onEnterCanvas,
+  onExitCanvas,
+  onAutoTile,
+  onMinimizeFloat,
+  onRestoreFloat,
+  onMaximizeFloat,
+  onLockFloat,
+  onFloatToFront,
+  onFloatToBack,
+  onSetSnap,
   onSizes,
   onApplyPreset,
   onSaveLayout,
@@ -116,6 +161,10 @@ export function LayoutStudio({
   const [importText, setImportText] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [exportCopied, setExportCopied] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const canvasMode = layout.mode === 'canvas';
+  const viewportWidth = viewport?.width ?? ((typeof window === 'undefined' ? 1280 : window.innerWidth) || 1280);
+  const viewportHeight = viewport?.height ?? ((typeof window === 'undefined' ? 800 : window.innerHeight) || 800);
 
   useEffect(() => {
     setSelectedId(panelId);
@@ -228,13 +277,65 @@ export function LayoutStudio({
     if (selectedFloat === null) return;
     const width = selectedFloat.width;
     const height = selectedFloat.height;
-    const viewportWidth = viewport?.width ?? window.innerWidth;
-    const viewportHeight = viewport?.height ?? window.innerHeight;
     onFloatRect(selectedId, clampHostFloatRect({
       ...selectedFloat,
       x: Math.max(0, (viewportWidth - width) / 2),
       y: Math.max(0, (viewportHeight - height) / 2),
     }, { width: viewportWidth, height: viewportHeight }));
+  };
+
+  const beginCanvasDrag = (event: ReactPointerEvent<HTMLElement>, floatWindow: HostFloatWindow): void => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target !== null && target.closest('button, input, textarea, select, a') !== null) return;
+    setSelectedId(floatWindow.id);
+    onFloatToFront(floatWindow.id);
+    if (floatWindow.locked === true || floatWindow.maximized === true) return;
+    const stage = stageRef.current;
+    if (stage === null) return;
+    event.preventDefault();
+    const bounds = stage.getBoundingClientRect();
+    const scaleX = bounds.width > 0 ? viewportWidth / bounds.width : 1;
+    const scaleY = bounds.height > 0 ? viewportHeight / bounds.height : 1;
+    const session: CanvasDragSession = {
+      id: floatWindow.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      base: { ...floatWindow },
+      viewportWidth,
+      viewportHeight,
+      scaleX,
+      scaleY,
+    };
+    const onMove = (move: PointerEvent): void => {
+      const dx = (move.clientX - session.startX) * session.scaleX;
+      const dy = (move.clientY - session.startY) * session.scaleY;
+      const next = clampHostFloatRect(
+        { ...session.base, x: session.base.x + dx, y: session.base.y + dy },
+        { width: session.viewportWidth, height: session.viewportHeight },
+      );
+      onFloatRectSnapped(session.id, { x: next.x, y: next.y });
+    };
+    const finish = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const dropOnCanvas = (event: ReactDragEvent<HTMLElement>): void => {
+    event.preventDefault();
+    const id = readDraggedId(event);
+    if (id === null) {
+      finishDrag();
+      return;
+    }
+    setSelectedId(id);
+    onPlace(id, 'float');
+    finishDrag();
   };
 
   const saveDraftLayout = (): void => {
@@ -299,8 +400,10 @@ export function LayoutStudio({
             floats={snapshot.floats}
             rightCount={snapshot.right.length}
             bottomCount={snapshot.bottom.length}
-            showRight={snapshot.rightOpen && snapshot.right.length > 0}
-            showBottom={snapshot.bottomOpen && snapshot.bottom.length > 0}
+            showRight={snapshot.mode !== 'canvas' && snapshot.rightOpen && snapshot.right.length > 0}
+            showBottom={snapshot.mode !== 'canvas' && snapshot.bottomOpen && snapshot.bottom.length > 0}
+            canvas={snapshot.mode === 'canvas'}
+            viewport={viewport}
             label={layoutItem.name}
           />
         </div>
@@ -395,25 +498,221 @@ export function LayoutStudio({
           <span className="mo-pos-panel-glyph" aria-hidden="true">{panelGlyph(selectedId)}</span>
           {panelLabel(selectedId)}
         </span>
+        <span className={'mo-layout-mode-chip' + (canvasMode ? ' is-canvas' : '')}>
+          {canvasMode ? ui('morrow.host.freeCanvas') : ui('morrow.host.dockWorkbench')}
+        </span>
       </header>
 
       <div className="mo-layout-studio-body">
         <div className="mo-layout-map">
-          <div className="mo-layout-preview">
-            <PanelPositionSkeleton
-              placement={placement}
-              floats={layout.floats}
-              rightCount={layout.right.length}
-              bottomCount={layout.bottom.length}
-              showRight={layout.rightOpen && layout.right.length > 0}
-              showBottom={layout.bottomOpen && layout.bottom.length > 0}
-            />
-            <div className="mo-layout-preview-foot">
-              <span>{ui('morrow.host.dragPanel')}</span>
-              <span>{ui('morrow.host.orderHint')}</span>
-            </div>
+          <div className="mo-layout-modebar" role="group" aria-label={ui('morrow.host.layoutMode')}>
+            <button
+              type="button"
+              className={'mo-layout-mode-btn' + (!canvasMode ? ' is-active' : '')}
+              data-testid="layout-mode-dock"
+              aria-pressed={!canvasMode}
+              onClick={() => {
+                if (canvasMode) onExitCanvas();
+              }}
+            >
+              {ui('morrow.host.dockWorkbench')}
+            </button>
+            <button
+              type="button"
+              className={'mo-layout-mode-btn' + (canvasMode ? ' is-active' : '')}
+              data-testid="layout-enter-canvas"
+              aria-pressed={canvasMode}
+              onClick={() => {
+                if (!canvasMode) onEnterCanvas();
+              }}
+            >
+              {ui('morrow.host.freeCanvas')}
+            </button>
+            {canvasMode ? (
+              <>
+                <button type="button" className="mo-layout-mini-btn" data-testid="layout-auto-tile" onClick={onAutoTile}>
+                  {ui('morrow.host.autoTile')}
+                </button>
+                <button type="button" className="mo-layout-mini-btn" data-testid="layout-exit-canvas" onClick={onExitCanvas}>
+                  {ui('morrow.host.backToDock')}
+                </button>
+              </>
+            ) : null}
+            <span className="mo-layout-mode-note">{ui('morrow.host.layoutModeHint')}</span>
           </div>
 
+          {canvasMode ? (
+            <div className="mo-layout-canvas-wrap">
+              <div
+                className="mo-layout-canvas"
+                data-testid="layout-canvas"
+                ref={stageRef}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={dropOnCanvas}
+              >
+                {layout.floats.filter((window) => window.minimized !== true).length === 0 ? (
+                  <div className="mo-layout-canvas-empty">
+                    <span aria-hidden="true">❐</span>
+                    <p>{ui('morrow.host.canvasEmpty')}</p>
+                    <button
+                      type="button"
+                      className="mo-layout-save-btn"
+                      data-testid="layout-add-selected"
+                      onClick={() => onPlace(selectedId, 'float')}
+                    >
+                      {ui('morrow.host.addToCanvas')}：{panelLabel(selectedId)}
+                    </button>
+                  </div>
+                ) : null}
+                {layout.floats
+                  .filter((window) => window.minimized !== true)
+                  .map((window) => {
+                    const maximized = window.maximized === true;
+                    const left = maximized ? 1 : (window.x / viewportWidth) * 100;
+                    const top = maximized ? 1 : (window.y / viewportHeight) * 100;
+                    const width = maximized ? 98 : (window.width / viewportWidth) * 100;
+                    const height = maximized ? 98 : (window.height / viewportHeight) * 100;
+                    return (
+                      <div
+                        key={window.id}
+                        className={
+                          'mo-layout-canvas-window' +
+                          (selectedId === window.id ? ' is-selected' : '') +
+                          (window.locked === true ? ' is-locked' : '') +
+                          (maximized ? ' is-maximized' : '')
+                        }
+                        data-testid="layout-canvas-window"
+                        data-panel={window.id}
+                        data-locked={window.locked === true ? 'true' : 'false'}
+                        data-maximized={maximized ? 'true' : 'false'}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${panelLabel(window.id)}${window.locked === true ? ' ' + ui('morrow.host.locked') : ''}`}
+                        aria-pressed={selectedId === window.id}
+                        style={{
+                          left: `${String(left)}%`,
+                          top: `${String(top)}%`,
+                          width: `${String(width)}%`,
+                          height: `${String(height)}%`,
+                          zIndex: 2 + Math.min(window.z, 8),
+                        }}
+                        onClick={() => setSelectedId(window.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            setSelectedId(window.id);
+                          }
+                        }}
+                        onPointerDown={(event) => beginCanvasDrag(event, window)}
+                        onDoubleClick={() => {
+                          if (window.locked === true) return;
+                          setSelectedId(window.id);
+                          onMaximizeFloat(window.id);
+                        }}
+                      >
+                        <header className="mo-layout-canvas-window-head">
+                          <span className="mo-layout-canvas-window-title">
+                            <span aria-hidden="true">{panelGlyph(window.id)}</span>
+                            {panelLabel(window.id)}
+                          </span>
+                          <span className="mo-layout-canvas-window-flags" aria-hidden="true">
+                            {window.locked === true ? '🔒' : ''}
+                            {maximized ? '▣' : ''}
+                          </span>
+                        </header>
+                        <div className="mo-layout-canvas-window-body" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                          <em>{window.width} × {window.height}</em>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+              <div className="mo-layout-canvas-foot">
+                <span>{ui('morrow.host.canvasDragHint')}</span>
+                <span>{ui('morrow.host.snapHint')}</span>
+              </div>
+              {layout.floats.length > 0 ? (
+                <div className="mo-layout-canvas-list" role="group" aria-label={ui('morrow.host.canvasWindows')}>
+                  {layout.floats.map((window) => (
+                    <button
+                      key={window.id}
+                      type="button"
+                      className={
+                        'mo-layout-canvas-item' +
+                        (selectedId === window.id ? ' is-selected' : '') +
+                        (window.minimized === true ? ' is-minimized' : '')
+                      }
+                      data-testid="layout-canvas-item"
+                      data-panel={window.id}
+                      aria-pressed={selectedId === window.id}
+                      onClick={() => setSelectedId(window.id)}
+                    >
+                      <span aria-hidden="true">{panelGlyph(window.id)}</span>
+                      <span className="mo-layout-canvas-item-name">{panelLabel(window.id)}</span>
+                      <span className="mo-layout-canvas-item-state">
+                        {window.minimized === true
+                          ? ui('morrow.host.minimized')
+                          : window.maximized === true
+                            ? ui('morrow.host.maximized')
+                            : `${String(window.width)}×${String(window.height)}`}
+                        {window.locked === true ? ' · ' + ui('morrow.host.locked') : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {closedPanels.length > 0 ? (
+                <div className="mo-layout-canvas-palette">
+                  <span className="mo-pos-section-label">{ui('morrow.host.addPanel')}</span>
+                  <div className="mo-layout-canvas-palette-list">
+                    {closedPanels.map((panel) => (
+                      <button
+                        key={panel.id}
+                        type="button"
+                        className="mo-layout-canvas-add"
+                        data-testid="layout-add-panel"
+                        data-panel={panel.id}
+                        draggable
+                        onDragStart={(event) => beginDrag(event, panel.id)}
+                        onDragEnd={finishDrag}
+                        onClick={() => {
+                          setSelectedId(panel.id);
+                          onPlace(panel.id, 'float');
+                        }}
+                      >
+                        <span aria-hidden="true">{panel.glyph}</span>
+                        {ui(panel.labelKey)}
+                        <span aria-hidden="true">＋</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="mo-layout-preview">
+              <PanelPositionSkeleton
+                placement={placement}
+                floats={layout.floats}
+                rightCount={layout.right.length}
+                bottomCount={layout.bottom.length}
+                showRight={layout.rightOpen && layout.right.length > 0}
+                showBottom={layout.bottomOpen && layout.bottom.length > 0}
+              />
+              <div className="mo-layout-preview-foot">
+                <span>{ui('morrow.host.dragPanel')}</span>
+                <span>{ui('morrow.host.orderHint')}</span>
+              </div>
+            </div>
+          )}
+
+          {!canvasMode ? (
           <div className="mo-layout-zones">
             {ZONES.map((zone) => {
               const ids = dockIdsFor(zone.id);
@@ -494,6 +793,7 @@ export function LayoutStudio({
               );
             })}
           </div>
+          ) : null}
         </div>
 
         <aside className="mo-layout-inspector">
@@ -503,21 +803,55 @@ export function LayoutStudio({
               <strong>{panelLabel(selectedId)}</strong>
               <span className="mo-layout-current">{placementLabel(placement)}</span>
             </div>
-            <div className="mo-pos-options" role="group" aria-label={ui('morrow.host.panelPosition')}>
-              {PLACEMENTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={'mo-pos-option' + (placement === item.id ? ' is-active' : '')}
-                  data-testid={'panel-place-' + item.id}
-                  data-placement={item.id}
-                  aria-pressed={placement === item.id}
-                  onClick={() => onPlace(selectedId, item.id)}
-                >
-                  {ui(item.labelKey)}
-                </button>
-              ))}
-            </div>
+            {canvasMode ? (
+              selectedFloat === null ? (
+                <div className="mo-layout-canvas-selected-empty">
+                  <button
+                    type="button"
+                    className="mo-layout-save-btn"
+                    data-testid="layout-add-selected"
+                    onClick={() => onPlace(selectedId, 'float')}
+                  >
+                    {ui('morrow.host.addToCanvas')}：{panelLabel(selectedId)}
+                  </button>
+                  <p className="mo-layout-hint">{ui('morrow.host.canvasClosedHint')}</p>
+                </div>
+              ) : (
+                <div className="mo-layout-slot-section">
+                  <span className="mo-pos-section-label">{ui('morrow.host.quickSlots')}</span>
+                  <div className="mo-layout-slot-grid" role="group" aria-label={ui('morrow.host.quickSlots')}>
+                    {FLOAT_SLOTS.map((slot) => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        className="mo-layout-slot-btn"
+                        data-testid={'layout-slot-' + slot.id.replace('-half', '')}
+                        onClick={() => onPlaceSlot(selectedId, slot.id)}
+                      >
+                        <span aria-hidden="true">{slot.glyph}</span>
+                        {ui(slot.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="mo-pos-options" role="group" aria-label={ui('morrow.host.panelPosition')}>
+                {PLACEMENTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={'mo-pos-option' + (placement === item.id ? ' is-active' : '')}
+                    data-testid={'panel-place-' + item.id}
+                    data-placement={item.id}
+                    aria-pressed={placement === item.id}
+                    onClick={() => onPlace(selectedId, item.id)}
+                  >
+                    {ui(item.labelKey)}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {dockOrder !== null && dockOrder.length > 1 ? (
               <div className="mo-layout-order">
@@ -553,6 +887,69 @@ export function LayoutStudio({
                     {ui('morrow.host.centerFloat')}
                   </button>
                 </div>
+                <div className="mo-layout-window-controls" role="group" aria-label={ui('morrow.host.windowActions')}>
+                  {selectedFloat.minimized === true ? (
+                    <button
+                      type="button"
+                      className="mo-layout-mini-btn"
+                      data-testid="layout-float-restore"
+                      onClick={() => onRestoreFloat(selectedId)}
+                    >
+                      {ui('morrow.host.restoreWindow')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mo-layout-mini-btn"
+                      data-testid="layout-float-minimize"
+                      onClick={() => onMinimizeFloat(selectedId)}
+                    >
+                      {ui('morrow.host.minimize')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="mo-layout-mini-btn"
+                    data-testid="layout-float-maximize"
+                    aria-pressed={selectedFloat.maximized === true}
+                    onClick={() => onMaximizeFloat(selectedId)}
+                  >
+                    {selectedFloat.maximized === true ? ui('morrow.host.restoreWindow') : ui('morrow.host.maximize')}
+                  </button>
+                  <button
+                    type="button"
+                    className={'mo-layout-mini-btn' + (selectedFloat.locked === true ? ' is-active' : '')}
+                    data-testid="layout-float-lock"
+                    aria-pressed={selectedFloat.locked === true}
+                    onClick={() => onLockFloat(selectedId)}
+                  >
+                    {selectedFloat.locked === true ? ui('morrow.host.unlock') : ui('morrow.host.lock')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mo-layout-mini-btn"
+                    data-testid="layout-float-front"
+                    onClick={() => onFloatToFront(selectedId)}
+                  >
+                    {ui('morrow.host.bringFront')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mo-layout-mini-btn"
+                    data-testid="layout-float-back"
+                    onClick={() => onFloatToBack(selectedId)}
+                  >
+                    {ui('morrow.host.sendBack')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mo-layout-mini-btn"
+                    data-testid="layout-close-window"
+                    onClick={() => onPlace(selectedId, 'closed')}
+                  >
+                    {ui('morrow.host.closeWindow')}
+                  </button>
+                </div>
                 <div className="mo-layout-geometry-grid">
                   {(
                     [
@@ -570,6 +967,7 @@ export function LayoutStudio({
                           type="number"
                           data-testid={'layout-float-' + field.key}
                           value={value}
+                          disabled={selectedFloat.locked === true}
                           onChange={(event) => {
                             const next = Number(event.target.value);
                             if (!Number.isFinite(next)) return;
@@ -580,11 +978,14 @@ export function LayoutStudio({
                     );
                   })}
                 </div>
-                <p className="mo-layout-hint">{ui('morrow.host.floatHint')}</p>
+                <p className="mo-layout-hint">
+                  {selectedFloat.locked === true ? ui('morrow.host.windowLockedHint') : ui('morrow.host.floatHint')}
+                </p>
               </div>
             ) : null}
           </section>
 
+          {!canvasMode ? (
           <section className="mo-layout-inspector-section">
             <span className="mo-pos-section-label">{ui('morrow.host.dockSizes')}</span>
             <div className="mo-layout-sizes">
@@ -605,6 +1006,39 @@ export function LayoutStudio({
                 </label>
               ))}
             </div>
+          </section>
+          ) : null}
+
+          <section className="mo-layout-inspector-section mo-layout-snap-section">
+            <span className="mo-pos-section-label">{ui('morrow.host.snapSettings')}</span>
+            <label className="mo-layout-snap-row">
+              <input
+                type="checkbox"
+                data-testid="layout-snap-edges"
+                checked={layout.snapEdges}
+                onChange={(event) => onSetSnap(layout.gridSize, event.target.checked)}
+              />
+              <span>{ui('morrow.host.snapEdges')}</span>
+            </label>
+            <label className="mo-layout-snap-row">
+              <span>{ui('morrow.host.snapGrid')}</span>
+              <input
+                type="number"
+                data-testid="layout-grid-size"
+                min={0}
+                max={HOST_GRID_MAX}
+                step={1}
+                value={layout.gridSize}
+                aria-label={ui('morrow.host.snapGrid')}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (!Number.isFinite(next)) return;
+                  onSetSnap(Math.min(HOST_GRID_MAX, Math.max(0, Math.round(next))), layout.snapEdges);
+                }}
+              />
+              <span className="mo-layout-hint">{ui('morrow.host.snapGridUnit')}</span>
+            </label>
+            <p className="mo-layout-hint">{ui('morrow.host.snapHint')}</p>
           </section>
 
           <section className="mo-layout-inspector-section">

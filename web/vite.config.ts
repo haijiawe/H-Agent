@@ -35,6 +35,28 @@ export default defineConfig({
     sourcemap: false,
     target: 'es2022',
     reportCompressedSize: true,
+    // Monaco's basic-language contributions each lazy-load a tiny grammar chunk.
+    // Shipping 14 of them as separate files makes gzip pay a fresh dictionary per
+    // file (~6 KB extra over the whole budget). One lazy `monaco-languages` chunk
+    // is still only fetched when the editor opens, after the eager 600 KiB gate.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'monaco-languages',
+              includeDependenciesRecursively: false,
+              test(moduleId: string): boolean {
+                const normalized = moduleId.replace(/\\/g, '/');
+                return /\/monaco-editor\/esm\/vs\/basic-languages\/[^/]+\/[^/]+\.js$/.test(
+                  normalized,
+                ) && !normalized.endsWith('/_.contribution.js');
+              },
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     proxy: {

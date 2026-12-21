@@ -14,6 +14,12 @@ export type HostDock = 'right' | 'bottom';
 /** Where one panel currently lives. `float` is an overlay, `closed` is absent. */
 export type HostPlacement = HostDock | 'float' | 'closed';
 
+/** `dock` is the classic rail/tray workbench; `canvas` unlocks every panel as a free window. */
+export type HostLayoutMode = 'dock' | 'canvas';
+
+/** Quick half-viewport placements offered from the canvas inspector. */
+export type HostFloatSlot = 'left-half' | 'right-half' | 'top-half' | 'bottom-half';
+
 export type HostPanelId =
   | 'files'
   | 'run'
@@ -82,10 +88,16 @@ export interface HostFloatRect {
   height: number;
 }
 
-/** One independently movable/resizable overlay window. Higher `z` renders on top. */
+/** One independently movable/resizable window. Higher `z` renders on top. */
 export interface HostFloatWindow extends HostFloatRect {
   id: HostPanelId;
   z: number;
+  /** Collapsed to the canvas tray; the saved rect is restored when re-opened. */
+  minimized?: boolean;
+  /** Fills the workspace; x/y/width/height remain the restore rect. */
+  maximized?: boolean;
+  /** Interactive drag/resize is ignored while locked. */
+  locked?: boolean;
 }
 
 export interface HostLayoutSnapshot {
@@ -97,6 +109,12 @@ export interface HostLayoutSnapshot {
   bottomOpen: boolean;
   floats: HostFloatWindow[];
   sizes: HostSizes;
+  /** Dock workbench or unrestricted free canvas. Missing in old snapshots = dock. */
+  mode: HostLayoutMode;
+  /** Magnetic snapping to viewport / other window edges and centers. */
+  snapEdges: boolean;
+  /** Optional grid snap in px; 0 disables grid snapping. */
+  gridSize: number;
 }
 
 /** A user-authored full layout (dock tabs, order, open state, floats and sizes). */
@@ -132,9 +150,21 @@ export interface WorkspaceHostApi {
   floatPanel(id: HostPanelId, rect?: Partial<HostFloatRect>): void;
   setPanelPlacement(id: HostPanelId, placement: HostPlacement): void;
   setSizes(sizes: Partial<HostSizes>): void;
+  enterCanvas(): void;
+  exitCanvas(): void;
+  autoTile(): void;
   moveFloat(id: HostPanelId, rect: Partial<HostFloatRect>): void;
   resizeFloat(id: HostPanelId, size: Partial<Pick<HostFloatRect, 'width' | 'height'>>): void;
+  moveFloatSnapped(id: HostPanelId, rect: Partial<HostFloatRect>): void;
+  resizeFloatSnapped(id: HostPanelId, rect: Partial<HostFloatRect>): void;
   focusFloat(id: HostPanelId): void;
+  minimizeFloat(id: HostPanelId): void;
+  restoreFloat(id: HostPanelId): void;
+  toggleFloatMaximized(id: HostPanelId): void;
+  toggleFloatLocked(id: HostPanelId): void;
+  placeFloatSlot(id: HostPanelId, slot: HostFloatSlot): void;
+  sendFloatToBack(id: HostPanelId): void;
+  setSnap(gridSize: number, snapEdges: boolean): void;
   saveLayout(name: string): string;
   applySavedLayout(id: string): boolean;
   renameSavedLayout(id: string, name: string): boolean;
@@ -167,6 +197,15 @@ export const HOST_FLOAT_LIMITS = {
 } as const;
 
 export const HOST_DEFAULT_FLOAT_RECT: HostFloatRect = { x: 420, y: 120, width: 520, height: 400 };
+
+export const HOST_DEFAULT_SNAP = { edges: true, gridSize: 0 } as const;
+export const HOST_GRID_MAX = 64;
+
+/** The four-panel starting canvas when entering it from an empty Focus layout. */
+export const HOST_CANVAS_DEFAULT_PANELS: readonly HostPanelId[] = ['run', 'plan', 'files', 'terminal'];
+
+export const HOST_CANVAS_MARGIN = 10;
+export const HOST_CANVAS_GAP = 10;
 
 export const HOST_PRESETS: Record<HostPreset, {
   right: readonly HostPanelId[];
@@ -297,6 +336,9 @@ export function defaultHostLayout(preset: HostPreset = 'general'): HostLayoutSta
     floats: [],
     preset,
     sizes: { ...HOST_DEFAULT_SIZES },
+    mode: 'dock',
+    snapEdges: HOST_DEFAULT_SNAP.edges,
+    gridSize: HOST_DEFAULT_SNAP.gridSize,
     savedLayouts: [],
   };
 }
@@ -357,13 +399,22 @@ function normalizeFloatWindows(raw: unknown, excluded: ReadonlySet<HostPanelId>)
       },
       null,
     );
-    out.push({ id, ...rect, z });
+    const window: HostFloatWindow = { id, ...rect, z };
+    if (record['minimized'] === true) window.minimized = true;
+    if (record['maximized'] === true) window.maximized = true;
+    if (record['locked'] === true) window.locked = true;
+    out.push(window);
   }
   out.sort((a, b) => a.z - b.z);
   return out.map((window, index) => ({ ...window, z: index + 1 }));
 }
 
+function clampGridSize(value: unknown): number {
+  return Math.min(HOST_GRID_MAX, Math.max(0, Math.round(finiteNumber(value, 0))));
+}
+
 function sanitizeSnapshot(raw: Record<string, unknown>): HostLayoutSnapshot {
+  const mode: HostLayoutMode = raw['mode'] === 'canvas' ? 'canvas' : 'dock';
   const right = dedupeKnown(Array.isArray(raw['right']) ? raw['right'] : []);
   const bottom = dedupeKnown(Array.isArray(raw['bottom']) ? raw['bottom'] : []);
   // A panel cannot be in both docks; right wins because it is the older dock.
@@ -372,13 +423,34 @@ function sanitizeSnapshot(raw: Record<string, unknown>): HostLayoutSnapshot {
     if (index >= 0) bottom.splice(index, 1);
   }
   const occupied = new Set<HostPanelId>([...right, ...bottom]);
-  const floats = normalizeFloatWindows(raw['floats'], occupied);
+  const floats = normalizeFloatWindows(raw['floats'], mode === 'canvas' ? new Set<HostPanelId>() : occupied);
   // Legacy v2 layouts had a single `floating` field and no `floats` array.
   if (floats.length === 0 && !Array.isArray(raw['floats'])) {
     const legacyFloat = knownOrNull(raw['floating']);
-    if (legacyFloat !== null && !occupied.has(legacyFloat)) {
+    if (legacyFloat !== null && (mode === 'canvas' || !occupied.has(legacyFloat))) {
       floats.push({ id: legacyFloat, ...clampHostFloatRect(undefined, null), z: 1 });
     }
+  }
+  if (mode === 'canvas') {
+    // Canvas invariant: every visible panel is a free window, never also a dock tab.
+    const normalizedRight = right.splice(0, right.length);
+    const normalizedBottom = bottom.splice(0, bottom.length);
+    const stray = [...normalizedRight, ...normalizedBottom];
+    let offset = floats.length;
+    for (const id of stray) {
+      if (floats.some((window) => window.id === id)) continue;
+      offset += 1;
+      floats.push({
+        id,
+        ...clampHostFloatRect({
+          ...HOST_DEFAULT_FLOAT_RECT,
+          x: HOST_DEFAULT_FLOAT_RECT.x + offset * HOST_FLOAT_LIMITS.cascadeX,
+          y: HOST_DEFAULT_FLOAT_RECT.y + offset * HOST_FLOAT_LIMITS.cascadeY,
+        }, null),
+        z: offset,
+      });
+    }
+    floats.sort((a, b) => a.z - b.z).forEach((window, index) => { window.z = index + 1; });
   }
   const activeRightCandidate = knownOrNull(raw['activeRight']);
   const activeBottomCandidate = knownOrNull(raw['activeBottom']);
@@ -393,16 +465,19 @@ function sanitizeSnapshot(raw: Record<string, unknown>): HostLayoutSnapshot {
   return {
     right,
     bottom,
-    activeRight,
-    activeBottom,
-    rightOpen: raw['rightOpen'] === true && right.length > 0,
-    bottomOpen: raw['bottomOpen'] === true && bottom.length > 0,
+    activeRight: mode === 'canvas' ? null : activeRight,
+    activeBottom: mode === 'canvas' ? null : activeBottom,
+    rightOpen: mode !== 'canvas' && raw['rightOpen'] === true && right.length > 0,
+    bottomOpen: mode !== 'canvas' && raw['bottomOpen'] === true && bottom.length > 0,
     floats,
     sizes: clampSizes(
       typeof raw['sizes'] === 'object' && raw['sizes'] !== null
         ? (raw['sizes'] as Partial<HostSizes>)
         : undefined,
     ),
+    mode,
+    snapEdges: raw['snapEdges'] !== false,
+    gridSize: clampGridSize(raw['gridSize']),
   };
 }
 
@@ -510,6 +585,9 @@ export function captureHostLayoutSnapshot(state: HostLayoutSnapshot): HostLayout
     bottomOpen: state.bottomOpen,
     floats: state.floats.map((window) => ({ ...window })),
     sizes: { ...state.sizes },
+    mode: state.mode,
+    snapEdges: state.snapEdges,
+    gridSize: state.gridSize,
   };
 }
 
@@ -540,6 +618,7 @@ export function applyHostPreset(state: HostLayoutState, preset: HostPreset): Hos
     bottomOpen: chosen.bottom.length > 0,
     floating: null,
     floats: [],
+    mode: 'dock',
     preset,
   };
 }
@@ -548,10 +627,12 @@ function finalizeFloats(state: HostLayoutState, floats: readonly HostFloatWindow
   const ordered = [...floats]
     .filter((window) => !state.right.includes(window.id) && !state.bottom.includes(window.id))
     .sort((a, b) => a.z - b.z);
+  const topmost =
+    [...ordered].reverse().find((window) => window.minimized !== true) ?? ordered[ordered.length - 1];
   return {
     ...state,
     floats: ordered,
-    floating: ordered.length === 0 ? null : ordered[ordered.length - 1]?.id ?? null,
+    floating: topmost?.id ?? null,
   };
 }
 
@@ -568,9 +649,9 @@ function removeFrom(state: HostLayoutState, id: HostPanelId): HostLayoutState {
 }
 
 export function placementOfPanel(state: HostLayoutState, id: HostPanelId): HostPlacement {
+  if (state.floats.some((window) => window.id === id)) return 'float';
   if (state.right.includes(id)) return 'right';
   if (state.bottom.includes(id)) return 'bottom';
-  if (state.floats.some((window) => window.id === id)) return 'float';
   return 'closed';
 }
 
@@ -601,9 +682,10 @@ export function floatHostPanel(
 ): HostLayoutState {
   hostPanelMeta(id);
   if (floatWindowOf(state, id) !== null) {
+    const restored = restoreHostFloat(state, id);
     return rect === undefined || rect === null
-      ? focusHostFloat(state, id)
-      : moveHostFloat(state, id, rect, viewport);
+      ? restored
+      : moveHostFloat(restored, id, rect, viewport);
   }
   const cleared = removeFrom(state, id);
   const nextZ = cleared.floats.reduce((max, window) => Math.max(max, window.z), 0) + 1;
@@ -632,6 +714,63 @@ export function floatHostPanel(
   );
 }
 
+/**
+ * Restore a minimized window to the screen (without changing its z-order).
+ * Closing/minimizing is reversible; the saved rect is never discarded.
+ */
+export function restoreHostFloat(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null || current.minimized !== true) return state;
+  const floats = state.floats.map((window) =>
+    window.id === id ? { ...window, minimized: false } : window,
+  );
+  return { ...state, floats };
+}
+
+/** Collapse a window into the tray; maximizing is cleared so restore returns to the windowed rect. */
+export function minimizeHostFloat(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const floats = state.floats.map((window) =>
+    window.id === id ? { ...window, minimized: true, maximized: false } : window,
+  );
+  return finalizeFloats({ ...state, preset: 'custom' }, floats);
+}
+
+export function toggleHostFloatMaximized(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const nextMaximized = current.maximized !== true;
+  const floats = state.floats.map((window) =>
+    window.id === id
+      ? { ...window, maximized: nextMaximized, minimized: false }
+      : window,
+  );
+  return finalizeFloats({ ...state, preset: 'custom' }, floats);
+}
+
+export function toggleHostFloatLocked(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const floats = state.floats.map((window) =>
+    window.id === id ? { ...window, locked: window.locked !== true } : window,
+  );
+  return { ...state, floats };
+}
+
+/** Send a window to the bottom of the stack without changing its geometry. */
+export function sendHostFloatToBack(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+  const target = floatWindowOf(state, id);
+  if (target === null) return state;
+  const floats = [
+    ...state.floats
+      .filter((window) => window.id !== id)
+      .map((window) => ({ ...window, z: window.z + 1 })),
+    { ...target, z: 1 },
+  ].sort((a, b) => a.z - b.z);
+  return finalizeFloats({ ...state, preset: 'custom' }, floats);
+}
+
 /** Move and/or resize one floating window; the rect is clamped to its limits. */
 export function moveHostFloat(
   state: HostLayoutState,
@@ -657,6 +796,362 @@ export function resizeHostFloat(
   return moveHostFloat(state, id, size, viewport);
 }
 
+function resolvedViewport(viewport?: HostViewport | null): HostViewport {
+  if (
+    viewport !== undefined &&
+    viewport !== null &&
+    Number.isFinite(viewport.width) &&
+    Number.isFinite(viewport.height) &&
+    viewport.width > 0 &&
+    viewport.height > 0
+  ) {
+    return { width: Math.round(viewport.width), height: Math.round(viewport.height) };
+  }
+  return { width: 1280, height: 800 };
+}
+
+/** Row-major non-overlapping tile rectangles that respect min window sizes when the viewport allows. */
+function autoTileRects(count: number, viewport?: HostViewport | null): HostFloatRect[] {
+  if (count <= 0) return [];
+  const vp = resolvedViewport(viewport);
+  const margin = HOST_CANVAS_MARGIN;
+  const gap = HOST_CANVAS_GAP;
+  const availW = Math.max(HOST_FLOAT_LIMITS.minWidth, vp.width - margin * 2);
+  const availH = Math.max(HOST_FLOAT_LIMITS.minHeight, vp.height - margin * 2);
+  let best: { cols: number; rows: number; cellW: number; cellH: number; score: number } | null = null;
+  for (let cols = 1; cols <= count; cols += 1) {
+    const rows = Math.ceil(count / cols);
+    const cellW = (availW - gap * (cols - 1)) / cols;
+    const cellH = (availH - gap * (rows - 1)) / rows;
+    const invalid = cellW < HOST_FLOAT_LIMITS.minWidth || cellH < HOST_FLOAT_LIMITS.minHeight;
+    const ratio = cellW / Math.max(1, cellH);
+    const score = (invalid ? 100000 : 0) + Math.abs(ratio - 1.45) + (cols * rows - count) * 0.08;
+    if (best === null || score < best.score) best = { cols, rows, cellW, cellH, score };
+  }
+  const chosen = best ?? { cols: 1, rows: 1, cellW: availW, cellH: availH };
+  const cellW = Math.max(120, Math.floor(chosen.cellW));
+  const cellH = Math.max(100, Math.floor(chosen.cellH));
+  const rects: HostFloatRect[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const col = index % chosen.cols;
+    const row = Math.floor(index / chosen.cols);
+    rects.push(
+      clampHostFloatRect(
+        {
+          x: margin + col * (cellW + gap),
+          y: margin + row * (cellH + gap),
+          width: cellW,
+          height: cellH,
+        },
+        vp,
+      ),
+    );
+  }
+  return rects;
+}
+
+/**
+ * Turn every currently visible panel into a tiled free window and enter canvas
+ * mode. Panels that were closed stay closed; an empty layout starts with four
+ * useful workbench windows instead of a blank sheet.
+ */
+export function enterHostCanvasMode(
+  state: HostLayoutState,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  if (state.mode === 'canvas') return state;
+  const ids: HostPanelId[] = [];
+  for (const id of [...state.right, ...state.bottom, ...state.floats.map((window) => window.id)]) {
+    if (!ids.includes(id)) ids.push(id);
+  }
+  if (ids.length === 0) ids.push(...HOST_CANVAS_DEFAULT_PANELS);
+  const byId = new Map(state.floats.map((window) => [window.id, window]));
+  const rects = autoTileRects(ids.length, viewport);
+  const floats: HostFloatWindow[] = ids.map((id, index) => {
+    const previous = byId.get(id);
+    const rect = rects[index] ?? clampHostFloatRect(undefined, viewport);
+    const window: HostFloatWindow = { id, ...rect, z: index + 1 };
+    if (previous?.locked === true) window.locked = true;
+    return window;
+  });
+  return {
+    ...state,
+    right: [],
+    bottom: [],
+    activeRight: null,
+    activeBottom: null,
+    rightOpen: false,
+    bottomOpen: false,
+    floats,
+    floating: floats[floats.length - 1]?.id ?? null,
+    mode: 'canvas',
+    preset: 'custom',
+  };
+}
+
+/** Return to dock mode by placing canvas windows back into their default rail/tray. */
+export function exitHostCanvasMode(state: HostLayoutState): HostLayoutState {
+  if (state.mode !== 'canvas') return state;
+  const ordered = [...state.floats].sort((a, b) => {
+    const order = HOST_PANEL_IDS.indexOf(a.id) - HOST_PANEL_IDS.indexOf(b.id);
+    return order !== 0 ? order : a.z - b.z;
+  });
+  const right: HostPanelId[] = [];
+  const bottom: HostPanelId[] = [];
+  for (const window of ordered) {
+    const dock = hostPanelMeta(window.id).defaultDock;
+    if (dock === 'right') {
+      if (!right.includes(window.id)) right.push(window.id);
+    } else if (!bottom.includes(window.id)) {
+      bottom.push(window.id);
+    }
+  }
+  return {
+    ...state,
+    right,
+    bottom,
+    activeRight: right[0] ?? null,
+    activeBottom: bottom[0] ?? null,
+    rightOpen: right.length > 0,
+    bottomOpen: bottom.length > 0,
+    floats: [],
+    floating: null,
+    mode: 'dock',
+    preset: 'custom',
+  };
+}
+
+export function switchHostLayoutMode(
+  state: HostLayoutState,
+  mode: HostLayoutMode,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  return mode === 'canvas' ? enterHostCanvasMode(state, viewport) : exitHostCanvasMode(state);
+}
+
+/** Re-tile all free windows into a clean non-overlapping grid and reveal collapsed ones. */
+export function autoTileHostFloats(
+  state: HostLayoutState,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  if (state.floats.length === 0) return state;
+  const ordered = [...state.floats].sort((a, b) => a.z - b.z);
+  const rects = autoTileRects(ordered.length, viewport);
+  const floats = ordered.map((window, index) => {
+    const rect = rects[index] ?? clampHostFloatRect(window, viewport);
+    return {
+      ...window,
+      ...rect,
+      z: index + 1,
+      minimized: false,
+      maximized: false,
+    };
+  });
+  return finalizeFloats({ ...state, preset: 'custom' }, floats);
+}
+
+export function setHostSnapSettings(
+  state: HostLayoutState,
+  patch: { snapEdges?: boolean; gridSize?: number },
+): HostLayoutState {
+  return {
+    ...state,
+    snapEdges: patch.snapEdges ?? state.snapEdges,
+    gridSize: clampGridSize(patch.gridSize ?? state.gridSize),
+  };
+}
+
+function nearestSnapDelta(anchors: readonly number[], targets: readonly number[], threshold: number): number | null {
+  let best: number | null = null;
+  let bestAbs = threshold + 0.001;
+  for (const anchor of anchors) {
+    for (const target of targets) {
+      const delta = target - anchor;
+      const abs = Math.abs(delta);
+      if (abs <= threshold && abs < bestAbs) {
+        best = delta;
+        bestAbs = abs;
+      }
+    }
+  }
+  return best;
+}
+
+function snapTargets(
+  viewport: HostViewport,
+  others: readonly HostFloatRect[],
+  horizontal: boolean,
+): number[] {
+  const length = horizontal ? viewport.width : viewport.height;
+  const targets = [0, length / 2, length];
+  for (const other of others) {
+    const start = horizontal ? other.x : other.y;
+    const size = horizontal ? other.width : other.height;
+    targets.push(start, start + size / 2, start + size);
+  }
+  return targets;
+}
+
+/** Snap a moving window's edges/center to the viewport and sibling windows. */
+export function snapHostFloatMove(
+  rect: HostFloatRect,
+  viewport?: HostViewport | null,
+  others: readonly HostFloatRect[] = [],
+  snapEdges: boolean = HOST_DEFAULT_SNAP.edges,
+  gridSize: number = 0,
+  threshold = 8,
+): HostFloatRect {
+  const vp = resolvedViewport(viewport);
+  const current = clampHostFloatRect(rect, vp);
+  let x = current.x;
+  let y = current.y;
+  let snappedX = false;
+  let snappedY = false;
+  if (snapEdges) {
+    const dx = nearestSnapDelta(
+      [current.x, current.x + current.width / 2, current.x + current.width],
+      snapTargets(vp, others, true),
+      threshold,
+    );
+    if (dx !== null) {
+      x = current.x + dx;
+      snappedX = true;
+    }
+    const dy = nearestSnapDelta(
+      [current.y, current.y + current.height / 2, current.y + current.height],
+      snapTargets(vp, others, false),
+      threshold,
+    );
+    if (dy !== null) {
+      y = current.y + dy;
+      snappedY = true;
+    }
+  }
+  if (gridSize > 0) {
+    if (!snappedX) x = Math.round(x / gridSize) * gridSize;
+    if (!snappedY) y = Math.round(y / gridSize) * gridSize;
+  }
+  return clampHostFloatRect({ ...current, x, y }, vp);
+}
+
+/** Snap a resized window's right/bottom edges to guides or the optional grid. */
+export function snapHostFloatResize(
+  rect: HostFloatRect,
+  viewport?: HostViewport | null,
+  others: readonly HostFloatRect[] = [],
+  snapEdges: boolean = HOST_DEFAULT_SNAP.edges,
+  gridSize: number = 0,
+  threshold = 8,
+): HostFloatRect {
+  const vp = resolvedViewport(viewport);
+  const current = clampHostFloatRect(rect, vp);
+  let width = current.width;
+  let height = current.height;
+  let snappedW = false;
+  let snappedH = false;
+  if (snapEdges) {
+    const dw = nearestSnapDelta(
+      [current.x + current.width],
+      snapTargets(vp, others, true),
+      threshold,
+    );
+    if (dw !== null) {
+      width = current.width + dw;
+      snappedW = true;
+    }
+    const dh = nearestSnapDelta(
+      [current.y + current.height],
+      snapTargets(vp, others, false),
+      threshold,
+    );
+    if (dh !== null) {
+      height = current.height + dh;
+      snappedH = true;
+    }
+  }
+  if (gridSize > 0) {
+    if (!snappedW) width = Math.round(width / gridSize) * gridSize;
+    if (!snappedH) height = Math.round(height / gridSize) * gridSize;
+  }
+  return clampHostFloatRect({ ...current, width, height }, vp);
+}
+
+function siblingFloats(state: HostLayoutState, id: HostPanelId): HostFloatRect[] {
+  return state.floats
+    .filter((window) => window.id !== id && window.minimized !== true && window.maximized !== true)
+    .map(({ id: _id, z: _z, minimized: _m, maximized: _x, locked: _l, ...rect }) => rect);
+}
+
+export function moveHostFloatSnapped(
+  state: HostLayoutState,
+  id: HostPanelId,
+  patch: Partial<HostFloatRect>,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const snapped = snapHostFloatMove(
+    { ...current, ...patch },
+    viewport,
+    siblingFloats(state, id),
+    state.snapEdges,
+    state.gridSize,
+  );
+  return moveHostFloat(state, id, snapped, viewport);
+}
+
+export function resizeHostFloatSnapped(
+  state: HostLayoutState,
+  id: HostPanelId,
+  patch: Partial<HostFloatRect>,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const snapped = snapHostFloatResize(
+    { ...current, ...patch },
+    viewport,
+    siblingFloats(state, id),
+    state.snapEdges,
+    state.gridSize,
+  );
+  return moveHostFloat(state, id, snapped, viewport);
+}
+
+/** Pin a window to a half of the workspace; the foundation of quick split layouts. */
+export function placeHostFloatInSlot(
+  state: HostLayoutState,
+  id: HostPanelId,
+  slot: HostFloatSlot,
+  viewport?: HostViewport | null,
+): HostLayoutState {
+  const current = floatWindowOf(state, id);
+  if (current === null) return state;
+  const vp = resolvedViewport(viewport);
+  const margin = HOST_CANVAS_MARGIN;
+  const gap = HOST_CANVAS_GAP;
+  const availW = Math.max(120, vp.width - margin * 2);
+  const availH = Math.max(100, vp.height - margin * 2);
+  const halfW = Math.floor((availW - gap) / 2);
+  const halfH = Math.floor((availH - gap) / 2);
+  const raw: HostFloatRect =
+    slot === 'left-half'
+      ? { x: margin, y: margin, width: halfW, height: availH }
+      : slot === 'right-half'
+        ? { x: margin + halfW + gap, y: margin, width: halfW, height: availH }
+        : slot === 'top-half'
+          ? { x: margin, y: margin, width: availW, height: halfH }
+          : { x: margin, y: margin + halfH + gap, width: availW, height: halfH };
+  const rect = clampHostFloatRect(raw, vp);
+  const nextZ = state.floats.reduce((max, window) => Math.max(max, window.z), 0) + 1;
+  const floats = state.floats.map((window) =>
+    window.id === id
+      ? { ...window, ...rect, z: nextZ, minimized: false, maximized: false }
+      : window,
+  );
+  return finalizeFloats({ ...state, preset: 'custom' }, floats);
+}
+
 /** The one command the position picker calls; each placement has its own invariant. */
 export function setHostPanelPlacement(
   state: HostLayoutState,
@@ -666,17 +1161,28 @@ export function setHostPanelPlacement(
 ): HostLayoutState {
   if (placement === 'closed') return closeHostPanel(state, id);
   if (placement === 'float') return floatHostPanel(state, id, undefined, viewport);
+  if (state.mode === 'canvas') {
+    return moveHostPanel({ ...state, mode: 'dock' }, id, placement);
+  }
   return moveHostPanel(state, id, placement);
 }
 
 /**
  * Open a panel in its default dock, or activate it where it already lives.
- * Opening a panel never duplicates it: the id is removed from both docks and
- * from the float stack first, unless it is already floating (then it is focused).
+ * In canvas mode there are no docks: opening a panel spawns a free window.
  */
-export function openHostPanel(state: HostLayoutState, id: HostPanelId): HostLayoutState {
+export function openHostPanel(
+  state: HostLayoutState,
+  id: HostPanelId,
+  viewport?: HostViewport | null,
+): HostLayoutState {
   const meta = hostPanelMeta(id);
-  if (floatWindowOf(state, id) !== null) return focusHostFloat(state, id);
+  if (floatWindowOf(state, id) !== null) {
+    return restoreHostFloat(focusHostFloat(state, id), id);
+  }
+  if (state.mode === 'canvas') {
+    return floatHostPanel(state, id, undefined, viewport);
+  }
   const alreadyRight = state.right.includes(id);
   const alreadyBottom = state.bottom.includes(id);
   const dock: HostDock = alreadyRight ? 'right' : alreadyBottom ? 'bottom' : meta.defaultDock;
@@ -729,6 +1235,7 @@ export function moveHostPanel(
     activeBottom: dock === 'bottom' ? id : cleared.activeBottom,
     rightOpen: dock === 'right' ? true : cleared.rightOpen && sourceRight.length > 0,
     bottomOpen: dock === 'bottom' ? true : cleared.bottomOpen && sourceBottom.length > 0,
+    mode: state.mode === 'canvas' ? 'dock' : state.mode,
     preset: 'custom',
   };
 }

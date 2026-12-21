@@ -683,3 +683,360 @@ describe('MorrowHostShell retry prompt', () => {
     window.localStorage.clear();
   });
 });
+
+describe('MorrowHostShell free canvas', () => {
+  type HostApi = import('./morrowHostLayout').WorkspaceHostApi;
+  const api = () =>
+    (window as Window & { workspaceHost?: HostApi }).workspaceHost;
+
+  const panelOpener = (container: HTMLElement): HTMLButtonElement => {
+    const opener = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.mo-host-action.mo-host-desktop-only'),
+    ).find((node) => (node.textContent ?? '').startsWith('面板'));
+    if (opener === undefined) throw new Error('missing panel opener');
+    return opener;
+  };
+
+  it('toggles an unrestricted canvas from the header with every panel as a window', () => {
+    window.localStorage.clear();
+    const view = mountHost(null);
+    const toggle = () => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-toggle"]');
+    expect(toggle()?.textContent).toContain('自由画布');
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+    expect(view.container.querySelector('.mo-host-right')).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-testid="host-floating-panel"]')).toHaveLength(0);
+
+    interact(() => toggle()?.click());
+    expect(api()?.getState().mode).toBe('canvas');
+    expect(api()?.getState().right).toEqual([]);
+    expect(api()?.getState().bottom).toEqual([]);
+    expect(toggle()?.textContent).toContain('退出自由画布');
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(view.container.querySelector('.mo-host-root')?.classList.contains('is-canvas')).toBe(true);
+    expect(view.container.querySelector('.mo-host-right')).toBeNull();
+    expect(view.container.querySelector('.mo-host-bottom')).toBeNull();
+    expect(view.container.querySelectorAll('[data-testid="host-floating-panel"]')).toHaveLength(
+      api()?.getState().floats.length ?? 0,
+    );
+    expect(view.container.querySelector('[data-testid="host-canvas-bar"]')).not.toBeNull();
+
+    // The floating canvas bar stays above the windows: auto-tile, studio, exit.
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-autotile"]')?.click());
+    expect(api()?.getState().floats.some((window) => window.maximized === true || window.minimized === true)).toBe(false);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-studio"]')?.click());
+    expect(view.container.querySelector('[data-testid="layout-canvas"]')).not.toBeNull();
+    interact(() => view.container.querySelector<HTMLButtonElement>('.mo-host-menu-scrim')?.click());
+    expect(view.container.querySelector('[data-testid="host-canvas-bar"]')).not.toBeNull();
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-exit"]')?.click());
+    expect(api()?.getState().mode).toBe('dock');
+    expect(view.container.querySelector('[data-testid="host-canvas-bar"]')).toBeNull();
+    expect(view.container.querySelector('.mo-host-right')).not.toBeNull();
+
+    // Entering again, the right-rail shortcut leaves canvas mode.
+    interact(() => toggle()?.click());
+    const rightToggle = view.container.querySelector<HTMLButtonElement>('.mo-host-right-toggle');
+    interact(() => rightToggle?.click());
+    expect(api()?.getState().mode).toBe('dock');
+    expect(view.container.querySelector('.mo-host-right')).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-testid="host-floating-panel"]')).toHaveLength(0);
+
+    interact(() => toggle()?.click());
+    expect(api()?.getState().mode).toBe('canvas');
+    interact(() => toggle()?.click());
+    expect(api()?.getState().mode).toBe('dock');
+    expect(api()?.getState().floats).toEqual([]);
+    expect(toggle()?.textContent).toContain('自由画布');
+    view.unmount();
+    window.localStorage.clear();
+  });
+
+  it('drag-snaps, maximizes, locks, restacks, minimizes and closes canvas windows', () => {
+    window.localStorage.clear();
+    const view = mountHost(null);
+    const toggle = () => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-toggle"]');
+    interact(() => toggle()?.click());
+    const floatPanel = (id: string) =>
+      view.container.querySelector<HTMLElement>(`[data-testid="host-floating-panel"][data-panel="${id}"]`);
+    const runWindow = (id = 'run') => api()?.getState().floats.find((window) => window.id === id);
+
+    // Grid snapping: drag by an off-grid delta rounds into 10px cells.
+    interact(() => api()?.setSnap(10, false));
+    const base = runWindow();
+    const runHeader = floatPanel('run')?.querySelector<HTMLElement>('.mo-host-floating-head');
+    if (base === undefined || runHeader === null || runHeader === undefined) {
+      throw new Error('missing run canvas window');
+    }
+    const expectedX = Math.max(0, Math.min(
+      Math.round((base.x + 37) / 10) * 10,
+      window.innerWidth - base.width,
+    ));
+    const expectedY = Math.max(0, Math.min(
+      Math.round((base.y + 23) / 10) * 10,
+      window.innerHeight - base.height,
+    ));
+    interact(() => {
+      runHeader.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, clientY: 200 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 237, clientY: 223 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 237, clientY: 223 }));
+    });
+    expect(runWindow()?.x).toBe(expectedX);
+    expect(runWindow()?.y).toBe(expectedY);
+
+    // Maximize fills the viewport, hides resize grips and restores the windowed rect.
+    const maximizedX = runWindow()?.x;
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-maximize"]')?.click());
+    expect(runWindow()?.maximized).toBe(true);
+    const maximizedPanel = floatPanel('run');
+    expect(maximizedPanel?.getAttribute('data-maximized')).toBe('true');
+    expect(maximizedPanel?.classList.contains('is-maximized')).toBe(true);
+    expect(maximizedPanel?.style.left).toBe('8px');
+    expect(maximizedPanel?.style.top).toBe('8px');
+    expect(maximizedPanel?.querySelectorAll('[data-testid^="host-float-resize-"]')).toHaveLength(0);
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-maximize"]')?.click());
+    expect(runWindow()?.maximized).toBe(false);
+    expect(runWindow()?.x).toBe(maximizedX);
+    expect(floatPanel('run')?.querySelectorAll('[data-testid^="host-float-resize-"]')).toHaveLength(8);
+
+    // Double-clicking the title bar toggles maximize as well.
+    const headerForDoubleClick = floatPanel('run')?.querySelector<HTMLElement>('.mo-host-floating-head');
+    interact(() => headerForDoubleClick?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(runWindow()?.maximized).toBe(true);
+    interact(() => floatPanel('run')?.querySelector<HTMLElement>('.mo-host-floating-head')?.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true }),
+    ));
+    expect(runWindow()?.maximized).toBe(false);
+
+    // Locking freezes geometry, hides grips and ignores header drags.
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-lock"]')?.click());
+    expect(runWindow()?.locked).toBe(true);
+    expect(floatPanel('run')?.getAttribute('data-locked')).toBe('true');
+    expect(floatPanel('run')?.querySelectorAll('[data-testid^="host-float-resize-"]')).toHaveLength(0);
+    const lockedRect = { x: runWindow()?.x, y: runWindow()?.y };
+    const lockedHeader = floatPanel('run')?.querySelector<HTMLElement>('.mo-host-floating-head');
+    interact(() => {
+      lockedHeader?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 180, clientY: 160 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 180, clientY: 160 }));
+    });
+    expect({ x: runWindow()?.x, y: runWindow()?.y }).toEqual(lockedRect);
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-lock"]')?.click());
+    expect(runWindow()?.locked).toBe(false);
+    expect(floatPanel('run')?.querySelectorAll('[data-testid^="host-float-resize-"]')).toHaveLength(8);
+
+    // Stacking buttons send the window to the back and back to the front.
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-back"]')?.click());
+    expect(runWindow()?.z).toBe(1);
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-front"]')?.click());
+    expect(runWindow()?.z).toBe(Math.max(...(api()?.getState().floats.map((window) => window.z) ?? [0])));
+
+    // Minimizing hides the window and leaves a restore chip in the tray.
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-minimize"]')?.click());
+    expect(runWindow()?.minimized).toBe(true);
+    expect(floatPanel('run')).toBeNull();
+    expect(view.container.querySelector('[data-testid="host-canvas-tray"]')).not.toBeNull();
+    const restore = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="host-canvas-restore"][data-panel="run"]',
+    );
+    interact(() => restore?.click());
+    expect(runWindow()?.minimized).toBe(false);
+    expect(floatPanel('run')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="host-canvas-tray"]')).toBeNull();
+
+    // Closing a canvas window keeps canvas mode; reopening yields a window, not a dock tab.
+    interact(() => floatPanel('run')?.querySelector<HTMLButtonElement>('[data-testid="host-float-close"]')?.click());
+    expect(api()?.getState().mode).toBe('canvas');
+    expect(floatPanel('run')).toBeNull();
+    interact(() => api()?.openPanel('run'));
+    expect(floatPanel('run')).not.toBeNull();
+    expect(api()?.getState().right).toEqual([]);
+    expect(api()?.getState().bottom).toEqual([]);
+    view.unmount();
+    window.localStorage.clear();
+  });
+
+  it('drives the visual canvas editor: palette, drag scaling, slots, flags, snap and saved canvas', async () => {
+    window.localStorage.clear();
+    const view = mountHost(null);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="host-canvas-toggle"]')?.click());
+    interact(() => panelOpener(view.container).click());
+    const studioOpen = view.container.querySelector<HTMLButtonElement>('[data-testid="layout-studio-open"]');
+    interact(() => studioOpen?.click());
+    expect(view.container.querySelector('[data-testid="layout-canvas"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-zone-right"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-mode-dock"]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(view.container.querySelector('[data-testid="layout-enter-canvas"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(view.container.querySelectorAll('[data-testid="layout-canvas-window"]')).toHaveLength(
+      api()?.getState().floats.length ?? 0,
+    );
+    expect(view.container.querySelectorAll('[data-testid="layout-canvas-item"]')).toHaveLength(
+      api()?.getState().floats.length ?? 0,
+    );
+
+    const selectRun = () => {
+      const item = view.container.querySelector<HTMLButtonElement>(
+        '[data-testid="layout-canvas-item"][data-panel="run"]',
+      );
+      if (item === null) throw new Error('missing run canvas item');
+      interact(() => item.click());
+    };
+    selectRun();
+    expect(view.container.querySelector('[data-testid="layout-float-editor"]')).not.toBeNull();
+
+    // Quick left half places the selected window in the left half of the viewport.
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-slot-left"]')?.click());
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const halfWidth = Math.floor((width - 20 - 10) / 2);
+    expect(api()?.getState().floats.find((window) => window.id === 'run')).toMatchObject({
+      x: 10,
+      y: 10,
+      width: halfWidth,
+      height: height - 20,
+    });
+
+    // Snap settings are editable from the canvas inspector.
+    const snapEdges = view.container.querySelector<HTMLInputElement>('[data-testid="layout-snap-edges"]');
+    const gridSize = view.container.querySelector<HTMLInputElement>('[data-testid="layout-grid-size"]');
+    if (snapEdges === null || gridSize === null) throw new Error('missing snap settings');
+    expect(snapEdges.checked).toBe(true);
+    interact(() => snapEdges.click());
+    expect(api()?.getState().snapEdges).toBe(false);
+    typeInto(gridSize, '20');
+    expect(api()?.getState().gridSize).toBe(20);
+    interact(() => api()?.setSnap(0, false));
+
+    // Dragging a canvas thumbnail moves the real window; the thumbnail scale maps to viewport px.
+    const stage = view.container.querySelector<HTMLElement>('[data-testid="layout-canvas"]');
+    const canvasWindow = () =>
+      view.container.querySelector<HTMLElement>('[data-testid="layout-canvas-window"][data-panel="run"]');
+    if (stage === null) throw new Error('missing canvas stage');
+    // Shrink the window through the inspector first so it has room to move vertically.
+    const boxW = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-w"]');
+    const boxH = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-h"]');
+    const boxX = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-x"]');
+    const boxY = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-y"]');
+    if (boxW === null || boxH === null || boxX === null || boxY === null) {
+      throw new Error('missing canvas geometry inputs');
+    }
+    typeInto(boxW, '400');
+    typeInto(boxH, '300');
+    typeInto(boxX, '100');
+    typeInto(boxY, '100');
+    const base = api()?.getState().floats.find((window) => window.id === 'run');
+    if (base === undefined) throw new Error('missing run float');
+    expect([base.x, base.y, base.width, base.height]).toEqual([100, 100, 400, 300]);
+    interact(() => {
+      canvasWindow()?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 130, clientY: 125 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 130, clientY: 125 }));
+    });
+    expect(api()?.getState().floats.find((window) => window.id === 'run')).toMatchObject({
+      x: base.x + 30,
+      y: base.y + 25,
+    });
+    stage.getBoundingClientRect = () => ({
+      width: width / 2,
+      height: height / 2,
+      top: 0,
+      left: 0,
+      right: width / 2,
+      bottom: height / 2,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const scaledBase = api()?.getState().floats.find((window) => window.id === 'run');
+    if (scaledBase === undefined) throw new Error('missing run float before scaled drag');
+    interact(() => {
+      canvasWindow()?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 115, clientY: 110 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 115, clientY: 110 }));
+    });
+    expect(api()?.getState().floats.find((window) => window.id === 'run')).toMatchObject({
+      x: scaledBase.x + 30,
+      y: scaledBase.y + 20,
+    });
+
+    // Window flags in the inspector stay in sync with the canvas.
+    selectRun();
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-minimize"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.minimized).toBe(true);
+    expect(canvasWindow()).toBeNull();
+    expect(
+      view.container.querySelector('[data-testid="layout-canvas-item"][data-panel="run"]')?.classList.contains('is-minimized'),
+    ).toBe(true);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-restore"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.minimized).toBe(false);
+    expect(canvasWindow()).not.toBeNull();
+
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-maximize"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.maximized).toBe(true);
+    expect(canvasWindow()?.getAttribute('data-maximized')).toBe('true');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-maximize"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.maximized).toBe(false);
+
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-lock"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.locked).toBe(true);
+    const lockedX = view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-x"]');
+    expect(lockedX?.disabled).toBe(true);
+    const lockedBase = api()?.getState().floats.find((window) => window.id === 'run');
+    interact(() => {
+      canvasWindow()?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 160, clientY: 140 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 160, clientY: 140 }));
+    });
+    expect(api()?.getState().floats.find((window) => window.id === 'run')).toMatchObject({
+      x: lockedBase?.x,
+      y: lockedBase?.y,
+    });
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-lock"]')?.click());
+    expect(view.container.querySelector<HTMLInputElement>('[data-testid="layout-float-x"]')?.disabled).toBe(false);
+
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-back"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.z).toBe(1);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-front"]')?.click());
+    expect(api()?.getState().floats.at(-1)?.id).toBe('run');
+
+    // Closing and re-adding through the palette keeps the panel as a canvas window.
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-close-window"]')?.click());
+    expect(api()?.getState().floats.some((window) => window.id === 'run')).toBe(false);
+    const addRun = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="layout-add-panel"][data-panel="run"]',
+    );
+    expect(addRun).not.toBeNull();
+    interact(() => addRun?.click());
+    expect(api()?.getState().floats.some((window) => window.id === 'run')).toBe(true);
+    expect(api()?.getState().mode).toBe('canvas');
+
+    // Auto-tile resets maximize/minimize while preserving the user's windows.
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-float-maximize"]')?.click());
+    expect(api()?.getState().floats.find((window) => window.id === 'run')?.maximized).toBe(true);
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-auto-tile"]')?.click());
+    expect(api()?.getState().floats.every((window) => window.maximized !== true && window.minimized !== true)).toBe(true);
+
+    // Saved layouts remember canvas mode and render a canvas skeleton thumbnail.
+    const nameInput = view.container.querySelector<HTMLInputElement>('[data-testid="layout-name-input"]');
+    if (nameInput === null) throw new Error('missing layout name input');
+    typeInto(nameInput, '自由画布方案');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-save"]')?.click());
+    const saved = api()?.getState().savedLayouts.at(-1);
+    expect(saved?.snapshot.mode).toBe('canvas');
+    expect(saved?.snapshot.floats.length).toBeGreaterThan(0);
+    expect(
+      view.container.querySelector('.mo-saved-layout [data-testid="panel-position-skeleton"]')?.getAttribute('data-mode'),
+    ).toBe('canvas');
+
+    // Leaving canvas returns to dock editing; applying the saved canvas restores free windows.
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-exit-canvas"]')?.click());
+    expect(api()?.getState().mode).toBe('dock');
+    expect(view.container.querySelector('[data-testid="layout-zone-right"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="layout-canvas"]')).toBeNull();
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="layout-saved-apply"]')?.click());
+    expect(api()?.getState().mode).toBe('canvas');
+    expect(view.container.querySelector('[data-testid="layout-canvas"]')).not.toBeNull();
+    expect(view.container.querySelectorAll('[data-testid="layout-canvas-window"]').length).toBeGreaterThan(0);
+    await flush();
+    view.unmount();
+    window.localStorage.clear();
+  });
+});
