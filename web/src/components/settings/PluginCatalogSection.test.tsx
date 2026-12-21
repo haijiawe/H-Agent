@@ -1,6 +1,6 @@
 // 插件停用对齐 DSH 卸载语义：旧 contributes.ui 静态面板入口和已打开层都要一起撤销。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flush, interact, mount } from '../../test/render';
+import { flush, interact, mount, waitFor } from '../../test/render';
 import type { PluginInfo } from '../../api/core/types';
 
 async function settle(predicate: () => boolean): Promise<void> {
@@ -75,6 +75,31 @@ describe('PluginCatalogSection 停用清理', () => {
     expect(row()?.getAttribute('role')).toBeNull();
     expect(view.container.textContent).not.toContain('打开面板');
     expect(row()?.textContent).not.toContain('界面面板');
+    view.unmount();
+  });
+
+  it('reloads an open iframe when the panel asset revision changes', async () => {
+    const first = {
+      ...enabledPlugin,
+      ui: { entry: 'index.html', title: '演示面板', revision: 'rev-1' },
+    };
+    const second = {
+      ...enabledPlugin,
+      ui: { entry: 'index.html', title: '演示面板', revision: 'rev-2' },
+    };
+    mocks.pluginCatalog
+      .mockResolvedValueOnce({ plugins: [first] })
+      .mockResolvedValue({ plugins: [second] });
+
+    const view = mount(<PluginCatalogSection panelPollMs={15} />);
+    const row = () => view.container.querySelector<HTMLElement>('[data-testid="settings-plugin-card"][data-plugin="demo-plugin"]');
+    await settle(() => row() !== null);
+    interact(() => row()?.click());
+    const frame = () => view.container.querySelector<HTMLIFrameElement>('[data-testid="settings-plugin-panel"] iframe');
+    expect(frame()?.getAttribute('src')).toContain('rev-1');
+
+    await waitFor(() => (frame()?.getAttribute('src') ?? '').includes('rev-2'));
+    expect(frame()?.getAttribute('src')).toContain('?rev=rev-2');
     view.unmount();
   });
 

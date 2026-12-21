@@ -2805,6 +2805,7 @@ usage: h-agent plugin <command> [flags]
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
+  dev <name>           watch the plugin directory and restart on file changes
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2819,13 +2820,15 @@ flags:
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
   --timeout <ms>       per-request budget in milliseconds (default: 10000)
-  --runtime <name>     runtime for `new`: node (default), python or exec
+  --interval <ms>      poll interval for `dev` (default: 500)
+  --once               let `dev` handshake once, print, and exit
+  --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
   --force              let `new` replace a directory that already exists
   -h, --help           this message
 ```
 
-One flag table serves all six subcommands. A flag that a subcommand does not use
+One flag table serves all subcommands. A flag that a subcommand does not use
 is accepted and ignored rather than refused, so `--json` works on `new` exactly
 as it does on `list`.
 
@@ -2846,10 +2849,12 @@ normal case (nothing installed yet) and is not an error.
 
 ### Which subcommands start a process
 
-`start` and `call` spawn the plugin. `list`, `doctor` and `new` do not: a listing
+`start`, `call` and `dev` spawn the plugin. `list`, `doctor` and `new` do not: a listing
 that ran every installed plugin to describe it would be a listing that executes
 code the operator only wanted to inspect. `doctor` probes interpreters with
 `<program> --version`, which is a spawn of the *interpreter*, never of a plugin.
+`dev --once` starts one generation, prints its handshake, and stops it again;
+`dev` without `--once` keeps that child alive while it watches the directory.
 
 ### `doctor`
 
@@ -2887,17 +2892,37 @@ Otherwise exit `0`.
 
 ### `new`
 
-Writes `<root>/<name>/` containing exactly three files:
+Writes `<root>/<name>/` containing the plugin manifest, entry, bundled SDK and
+README (plus `package.json` for Node/TS and `ui/index.html` with `--ui`):
 
 | File | Content |
 | --- | --- |
 | `plugin.json` | `name`, `version` (`0.1.0`), `description`, `runtime`, `entry` |
-| `index.js` or `main.py` | a plugin that answers `initialize`, lists one tool named `hello`, and calls it |
+| `index.js`, `index.ts` or `main.py` | a plugin that answers `initialize`, lists one tool named `hello`, and calls it |
+| `sdk.mjs` + `sdk.d.mts` or `sdk.py` | zero-dependency protocol SDK (`startPlugin`/`definePlugin` for Node/TS, `serve_plugin` for Python) |
+| `package.json` | Node/TS only: `"type": "module"` so the ESM SDK imports |
 | `README.md` | the three protocol rules that decide whether a plugin works |
 
-With `--ui`, `new` also writes `ui/index.html` and declares it in `plugin.json`
-as `contributes.ui: {entry: "index.html", title: "<name>"}`, so the same package
+`--runtime ts` writes `index.ts` while keeping `"runtime": "node"`: Node strips
+type annotations at startup (Node >= 22.18 / 23.6, or 24+), so there is no build
+step and the host needs no extra runtime kind. With `--ui`, `new` also writes
+`ui/index.html` and declares it in `plugin.json` as
+`contributes.ui: {entry: "index.html", title: "<name>"}`, so the same package
 carries both its tools and its sandboxed sidebar panel.
+
+### `dev`
+
+Starts the named plugin, prints its handshake, then polls the plugin directory
+every `--interval` milliseconds (default `500`). Changes under the directory are
+debounced until one quiet interval passes; the old child is stopped, a fresh
+host reads the edited manifest/entry, and the new generation is started and
+handshaken. Dependency caches (`node_modules`, `.git`, `target`, Python caches)
+are ignored. A broken edit prints an `error` event and keeps watching; the next
+valid save recovers. UI asset changes move `ui.revision` in `GET /api/plugins`,
+so an open settings panel iframe reloads in place without restarting the web
+host. `--once` performs one generation and exits `0`/`1`; `--json` emits one
+JSON object per line with `event` (`ready`, `reloaded` or `error`), `generation`,
+and the same fields as `plugin start --json`.
 
 Guarantees, each covered by a test:
 
@@ -2925,7 +2950,9 @@ from the files.
 
 stdout carries the listing, the handshake, the tool output, the doctor report, or
 what `new` wrote. Diagnostics go to stderr. With `--json`, stdout is one JSON
-value; `new` emits `{name, runtime, directory, files, ui}` with `files` sorted.
+value for one-shot commands (`new` emits `{name, runtime, directory, files, ui}`
+with `files` sorted); `dev --json` is newline-delimited JSON with one event per
+line.
 
 A broken manifest is never silently skipped by `list`: its path, message and code
 go to stderr, because a plugin that stopped parsing is the reason its tools are
@@ -2937,7 +2964,7 @@ missing.
 | --- | --- |
 | `0` | The command did what it says. An empty plugin root is `0`, and listing it does not create the directory. |
 | `1` | A plugin failed to start; a tool reported `isError`; the filesystem refused a write; an existing directory was found without `--force`; no readable plugin exists while broken ones do. |
-| `2` | Usage error: unknown command or flag, a missing name, an illegal name, an unknown runtime, `--args` that is not JSON, a non-positive `--timeout`. Usage goes to stderr. |
+| `2` | Usage error: unknown command or flag, a missing name, an illegal name, an unknown runtime, `--args` that is not JSON, a non-positive `--timeout` or `--interval`. Usage goes to stderr. |
 
 A tool that ran and failed exits `1` and prints the plugin's own words plus
 `the tool itself reported a failure`. A tool that was never attempted — an
@@ -2951,9 +2978,13 @@ $ h-agent plugin new greeter --description "says hello to a name"
 created node plugin greeter in <dataDir>/plugins/greeter
   README.md
   index.js
+  package.json
   plugin.json
+  sdk.d.mts
+  sdk.mjs
 
-next: h-agent plugin call greeter hello --args '{"name":"world"}'
+next: h-agent plugin dev greeter        # edit files and restart on save
+      h-agent plugin call greeter hello --args '{"name":"world"}'
       add "greeter" to plugins.enabled in config.json, or list it under plugins: in a mode's WORKBENCH.md
 
 $ h-agent plugin call greeter hello --args '{"name":"world"}'
@@ -3013,7 +3044,7 @@ declared as `skill` or `workbench` whose tarball root lacks `SKILL.md` or
 
 The index URL is operator-supplied. There is no account, hosted store or
 signature layer; installation writes files only and never executes bundle code.
-The plugin host starts a plugin only when `plugin start` or `call` asks for it.
+The plugin host starts a plugin only when `plugin start`, `call` or `dev` asks for it.
 
 ### `pack`
 

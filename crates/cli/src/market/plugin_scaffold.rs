@@ -25,9 +25,13 @@
 use std::path::{Path, PathBuf};
 
 const NODE_TEMPLATE: &str = include_str!("../../templates/plugin/node.js.tmpl");
+const TS_TEMPLATE: &str = include_str!("../../templates/plugin/index.ts.tmpl");
 const PYTHON_TEMPLATE: &str = include_str!("../../templates/plugin/python.py.tmpl");
 const README_TEMPLATE: &str = include_str!("../../templates/plugin/README.md.tmpl");
 const UI_TEMPLATE: &str = include_str!("../../templates/plugin/ui.html.tmpl");
+const NODE_SDK: &str = include_str!("../../templates/plugin/sdk.mjs");
+const NODE_SDK_TYPES: &str = include_str!("../../templates/plugin/sdk.d.mts");
+const PYTHON_SDK: &str = include_str!("../../templates/plugin/sdk.py");
 
 /// Which runtime the entry file and template come from.
 pub struct Kind {
@@ -67,6 +71,14 @@ pub fn kind_of(requested: &str) -> Result<Kind, Reject> {
             entry: "index.js",
             body: NODE_TEMPLATE,
         }),
+        "ts" | "typescript" => Ok(Kind {
+            // TypeScript stays on the Node runtime: Node strips the type
+            // annotations when it loads a `.ts` entry, so `plugin.json` and the
+            // host do not need a separate runtime kind.
+            runtime: "node",
+            entry: "index.ts",
+            body: TS_TEMPLATE,
+        }),
         "python" => Ok(Kind {
             runtime: "python",
             entry: "main.py",
@@ -78,7 +90,7 @@ pub fn kind_of(requested: &str) -> Result<Kind, Reject> {
                 .to_string(),
         )),
         other => Err(Reject::Usage(format!(
-            "unknown runtime {other:?} (want node, python or exec)"
+            "unknown runtime {other:?} (want node, ts, python or exec)"
         ))),
     }
 }
@@ -167,6 +179,23 @@ pub fn generate_with_ui(
             fill(README_TEMPLATE, &substitutions),
         ),
     ];
+    if kind.runtime == "node" {
+        files.push((
+            "package.json".to_string(),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "name": name,
+                "version": "0.1.0",
+                "private": true,
+                "type": "module",
+            }))
+            .map_err(|err| Reject::Failed(format!("cannot build package.json: {err}")))?,
+        ));
+        files.push(("sdk.mjs".to_string(), NODE_SDK.to_string()));
+        files.push(("sdk.d.mts".to_string(), NODE_SDK_TYPES.to_string()));
+    }
+    if kind.runtime == "python" {
+        files.push(("sdk.py".to_string(), PYTHON_SDK.to_string()));
+    }
     if with_ui {
         files.push((
             "ui/index.html".to_string(),
@@ -247,7 +276,17 @@ mod tests {
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "good");
-        assert_eq!(outcome.files, vec!["README.md", "index.js", "plugin.json"]);
+        assert_eq!(
+            outcome.files,
+            vec![
+                "README.md",
+                "index.js",
+                "package.json",
+                "plugin.json",
+                "sdk.d.mts",
+                "sdk.mjs"
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -255,7 +294,14 @@ mod tests {
     fn no_placeholder_survives_in_any_generated_file() {
         let root = scratch("fill");
         generate(&root, "myslug", &node(), "", false).expect("generate");
-        for name in ["index.js", "README.md", "plugin.json"] {
+        for name in [
+            "index.js",
+            "README.md",
+            "plugin.json",
+            "package.json",
+            "sdk.mjs",
+            "sdk.d.mts",
+        ] {
             let body = std::fs::read_to_string(root.join("myslug").join(name)).expect("read");
             for token in [
                 "__NAME__",
@@ -279,10 +325,34 @@ mod tests {
         let outcome = generate(&root, "pyslug", &kind, "", false).expect("generate");
         assert_eq!(outcome.runtime, "python");
         assert!(outcome.files.contains(&"main.py".to_string()));
+        assert!(outcome.files.contains(&"sdk.py".to_string()));
         let host = h_agent_plugin::Host::start(&root);
         let (found, broken) = host.discover();
         assert!(broken.is_empty(), "{broken:?}");
         assert_eq!(found[0].runtime.as_str(), "python");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_typescript_plugin_uses_the_node_runtime_with_a_zero_build_entry() {
+        let root = scratch("ts");
+        let kind = kind_of("ts").expect("ts has a template");
+        let outcome = generate(&root, "tsslug", &kind, "", false).expect("generate");
+        assert_eq!(outcome.runtime, "node");
+        assert!(outcome.files.contains(&"index.ts".to_string()));
+        assert!(outcome.files.contains(&"sdk.mjs".to_string()));
+        assert!(outcome.files.contains(&"sdk.d.mts".to_string()));
+        assert!(outcome.files.contains(&"package.json".to_string()));
+        let manifest = std::fs::read_to_string(root.join("tsslug/plugin.json")).expect("manifest");
+        let parsed: serde_json::Value = serde_json::from_str(&manifest).expect("json");
+        assert_eq!(parsed["runtime"], "node");
+        assert_eq!(parsed["entry"], "index.ts");
+        let package = std::fs::read_to_string(root.join("tsslug/package.json")).expect("package");
+        assert!(package.contains("\"type\": \"module\""), "{package}");
+        let host = h_agent_plugin::Host::start(&root);
+        let (found, broken) = host.discover();
+        assert!(broken.is_empty(), "{broken:?}");
+        assert_eq!(found[0].entry, "index.ts");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -307,7 +377,10 @@ mod tests {
         }
         match kind_of("ruby") {
             Err(Reject::Usage(message)) => {
-                assert!(message.contains("want node, python or exec"), "{message}")
+                assert!(
+                    message.contains("want node, ts, python or exec"),
+                    "{message}"
+                )
             }
             _ => panic!("an unknown runtime must be refused"),
         }

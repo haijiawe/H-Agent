@@ -422,6 +422,11 @@ pub struct PluginUi {
     pub entry: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// Opaque fingerprint of every file under `ui/`. It changes when a panel
+    /// asset changes so an open iframe can reload in place; older payloads and
+    /// hand-written manifests can omit it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
 }
 
 /// A same-origin native client module an installed plugin contributes. The host

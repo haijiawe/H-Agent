@@ -36,6 +36,7 @@ listing a directory must never run the code in it.
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
+  dev <name>           watch the plugin directory and restart on file changes
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -65,7 +66,9 @@ flags:
   --account <name>     account name for `auth start`
   --code <value>       code for `auth complete`
   --timeout <ms>       per-request budget in milliseconds (default: 10000)
-  --runtime <name>     runtime for `new`: node (default), python or exec
+  --interval <ms>      poll interval for `dev` (default: 500)
+  --once               let `dev` handshake once, print, and exit
+  --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
   --force              let `new` replace a directory that already exists
   --sandboxed          start/call run the plugin under the OS sandbox according
@@ -77,6 +80,7 @@ works with no edits:
 
   h-agent plugin new hello
   h-agent plugin call hello hello --args '{\"name\":\"world\"}'
+  h-agent plugin dev hello            # edit index.js and it restarts on save
 
 stdout: the listing, the handshake, the tool output, or the doctor report.
 Diagnostics go to stderr.
@@ -93,6 +97,7 @@ const VALUE_FLAGS: &[&str] = &[
     "timeout",
     "runtime",
     "description",
+    "interval",
 ];
 
 #[derive(Debug, Default)]
@@ -106,8 +111,10 @@ struct Options {
     timeout: u64,
     runtime: String,
     description: String,
+    interval: u64,
     force: bool,
     ui: bool,
+    once: bool,
     sandboxed: bool,
 }
 
@@ -128,6 +135,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
     match command.as_str() {
         "new" => new_plugin(&opt, &reordered, stdout, stderr),
+        "dev" => dev(&opt, &reordered, stdout, stderr),
         "list" => list(&opt, stdout, stderr),
         "start" => start(&opt, &reordered, stdout, stderr),
         "stop" => stop(&opt, &reordered, stdout, stderr),
@@ -162,7 +170,20 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "description" => opt.description = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
             "ui" if flag.inline.is_none() => opt.ui = true,
+            "once" if flag.inline.is_none() => opt.once = true,
             "sandboxed" if flag.inline.is_none() => opt.sandboxed = true,
+            "interval" => {
+                let raw = parser.value(&flag)?;
+                match raw.parse::<u64>() {
+                    Ok(value) if value > 0 => opt.interval = value,
+                    _ => {
+                        parser.error(&format!(
+                            "h-agent plugin: --interval wants a positive number of milliseconds, got {raw:?}"
+                        ));
+                        return Err(EXIT_USAGE);
+                    }
+                }
+            }
             "timeout" => {
                 let raw = parser.value(&flag)?;
                 match raw.parse::<u64>() {
@@ -343,7 +364,11 @@ fn new_plugin(
     let _ = writeln!(stdout);
     let _ = writeln!(
         stdout,
-        "next: h-agent plugin call {name} hello --args '{{\"name\":\"world\"}}'"
+        "next: h-agent plugin dev {name}        # edit files and restart on save"
+    );
+    let _ = writeln!(
+        stdout,
+        "      h-agent plugin call {name} hello --args '{{\"name\":\"world\"}}'"
     );
     let _ = writeln!(
         stdout,
@@ -352,10 +377,186 @@ fn new_plugin(
     if opt.ui {
         let _ = writeln!(
             stdout,
-            "      panel: copy ui/index.html edits, then reload plugins or start the next turn"
+            "      panel: edit ui/index.html under `plugin dev`; an open panel refreshes when its assets change"
         );
     }
     EXIT_OK
+}
+
+/// Locate an installed plugin directory from the same roots `start` uses.
+fn plugin_directory(opt: &Options, name: &str) -> std::result::Result<PathBuf, String> {
+    if !h_agent_plugin::is_valid_name(name) {
+        return Err(format!("{name:?} is not a legal plugin name"));
+    }
+    let host = host_of(opt).map_err(|error| error.message().to_string())?;
+    let (found, _) = host.discover();
+    if let Some(manifest) = found.into_iter().find(|manifest| manifest.name == name) {
+        return Ok(manifest.directory);
+    }
+    let root = root_of(opt).map_err(|error| error.message().to_string())?;
+    let directory = root.join(name);
+    if directory.is_dir() {
+        return Ok(directory);
+    }
+    Err(format!(
+        "unknown plugin {name:?} under {} (run `h-agent plugin new {name}` first)",
+        root.display()
+    ))
+}
+
+type DevStarted = (
+    Arc<h_agent_plugin::Host>,
+    h_agent_plugin::Loaded,
+    Vec<h_agent_plugin::ToolSpec>,
+);
+
+/// Start one generation in a fresh host so a manifest/entry edit is re-read.
+/// The host stays in the tuple so `dev` keeps the child alive until the next
+/// edit; dropping it sends shutdown to the child.
+fn dev_attempt(
+    opt: &Options,
+    name: &str,
+    stderr: &mut dyn Write,
+) -> std::result::Result<DevStarted, String> {
+    let host = host_of(opt).map_err(|error| error.message().to_string())?;
+    let loaded = load_plugin(&host, opt, name, stderr)?;
+    let specs = host
+        .tools(&loaded.manifest.name)
+        .map_err(|error| error.message().to_string())?;
+    Ok((host, loaded, specs))
+}
+
+/// Print one `plugin dev` event. Returns whether the generation started.
+fn dev_report(
+    opt: &Options,
+    name: &str,
+    event: &str,
+    generation: u32,
+    attempt: &std::result::Result<DevStarted, String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> bool {
+    match attempt {
+        Ok((_host, loaded, specs)) => {
+            if opt.json {
+                let mut report = start_report(loaded, specs);
+                if let serde_json::Value::Object(ref mut object) = report {
+                    object.insert(
+                        "event".to_string(),
+                        serde_json::Value::String(event.to_string()),
+                    );
+                    object.insert(
+                        "generation".to_string(),
+                        serde_json::Value::from(generation),
+                    );
+                }
+                if let Ok(line) = serde_json::to_string(&report) {
+                    let _ = writeln!(stdout, "{line}");
+                }
+            } else if event == "reloaded" {
+                let _ = writeln!(
+                    stdout,
+                    "reloaded #{generation}: {} {} speaks protocol {}",
+                    loaded.manifest.name,
+                    loaded.manifest.version,
+                    loaded.handshake.protocol_version
+                );
+                for tool in specs {
+                    let _ = writeln!(stdout, "  - {}", tool.name);
+                }
+            } else {
+                let _ = writeln!(
+                    stdout,
+                    "ready: {} {} speaks protocol {}",
+                    loaded.manifest.name,
+                    loaded.manifest.version,
+                    loaded.handshake.protocol_version
+                );
+                for tool in specs {
+                    let _ = writeln!(stdout, "  - {}", tool.name);
+                }
+            }
+            true
+        }
+        Err(message) => {
+            if opt.json {
+                let line = serde_json::json!({
+                    "event": "error",
+                    "generation": generation,
+                    "name": name,
+                    "message": message,
+                });
+                if let Ok(line) = serde_json::to_string(&line) {
+                    let _ = writeln!(stdout, "{line}");
+                }
+            } else {
+                let _ = writeln!(stderr, "h-agent plugin: dev {name:?}: {message}");
+            }
+            false
+        }
+    }
+}
+
+/// `dev`: hold a handshaken plugin while watching its directory; restart on save.
+fn dev(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let Some(name) = crate::positional::positional(args, "dev", VALUE_FLAGS)
+        .first()
+        .map(|name| (**name).to_string())
+    else {
+        return usage_error(stderr, "dev needs a plugin name");
+    };
+    let directory = match plugin_directory(opt, &name) {
+        Ok(directory) => directory,
+        Err(message) => return fail(stderr, &format!("h-agent plugin: {message}")),
+    };
+    let interval = if opt.interval == 0 { 500 } else { opt.interval };
+    if opt.once {
+        let attempt = dev_attempt(opt, &name, stderr);
+        return if dev_report(opt, &name, "ready", 1, &attempt, stdout, stderr) {
+            EXIT_OK
+        } else {
+            EXIT_FAILURE
+        };
+    }
+    if !opt.json {
+        let _ = writeln!(
+            stdout,
+            "watching {} (poll {interval} ms; Ctrl+C to stop)",
+            directory.display()
+        );
+    }
+    let mut last = crate::plugindev::directory_fingerprint(&directory);
+    let mut generation = 1u32;
+    let mut active = dev_attempt(opt, &name, stderr);
+    dev_report(opt, &name, "ready", generation, &active, stdout, stderr);
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(interval));
+        let current = crate::plugindev::directory_fingerprint(&directory);
+        if current == last {
+            continue;
+        }
+        // Wait for a quiet interval so an editor's multi-file save settles into
+        // one restart rather than one process per written file.
+        let mut pending = current;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(interval));
+            let next = crate::plugindev::directory_fingerprint(&directory);
+            if next == pending {
+                break;
+            }
+            pending = next;
+        }
+        last = pending;
+        generation = generation.saturating_add(1);
+        // Stop the previous generation before starting the replacement so a
+        // plugin that owns a port or file lock can release it on shutdown.
+        drop(std::mem::replace(&mut active, Err("reloading".to_string())));
+        let next = dev_attempt(opt, &name, stderr);
+        dev_report(opt, &name, "reloaded", generation, &next, stdout, stderr);
+        if next.is_ok() {
+            active = next;
+        }
+    }
 }
 
 fn list(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -1387,14 +1588,31 @@ mod tests {
         let mut err = Vec::new();
         let outcome = parse(&args(&["list", "--timeout", "250"]), &mut err);
         assert_eq!(outcome.expect("a number parses").timeout, 250);
+        let mut err = Vec::new();
+        let outcome = parse(&args(&["dev", "hello", "--interval", "0"]), &mut err);
+        assert!(outcome.is_err(), "zero interval must be refused");
+        let mut err = Vec::new();
+        let outcome = parse(
+            &args(&["dev", "hello", "--interval", "250", "--once"]),
+            &mut err,
+        );
+        let opt = outcome.expect("interval and once parse");
+        assert_eq!(opt.interval, 250);
+        assert!(opt.once);
     }
 
     #[test]
     fn the_usage_names_every_command() {
-        for command in ["new", "list", "start", "stop", "call", "doctor"] {
+        for command in ["new", "dev", "list", "start", "stop", "call", "doctor"] {
             assert!(USAGE.contains(command), "usage must name {command}");
         }
-        for flag in ["--runtime", "--description", "--force"] {
+        for flag in [
+            "--runtime",
+            "--description",
+            "--force",
+            "--interval",
+            "--once",
+        ] {
             assert!(USAGE.contains(flag), "usage must name {flag}");
         }
     }
@@ -1508,6 +1726,181 @@ mod tests {
         assert_eq!(parsed["runtime"], "node");
         assert_eq!(parsed["files"][0], "README.md");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dev_once_starts_a_generated_plugin_and_reports_ready() {
+        let root = scratch("dev-once");
+        let data = scratch("dev-once-data");
+        let root_text = root.to_string_lossy().to_string();
+        let data_text = data.to_string_lossy().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let created = run(
+            &args(&[
+                "new",
+                "hello",
+                "--dir",
+                &root_text,
+                "--data-dir",
+                &data_text,
+            ]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(created, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &args(&[
+                "dev",
+                "hello",
+                "--once",
+                "--json",
+                "--dir",
+                &root_text,
+                "--data-dir",
+                &data_text,
+            ]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+        let text = String::from_utf8_lossy(&out);
+        let line = text.lines().next().expect("one JSON line");
+        let parsed: serde_json::Value = serde_json::from_str(line).expect("dev --json line");
+        assert_eq!(parsed["event"], "ready");
+        assert_eq!(parsed["generation"], 1);
+        assert_eq!(parsed["name"], "hello");
+        assert_eq!(parsed["tools"], serde_json::json!(["hello"]));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn generated_plugins_in_every_template_runtime_handshake_and_call() {
+        let root = scratch("dev-runtimes");
+        let data = scratch("dev-runtimes-data");
+        let root_text = root.to_string_lossy().to_string();
+        let data_text = data.to_string_lossy().to_string();
+        for (runtime, name) in [("node", "nodeplug"), ("ts", "tsplug"), ("python", "pyplug")] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let created = run(
+                &args(&[
+                    "new",
+                    name,
+                    "--runtime",
+                    runtime,
+                    "--dir",
+                    &root_text,
+                    "--data-dir",
+                    &data_text,
+                ]),
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(
+                created,
+                EXIT_OK,
+                "{runtime} scaffold: {}",
+                String::from_utf8_lossy(&err)
+            );
+
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let handshake = run(
+                &args(&[
+                    "dev",
+                    name,
+                    "--once",
+                    "--json",
+                    "--dir",
+                    &root_text,
+                    "--data-dir",
+                    &data_text,
+                ]),
+                &mut out,
+                &mut err,
+            );
+            let stdout = String::from_utf8_lossy(&out);
+            let line = stdout.lines().next().unwrap_or("");
+            let parsed: serde_json::Value =
+                serde_json::from_str(line).unwrap_or(serde_json::Value::Null);
+            assert_eq!(
+                handshake,
+                EXIT_OK,
+                "{runtime} dev --once: err={} out={stdout}",
+                String::from_utf8_lossy(&err)
+            );
+            assert_eq!(parsed["event"], "ready", "{runtime}: {stdout}");
+            assert_eq!(
+                parsed["tools"],
+                serde_json::json!(["hello"]),
+                "{runtime}: {stdout}"
+            );
+
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let called = run(
+                &args(&[
+                    "call",
+                    name,
+                    "hello",
+                    "--args",
+                    "{\"name\":\"world\"}",
+                    "--dir",
+                    &root_text,
+                    "--data-dir",
+                    &data_text,
+                ]),
+                &mut out,
+                &mut err,
+            );
+            let called_out = String::from_utf8_lossy(&out);
+            assert_eq!(
+                called,
+                EXIT_OK,
+                "{runtime} call: err={} out={called_out}",
+                String::from_utf8_lossy(&err)
+            );
+            assert!(
+                called_out.contains("hello, world"),
+                "{runtime}: {called_out}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn dev_once_fails_for_an_unknown_plugin() {
+        let root = scratch("dev-missing");
+        let data = scratch("dev-missing-data");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &args(&[
+                "dev",
+                "ghost",
+                "--once",
+                "--dir",
+                &root.to_string_lossy(),
+                "--data-dir",
+                &data.to_string_lossy(),
+            ]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(
+            String::from_utf8_lossy(&err).contains("unknown plugin"),
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        assert!(!root.exists(), "dev must not create the plugin root");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

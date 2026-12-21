@@ -104,6 +104,7 @@ impl FakeAdmin {
                     ui: Some(h_agent_protocol::PluginUi {
                         entry: "index.html".into(),
                         title: "天气".into(),
+                        revision: "rev-1".into(),
                     }),
                     client: None,
                     path: "C:/data/plugins/weather".into(),

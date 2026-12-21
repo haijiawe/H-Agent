@@ -33,8 +33,12 @@ function toolsLabel(values: readonly string[]): string {
 function panelUrl(plugin: PluginInfo): string | null {
   if (plugin.ui === undefined) return null;
   const entry = plugin.ui.entry.split('/').map(encodeURIComponent).join('/');
-  return `/api/periphery/ui/${encodeURIComponent(plugin.id)}/${entry}`;
+  const revision = plugin.ui.revision ?? '';
+  const query = revision === '' ? '' : `?rev=${encodeURIComponent(revision)}`;
+  return `/api/periphery/ui/${encodeURIComponent(plugin.id)}/${entry}${query}`;
 }
+
+const DEFAULT_PANEL_POLL_MS = 800;
 
 function safeHomepage(value: string | undefined): string | null {
   const trimmed = (value ?? '').trim();
@@ -46,6 +50,7 @@ type PluginGroupKey = 'builtin' | 'external';
 export function PluginCatalogSection({
   refreshKey = 0,
   onUpdatePlugin,
+  panelPollMs = DEFAULT_PANEL_POLL_MS,
 }: {
   /** Bumped by the surrounding settings page after a market install/remove. */
   refreshKey?: number;
@@ -54,6 +59,8 @@ export function PluginCatalogSection({
    * updates the installed plugin. Resolves to null on success or an error note.
    */
   onUpdatePlugin?: (plugin: PluginInfo) => Promise<string | null>;
+  /** Poll interval for the open iframe panel's asset revision (tests set this low). */
+  panelPollMs?: number;
 } = {}) {
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
   const runtime = usePluginRuntimeSnapshot();
@@ -178,6 +185,50 @@ export function PluginCatalogSection({
       live = false;
     };
   }, [refreshKey]);
+
+  // 面板打开期间轮询插件目录：ui/ 里的资产变化会改变 revision，iframe 的 src
+  // 因此换成新查询参数并原地重载；插件被停用或删除时直接关层。
+  useEffect(() => {
+    if (openPlugin === null || openPlugin.ui === undefined) return;
+    if (panelPollMs <= 0) return;
+    const pluginId = openPlugin.id;
+    let live = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      pluginCatalog()
+        .then((value) => {
+          if (!live) return;
+          setCatalog((previous) =>
+            JSON.stringify(previous) === JSON.stringify(value) ? previous : value,
+          );
+          setOpenPlugin((current) => {
+            if (current === null || current.id !== pluginId) return current;
+            const fresh = value.plugins.find((plugin) => plugin.id === pluginId);
+            if (fresh === undefined || !fresh.enabled || fresh.ui === undefined) {
+              return null;
+            }
+            if (fresh.name === current.name && current.ui !== undefined) {
+              const currentUi = current.ui;
+              if (
+                fresh.ui.entry === currentUi.entry &&
+                fresh.ui.title === currentUi.title &&
+                fresh.ui.revision === currentUi.revision
+              ) {
+                return current;
+              }
+            }
+            return fresh;
+          });
+        })
+        .catch(() => {
+          // 瞬时读取失败保留当前面板，下一个周期再试。
+        });
+    }, panelPollMs);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [openPlugin?.id, openPlugin?.ui?.entry, panelPollMs]);
 
   const reload = async (): Promise<void> => {
     setReloading(true);

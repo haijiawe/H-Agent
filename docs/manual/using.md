@@ -318,7 +318,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 | 技能 | `SKILL.md`（frontmatter + 正文），**只在被要时才加载正文** | 随树发布的在 `skills/`；扫描根来自配置 |
 | 专家 / 团队 | Markdown 写的名册，描述一个 persona 或一组 persona | `h-agent expert list|show` |
 | MCP | 外部工具服务器，stdio 与 Streamable HTTP 两种传输 | 配置 `mcp.servers` |
-| 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
+| 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|dev|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
 | 市场 | 带摘要校验的安装、能发现篡改的卸载；插件/技能/工作台三类 bundle | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
 
 `skill` 工具用一份 schema 暴露所有已装技能：描述里列出最多 24 个技能的名字与一句话简介
@@ -456,7 +456,7 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 **统一插件体系**：插件是一份能力包（工具运行时、界面面板、提示词段、钩子）；模式是「角色提示词 +
 工具策略 + 选择装配的插件」。`plugins:` 既可写内置预设 id，也可写已安装的外部插件名
 （`<dataDir>/plugins/<name>/plugin.json`，界面用 `contributes.ui` + `ui/index.html`，`h-agent plugin new <name> --ui`
-可直接生成含面板的骨架；清单可选 `homepage` 填上游 http(s) 项目页）。插件列表按来源分成「内置插件」和「外部插件」两组，组头可收起或展开（内置组默认收起、外部组默认展开，外部组显示已安装数量）；行内只保留名称、说明和工具/权限数量，完整工具名、权限和安装目录放在悬停提示里；外部插件会显示项目页链接和「更新」：
+可直接生成含面板的骨架，`--runtime ts` 生成零构建的 TypeScript 入口，`--runtime python` 生成 Python 入口；每种模板都带零依赖的本地 SDK（Node/TS 为 `sdk.mjs` + `sdk.d.mts`，Python 为 `sdk.py`），插件只需声明工具表与处理函数；`h-agent plugin dev <name>` 会在保存文件后自动停止旧子进程、重新启动并握手，可用 `--once` 只验证一次握手、`--json` 输出逐行事件；清单可选 `homepage` 填上游 http(s) 项目页）。插件列表按来源分成「内置插件」和「外部插件」两组，组头可收起或展开（内置组默认收起、外部组默认展开，外部组显示已安装数量）；行内只保留名称、说明和工具/权限数量，完整工具名、权限和安装目录放在悬停提示里；外部插件会显示项目页链接和「更新」：
 点更新只是新开一个 `creator` 会话，把插件名、上游链接和安装目录交给 agent，由 agent 去链接里检查新版并适配、
 热更新，宿主本身不实现下载或版本比对。点击带 `contributes.ui` 的插件行会打开它的界面面板；面板运行在
 `sandbox="allow-scripts"` 的 iframe 里，不能直接读宿主或读文件，只能通过父页面转发的受限
@@ -475,7 +475,7 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 
 `creator` 是**创造模式**：拥有全部工具，并用 `plugin-dev` 插件指导新建/修改插件与模式。它写进
 `<dataDir>/workbenches/` 或 `<dataDir>/plugins/` 的文件，在下一轮对话自动生效——Web 宿主每轮比较能力文件
-指纹并重建常驻宿主；插件 `ui/` 静态资源以 `no-store` 提供，关闭重开面板即刷新。插件热更新由创造模式自己
+指纹并重建常驻宿主；插件 `ui/` 静态资源以 `no-store` 提供，目录里的 `ui.revision` 随文件变化，设置页在面板打开期间轮询目录并让 iframe 原地重载（`h-agent plugin dev` 修改代码/面板也会触发同样的刷新）。插件热更新由创造模式自己
 完成（改安装目录并同步源码副本、验证），不需要用户重启或重编宿主；但如果插件面板依赖新的宿主协议或
 API 路由，仍需更新或重启宿主二进制。设置页的「插件」面板只保留插件列表，顶部可一键重新扫描；
 「插件市场」是独立面板，可搜索、一键安装/卸载（安装或卸载

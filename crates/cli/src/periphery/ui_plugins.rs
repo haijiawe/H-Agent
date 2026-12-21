@@ -43,6 +43,9 @@ pub struct UiPlugin {
     pub entry: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    /// Fingerprint of the panel directory, recomputed on every catalog read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
     /// Directory the entry path is resolved against, relative or absolute.
     /// `None` derives it from the legacy root; listed plugins always carry the
     /// real directory they were read from so the unified `plugins/` layout and
@@ -227,6 +230,68 @@ fn root(data_dir: &Path) -> PathBuf {
     data_dir.join("ui-plugins")
 }
 
+/// Fingerprint every file under one panel directory.
+///
+/// The revision is opaque to callers: it only has to change when a file's path,
+/// length or modification time changes. Dry-run outputs and dependency caches
+/// (`node_modules`, `.git`, Python caches) are skipped so a large tree does not
+/// turn a catalog read into a disk walk.
+pub fn dir_revision(directory: &Path) -> String {
+    let Ok(base) = fs::canonicalize(directory) else {
+        return String::new();
+    };
+    let mut rows: Vec<String> = Vec::new();
+    let mut stack = vec![base.clone()];
+    let mut visited = 0usize;
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if matches!(
+                    name.as_ref(),
+                    "node_modules" | ".git" | "__pycache__" | ".venv" | "target"
+                ) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            visited += 1;
+            if visited > 20_000 {
+                rows.push("…truncated".to_string());
+                stack.clear();
+                break;
+            }
+            let relative = path
+                .strip_prefix(&base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            rows.push(format!("{relative}|{}|{modified}", metadata.len()));
+        }
+    }
+    rows.sort();
+    let joined = rows.join("\n");
+    h_agent_core::fingerprint(joined.as_bytes())
+}
+
 /// Root of unified plugin packages (`<dataDir>/plugins`). A package here is a
 /// process plugin whose `plugin.json` may also declare `contributes.ui`.
 pub fn plugins_root(data_dir: &Path) -> PathBuf {
@@ -289,12 +354,14 @@ pub fn list(data_dir: &Path) -> Vec<UiPlugin> {
                 .unwrap_or_default()
                 .to_string();
             if seen.insert(name.to_string()) {
+                let revision = dir_revision(&root);
                 out.push(UiPlugin {
                     name: name.to_string(),
                     title,
                     description,
                     entry: ui.entry,
                     version,
+                    revision,
                     root: Some(root),
                 });
             }
@@ -325,7 +392,8 @@ pub fn list(data_dir: &Path) -> Vec<UiPlugin> {
             if !seen.insert(plugin.name.clone()) {
                 continue;
             }
-            plugin.root = Some(dir);
+            plugin.root = Some(dir.clone());
+            plugin.revision = dir_revision(&dir);
             out.push(plugin);
         }
     }
@@ -343,6 +411,7 @@ pub fn list_report(data_dir: &Path) -> Value {
                 "description": plugin.description,
                 "version": plugin.version,
                 "entry": plugin.entry,
+                "revision": plugin.revision,
                 "url": format!("/api/periphery/ui/{}/{}", plugin.name, plugin.entry),
             })
         })
@@ -421,6 +490,7 @@ pub fn handle_get(data_dir: &Path, parts: &[&str]) -> Response {
     }
     match fs::read(&resolved) {
         Ok(bytes) => Response::bytes(200, content_type(&resolved), bytes)
+            .with_header("Cache-Control", "no-store")
             .with_header("Content-Security-Policy", UI_PLUGIN_CSP)
             .with_header("X-Content-Type-Options", "nosniff")
             .with_header("Referrer-Policy", "no-referrer"),
@@ -453,6 +523,36 @@ mod tests {
         assert!(!safe_relative("C:\\Windows\\win.ini"));
         assert!(!safe_relative("a\\b"));
         assert!(!safe_relative(""));
+    }
+
+    #[test]
+    fn panel_revision_changes_when_an_asset_changes_and_stays_stable_otherwise() {
+        let dir = temp_dir("revision");
+        let plugin_dir = root(&dir).join("demo");
+        fs::create_dir_all(plugin_dir.join("assets")).expect("plugin dir");
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{"name":"demo","title":"Demo","entry":"index.html"}"#,
+        )
+        .expect("manifest");
+        fs::write(plugin_dir.join("index.html"), "<h1>one</h1>").expect("entry");
+        fs::write(plugin_dir.join("assets/app.js"), "console.log(1)").expect("asset");
+        let first = list(&dir).remove(0).revision;
+        assert!(!first.is_empty());
+        assert_eq!(first, list(&dir).remove(0).revision);
+        assert_eq!(
+            list_report(&dir)["plugins"][0]["revision"].as_str(),
+            Some(first.as_str())
+        );
+
+        fs::write(plugin_dir.join("assets/app.js"), "console.log(1 + 2)").expect("edit");
+        let second = list(&dir).remove(0).revision;
+        assert_ne!(first, second, "an asset edit must move the revision");
+
+        fs::create_dir_all(plugin_dir.join("assets/node_modules/pkg")).expect("cache");
+        fs::write(plugin_dir.join("assets/node_modules/pkg/x.js"), "noise").expect("cache file");
+        assert_eq!(second, list(&dir).remove(0).revision);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

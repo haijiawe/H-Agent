@@ -37,6 +37,7 @@ fn ui_for_plugin_dir(dir: &Path, name: &str) -> Option<PluginUi> {
     Some(PluginUi {
         entry: ui.entry,
         title,
+        revision: ui_plugins::dir_revision(&root),
     })
 }
 
@@ -123,6 +124,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
         let contribution = PluginUi {
             entry: ui_plugin.entry.clone(),
             title: ui_plugin.title.clone(),
+            revision: ui_plugin.revision.clone(),
         };
         if let Some(existing) = plugins.iter_mut().find(|entry| entry.id == ui_plugin.name) {
             if existing.ui.is_none() {
@@ -338,6 +340,13 @@ mod tests {
                 .map(|ui| (ui.entry.as_str(), ui.title.as_str())),
             Some(("index.html", "天气预报"))
         );
+        assert!(
+            weather
+                .ui
+                .as_ref()
+                .is_some_and(|ui| !ui.revision.is_empty()),
+            "the catalog must fingerprint panel assets for in-place refresh"
+        );
         // The unified package also appears in the UI plugin scan as one plugin,
         // and the legacy panel is still listed.
         let ui_list = ui_plugins::list(&data);
@@ -365,6 +374,13 @@ mod tests {
         assert_eq!(
             oldpanel.ui.as_ref().map(|ui| ui.title.as_str()),
             Some("旧面板")
+        );
+        assert!(
+            oldpanel
+                .ui
+                .as_ref()
+                .is_some_and(|ui| !ui.revision.is_empty()),
+            "legacy panels carry a revision too"
         );
 
         // Built-ins keep their table order at the front.

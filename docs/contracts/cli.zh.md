@@ -2349,6 +2349,7 @@ usage: h-agent plugin <command> [flags]
 
 commands:
   new <name>           write a working plugin skeleton under the plugin root
+  dev <name>           watch the plugin directory and restart on file changes
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2363,13 +2364,15 @@ flags:
   --dir <dir>          plugin root (default: <dataDir>/plugins)
   --args <json>        JSON arguments for `call` (default: {})
   --timeout <ms>       per-request budget in milliseconds (default: 10000)
-  --runtime <name>     runtime for `new`: node (default), python or exec
+  --interval <ms>      poll interval for `dev` (default: 500)
+  --once               let `dev` handshake once, print, and exit
+  --runtime <name>     runtime for `new`: node (default), ts, python or exec
   --description <text> one-line description for `new`
   --force              let `new` replace a directory that already exists
   -h, --help           this message
 ```
 
-一张 flag 表服务全部六个子命令。某个子命令用不到的 flag 是被接受并忽略，而不是被拒绝，所以
+一张 flag 表服务全部子命令。某个子命令用不到的 flag 是被接受并忽略，而不是被拒绝，所以
 `--json` 在 `new` 上和它在 `list` 上一样能用。
 
 ### 插件从哪里读
@@ -2386,9 +2389,10 @@ flags:
 
 ### 哪些子命令会拉起进程
 
-`start` 与 `call` 会 spawn 插件。`list`、`doctor` 与 `new` 不会：一个为了描述而跑遍每个已安装
+`start`、`call` 与 `dev` 会 spawn 插件。`list`、`doctor` 与 `new` 不会：一个为了描述而跑遍每个已安装
 插件的列举，等于一个执行了操作者只想看看的代码的列举。`doctor` 用 `<program> --version` 探测
-解释器，那是对*解释器*的一次 spawn，从不是对插件的。
+解释器，那是对*解释器*的一次 spawn，从不是对插件的。`dev --once` 启动一代、打印握手后停止；
+不带 `--once` 的 `dev` 在监听目录期间保持该子进程存活。
 
 ### `doctor`
 
@@ -2421,16 +2425,30 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 
 ### `new`
 
-写出 `<root>/<name>/`，里面恰好三个文件：
+写出 `<root>/<name>/`，包含插件清单、入口、内置 SDK 与 README（Node/TS 还包含
+`package.json`，带 `--ui` 时还有 `ui/index.html`）：
 
 | 文件 | 内容 |
 | --- | --- |
 | `plugin.json` | `name`、`version`（`0.1.0`）、`description`、`runtime`、`entry` |
-| `index.js` 或 `main.py` | 一个会回答 `initialize`、列出名为 `hello` 的一个工具、并调用它的插件 |
+| `index.js`、`index.ts` 或 `main.py` | 一个会回答 `initialize`、列出名为 `hello` 的一个工具、并调用它的插件 |
+| `sdk.mjs` + `sdk.d.mts` 或 `sdk.py` | 零依赖协议 SDK（Node/TS 为 `startPlugin`/`definePlugin`，Python 为 `serve_plugin`） |
+| `package.json` | 仅 Node/TS：`"type": "module"`，让 ESM SDK 可被导入 |
 | `README.md` | 决定一个插件能不能用的三条协议规则 |
 
-带 `--ui` 时，`new` 还会写出 `ui/index.html`，并在 `plugin.json` 里用
+`--runtime ts` 写出 `index.ts`，清单仍为 `"runtime": "node"`：Node 在启动时擦除类型标注
+（Node ≥ 22.18 / 23.6，或 24+），无需构建，宿主也不需要新的 runtime 种类。带 `--ui` 时，`new` 还会写出 `ui/index.html`，并在 `plugin.json` 里用
 `contributes.ui: {entry: "index.html", title: "<name>"}` 声明，让同一个包同时携带工具与沙箱侧栏面板。
+
+### `dev`
+
+启动指定插件、打印握手，然后每隔 `--interval` 毫秒（默认 `500`）轮询插件目录。目录内变化会防抖
+到一个安静间隔之后处理：先停止旧子进程，由新的宿主重新读取编辑后的清单/入口，再启动新一代并
+重新握手。依赖缓存（`node_modules`、`.git`、`target`、Python 缓存）会被忽略。编辑写坏时打印
+`error` 事件并继续监听，下一次有效保存自动恢复。UI 资产变化会让 `GET /api/plugins` 里的
+`ui.revision` 改变，打开的设置面板 iframe 因此原地重载，无需重启 Web 宿主。`--once` 只跑一代并以
+`0`/`1` 退出；`--json` 每行输出一个 JSON 对象，带 `event`（`ready`、`reloaded` 或 `error`）、
+`generation`，以及与 `plugin start --json` 相同的字段。
 
 保证，每一条都有测试覆盖：
 
@@ -2452,8 +2470,8 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 ### stdout / stderr
 
 stdout 承载列举、握手、工具输出、doctor 报告，或者 `new` 写了什么。诊断去 stderr。带 `--json`
-时，stdout 是一个 JSON 值；`new` 输出 `{name, runtime, directory, files, ui}`，其中 `files` 已
-排序。
+时，一次性命令的 stdout 是一个 JSON 值（`new` 输出 `{name, runtime, directory, files, ui}`，其中
+`files` 已排序）；`dev --json` 是逐行 JSON，每行一个事件。
 
 一份坏掉的清单从不会被 `list` 静默跳过：它的路径、消息和码都去 stderr，因为一个停止解析的
 插件正是它的工具缺失的原因。
@@ -2464,7 +2482,7 @@ stdout 承载列举、握手、工具输出、doctor 报告，或者 `new` 写�
 | --- | --- |
 | `0` | 命令做到了它说的事。空的插件根是 `0`，而且列举它不会创建那个目录。 |
 | `1` | 一个插件起不来；一个工具报告了 `isError`；文件系统拒绝了写入；发现一个已存在的目录而没有 `--force`；没有任何可读的插件，而坏掉的插件是有的。 |
-| `2` | 用法错误：未知命令或 flag、缺名字、非法名字、未知 runtime、不是 JSON 的 `--args`、非正的 `--timeout`。用法去 stderr。 |
+| `2` | 用法错误：未知命令或 flag、缺名字、非法名字、未知 runtime、不是 JSON 的 `--args`、非正的 `--timeout` 或 `--interval`。用法去 stderr。 |
 
 一个跑了并失败的工具退出 `1`，并打印插件自己的话加上 `the tool itself reported a failure`。
 一个从未被尝试的工具——一个未知的工具名——退出 `1`，并给出 JSON-RPC 错误码。这个区分是协议
@@ -2477,9 +2495,13 @@ $ h-agent plugin new greeter --description "says hello to a name"
 created node plugin greeter in <dataDir>/plugins/greeter
   README.md
   index.js
+  package.json
   plugin.json
+  sdk.d.mts
+  sdk.mjs
 
-next: h-agent plugin call greeter hello --args '{"name":"world"}'
+next: h-agent plugin dev greeter        # edit files and restart on save
+      h-agent plugin call greeter hello --args '{"name":"world"}'
       add "greeter" to plugins.enabled in config.json, or list it under plugins: in a mode's WORKBENCH.md
 
 $ h-agent plugin call greeter hello --args '{"name":"world"}'
@@ -2536,7 +2558,7 @@ flags:
 版本或 `*`；区间按名字拒绝。
 
 索引 URL 由操作者提供。没有账号、没有托管商店、也没有签名层；安装只写文件，从不执行 bundle
-里的代码。插件宿主只在 `plugin start` 或 `call` 要求时才启动插件。
+里的代码。插件宿主只在 `plugin start`、`call` 或 `dev` 要求时才启动插件。
 
 ### `pack`
 

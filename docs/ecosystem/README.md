@@ -29,6 +29,9 @@
 
 ```bash
 h-agent plugin new hello                 # 生成一个能握手、能调用一个工具的插件
+h-agent plugin new mytool --runtime ts  # TypeScript 入口（Node 擦类型运行，无需构建）
+h-agent plugin new mypy --runtime python
+h-agent plugin dev hello                 # 保存文件后自动重启子进程并重新握手
 h-agent plugin list                      # 看已安装的插件、运行时和状态
 h-agent plugin start hello               # 启动并打印握手
 h-agent plugin call hello hello --args '{"name":"world"}'
@@ -36,7 +39,7 @@ h-agent plugin stop hello
 h-agent plugin doctor                    # 插件根目录，以及机器上有哪些运行时
 ```
 
-`new` 默认写 Node 插件，`--runtime python` 和 `--runtime exec` 分别写 Python 与原生可执行插件。生成的插件不是空壳：它回答握手并暴露一个工具，所以上面这条 `call` 在生成后就能跑通。`h-agent plugin doctor` 只探测机器上真实存在的运行时，不猜。
+`new` 默认写 Node 插件，`--runtime ts`、`--runtime python` 和 `--runtime exec` 分别写 TypeScript（清单仍为 `runtime: "node"`、入口 `index.ts`，需要 Node ≥ 22.18 / 23.6 或 24+ 的类型擦除）、Python 与原生可执行插件。生成目录自带零依赖 SDK：Node/TS 是 `sdk.mjs` + `sdk.d.mts`（导出 `startPlugin` / `definePlugin`，处理逐行 JSON-RPC 帧、id 回显、握手、工具分发、异步 handler 与 shutdown），Python 是 `sdk.py`（`serve_plugin(name, version, tools, call_tool)`）。生成的插件不是空壳：它回答握手并暴露一个工具，所以上面这条 `call` 在生成后就能跑通。`h-agent plugin dev` 轮询插件目录（忽略 `node_modules` 等缓存），在文件变化并稳定后停止旧子进程、重新启动并握手；编辑导致启动失败时打印错误并继续监听，下一次有效保存自动恢复；`--once` 只握手一次后退出，`--json` 逐行输出 `ready` / `reloaded` / `error` 事件。面板 `ui/` 资产指纹写入插件目录的 `ui.revision`，设置页在面板打开期间低频轮询目录并在 revision 变化时原地重载 iframe。`h-agent plugin doctor` 只探测机器上真实存在的运行时，不猜。
 
 插件是**独立进程**，通过 stdio 上的 JSON 协议与主机通信。主机的工具注册表在会话建立时装配；一个会话的插件集合不会在 turn 中途变化。这是有意的：运行中的 agent 不应因为磁盘上多了一个目录就换掉工具。
 

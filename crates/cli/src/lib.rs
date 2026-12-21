@@ -85,6 +85,8 @@ pub mod mcp_oauth;
 pub mod mcpcmd;
 #[path = "market/plugin_cmd.rs"]
 pub mod plugincmd;
+#[path = "market/plugin_dev.rs"]
+pub mod plugindev;
 #[path = "market/plugin_provider.rs"]
 pub mod pluginprovider;
 #[path = "market/plugin_scaffold.rs"]

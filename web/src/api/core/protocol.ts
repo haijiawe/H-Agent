@@ -309,6 +309,8 @@ export interface PluginUi {
   /** Entry page relative to the plugin's `ui/` directory. */
   entry: string;
   title?: string;
+  /** Opaque fingerprint of the `ui/` directory; changes when an asset changes. */
+  revision?: string;
 }
 
 /** Native same-origin ES module contribution (`contributes.client`). */

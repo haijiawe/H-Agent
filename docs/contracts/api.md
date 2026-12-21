@@ -1619,9 +1619,14 @@ same namespace.
   `source` is `builtin`, `process`, `market` or `ui`. For `process`/`market`
   entries `enabled` reports membership in `config.json` `plugins.enabled`;
   built-in and UI-only entries are always `true` because they have no global
-  process switch. Discovery never starts a plugin process; an external package
-  using a built-in id is reported in `errors` and does not shadow the built-in.
-  The catalog never carries prompt bodies.
+  process switch. `ui`, when present, is `{entry,title?,revision?}`: `revision`
+  is an opaque fingerprint of the files under the panel directory, recomputed
+  on every catalog read so the value changes when an asset changes. Discovery
+  never starts a plugin process; an external package using a built-in id is
+  reported in `errors` and does not shadow the built-in. The catalog never
+  carries prompt bodies. While a settings panel iframe is open the client polls
+  the catalog at a low rate and reloads the iframe when `ui.revision` changes;
+  panel assets are served `Cache-Control: no-store` with a sandbox CSP.
 - `POST /api/plugins/reload` (same Origin guard as other POST routes) rescans
   the workbench roots, bumps the capability epoch and answers a fresh catalog
   with a `notes` entry. The next turn rebuilds its runtime host, re-discovers

@@ -154,6 +154,7 @@ export interface WorkbenchPluginConfigDraft {
 export interface PluginUi {
   entry: string;
   title?: string;
+  revision?: string;
 }
 
 export interface PluginClient {
