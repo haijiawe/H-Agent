@@ -70,6 +70,7 @@ const ShortcutsDialogLazy = lazy(async () => {
   return { default: module.ShortcutsDialog };
 });
 import { DockStore, KNOWN_DOCK_TABS, withGlobalDockTabs } from './state/workspace/dock';
+import { PluginPageView, pluginRuntime } from './plugins/runtime';
 import { readRightWidth, writeRightWidth } from './state/app/frame';
 import { TerminalStore } from './state/workspace/terminal';
 import { WorkbenchesStore, failureMessage } from './state/workspace/workbenches';
@@ -108,7 +109,15 @@ interface ShareRoute {
   token: string;
 }
 
-type AppRoute = NewRoute | SessionRoute | SettingsRoute | HostRoute | ShareRoute;
+/** Native plugin page: `#/p/<plugin>/<page>[/<subpath>]`. */
+interface PluginRoute {
+  name: 'plugin';
+  plugin: string;
+  page: string;
+  subpath: string;
+}
+
+type AppRoute = NewRoute | SessionRoute | SettingsRoute | HostRoute | ShareRoute | PluginRoute;
 
 function parseRoute(hash: string): AppRoute {
   const share = /^#\/share\/(.+)$/.exec(hash);
@@ -123,7 +132,20 @@ function parseRoute(hash: string): AppRoute {
   if (classic !== null && classic[1] !== undefined && classic[1] !== '') {
     return { name: 'session', id: decodeURIComponent(classic[1]) };
   }
-  if (hash === '#/settings') return { name: 'settings' };
+  const pluginPage = /^#\/p\/([^/?#]+)\/([^/?#]+)(?:\/(.*))?$/.exec(hash);
+  if (pluginPage !== null && pluginPage[1] !== undefined && pluginPage[2] !== undefined) {
+    try {
+      return {
+        name: 'plugin',
+        plugin: decodeURIComponent(pluginPage[1]),
+        page: decodeURIComponent(pluginPage[2]),
+        subpath: decodeURIComponent(pluginPage[3] ?? ''),
+      };
+    } catch {
+      return { name: 'new' };
+    }
+  }
+  if (hash === '#/settings' || hash.startsWith('#/settings?')) return { name: 'settings' };
   // 旧预览入口已退休：它展示的是已从产品移除的协作面板。把书签送到
   // 真正在用的宿主，而不是再维护第二条壳。
   if (hash === '#/morrow' || hash.startsWith('#/morrow?')) return { name: 'host', session: null };
@@ -201,6 +223,33 @@ export function App({ baseUrl }: AppProps) {
       ),
     [token, baseUrl, noteFailure],
   );
+
+  // Native client plugins: load contributed ES modules and register their slots.
+  // A plugin can ask for a resync (enable/disable/reload in settings) through
+  // the `h-agent:plugins-changed` window event.
+  useEffect(() => {
+    let live = true;
+    const sync = (): void => {
+      void api.plugins().then(
+        (catalog) => {
+          if (live) return pluginRuntime.sync(api, catalog?.plugins ?? []);
+          return undefined;
+        },
+        (error: unknown) => {
+          console.warn('[plugin-runtime] could not list plugins', error);
+        },
+      );
+    };
+    sync();
+    const onChanged = (): void => {
+      sync();
+    };
+    window.addEventListener('h-agent:plugins-changed', onChanged);
+    return () => {
+      live = false;
+      window.removeEventListener('h-agent:plugins-changed', onChanged);
+    };
+  }, [api]);
 
   // 左栏版本号与设置页「关于」读的是同一条 /healthz。未带 token 时服务端只回
   // status/protocol，带 token 才回 version；读不到就保持空串，Sidebar 会画「—」，
@@ -1106,7 +1155,14 @@ export function App({ baseUrl }: AppProps) {
             ) : null
           }
         >
-          {viewRoute.name === 'session' ? (
+          {viewRoute.name === 'plugin' ? (
+            <PluginPageView
+              key={`${viewRoute.plugin}/${viewRoute.page}/${viewRoute.subpath}`}
+              plugin={viewRoute.plugin}
+              page={viewRoute.page}
+              subpath={viewRoute.subpath}
+            />
+          ) : viewRoute.name === 'session' ? (
             <SessionView
               key={viewRoute.id}
               api={api}

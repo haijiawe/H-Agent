@@ -41,10 +41,12 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `name` | 是 | `^[a-z0-9][a-z0-9._-]{0,63}$` —— 一个 slug，因为它会成为工具名前缀 |
 | `version` | 是 | 自由文本；被记录与上报，不参与比较 |
 | `description` | 是 | 一行；操作者挑插件时读的就是它 |
-| `runtime` | 是 | 只能是 `node`、`python`、`exec` |
-| `entry` | 是 | 相对插件目录的路径，且不得离开该目录 |
+| `runtime` | 是 | `node`、`python`、`exec`（由解释器加 `entry` 推导 argv）或 `command`（使用清单里的 `command` 数组作为完整 argv） |
+| `entry` | node/python/exec 必需 | 相对插件目录的路径，且不得离开该目录；`command` runtime 不需要 |
+| `command` | `command` runtime 必需 | 非空字符串数组，每项不含控制字符；直接作为子进程 argv，不经过 shell |
 | `contributes.ui` | 否 | 一个界面贡献：`{ "entry": "index.html", "title": "面板标题" }`；`entry` 相对 `<插件目录>/ui/`，不得逃逸。兼容顶层 `ui` 写法（旧 `ui-plugins/` 布局） |
-| `permissions` | 否 | 权限声明数组；只接受 `read_prompt`、`read_tool`、`read_env`、`network`、`filesystem`、`spawn`，默认空 |
+| `contributes.client` | 否 | 原生客户端模块贡献：`{ "entry": "client.js", "css": "client.css" }`；`entry`/`css` 相对 `<插件目录>/client/`，必须是存在的安全相对路径。宿主通过 `GET /api/periphery/client` 列表与 `GET /api/periphery/client/<name>/<asset>` 同源分发，不套 iframe 沙箱 CSP。`GET /api/periphery/client/*` 与静态 `ui` 资源一样无需 Bearer 令牌（浏览器 `import()` 无法附带认证头；资源是已安装插件代码，不含用户数据），插件的工具调用与 HTTP 路由仍需正常鉴权 |
+| `permissions` | 否 | 权限声明数组；接受 `read_prompt`、`read_tool`、`read_env`、`network`、`filesystem`、`spawn`，或通配 `"*"` 表示全部授予；默认空。`"*"` 是显式放开，不是默认值 |
 
 一个包可以同时是工具插件和界面插件：`runtime`/`entry` 提供 stdio 工具，`contributes.ui`
 声明一个在前端沙箱 `iframe`（`sandbox="allow-scripts"`，无 `allow-same-origin`）里渲染的静态面板。
@@ -65,6 +67,7 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `network` | 允许子进程联网。宿主有 OS 沙箱后端时，不声明则禁止网络 |
 | `filesystem` | 允许写入插件目录与私有数据目录（及每进程临时目录）。不声明时以只读方式运行，工作目录是插件目录 |
 | `spawn` | 允许启动子进程；Windows AppContainer 沙箱下未声明时作业对象限制活动进程数（插件自身加 wrapper），子进程创建会被拒绝，Linux/macOS 目前只在运行时备注提示 |
+| `*` | 通配全部权限；用于操作者明确选择不加限制的插件（等价于同时声明上面六项） |
 
 模式级配置写在 `<dataDir>/workbenches/<slug>/plugins.json`，键必须是该模式 `plugins:` 列出的
 外部插件名；每个条目可包含：
@@ -110,7 +113,7 @@ Linux Landlock / macOS Seatbelt 等）；后端不可用时会在运行时备注
 | --- | --- | --- |
 | `name` 不合模式，或 `version`/`description` 为空 | `bad_manifest` | 作者把插件的身份写错了 |
 | `entry` 是绝对路径，或向上爬（`../`） | `bad_manifest` | 这个插件会逃出自己的目录 |
-| `runtime` 不是 `node`/`python`/`exec` | `unsupported_runtime` | 操作者装了这个宿主启动不了的东西；消息里会列出可接受的值 |
+| `runtime` 不是 `node`/`python`/`exec`/`command` | `unsupported_runtime` | 操作者装了这个宿主启动不了的东西；消息里会列出可接受的值 |
 | `entry` 缺失或为空 | `spawn_failed` | 文档能读，但没有指名任何要跑的东西 |
 
 `plugin.json` 不存在或不是合法 JSON 都是 `bad_manifest`，并点名那个文件。
@@ -172,7 +175,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
   "protocolVersion": 1,
   "name": "example",
   "version": "1.0.0",
-  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false, "providerModels": false, "providerRetry": false, "providerStatus": false }
+  "capabilities": { "tools": true, "prompts": true, "hooks": ["before_turn", "before_tool", "after_tool"], "providers": false, "providerAuth": false, "providerMiddleware": false, "providerModels": false, "providerRetry": false, "providerStatus": false, "httpRoutes": false }
 }
 ```
 
@@ -193,6 +196,7 @@ id 的规矩是精确的：回复的 id 与在途调用不一致就是 `protocol
 | `providerModels` | `false` | 插件会答 `providers/models/list`，为贡献的平台提供可刷新的动态模型目录（见下文） |
 | `providerRetry` | `false` | 插件会答 `providers/request/failure`，对失败请求给出重试/退避/错误码建议（见下文） |
 | `providerStatus` | `false` | 插件会答 `providers/status`，向宿主设置面板提供平台健康状态卡（见下文） |
+| `httpRoutes` | `false` | 插件会答 `http/handle`，由宿主把同源 `GET/HEAD/POST /api/plugins/<name>/route/*` 请求转发给它（见下文） |
 
 省略了 `prompts` 的插件永远不会被要提示词。调用一个插件没有声明的方法，是宿主的 bug，
 不是插件的 bug。
@@ -409,6 +413,11 @@ UTF-8 边界截断）。结果：
 未声明能力、进程退出、超时或返回格式错误时，宿主继续抛出原始上游错误，不会因为归类回调
 把一次请求失败替换成另一种失败。用户主动取消的请求不会触发该回调。
 
+`provider` 字段是宿主平台标识：插件命名空间内（`<plugin>__<local>`）的请求走命名空间校验，
+宿主自带的非插件平台（如 `anthropic`、`openai`）也会把平台名直接传给声明了 `providerRetry`
+的插件请求归类建议（`Host::provider_request_failure_global`）。插件对不认识的平台可以返回
+`{}` 保留宿主默认分类；插件失败不影响原错误。
+
 ### `providers/status`
 
 声明 `providerStatus` 的插件为某个平台返回一张**健康状态卡**。宿主在设置页的“自定义平台”
@@ -430,6 +439,63 @@ UTF-8 边界截断）。结果：
 最多 16 项、每项不超过 200 字节；三者都不能包含控制字符。`updatedAt`（Unix 毫秒）可选。
 状态卡里**不能**出现 API Key、令牌、邮箱以外的敏感标识或提示词内容。插件未声明能力、进程
 退出、超时或返回非法形状时，宿主只是不显示状态卡，不影响平台列表与模型请求。
+
+### `http/handle`
+
+声明 `httpRoutes` 的插件接收宿主转发的同源 HTTP 请求。宿主路由：
+
+- `GET|HEAD|POST /api/plugins/<name>/route/<path>?<query>`：`<path>` 不存在时规范为 `/`。
+  非 GET/HEAD 请求必须带同源 `Origin`（与请求 `Host` 精确匹配），否则返回 403。
+  宿主先做 Bearer/Cookie 鉴权，再把 `Authorization`、`Cookie`、`Host`、`Content-Length`、
+  `Connection` 过滤掉、其余请求头转小写后转发；`body` 以 UTF-8 文本传入。
+- 响应会过滤 `Content-Length`、`Transfer-Encoding`、`Connection` 与 `X-H-Agent-*` 头。
+
+参数：
+
+```json
+{
+  "method": "POST",
+  "path": "/probe",
+  "query": { "verbose": "1" },
+  "headers": { "content-type": "application/json", "origin": "http://127.0.0.1:8437" },
+  "body": "{\"id\":\"chatgpt-api\"}"
+}
+```
+
+结果：
+
+```json
+{
+  "status": 200,
+  "headers": { "Content-Type": "application/json; charset=utf-8" },
+  "body": "{\"ok\":true}"
+}
+```
+
+`method` 必须是大写 token（≤16 字符），`path` ≤2048 字符且无控制字符，`query`/`headers`
+各最多 64 项，请求 `body` ≤2 MiB，响应 `body` ≤4 MiB；`status` 默认 200。宿主只转发、
+不替插件解释路径。插件未声明 `httpRoutes`、未启用或不是外部可加载插件时返回 404/501。
+
+### 原生客户端模块（`contributes.client`）
+
+`contributes.client` 是插件对宿主前端的**原生 ES 模块**贡献，不经过 iframe。宿主在设置页
+插件列表加载/切换/重载后派发 `h-agent:plugins-changed`，Web 端 `pluginRuntime` 重新读取
+`GET /api/plugins`，对每个 `enabled !== false` 且带 `client` 的插件动态
+`import(<baseUrl>/api/periphery/client/<id>/<entry>)`，注入可选 CSS，并调用模块导出的
+`activate(ctx)`（或 default）。模块卸载时调用注册函数返回的 disposer 并移除 link。
+
+`ctx` 提供：`React`、`plugin`（`{ id, name?, version?, description? }`）、
+`registerSlot(slot, { id?, label?, title?, lead?, icon?, group?, order?, page?, render })`
+（返回 disposer）、`settings.registerSection(section)`（`settings.section` 的别名）、
+`api.callTool(tool, args)`、`api.route(method, path, init?)`、`api.routeJson(method, path, body?)`、
+`navigate('/p/<plugin>/<page>')`、`openSettings('pluginId:section')`。
+`render(props)` 收到宿主传入的槽位 props（设置分区为空对象；侧栏为
+`{ collapsed, openSettings }`；输入区为 `{ draft, insertText }`；页面为
+`{ plugin, page, subpath, path }`）。
+支持的槽位：`settings.section`、`page`（`#/p/<plugin>/<page>`）、`sidebar.top`、`sidebar.footer`、
+`composer.left`、`composer.right`、`composer.overlay`。宿主对贡献做了错误边界隔离：一个插件
+模块抛错不会拖垮其他槽位或主界面。权限与信任边界与工具插件相同：安装即信任，资源与宿主
+同源，不附加 iframe 沙箱 CSP。
 
 ### `hooks/run`
 
@@ -514,7 +580,7 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {}
 | --- | --- |
 | `unknown_plugin` | 操作者：插件根目录下没有这个名字的目录 |
 | `bad_manifest` | 作者：`plugin.json` 不存在、无法解析，或违反了某条写明的规则 |
-| `unsupported_runtime` | 作者/操作者：`runtime` 不是那三个之一 |
+| `unsupported_runtime` | 作者/操作者：`runtime` 不是受支持的四个之一 |
 | `spawn_failed` | 操作者：清单没有指名要跑什么，或解释器不存在 |
 | `not_initialized` | 调用方：这个插件从来没有被 `load` 过 |
 | `protocol_error` | 插件：id 不对、版本不对、既没有 result 也没有 error、钩子阶段不认识 |

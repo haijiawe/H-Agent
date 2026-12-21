@@ -87,6 +87,7 @@ impl FakeAdmin {
                     tools: vec!["fs_read".into()],
                     permissions: Vec::new(),
                     ui: None,
+                    client: None,
                     path: String::new(),
                 },
                 PluginInfo {
@@ -104,6 +105,7 @@ impl FakeAdmin {
                         entry: "index.html".into(),
                         title: "天气".into(),
                     }),
+                    client: None,
                     path: "C:/data/plugins/weather".into(),
                 },
             ],

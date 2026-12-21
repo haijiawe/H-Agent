@@ -281,6 +281,12 @@ impl Server {
                 | ("GET", ["shares", _])
                 | ("POST", ["shares", _, "messages"])
                 | ("GET", ["periphery", "ui", ..])
+                // Native plugin client modules are loaded with a browser
+                // dynamic `import()`, which cannot attach the host bearer
+                // header. They are installed code (same trust as the host's own
+                // JS bundle) and carry no user data; the plugin's actual tools
+                // and routes stay behind the normal token check.
+                | ("GET", ["periphery", "client", ..])
         );
         if !public {
             return None;
@@ -792,6 +798,9 @@ impl Server {
     }
 
     fn dispatch_plugins(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        if segments.len() >= 3 && segments[2] == "route" {
+            return self.handle_plugin_route(request, segments);
+        }
         match (segments.len(), request.method.as_str()) {
             (1, "GET") => {
                 let admin = self.plugin_admin()?;
@@ -826,6 +835,65 @@ impl Server {
         let admin = self.plugin_admin()?;
         let reply = admin.call_plugin(name, &body).map_err(control_failure)?;
         Ok(Response::json(200, &reply))
+    }
+
+    fn handle_plugin_route(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        if !matches!(request.method.as_str(), "GET" | "HEAD") && !self.origin_allowed(request) {
+            return Err(ApiFailure::new(
+                403,
+                code::FORBIDDEN,
+                "missing or foreign Origin header",
+            ));
+        }
+        let name = segments[1];
+        let path = if segments.len() <= 3 {
+            "/".to_string()
+        } else {
+            format!("/{}", segments[3..].join("/"))
+        };
+        // Never forward the host bearer credential or cookies to a plugin; the
+        // plugin gets the end-user request headers it may need to answer.
+        let headers = request
+            .headers
+            .iter()
+            .filter(|(header, _)| {
+                !matches!(
+                    header.to_ascii_lowercase().as_str(),
+                    "authorization" | "cookie" | "host" | "content-length" | "connection"
+                )
+            })
+            .map(|(header, value)| (header.to_ascii_lowercase(), value.clone()))
+            .collect();
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        let route = crate::control_route::PluginRouteRequest {
+            method: request.method.clone(),
+            path,
+            query: request
+                .query
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            headers,
+            body,
+        };
+        let admin = self.plugin_admin()?;
+        let reply = admin.plugin_route(name, &route).map_err(control_failure)?;
+        let mut response = Response::new(reply.status, reply.body.into_bytes());
+        for (header, value) in reply.headers {
+            let lower = header.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "content-length"
+                    | "transfer-encoding"
+                    | "connection"
+                    | "x-h-agent-protocol"
+                    | "x-h-agent-version"
+            ) {
+                continue;
+            }
+            response = response.header(&header, value);
+        }
+        Ok(response)
     }
 
     fn plugin_admin(&self) -> ApiResult<&Arc<dyn crate::control_route::Admin>> {

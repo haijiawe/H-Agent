@@ -16,6 +16,7 @@ import type { AgentPreset } from '../../state/presets/agentPresets';
 import type { NewSessionDefaults } from '../../state/preferences/preferences';
 import { visibleWorkbenches } from '../../state/workspace/workbenchPolicy';
 import { ModelChip } from '../ui/ModelChip';
+import { PluginSlot } from '../../plugins/runtime';
 import { workspaceName } from './format';
 import '../../styles/shell/nav.css';
 import { t as ui, workbenchDescription, workbenchName } from '../../i18n';
@@ -341,6 +342,13 @@ export function NewSessionPage(props: NewSessionPageProps) {
             />
 
             <div className="nav-start-bar">
+              <PluginSlot
+                name="composer.left"
+                props={{
+                  draft: text,
+                  insertText: (value: string) => setText(text.trim() === '' ? value : `${text.trimEnd()} ${value}`),
+                }}
+              />
               {presetChoices.length > 0 && (
                 <label className="nav-start-field">
                   <span className="nav-start-label">{ui('new.preset')}</span>
@@ -430,10 +438,18 @@ export function NewSessionPage(props: NewSessionPageProps) {
                 )}
               </label>
 
+              <PluginSlot
+                name="composer.right"
+                props={{
+                  draft: text,
+                  insertText: (value: string) => setText(text.trim() === '' ? value : `${text.trimEnd()} ${value}`),
+                }}
+              />
               <button type="submit" className="nav-start-go" disabled={!canSubmit}>
                 {creating ? ui('dyn.f5fd2680d8') : ui('开始')}
               </button>
             </div>
+            <PluginSlot name="composer.overlay" props={{ draft: text }} />
 
             <p className="nav-start-note muted">
               {props.onPickWorkspace === undefined ? (

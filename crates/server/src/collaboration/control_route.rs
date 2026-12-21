@@ -119,6 +119,25 @@ pub struct PluginCallRequest {
     pub arguments: serde_json::Value,
 }
 
+/// One authenticated request under `/api/plugins/{name}/route/...`, forwarded
+/// to a plugin that claims `httpRoutes` through `http/handle`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginRouteRequest {
+    pub method: String,
+    pub path: String,
+    pub query: std::collections::BTreeMap<String, String>,
+    pub headers: std::collections::BTreeMap<String, String>,
+    pub body: String,
+}
+
+/// The plugin's full HTTP response for a route request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRouteReply {
+    pub status: u16,
+    pub headers: std::collections::BTreeMap<String, String>,
+    pub body: String,
+}
+
 /// Why a control action could not answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -825,6 +844,17 @@ pub trait Admin: Send + Sync {
     ) -> Result<PluginCallReply, Problem> {
         Err(Problem::Io(
             "plugin tool calls are not available in this process".to_string(),
+        ))
+    }
+
+    /// Forward one HTTP request to an installed plugin's own route namespace.
+    fn plugin_route(
+        &self,
+        _name: &str,
+        _request: &PluginRouteRequest,
+    ) -> Result<PluginRouteReply, Problem> {
+        Err(Problem::Io(
+            "plugin HTTP routes are not available in this process".to_string(),
         ))
     }
 

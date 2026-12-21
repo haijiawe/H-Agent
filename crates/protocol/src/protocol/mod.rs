@@ -424,6 +424,18 @@ pub struct PluginUi {
     pub title: String,
 }
 
+/// A same-origin native client module an installed plugin contributes. The host
+/// serves `entry` (and any relative imports) from the plugin's `client/`
+/// directory; `css` is optional and loaded alongside the module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginClient {
+    /// Entry module relative to the plugin's `client/` directory.
+    pub entry: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub css: String,
+}
+
 /// One entry in `GET /api/plugins`: every capability package this host can
 /// see, whether or not a mode currently composes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -452,6 +464,9 @@ pub struct PluginInfo {
     pub permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<PluginUi>,
+    /// Optional native client module contribution (`contributes.client`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<PluginClient>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
 }

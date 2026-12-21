@@ -35,6 +35,7 @@ import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraf
 import type { SlashCommand } from '../../state/composer/slash';
 import { t as ui } from '../../i18n';
 import { VoiceButton } from './VoiceButton';
+import { PluginSlot } from '../../plugins/runtime';
 
 export interface ComposerProps {
   /** True while the composer must not accept input (an approval is pending). */
@@ -559,8 +560,26 @@ export function Composer({
           <span className={`composer-hint${notice === '' ? '' : ' is-notice'}`} role="status">
             {notice === '' ? (empty ? keyboardHint : '') : notice}
           </span>
+          <PluginSlot
+            name="composer.left"
+            props={{
+              draft,
+              insertText: (text: string) => {
+                changeDraft(draft.trim() === '' ? text : `${draft.trimEnd()} ${text}`);
+              },
+            }}
+          />
         </div>
         <div className="composer-toolbar-side composer-toolbar-right">
+          <PluginSlot
+            name="composer.right"
+            props={{
+              draft,
+              insertText: (text: string) => {
+                changeDraft(draft.trim() === '' ? text : `${draft.trimEnd()} ${text}`);
+              },
+            }}
+          />
           {modelSlot}
           <button
             type={primaryStops ? 'button' : 'submit'}
@@ -580,6 +599,7 @@ export function Composer({
           </button>
         </div>
       </div>
+      <PluginSlot name="composer.overlay" props={{ draft }} />
       {dragging && (
         <div className="composer-dropzone" aria-hidden>
           {ui('composer.drop')}

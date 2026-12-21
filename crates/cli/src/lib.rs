@@ -810,6 +810,17 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         .map(|provider| provider.api_key_env.trim().to_string())
         .filter(|name| !name.is_empty());
     let plugin_managed = custom.is_some_and(|provider| provider.auth.trim() == "plugin");
+    let failure_provider = if plugin_managed {
+        custom
+            .map(|provider| provider.id.clone())
+            .unwrap_or_default()
+    } else if !provider_name.is_empty() {
+        provider_name.clone()
+    } else if oauth_applies {
+        preset_name.clone()
+    } else {
+        "openai".to_string()
+    };
     let mut plugin_error_advisor: Option<h_agent_llm::ProviderErrorAdvisor> = None;
     let plugin_preparer: Option<h_agent_llm::RequestPreparer> = if plugin_managed {
         let provider = custom.expect("plugin-managed custom provider");
@@ -823,6 +834,10 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
             )),
         }
     } else {
+        plugin_error_advisor = Some(
+            crate::pluginprovider::PluginFailureAdvisor::new(cfg, &failure_provider)
+                .error_advisor(),
+        );
         None
     };
     let token_source = if plugin_managed {

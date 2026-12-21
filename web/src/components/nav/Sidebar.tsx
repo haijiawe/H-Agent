@@ -19,6 +19,7 @@ import { StatusAwaitingApproval } from '../../api/core/protocol';
 import { formatRelative, formatStamp, shortWorkspace, workspaceName } from './format';
 import '../../styles/shell/nav.css';
 import { t as ui } from '../../i18n';
+import { PluginSlot } from '../../plugins/runtime';
 
 export type SidebarFilter = 'all' | 'waiting' | 'pinned' | 'archived';
 
@@ -495,6 +496,11 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
 
+      <PluginSlot
+        name="sidebar.top"
+        props={{ collapsed, openSettings: props.onSettings }}
+      />
+
       <div className="nav-actions">
         <button type="button" className="nav-action nav-new" title={ui('ui.b144069960')} onClick={props.onNew}>
           <span className="nav-glyph" aria-hidden="true">
@@ -722,6 +728,11 @@ export function Sidebar(props: SidebarProps) {
           </button>
         )}
       </div>
+
+      <PluginSlot
+        name="sidebar.footer"
+        props={{ collapsed, openSettings: props.onSettings }}
+      />
 
       <div className="nav-foot">
         <button type="button" className="nav-action" title={ui('ui.7debf9cb03')} onClick={props.onSettings}>

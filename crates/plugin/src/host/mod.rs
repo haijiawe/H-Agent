@@ -34,10 +34,10 @@ use crate::connection::{Connection, SpawnPolicy, Stopped};
 use crate::error::{Error, Kind, Result};
 use crate::manifest::{self, Manifest};
 use crate::protocol::{
-    self, Capabilities, Handshake, PreparedProviderRequest, PromptSpec, ProviderAccountSelection,
-    ProviderAccounts, ProviderAuthState, ProviderFailureRequest, ProviderModelCatalog,
-    ProviderRetryAdvice, ProviderSpec, ProviderStatus, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES,
-    DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
+    self, Capabilities, Handshake, PluginHttpRequest, PluginHttpResponse, PreparedProviderRequest,
+    PromptSpec, ProviderAccountSelection, ProviderAccounts, ProviderAuthState,
+    ProviderFailureRequest, ProviderModelCatalog, ProviderRetryAdvice, ProviderSpec,
+    ProviderStatus, ToolOutput, ToolSpec, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION,
 };
 
 /// What a loaded plugin turned out to be.
@@ -1051,6 +1051,59 @@ impl Host {
         Ok(advice)
     }
 
+    /// Best-effort failure classification for any host platform (not only a
+    /// plugin-managed provider). Unlike [`Host::provider_request_failure`] the
+    /// `provider` argument is the host's platform/line identifier and is not
+    /// restricted to this plugin's provider namespace. The plugin must still
+    /// claim `providerRetry`; an empty answer means "no opinion".
+    pub fn provider_request_failure_global(
+        &self,
+        name: &str,
+        provider: &str,
+        request: &ProviderFailureRequest,
+    ) -> Result<ProviderRetryAdvice> {
+        let capabilities = self.require_loaded(name)?;
+        if !capabilities.provider_retry {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                format!("{name}: plugin does not claim the providerRetry capability"),
+            ));
+        }
+        if request.provider != provider {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                "providers/request/failure request.provider must match the provider argument"
+                    .to_string(),
+            ));
+        }
+        request.validate().map_err(|message| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("providers/request/failure request is invalid: {message}"),
+            )
+        })?;
+        let params = serde_json::to_value(request).map_err(|error| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("providers/request/failure request could not be encoded: {error}"),
+            )
+        })?;
+        let value = self.call_method(name, "providers/request/failure", Some(params))?;
+        let advice: ProviderRetryAdvice = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/failure answered malformed advice: {error}"),
+            )
+        })?;
+        advice.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: providers/request/failure answered invalid advice: {message}"),
+            )
+        })?;
+        Ok(advice)
+    }
+
     /// Ask a plugin for its provider health/status card. Used by the settings
     /// panel to render plugin-provided status natively; a malformed answer is a
     /// protocol error and the caller may ignore it (status is best-effort).
@@ -1074,6 +1127,49 @@ impl Host {
             )
         })?;
         Ok(status)
+    }
+
+    /// Forward one HTTP request to a plugin that claims `httpRoutes`. The host
+    /// keeps authentication and its own prefix; the plugin owns everything
+    /// under `/api/plugins/{name}/route/...` and returns a complete response.
+    pub fn plugin_http(
+        &self,
+        name: &str,
+        request: &PluginHttpRequest,
+    ) -> Result<PluginHttpResponse> {
+        let capabilities = self.require_loaded(name)?;
+        if !capabilities.http_routes {
+            return Err(Error::new(
+                Kind::ProtocolError,
+                format!("{name}: plugin does not claim the httpRoutes capability"),
+            ));
+        }
+        request.validate().map_err(|message| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("http/handle request is invalid: {message}"),
+            )
+        })?;
+        let params = serde_json::to_value(request).map_err(|error| {
+            Error::new(
+                Kind::ProtocolError,
+                format!("http/handle request could not be encoded: {error}"),
+            )
+        })?;
+        let value = self.call_method(name, "http/handle", Some(params))?;
+        let response: PluginHttpResponse = serde_json::from_value(value).map_err(|error| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: http/handle answered a malformed response: {error}"),
+            )
+        })?;
+        response.validate().map_err(|message| {
+            Error::new(
+                Kind::BadResponse,
+                format!("{name}: http/handle answered an invalid response: {message}"),
+            )
+        })?;
+        Ok(response)
     }
 
     /// Run a hook, if the plugin claims that phase.

@@ -22,6 +22,7 @@
 // 未选中的节不挂载子组件：这是从成熟设置外壳学来的。以前九节全留在 DOM 里，
 // 打开设置会同时发 capabilities、doctor、index 三条读；现在只有当前节发请求。
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { PluginSlot, pluginSectionKey, usePluginContributions } from '../../plugins/runtime';
 import { AgentClient, captureToken } from '../../api/core/client';
 import { fetchHealth } from '../../api/control/health';
 import type { Health, PluginInfo, WorkbenchInfo } from '../../api/core/types';
@@ -180,7 +181,7 @@ const SECTION_LINKS = [
   { id: 'maintenance', label: 'settings.section.maintenance', glyph: '✚', group: 'settings.nav.group.runtime' },
 ] as const;
 
-type SectionId = (typeof SECTION_LINKS)[number]['id'];
+type SectionId = string;
 
 export interface SettingsPageProps {
   /**
@@ -279,8 +280,43 @@ export function SettingsPage({
   // 所以这里没有序号——加一个永远不会被调的 setState 只是噪音。
   const [health, setHealth] = useState<HealthState>({ health: null, loading: true, error: null });
 
-  const [activeSection, setActiveSection] = useState<SectionId>('general');
+  const pluginSections = usePluginContributions('settings.section');
+  const coreLinks = SECTION_LINKS.filter((link) => link.group !== 'settings.nav.group.runtime');
+  const runtimeLinks = SECTION_LINKS.filter((link) => link.group === 'settings.nav.group.runtime');
+  const navLinks = [
+    ...coreLinks,
+    ...pluginSections.map((section) => ({
+      id: pluginSectionKey(section.plugin, section.id),
+      label: section.title || section.label,
+      glyph: typeof section.icon === 'string' && section.icon !== '' ? section.icon : '◆',
+      group: section.group || 'settings.nav.group.extensions',
+    })),
+    ...runtimeLinks,
+  ];
+  const navLinkKey = navLinks.map((link) => link.id).join('|');
+
+  const readHashSection = (): string => {
+    const raw = window.location.hash;
+    const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : '';
+    const section = new URLSearchParams(query).get('section');
+    return section !== null && section !== '' ? section : 'general';
+  };
+  const [activeSection, setActiveSection] = useState<SectionId>(() => readHashSection());
   const [notifyNotice, setNotifyNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const requested = readHashSection();
+    if (requested !== '' && navLinks.some((link) => link.id === requested)) {
+      setActiveSection(requested);
+    }
+    const onHash = (): void => {
+      const next = readHashSection();
+      if (next !== '' && navLinks.some((link) => link.id === next)) setActiveSection(next);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+    };
+  }, [navLinkKey]);
 
   // 一个客户端给两种读（工作台、能力）用，整个页面生命周期只建一次——token 来自地址栏，
   // 这个页面里它不会变，所以不需要「重建」。过期应答由各处的 live 标志与序号拦掉：
@@ -448,20 +484,20 @@ export function SettingsPage({
   };
 
   const onNavKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
-    const index = SECTION_LINKS.findIndex((link) => link.id === activeSection);
+    const index = navLinks.findIndex((link) => link.id === activeSection);
     let nextIndex: number | null = null;
     if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % SECTION_LINKS.length;
+      nextIndex = (index + 1) % navLinks.length;
     } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + SECTION_LINKS.length) % SECTION_LINKS.length;
+      nextIndex = (index - 1 + navLinks.length) % navLinks.length;
     } else if (event.key === 'Home') {
       nextIndex = 0;
     } else if (event.key === 'End') {
-      nextIndex = SECTION_LINKS.length - 1;
+      nextIndex = navLinks.length - 1;
     }
     if (nextIndex === null) return;
     event.preventDefault();
-    const next = SECTION_LINKS[nextIndex];
+    const next = navLinks[nextIndex];
     if (next === undefined) return;
     setActiveSection(next.id);
     navRef.current?.querySelector<HTMLButtonElement>(`#settings-tab-${next.id}`)?.focus();
@@ -550,8 +586,8 @@ export function SettingsPage({
             ref={navRef}
             onKeyDown={onNavKeyDown}
           >
-            {SECTION_LINKS.map((link, index) => {
-              const previous = SECTION_LINKS[index - 1];
+            {navLinks.map((link, index) => {
+              const previous = navLinks[index - 1];
               const startsGroup = previous === undefined || previous.group !== link.group;
               return (
                 <Fragment key={link.id}>
@@ -1161,7 +1197,7 @@ export function SettingsPage({
 
             <SectionShell
               id="overview"
-              index={10}
+              index={coreLinks.length + pluginSections.length + 1}
               title={ui('settings.section.overview')}
               lead={ui('settings.overview.lead')}
               active={activeSection === 'overview'}
@@ -1178,7 +1214,7 @@ export function SettingsPage({
 
             <SectionShell
               id="maintenance"
-              index={11}
+              index={coreLinks.length + pluginSections.length + 2}
               title={ui('settings.section.maintenance')}
               lead={ui('settings.maintenance.lead')}
               active={activeSection === 'maintenance'}
@@ -1187,6 +1223,24 @@ export function SettingsPage({
               <IndexSection client={clientFor()} />
               <RuntimeSection />
             </SectionShell>
+            {pluginSections.map((section, offset) => {
+              const id = pluginSectionKey(section.plugin, section.id);
+              return (
+                <SectionShell
+                  key={id}
+                  id={id}
+                  index={coreLinks.length + offset + 1}
+                  title={section.title || section.label}
+                  lead={section.lead}
+                  active={activeSection === id}
+                >
+                  <PluginSlot
+                    name="settings.section"
+                    only={{ plugin: section.plugin, id: section.id }}
+                  />
+                </SectionShell>
+              );
+            })}
           </div>
         </div>
 

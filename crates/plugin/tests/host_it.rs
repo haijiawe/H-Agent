@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use h_agent_plugin::{Host, Kind, ProviderFailureRequest, Stopped};
+use h_agent_plugin::{Host, Kind, PluginHttpRequest, ProviderFailureRequest, Stopped};
 use serde_json::json;
 
 /// The directory the reference plugin lives in, at build time.
@@ -169,6 +169,7 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert!(loaded.handshake.capabilities.provider_models);
     assert!(loaded.handshake.capabilities.provider_retry);
     assert!(loaded.handshake.capabilities.provider_status);
+    assert!(loaded.handshake.capabilities.http_routes);
     assert!(loaded.handshake.capabilities.runs_hook("before_turn"));
     assert!(loaded.handshake.capabilities.runs_hook("before_tool"));
     assert!(loaded.handshake.capabilities.runs_hook("after_tool"));
@@ -261,6 +262,62 @@ fn the_reference_plugin_initializes_and_lists_four_tools_with_their_schemas() {
     assert_eq!(status.details, vec!["accounts: 1", "mode: mock"]);
     assert_eq!(status.updated_at, Some(1_700_000_000_000));
     assert!(host.provider_status("reference", "other__echo").is_err());
+
+    // Global failure classification accepts a host platform id outside the
+    // plugin's provider namespace; an empty answer still means "no opinion".
+    let platform_failure = ProviderFailureRequest {
+        provider: "anthropic".to_string(),
+        model: "claude-sonnet".to_string(),
+        phase: "chat".to_string(),
+        status: 418,
+        code: "teapot".to_string(),
+        retryable: false,
+        retry_after_ms: 0,
+        body: "short and stout".to_string(),
+        message: String::new(),
+    };
+    let global_advice = host
+        .provider_request_failure_global("reference", "anthropic", &platform_failure)
+        .expect("global request/failure");
+    assert_eq!(global_advice.retryable, Some(true));
+    assert_eq!(global_advice.code.as_deref(), Some("echo_teapot"));
+    assert!(host
+        .provider_request_failure("reference", "anthropic", &platform_failure)
+        .is_err());
+
+    // http/handle forwards the host-authenticated request and returns a full
+    // response; a malformed response is rejected by host validation.
+    let route = host
+        .plugin_http(
+            "reference",
+            &PluginHttpRequest {
+                method: "POST".to_string(),
+                path: "/echo".to_string(),
+                query: [("q".to_string(), "1".to_string())].into_iter().collect(),
+                headers: [("x-test".to_string(), "yes".to_string())]
+                    .into_iter()
+                    .collect(),
+                body: "{\"hello\":true}".to_string(),
+            },
+        )
+        .expect("http/handle");
+    assert_eq!(route.status, 201);
+    assert_eq!(
+        route.headers.get("X-Reference-Route").map(String::as_str),
+        Some("echo")
+    );
+    let echoed: serde_json::Value = serde_json::from_str(&route.body).expect("route JSON");
+    assert_eq!(echoed["method"], json!("POST"));
+    assert_eq!(echoed["path"], json!("/echo"));
+    assert_eq!(echoed["query"]["q"], json!("1"));
+    assert_eq!(echoed["body"], json!("{\"hello\":true}"));
+    let mut invalid_route = PluginHttpRequest {
+        method: "POST".to_string(),
+        path: "/echo".to_string(),
+        ..PluginHttpRequest::default()
+    };
+    invalid_route.method = "post".to_string();
+    assert!(host.plugin_http("reference", &invalid_route).is_err());
 
     let started = host
         .provider_auth_start("reference", "reference__echo", None)

@@ -58,6 +58,135 @@ pub struct UiContribution {
     pub entry: String,
 }
 
+/// `contributes.client: { entry, css? }` — a same-origin ES module the host web
+/// app imports at runtime. Unlike `contributes.ui` this is not an opaque-origin
+/// iframe: it runs inside the app and registers native slots through the host
+/// runtime it receives. Only the plugin author's own `client/` directory is
+/// served; the module itself has the same reach as a host plugin.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ClientContribution {
+    pub entry: String,
+    #[serde(default)]
+    pub css: String,
+}
+
+pub fn client_contribution(value: &Value) -> Option<ClientContribution> {
+    let raw = value
+        .get("contributes")
+        .and_then(|contributes| contributes.get("client"))
+        .or_else(|| value.get("client"))?;
+    let parsed = serde_json::from_value::<ClientContribution>(raw.clone()).ok()?;
+    if !safe_relative(&parsed.entry) {
+        return None;
+    }
+    if !parsed.css.trim().is_empty() && !safe_relative(&parsed.css) {
+        return None;
+    }
+    Some(parsed)
+}
+
+/// Resolve `contributes.client` against `<plugin>/client/` for a unified
+/// plugin directory. Missing files or unsafe paths mean no contribution.
+pub fn client_for_plugin_dir(dir: &Path, _name: &str) -> Option<ClientContribution> {
+    let value = read_json(&dir.join("plugin.json"))?;
+    let client = client_contribution(&value)?;
+    let root = dir.join("client");
+    if !root.is_dir() || !root.join(&client.entry).is_file() {
+        return None;
+    }
+    if !client.css.trim().is_empty() && !root.join(&client.css).is_file() {
+        return None;
+    }
+    Some(ClientContribution {
+        entry: client.entry,
+        css: client.css,
+    })
+}
+
+/// Serve files from the plugin's `client/` directory for native module loading.
+/// `parts` are the decoded segments after `/api/periphery/client`. No sandbox
+/// CSP is attached because the module is deliberately same-origin; operator
+/// installation is the trust boundary, exactly like a host process plugin.
+pub fn handle_client_get(data_dir: &Path, parts: &[&str]) -> Response {
+    let Some(name) = parts.first() else {
+        let mut plugins: Vec<Value> = Vec::new();
+        if let Ok(entries) = fs::read_dir(plugins_root(data_dir)) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let Some(value) = read_json(&dir.join("plugin.json")) else {
+                    continue;
+                };
+                let Some(name) = value.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !valid_name(name) || dir.file_name().and_then(|part| part.to_str()) != Some(name)
+                {
+                    continue;
+                }
+                let Some(contribution) = client_for_plugin_dir(&dir, name) else {
+                    continue;
+                };
+                plugins.push(json!({
+                    "name": name,
+                    "title": value.get("description").and_then(Value::as_str).unwrap_or(name),
+                    "description": value.get("description").and_then(Value::as_str).unwrap_or_default(),
+                    "version": value.get("version").and_then(Value::as_str).unwrap_or_default(),
+                    "entry": contribution.entry,
+                    "css": contribution.css,
+                    "url": format!("/api/periphery/client/{name}/{}", contribution.entry),
+                }));
+            }
+        }
+        plugins.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        return Response::json(200, &json!({ "plugins": plugins }));
+    };
+    let name = *name;
+    if !valid_name(name) {
+        return Response::error(400, "bad_request", "invalid plugin name");
+    }
+    let directory = plugins_root(data_dir).join(name).join("client");
+    if !directory.is_dir() {
+        return Response::error(404, "not_found", format!("unknown client plugin {name:?}"));
+    }
+    let relative = parts[1..].join("/");
+    if !safe_relative(&relative) {
+        return Response::error(400, "bad_request", "invalid client asset path");
+    }
+    let Ok(base) = fs::canonicalize(&directory) else {
+        return Response::error(404, "not_found", "plugin client directory disappeared");
+    };
+    let Ok(resolved) = fs::canonicalize(directory.join(&relative)) else {
+        return Response::error(404, "not_found", "client asset not found");
+    };
+    if !resolved.starts_with(&base) || !resolved.is_file() {
+        return Response::error(
+            404,
+            "not_found",
+            "client asset is outside the plugin directory",
+        );
+    }
+    let metadata = match fs::metadata(&resolved) {
+        Ok(metadata) => metadata,
+        Err(_) => return Response::error(404, "not_found", "client asset not found"),
+    };
+    if metadata.len() > MAX_ASSET_BYTES {
+        return Response::error(
+            413,
+            "payload_too_large",
+            format!("plugin client asset exceeds {MAX_ASSET_BYTES} bytes"),
+        );
+    }
+    match fs::read(&resolved) {
+        Ok(bytes) => Response::bytes(200, content_type(&resolved), bytes)
+            .with_header("Cache-Control", "no-store")
+            .with_header("X-Content-Type-Options", "nosniff"),
+        Err(err) => Response::error(500, "internal_error", format!("read client asset: {err}")),
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
@@ -431,6 +560,77 @@ mod tests {
             handle_get(&dir, &["canvas", "..", "..", "secret.txt"]).status,
             400
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_client_contribution_is_listed_and_served_without_sandbox_csp() {
+        let dir = temp_dir("client");
+        let package = dir.join("plugins").join("drawer");
+        fs::create_dir_all(package.join("client")).expect("client dir");
+        fs::write(
+            package.join("plugin.json"),
+            r#"{
+              "name": "drawer",
+              "version": "1.2.0",
+              "description": "draws natively",
+              "runtime": "node",
+              "entry": "index.js",
+              "contributes": { "client": { "entry": "client.js", "css": "client.css" } }
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(
+            package.join("client/client.js"),
+            "export function activate() {}",
+        )
+        .expect("entry");
+        fs::write(package.join("client/client.css"), ".drawer { color: red; }").expect("css");
+        fs::write(dir.join("secret.txt"), "outside").expect("outside");
+
+        let listed = handle_client_get(&dir, &[]);
+        assert_eq!(listed.status, 200);
+        let report: Value = serde_json::from_slice(&listed.body).expect("json");
+        let plugins = report["plugins"].as_array().expect("plugins");
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0]["name"], "drawer");
+        assert_eq!(plugins[0]["entry"], "client.js");
+        assert_eq!(plugins[0]["css"], "client.css");
+
+        let entry = handle_client_get(&dir, &["drawer", "client.js"]);
+        assert_eq!(entry.status, 200);
+        assert_eq!(
+            String::from_utf8_lossy(&entry.body),
+            "export function activate() {}"
+        );
+        let content_type = entry
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+            .map(|(_, value)| value.as_str())
+            .expect("content type");
+        assert!(content_type.contains("javascript"), "{content_type}");
+        assert!(
+            !entry
+                .headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("Content-Security-Policy")),
+            "native client modules are same-origin and must not get the iframe sandbox CSP"
+        );
+        assert_eq!(
+            handle_client_get(&dir, &["drawer", "client.css"]).status,
+            200
+        );
+        assert_eq!(
+            handle_client_get(&dir, &["drawer", "..", "..", "secret.txt"]).status,
+            400
+        );
+        assert_eq!(
+            handle_client_get(&dir, &["drawer", "missing.js"]).status,
+            404
+        );
+        // A plugin without a client contribution is not listed.
+        assert_eq!(handle_client_get(&dir, &["absent", "x.js"]).status, 404);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,54 @@
+/* Host layout shell for native plugin slots. `display: contents` keeps the
+   plugin's own elements in the parent's flex/grid flow (DSH-style slots). */
+.plugin-slot {
+  display: contents;
+}
+
+.plugin-slot-sidebar-top,
+.plugin-slot-sidebar-footer {
+  display: block;
+}
+
+.plugin-slot-sidebar-top {
+  padding: 0 8px 6px;
+}
+
+.plugin-slot-sidebar-footer {
+  padding: 6px 8px 0;
+}
+
+.plugin-slot-composer-left,
+.plugin-slot-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plugin-slot-composer-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.plugin-slot-composer-overlay > * {
+  pointer-events: auto;
+}
+
+.plugin-page {
+  height: 100%;
+  overflow: auto;
+  padding: 28px 32px;
+  background: var(--bg, var(--color-bg, #111));
+  color: var(--text, var(--color-text, #e8e8e8));
+}
+
+.plugin-page-missing {
+  max-width: 520px;
+  margin: 64px auto;
+  text-align: center;
+  color: var(--text, #ddd);
+}
+
+.plugin-page-missing code {
+  font-family: var(--font-mono, monospace);
+}

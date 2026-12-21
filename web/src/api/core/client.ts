@@ -1976,6 +1976,30 @@ export class AgentClient implements AgentApi {
     });
   }
 
+  /**
+   * Forward an authenticated request to a plugin's own HTTP route namespace
+   * (`/api/plugins/{name}/route/...`, answered by `http/handle`). The raw
+   * Response is returned so a plugin can serve JSON, text, HTML or binary;
+   * host errors still go through the common envelope check.
+   */
+  pluginRoute(
+    name: string,
+    method: string,
+    path: string,
+    init: { body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal } = {},
+  ): Promise<Response> {
+    const suffix = path.startsWith('/') ? path : `/${path}`;
+    return this.fetchImpl(`${this.baseUrl}/api/plugins/${encodeURIComponent(name)}/route${suffix}`, {
+      method,
+      ...(init.body === undefined ? {} : { body: init.body }),
+      ...(init.signal === undefined ? {} : { signal: init.signal }),
+      headers: this.headers(init.headers ?? {}),
+    }).then(async (response) => {
+      await this.ensureOk(response);
+      return response;
+    });
+  }
+
   todos(id: string): Promise<Plan> {
     // 不解析：这两个路由的 wire 类型在冻结的 protocol 模块里，服务端和界面
     // 同一次提交改；一个解不开的答案应该由读失败那一态说清楚，而不是变成空列表。

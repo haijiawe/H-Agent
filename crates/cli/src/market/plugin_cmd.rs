@@ -1409,6 +1409,7 @@ mod tests {
                 homepage: String::new(),
                 runtime: h_agent_plugin::Runtime::Node,
                 entry: "index.js".to_string(),
+                command: Vec::new(),
                 permissions: Vec::new(),
                 directory: std::path::PathBuf::from("/plugins/hello"),
             },
@@ -1426,6 +1427,7 @@ mod tests {
                     provider_models: false,
                     provider_retry: false,
                     provider_status: false,
+                    http_routes: false,
                 },
             },
         };

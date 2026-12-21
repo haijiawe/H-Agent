@@ -773,8 +773,23 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/plugins/{name}/route/*",
+        purpose: "把已启用进程插件的自定义 HTTP 路由（httpRoutes + http/handle）转发到插件命名空间，宿主不透传凭据请求头",
+    },
+    Route {
+        method: "GET",
         path: "/api/periphery/ui/{plugin}/{asset}",
         purpose: "读取动态 UI 插件的静态文件，禁止路径逃逸",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/client",
+        purpose: "列出带原生客户端模块（contributes.client）的插件，供前端同源动态加载",
+    },
+    Route {
+        method: "GET",
+        path: "/api/periphery/client/{plugin}/{asset}",
+        purpose: "同源读取插件 client/ 目录下的原生客户端模块与样式，不套沙箱 CSP",
     },
     Route {
         method: "POST",

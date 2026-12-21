@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use h_agent_protocol::{
-    PluginCatalog, PluginInfo, PluginUi, WorkbenchDetail, WorkbenchPluginDetail,
+    PluginCatalog, PluginClient, PluginInfo, PluginUi, WorkbenchDetail, WorkbenchPluginDetail,
 };
 use h_agent_workbench::Workbench;
 
@@ -37,6 +37,14 @@ fn ui_for_plugin_dir(dir: &Path, name: &str) -> Option<PluginUi> {
     Some(PluginUi {
         entry: ui.entry,
         title,
+    })
+}
+
+fn client_for_plugin_dir(dir: &Path, _name: &str) -> Option<PluginClient> {
+    let client = ui_plugins::client_for_plugin_dir(dir, _name)?;
+    Some(PluginClient {
+        entry: client.entry,
+        css: client.css,
     })
 }
 
@@ -69,6 +77,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
                 .collect(),
             permissions: Vec::new(),
             ui: None,
+            client: None,
             path: String::new(),
         });
     }
@@ -92,6 +101,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
         let in_market = manifest.directory.starts_with(&market_root);
         let source = if in_market { "market" } else { "process" };
         let ui = ui_for_plugin_dir(&manifest.directory, &manifest.name);
+        let client = client_for_plugin_dir(&manifest.directory, &manifest.name);
         plugins.push(PluginInfo {
             id: manifest.name.clone(),
             name: manifest.name.clone(),
@@ -104,6 +114,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             tools: Vec::new(),
             permissions: manifest.permissions.clone(),
             ui,
+            client,
             path: manifest.directory.display().to_string(),
         });
     }
@@ -136,6 +147,7 @@ pub fn catalog(data_dir: &Path, plugin_dir: &Path, enabled: &[String]) -> Plugin
             tools: Vec::new(),
             permissions: Vec::new(),
             ui: Some(contribution),
+            client: None,
             path,
         });
     }

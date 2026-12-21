@@ -173,6 +173,7 @@ export function PluginCatalogSection({
     try {
       const value = await reloadPluginCatalog();
       setCatalog(value);
+      window.dispatchEvent(new Event('h-agent:plugins-changed'));
     } catch (failure) {
       setError(t('重新扫描失败：{v1}', { v1: errorText(failure) }));
     } finally {
@@ -190,6 +191,7 @@ export function PluginCatalogSection({
     try {
       await setPluginEnabled(plugin.id, enabled);
       setCatalog(await pluginCatalog());
+      window.dispatchEvent(new Event('h-agent:plugins-changed'));
     } catch (failure) {
       setError(t('插件开关更新失败：{v1}', { v1: errorText(failure) }));
     } finally {

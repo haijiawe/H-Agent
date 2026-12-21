@@ -215,3 +215,119 @@ impl PluginProviderRuntime {
         Arc::new(move |context: &ProviderErrorContext| runtime.advise_failure(context))
     }
 }
+
+struct GlobalAdvisorState {
+    plugin_root: PathBuf,
+    bundles: Option<PathBuf>,
+    data_dir: PathBuf,
+    plugins: Vec<String>,
+    provider: String,
+    hosts: Mutex<std::collections::HashMap<String, Option<Host>>>,
+}
+
+/// Ask every enabled plugin that claims `providerRetry` to classify a failed
+/// request for *any* host platform. This is the open counterpart of
+/// [`PluginProviderRuntime::error_advisor`]: built-in lines, OAuth lines and
+/// non-plugin custom providers all consult the same plugins. Errors and empty
+/// advice are ignored so the host's original upstream error is never lost.
+#[derive(Clone)]
+pub struct PluginFailureAdvisor {
+    state: Arc<GlobalAdvisorState>,
+}
+
+impl PluginFailureAdvisor {
+    pub fn new(cfg: &Config, provider: &str) -> Self {
+        let bundles = PathBuf::from(&cfg.data_dir).join("market").join("bundles");
+        let mut plugins: Vec<String> = Vec::new();
+        for name in &cfg.plugins.enabled {
+            let name = name.trim();
+            if !name.is_empty() && !plugins.iter().any(|known| known == name) {
+                plugins.push(name.to_string());
+            }
+        }
+        Self {
+            state: Arc::new(GlobalAdvisorState {
+                plugin_root: PathBuf::from(cfg.plugin_root()),
+                bundles: bundles.is_dir().then_some(bundles),
+                data_dir: PathBuf::from(&cfg.data_dir),
+                plugins,
+                provider: provider.trim().to_string(),
+                hosts: Mutex::new(std::collections::HashMap::new()),
+            }),
+        }
+    }
+
+    fn advise(&self, context: &ProviderErrorContext) -> Option<ProviderErrorAdvice> {
+        if self.state.plugins.is_empty() || self.state.provider.is_empty() {
+            return None;
+        }
+        let error = &context.error;
+        let request = ProviderFailureRequest {
+            provider: self.state.provider.clone(),
+            model: clip_utf8(&context.model, 200),
+            phase: context.phase.clone(),
+            status: error.status.clamp(0, 599),
+            code: clip_utf8(&error.code, 128),
+            retryable: error.retryable,
+            retry_after_ms: error.retry_after.as_millis().min(3_600_000) as u64,
+            body: clip_utf8(&error.body, ADVISOR_BODY_MAX),
+            message: clip_utf8(&error.message, ADVISOR_MESSAGE_MAX),
+        };
+        let mut hosts = self.state.hosts.lock().ok()?;
+        for plugin in &self.state.plugins {
+            if !hosts.contains_key(plugin) {
+                let loaded = (|| -> Result<Host, String> {
+                    let mut host = Host::start(&self.state.plugin_root);
+                    if let Some(bundles) = &self.state.bundles {
+                        host.add_root(bundles);
+                    }
+                    host.load_with(
+                        plugin,
+                        LoadOptions {
+                            data_dir: Some(self.state.data_dir.join("plugin-data").join(plugin)),
+                            ..LoadOptions::default()
+                        },
+                    )
+                    .map_err(|error| error.message().to_string())?;
+                    Ok(host)
+                })();
+                // `None` remembers "tried and unavailable" so a broken plugin
+                // is not respawned on every failed model request.
+                hosts.insert(plugin.clone(), loaded.ok());
+            }
+            let Some(host) = hosts.get(plugin).and_then(Option::as_ref) else {
+                continue;
+            };
+            if !host
+                .capabilities(plugin)
+                .is_some_and(|capabilities| capabilities.provider_retry)
+            {
+                continue;
+            }
+            let Ok(advice) =
+                host.provider_request_failure_global(plugin, &self.state.provider, &request)
+            else {
+                continue;
+            };
+            if advice.retryable.is_none()
+                && advice.retry_after_ms.is_none()
+                && advice.code.is_none()
+                && advice.message.is_none()
+            {
+                continue;
+            }
+            return Some(ProviderErrorAdvice {
+                retryable: advice.retryable,
+                retry_after: advice.retry_after_ms.map(Duration::from_millis),
+                code: advice.code,
+                message: advice.message,
+            });
+        }
+        None
+    }
+
+    pub fn error_advisor(&self) -> ProviderErrorAdvisor {
+        let runtime = self.clone();
+        Arc::new(move |context: &ProviderErrorContext| runtime.advise(context))
+    }
+}

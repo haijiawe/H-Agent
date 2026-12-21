@@ -22,10 +22,11 @@ use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
     McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
-    PluginCallReply, PluginCallRequest, PrPublishReply, PrPublishRequest, Problem, PromptReply,
-    SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
-    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
-    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
+    PluginCallReply, PluginCallRequest, PluginRouteReply, PluginRouteRequest, PrPublishReply,
+    PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest,
+    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
+    TeamStopReply,
 };
 
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
@@ -395,6 +396,38 @@ impl Control {
         }
         serde_json::from_slice(&out)
             .map_err(|error| Problem::Io(format!("market returned invalid JSON: {error}")))
+    }
+}
+
+impl Control {
+    fn ensure_plugin_host(
+        &self,
+        hosts: &mut std::collections::HashMap<String, Host>,
+        name: &str,
+    ) -> Result<(), Problem> {
+        if hosts.contains_key(name) {
+            return Ok(());
+        }
+        let mut host = Host::start(&self.plugin_root);
+        let bundles = self.data_dir.join("market").join("bundles");
+        if bundles.is_dir() {
+            host.add_root(&bundles);
+        }
+        host.load_with(
+            name,
+            LoadOptions {
+                data_dir: Some(self.data_dir.join("plugin-data").join(name)),
+                ..LoadOptions::default()
+            },
+        )
+        .map_err(|error| {
+            Problem::Io(format!(
+                "failed to start plugin {name:?}: {}",
+                error.message()
+            ))
+        })?;
+        hosts.insert(name.to_string(), host);
+        Ok(())
     }
 }
 
@@ -891,27 +924,7 @@ impl Admin for Control {
             .plugin_hosts
             .lock()
             .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
-        if !hosts.contains_key(name) {
-            let mut host = Host::start(&self.plugin_root);
-            let bundles = self.data_dir.join("market").join("bundles");
-            if bundles.is_dir() {
-                host.add_root(&bundles);
-            }
-            host.load_with(
-                name,
-                LoadOptions {
-                    data_dir: Some(self.data_dir.join("plugin-data").join(name)),
-                    ..LoadOptions::default()
-                },
-            )
-            .map_err(|error| {
-                Problem::Io(format!(
-                    "failed to start plugin {name:?}: {}",
-                    error.message()
-                ))
-            })?;
-            hosts.insert(name.to_string(), host);
-        }
+        self.ensure_plugin_host(&mut hosts, name)?;
         let result = match hosts.get(name) {
             Some(host) => host.call_tool(name, tool, request.arguments.clone()),
             None => return Err(Problem::Io("plugin host vanished after start".to_string())),
@@ -925,6 +938,62 @@ impl Admin for Control {
                 hosts.remove(name);
                 Err(Problem::Io(format!(
                     "plugin {name:?} tool call failed: {}",
+                    error.message()
+                )))
+            }
+        }
+    }
+
+    fn plugin_route(
+        &self,
+        name: &str,
+        request: &PluginRouteRequest,
+    ) -> Result<PluginRouteReply, Problem> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Problem::Invalid("a plugin name is required".to_string()));
+        }
+        let catalog = self.plugin_catalog();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == name)
+            .ok_or(Problem::NotFound)?;
+        if !plugin.enabled {
+            return Err(Problem::Conflict(format!("plugin {name:?} is disabled")));
+        }
+        if !matches!(plugin.source.as_str(), "process" | "market") {
+            return Err(Problem::Invalid(format!(
+                "plugin {name:?} is a {} plugin and has no process for HTTP routes",
+                plugin.source
+            )));
+        }
+        let mut hosts = self
+            .plugin_hosts
+            .lock()
+            .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
+        self.ensure_plugin_host(&mut hosts, name)?;
+        let outgoing = h_agent_plugin::PluginHttpRequest {
+            method: request.method.clone(),
+            path: request.path.clone(),
+            query: request.query.clone(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+        };
+        let result = match hosts.get(name) {
+            Some(host) => host.plugin_http(name, &outgoing),
+            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+        };
+        match result {
+            Ok(response) => Ok(PluginRouteReply {
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+            }),
+            Err(error) => {
+                hosts.remove(name);
+                Err(Problem::Io(format!(
+                    "plugin {name:?} HTTP route failed: {}",
                     error.message()
                 )))
             }

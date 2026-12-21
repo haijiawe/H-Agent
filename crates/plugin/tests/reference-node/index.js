@@ -136,6 +136,7 @@ function handleInitialize(id, params) {
       providerModels: true,
       providerRetry: true,
       providerStatus: true,
+      httpRoutes: true,
     },
   });
 }
@@ -249,7 +250,14 @@ function handleHook(id, params) {
 
 function handleProviderRequest(id, method, params) {
   const record = params && typeof params === 'object' ? params : {};
-  if (record.provider !== 'reference__echo') {
+  // Failure classification is also offered to host platforms outside the
+  // plugin's own provider namespace, so it accepts any non-empty provider id.
+  const globalFailure =
+    method === 'providers/request/failure' &&
+    typeof record.provider === 'string' &&
+    record.provider !== '' &&
+    !record.provider.startsWith('reference__');
+  if (record.provider !== 'reference__echo' && !globalFailure) {
     return failRequest(id, INVALID_PARAMS, method + ' needs provider reference__echo');
   }
   switch (method) {
@@ -377,6 +385,20 @@ function handleMessage(message) {
       case 'providers/request/failure':
       case 'providers/status':
         return handleProviderRequest(message.id, method, message.params);
+      case 'http/handle': {
+        const request = message.params && typeof message.params === 'object' ? message.params : {};
+        return reply(message.id, {
+          status: request.path === '/echo' ? 201 : 200,
+          headers: { 'Content-Type': 'application/json', 'X-Reference-Route': 'echo' },
+          body: JSON.stringify({
+            method: request.method,
+            path: request.path,
+            query: request.query || {},
+            headers: request.headers || {},
+            body: request.body || '',
+          }),
+        });
+      }
       case 'hooks/run':
         return handleHook(message.id, message.params);
       case 'shutdown':

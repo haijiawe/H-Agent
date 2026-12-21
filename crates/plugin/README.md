@@ -96,7 +96,10 @@ JSON-RPC 2.0，一行一个对象，UTF-8，`\n` 结尾。协议写在 `PROTOCOL
 
 `Host` 的 provider 相关方法：`providers`、`provider_auth_start`、`provider_auth_poll`、
 `provider_auth_complete`、`provider_accounts`、`provider_account_select`、
-`provider_prepare_request`、`provider_models`、`provider_request_failure`、`provider_status`。
+`provider_prepare_request`、`provider_models`、`provider_request_failure`、
+`provider_request_failure_global`、`provider_status`、`plugin_http`。`Runtime::Command` 允许清单用
+显式 `command` argv 启动（不经过 shell）；`httpRoutes` 能力对应 `http/handle`；通配权限 `"*"`
+由 `Manifest::allows` 视为全部权限。
 
 `Manifest.permissions` 是一个闭集，解析时校验、运行时可查询（`Host::permissions`）：
 `read_prompt` 允许 `before_turn` 看到用户消息，`read_tool` 允许 `before_tool`/`after_tool`
@@ -191,8 +194,9 @@ cargo run --release -p h-agent-plugin --example memory_cost --offline -- 120 3
   id」等于把一次调用的结果交给另一次调用。
 - 不要在超时后等待：杀掉并报 `timeout`。一个忽略过 deadline 的子进程会再忽略一次，
   而调用方的线程被卡住比丢掉它在飞的中间状态更糟。
-- 不要把 `plugin.json` 里的字符串当命令行用。`runtime` 是封闭集合，命令由它推导，
-  否则「改一个插件」等于「能执行一条命令」。
+- 命令只能来自受控形状：`node`/`python`/`exec` 的 argv 由 runtime 与受校验的 `entry`
+  推导；`runtime: "command"` 只接受清单里的非空字符串数组（不经 shell），绝不把任意
+  字符串拼成命令行。
 - 不要在 `plugin doctor` 里硬编探测名单。它曾经无条件探 `node` 与 `python`：只装了
   原生插件的机器上会打印两个谁也不需要的 runtime，而在没装解释器的机器上会报两行
   missing，同时对真正被依赖的那个二进制一个字都不说。探测集合必须从 manifest 推导，

@@ -156,6 +156,11 @@ export interface PluginUi {
   title?: string;
 }
 
+export interface PluginClient {
+  entry: string;
+  css?: string;
+}
+
 export interface PluginInfo {
   id: string;
   name: string;
@@ -168,6 +173,7 @@ export interface PluginInfo {
   tools?: string[];
   permissions?: string[];
   ui?: PluginUi;
+  client?: PluginClient;
   path?: string;
 }
 

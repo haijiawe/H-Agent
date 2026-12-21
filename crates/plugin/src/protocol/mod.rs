@@ -865,6 +865,114 @@ pub struct PromptSpec {
     pub description: String,
 }
 
+/// One HTTP request forwarded to `http/handle`. The host has already
+/// authenticated the caller and parsed path/query/headers; the plugin owns
+/// routing and authorization decisions within its own namespace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginHttpRequest {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub query: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+impl PluginHttpRequest {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.method.is_empty()
+            || self.method.len() > 16
+            || !self
+                .method
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte == b'-')
+        {
+            return Err("method must be an uppercase HTTP token of at most 16 bytes".to_string());
+        }
+        if self.path.len() > 2048 || self.path.chars().any(char::is_control) {
+            return Err(
+                "path must be at most 2048 bytes and have no control characters".to_string(),
+            );
+        }
+        if self.query.len() > 64 {
+            return Err("query may contain at most 64 entries".to_string());
+        }
+        for (key, value) in &self.query {
+            if key.len() > 128
+                || value.len() > 2048
+                || key.chars().any(char::is_control)
+                || value.chars().any(char::is_control)
+            {
+                return Err(
+                    "query keys/values are too long or contain control characters".to_string(),
+                );
+            }
+        }
+        validate_http_headers(&self.headers)?;
+        if self.body.len() > 2 * 1024 * 1024 {
+            return Err("request body exceeds 2 MiB".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// The plugin's HTTP response. Status is forwarded verbatim; headers are
+/// filtered by the host only for framing fields it must control itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginHttpResponse {
+    #[serde(default = "default_http_status")]
+    pub status: u16,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: String,
+}
+
+fn default_http_status() -> u16 {
+    200
+}
+
+impl PluginHttpResponse {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(100..=599).contains(&self.status) {
+            return Err("status must be a valid HTTP status code (100..=599)".to_string());
+        }
+        validate_http_headers(&self.headers)?;
+        if self.body.len() > 4 * 1024 * 1024 {
+            return Err("response body exceeds 4 MiB".to_string());
+        }
+        Ok(())
+    }
+}
+
+fn validate_http_headers(
+    headers: &std::collections::BTreeMap<String, String>,
+) -> std::result::Result<(), String> {
+    if headers.len() > 64 {
+        return Err("at most 64 headers may be sent".to_string());
+    }
+    for (name, value) in headers {
+        let name_ok = !name.is_empty()
+            && name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte));
+        if !name_ok {
+            return Err(format!("header name {name:?} is not a valid HTTP token"));
+        }
+        if value.len() > 8192 || value.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(format!(
+                "header {name:?} value must be at most 8192 bytes and have no control characters"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What a plugin says it can do. The host calls nothing the plugin did not
 /// claim: a plugin that does not list `before_turn` is not asked to run it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,6 +1007,11 @@ pub struct Capabilities {
     /// its provider, rendered natively by the host settings panel.
     #[serde(default)]
     pub provider_status: bool,
+    /// The plugin can answer `http/handle` with a full HTTP response, giving
+    /// it an arbitrary authenticated server route namespace under
+    /// `/api/plugins/{name}/route/...`.
+    #[serde(default)]
+    pub http_routes: bool,
 }
 
 impl Capabilities {
@@ -1043,8 +1156,10 @@ mod tests {
             provider_models: true,
             provider_retry: true,
             provider_status: true,
+            http_routes: true,
         };
         assert!(capabilities.providers);
+        assert!(capabilities.http_routes);
         assert!(capabilities.provider_auth);
         assert!(capabilities.provider_middleware);
         assert!(capabilities.provider_models);

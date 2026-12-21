@@ -140,6 +140,9 @@ impl Admin for AdminHandle {
                 Err(response) => response,
             },
             ("GET", ["periphery", "ui", rest @ ..]) => ui_plugins::handle_get(&self.data_dir, rest),
+            ("GET", ["periphery", "client", rest @ ..]) => {
+                ui_plugins::handle_client_get(&self.data_dir, rest)
+            }
 
             // ---- authenticated operator routes -----------------------------
             ("GET", ["periphery", "connectors"]) => {

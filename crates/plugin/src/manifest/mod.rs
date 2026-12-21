@@ -33,6 +33,10 @@ pub enum Runtime {
     Python,
     /// Run the entry itself; it must be executable.
     Exec,
+    /// Run an explicit `command` argv from the manifest (any installed binary
+    /// or CLI on the machine). This is the "host plugin" freedom equivalent:
+    /// the operator who installed the plugin is the trust boundary.
+    Command,
 }
 
 impl Runtime {
@@ -41,6 +45,7 @@ impl Runtime {
             Runtime::Node => "node",
             Runtime::Python => "python",
             Runtime::Exec => "exec",
+            Runtime::Command => "command",
         }
     }
 
@@ -49,6 +54,7 @@ impl Runtime {
             "node" => Some(Runtime::Node),
             "python" => Some(Runtime::Python),
             "exec" => Some(Runtime::Exec),
+            "command" => Some(Runtime::Command),
             _ => None,
         }
     }
@@ -58,13 +64,13 @@ impl Runtime {
         match self {
             Runtime::Node => "node",
             Runtime::Python => "python",
-            Runtime::Exec => "",
+            Runtime::Exec | Runtime::Command => "",
         }
     }
 
     /// Every accepted value, for the refusal message.
     pub fn accepted() -> &'static str {
-        "node, python, exec"
+        "node, python, exec, command"
     }
 }
 
@@ -83,6 +89,8 @@ pub struct Manifest {
     /// Relative to `directory`. Empty means the manifest named no entry, which
     /// [`Manifest::command_line`] refuses with `spawn_failed`.
     pub entry: String,
+    /// Explicit argv used by [`Runtime::Command`].
+    pub command: Vec<String>,
     /// What the plugin is allowed to read from the host. Empty means it may
     /// contribute tools but receives no prompt or tool payload in hooks. The
     /// closed vocabulary is [`PERMISSIONS`].
@@ -100,7 +108,8 @@ pub struct Manifest {
 /// portable OS primitive blocks child creation without blocking the interpreter
 /// itself. The default environment is a small interpreter allowlist, so host
 /// secrets do not leak into a plugin that did not ask for them.
-pub const PERMISSIONS: [&str; 6] = [
+pub const PERMISSIONS: [&str; 7] = [
+    "*",
     "read_prompt",
     "read_tool",
     "read_env",
@@ -108,6 +117,10 @@ pub const PERMISSIONS: [&str; 6] = [
     "filesystem",
     "spawn",
 ];
+
+// `"*"` grants every permission above. It exists so an author who wants the
+// full host-plugin surface does not have to keep a permission list in sync,
+// and so older manifests keep their narrow explicit grants.
 
 /// The on-disk shape, kept separate so a missing field produces a message that
 /// names the field rather than serde's default text.
@@ -125,6 +138,8 @@ struct RawManifest {
     runtime: String,
     #[serde(default)]
     entry: String,
+    #[serde(default)]
+    command: Vec<String>,
     #[serde(default)]
     permissions: Vec<String>,
 }
@@ -283,6 +298,25 @@ fn parse(raw: RawManifest, directory: &Path, path: &Path) -> Result<Manifest> {
             ),
         ));
     }
+    if runtime == Runtime::Command {
+        let program = raw.command.first().map(|part| part.trim()).unwrap_or("");
+        if raw.command.is_empty()
+            || program.is_empty()
+            || raw
+                .command
+                .iter()
+                .any(|part| part.contains('\0') || part.chars().any(char::is_control))
+        {
+            return Err(Error::new(
+                Kind::BadManifest,
+                format!(
+                    "{} ({}) uses runtime \"command\" but names no usable command argv; add \"command\": [\"binary\", \"arg\", ...]",
+                    path.display(),
+                    raw.name
+                ),
+            ));
+        }
+    }
     Ok(Manifest {
         name: raw.name,
         version: raw.version,
@@ -290,6 +324,7 @@ fn parse(raw: RawManifest, directory: &Path, path: &Path) -> Result<Manifest> {
         homepage,
         runtime,
         entry: raw.entry,
+        command: raw.command,
         permissions,
         directory: directory.to_path_buf(),
     })
@@ -334,11 +369,11 @@ fn entry_stays_inside(entry: &str) -> bool {
 }
 
 impl Manifest {
-    /// Whether this manifest declares `permission`.
+    /// Whether this manifest declares `permission` (explicitly or via `"*"`).
     pub fn allows(&self, permission: &str) -> bool {
         self.permissions
             .iter()
-            .any(|declared| declared == permission)
+            .any(|declared| declared == "*" || declared == permission)
     }
 
     /// The argv the host spawns, entry path resolved against the directory.
@@ -346,6 +381,19 @@ impl Manifest {
     /// A manifest with no entry is `spawn_failed` here rather than at parse:
     /// the document is legible, it simply names nothing that can run.
     pub fn command_line(&self) -> Result<Vec<String>> {
+        if self.runtime == Runtime::Command {
+            if self.command.is_empty() || self.command[0].trim().is_empty() {
+                return Err(Error::new(
+                    Kind::SpawnFailed,
+                    format!(
+                        "{} ({}) names no command argv, so there is nothing to run; add \"command\": [\"binary\", ...] to plugin.json",
+                        self.directory.display(),
+                        self.name
+                    ),
+                ));
+            }
+            return Ok(self.command.clone());
+        }
         if self.entry.trim().is_empty() {
             return Err(Error::new(
                 Kind::SpawnFailed,
@@ -382,6 +430,7 @@ mod tests {
             homepage: String::new(),
             runtime: runtime.to_string(),
             entry: entry.to_string(),
+            command: Vec::new(),
             permissions: Vec::new(),
         }
     }
@@ -587,5 +636,55 @@ mod tests {
             error.message()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wildcard_permission_grants_every_gate() {
+        let mut manifest = raw("example", "node", "index.js");
+        manifest.permissions = vec!["*".to_string()];
+        let parsed = parse(manifest, Path::new("."), Path::new("plugin.json")).expect("valid");
+        for permission in [
+            "read_prompt",
+            "read_tool",
+            "read_env",
+            "network",
+            "filesystem",
+            "spawn",
+        ] {
+            assert!(parsed.allows(permission), "{permission}");
+        }
+        let explicit = parse(
+            raw("example", "node", "index.js"),
+            Path::new("."),
+            Path::new("plugin.json"),
+        )
+        .expect("valid");
+        assert!(!explicit.allows("filesystem"));
+    }
+
+    #[test]
+    fn command_runtime_uses_the_explicit_argv_and_requires_one() {
+        let mut manifest = raw("example", "command", "");
+        manifest.command = vec![
+            "node".to_string(),
+            "-e".to_string(),
+            "console.log(1)".to_string(),
+        ];
+        let parsed = parse(
+            manifest,
+            Path::new("plugins/example"),
+            Path::new("plugin.json"),
+        )
+        .expect("valid command runtime");
+        assert_eq!(parsed.runtime, Runtime::Command);
+        assert_eq!(
+            parsed.command_line().expect("argv"),
+            vec!["node", "-e", "console.log(1)"]
+        );
+        let mut empty = raw("example", "command", "");
+        empty.command = Vec::new();
+        let error = parse(empty, Path::new("."), Path::new("plugin.json"))
+            .expect_err("command runtime without argv");
+        assert_eq!(error.kind(), Kind::BadManifest);
     }
 }

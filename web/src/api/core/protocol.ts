@@ -311,6 +311,14 @@ export interface PluginUi {
   title?: string;
 }
 
+/** Native same-origin ES module contribution (`contributes.client`). */
+export interface PluginClient {
+  /** Entry module relative to the plugin's `client/` directory. */
+  entry: string;
+  /** Optional stylesheet relative to the plugin's `client/` directory. */
+  css?: string;
+}
+
 export interface WorkbenchPluginDetail {
   id: string;
   name: string;
@@ -342,6 +350,8 @@ export interface PluginInfo {
   tools?: string[];
   permissions?: string[];
   ui?: PluginUi;
+  /** Native client module contribution; served from `/api/periphery/client/...`. */
+  client?: PluginClient;
   path?: string;
 }
 
