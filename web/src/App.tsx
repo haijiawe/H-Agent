@@ -69,8 +69,8 @@ const ShortcutsDialogLazy = lazy(async () => {
   const module = await import('./components/command/CommandPalette');
   return { default: module.ShortcutsDialog };
 });
-import { DockStore, KNOWN_DOCK_TABS, withGlobalDockTabs } from './state/workspace/dock';
-import { PluginPageView, pluginRuntime } from './plugins/runtime';
+import { DockStore, KNOWN_DOCK_TABS, isDockTab, withGlobalDockTabs } from './state/workspace/dock';
+import { PluginPageView, pluginRuntime, usePluginPresets } from './plugins/runtime';
 import { readRightWidth, writeRightWidth } from './state/app/frame';
 import { TerminalStore } from './state/workspace/terminal';
 import { WorkbenchesStore, failureMessage } from './state/workspace/workbenches';
@@ -308,6 +308,24 @@ export function App({ baseUrl }: AppProps) {
     presetStore.subscribe,
     presetStore.getSnapshot,
     presetStore.getSnapshot,
+  );
+  // 原生插件 preset 模块导出/注册的预设只读并入新会话页；用户自己的预设仍由
+  // agentPresetsStore 管理并排在前面。
+  const pluginPresets = usePluginPresets();
+  const allPresets = useMemo(
+    () => [
+      ...presets.presets,
+      ...pluginPresets.map((preset) => ({
+        id: preset.key,
+        name: preset.name,
+        description: preset.description,
+        workbench: preset.workbench,
+        model: preset.model,
+        createdAt: preset.createdAt,
+        updatedAt: preset.updatedAt,
+      })),
+    ],
+    [presets.presets, pluginPresets],
   );
 
   // 新会话默认值、通知开关、链接去向都在这一份里。App 订阅它，是为了把
@@ -791,6 +809,10 @@ export function App({ baseUrl }: AppProps) {
   // 那次点击就已经是选择了，包不该再把它盖回去。所以这里自己记住谁被碰过。
   const dockTouched = useRef<Set<string>>(new Set());
   const sessionId = viewRoute.name === 'session' ? viewRoute.id : '';
+  // 原生插件的 ctx.remote.workspaceFiles 跟随当前会话；首页/设置页没有活动会话。
+  useEffect(() => {
+    pluginRuntime.setActiveSession(sessionId);
+  }, [sessionId]);
   const subscribeDock = useCallback((listener: () => void) => docks.subscribe(listener), [docks]);
   const readDock = useCallback(() => docks.getSnapshot(sessionId), [docks, sessionId]);
   const dock = useSyncExternalStore(subscribeDock, readDock, readDock);
@@ -807,6 +829,39 @@ export function App({ baseUrl }: AppProps) {
   useEffect(() => {
     if (wide) setDockMounted(true);
   }, [wide]);
+  // 原生插件 ctx.sidebarRight.openTab/closeTab 通过窗口事件请求宿主开/关右栏。
+  useEffect(() => {
+    const onOpenTab = (event: Event): void => {
+      const detail = (event as CustomEvent<{ tab?: unknown }>).detail;
+      const tab = detail?.tab;
+      if (typeof tab !== 'string' || !isDockTab(tab) || !tab.startsWith('plugin:')) return;
+      if (sessionId === '') return;
+      dockTouched.current.add(sessionId);
+      setDockMounted(true);
+      if (wide) docks.setOpen(sessionId, true);
+      else setCompactDockOpen(true);
+      docks.setActive(sessionId, tab);
+    };
+    const onCloseTab = (event: Event): void => {
+      if (sessionId === '') return;
+      const detail = (event as CustomEvent<{ tab?: unknown }>).detail;
+      const tab = detail?.tab;
+      if (typeof tab === 'string' && tab !== dock.active) return;
+      dockTouched.current.add(sessionId);
+      if (!wide) {
+        setCompactDockOpen(false);
+        return;
+      }
+      if (dock.fullscreen) docks.setFullscreen(sessionId, false);
+      docks.setOpen(sessionId, false);
+    };
+    window.addEventListener('h-agent:open-dock-tab', onOpenTab);
+    window.addEventListener('h-agent:close-dock-tab', onCloseTab);
+    return () => {
+      window.removeEventListener('h-agent:open-dock-tab', onOpenTab);
+      window.removeEventListener('h-agent:close-dock-tab', onCloseTab);
+    };
+  }, [docks, sessionId, wide, dock.active, dock.fullscreen]);
 
   // 会话列表里没有 workbench 字段，详情读回来才知道它跑在哪个包下，所以由 SessionView 报上来。
   // 报上来之后才按包的 dock 自动开页——这是「声明」而不是「猜测」：coding 声明 files，
@@ -829,7 +884,7 @@ export function App({ baseUrl }: AppProps) {
       if (pack === null || pack === undefined) return;
       setKnownSession(sessionId);
       const tabs = pack.tabs.filter((tab): tab is DockTab =>
-        KNOWN_DOCK_TABS.includes(tab as DockTab),
+        (KNOWN_DOCK_TABS as readonly string[]).includes(tab),
       );
       const declared = tabs.length > 0 ? tabs : (['files'] as const);
       // 计划与浏览器不依赖包声明：计划读会话日志，浏览器是读者的预览面。
@@ -1202,7 +1257,7 @@ export function App({ baseUrl }: AppProps) {
               workspaceError={workspaceError}
               onChooseWorkspace={setWorkspace}
               defaultSlug={defaultSlug}
-              presets={presets.presets}
+              presets={allPresets}
               defaultPresetId={presets.defaultId}
               defaults={prefs.newSession}
               modelApi={api}

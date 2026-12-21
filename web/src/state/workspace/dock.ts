@@ -7,7 +7,7 @@
 // 为什么快照身份要稳定：useSyncExternalStore 用 Object.is 比对快照，没变就返回同一个
 // 对象，否则每次读取都会触发一次无意义的渲染。
 
-export type DockTab =
+export type BuiltinDockTab =
   | 'files'
   | 'terminal'
   | 'manuscript'
@@ -17,8 +17,13 @@ export type DockTab =
   | 'browser'
   | 'desktop';
 
-/** 界面真有的停靠页闭集；包里的字符串先过这一关。 */
-export const KNOWN_DOCK_TABS: readonly DockTab[] = [
+/** 插件贡献的右栏页；`plugin:<plugin>:<id>` 与原生运行时同一编码。 */
+export type PluginDockTab = `plugin:${string}`;
+
+export type DockTab = BuiltinDockTab | PluginDockTab;
+
+/** 界面内置的停靠页闭集；包里的字符串先过这一关。 */
+export const KNOWN_DOCK_TABS: readonly BuiltinDockTab[] = [
   'files',
   'terminal',
   'manuscript',
@@ -53,8 +58,12 @@ const DOCK_KEY_PREFIX = 'h-agent.dock.';
 // 展开并持久化，升级后不能继续用那条旧记忆；一次失忆好过每次重开都挤窄对话。
 const SAVED_VERSION = 2;
 
-function isDockTab(value: unknown): value is DockTab {
-  return typeof value === 'string' && (DOCK_TABS as readonly string[]).includes(value);
+const PLUGIN_TAB = /^plugin:[a-z0-9][a-z0-9._-]*:[A-Za-z0-9._-]+$/;
+
+/** Built-in tab 或原生插件贡献的 `plugin:<plugin>:<id>` 页。 */
+export function isDockTab(value: unknown): value is DockTab {
+  return typeof value === 'string'
+    && ((DOCK_TABS as readonly string[]).includes(value) || PLUGIN_TAB.test(value));
 }
 
 function storageKey(sessionId: string): string {
@@ -108,10 +117,10 @@ export const IDLE_DOCK: DockState = Object.freeze({
  * dock 是 'none'、不在 tabs 里、或根本不是合法的 tab 名 —— 一律当作没有声明，关着。
  */
 export function defaultDockForPack(pack: DockPack): DockState {
-  if (pack.dock === 'none' || !isDockTab(pack.dock) || !pack.tabs.includes(pack.dock)) {
+  if (pack.dock === 'none' || !(DOCK_TABS as readonly string[]).includes(pack.dock) || !pack.tabs.includes(pack.dock)) {
     return { open: false, active: 'files', fullscreen: false };
   }
-  return { open: true, active: pack.dock, fullscreen: false };
+  return { open: true, active: pack.dock as BuiltinDockTab, fullscreen: false };
 }
 
 /**

@@ -16,7 +16,7 @@ import type { AgentPreset } from '../../state/presets/agentPresets';
 import type { NewSessionDefaults } from '../../state/preferences/preferences';
 import { visibleWorkbenches } from '../../state/workspace/workbenchPolicy';
 import { ModelChip } from '../ui/ModelChip';
-import { PluginSlot } from '../../plugins/runtime';
+import { PluginSlot, PluginWidgetBoard } from '../../plugins/runtime';
 import { workspaceName } from './format';
 import '../../styles/shell/nav.css';
 import { t as ui, workbenchDescription, workbenchName } from '../../i18n';
@@ -314,6 +314,7 @@ export function NewSessionPage(props: NewSessionPageProps) {
         )}
 
         {!loading && error === null && packs.length > 0 && (
+          <>
           <form
             className="nav-start-form"
             onSubmit={(event) => {
@@ -437,6 +438,10 @@ export function NewSessionPage(props: NewSessionPageProps) {
                   />
                 )}
               </label>
+              <PluginSlot
+                name="conversation.input.model.options"
+                props={{ model, setModel: changeModel, draft: text, context: 'new-session' }}
+              />
 
               <PluginSlot
                 name="composer.right"
@@ -483,6 +488,8 @@ export function NewSessionPage(props: NewSessionPageProps) {
               </p>
             )}
           </form>
+          <PluginWidgetBoard />
+          </>
         )}
       </div>
     </section>

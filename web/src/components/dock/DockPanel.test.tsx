@@ -3,6 +3,8 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { interact, mount, type Mounted } from '../../test/render';
 import { DockPanel, type DockTab } from './DockPanel';
+import { pluginRuntime } from '../../plugins/runtime';
+import type { AgentClient } from '../../api/core/client';
 
 let live: Mounted | null = null;
 
@@ -378,5 +380,56 @@ describe('DockPanel', () => {
     // The label stays in the DOM for the desktop layout; the phone rule hides
     // it visually, and the accessible name above survives that.
     expect(tabs[0]?.getAttribute('title')).toBe('工作区');
+  });
+
+  it('renders plugin right-dock tabs and scopes custom titles to the matching tab id', async () => {
+    const api = {
+      baseUrl: 'http://127.0.0.1:1',
+      callPlugin: async () => ({ output: '{}', isError: false }),
+      pluginRoute: async () => new Response('{}'),
+    } as unknown as AgentClient;
+    await pluginRuntime.registerModule({ id: 'acme', name: 'Acme' }, api, {
+      activate(ctx) {
+        ctx.registerSlot('sidebar.right.pane.tab', {
+          id: 'hub',
+          label: '线路',
+          title: '线路',
+          icon: '◎',
+          order: 10,
+          render: () => <div data-testid="hub-pane">hub</div>,
+        });
+        ctx.registerSlot('sidebar.right.tab.document', {
+          id: 'guide',
+          label: '说明',
+          icon: '▤',
+          order: 30,
+          render: () => <div data-testid="guide-pane">guide</div>,
+        });
+        ctx.registerSlot('sidebar.right.pane.title', {
+          id: 'hub',
+          render: (props) => <span data-testid="hub-title">{String(props.tabId)}</span>,
+        });
+      },
+    });
+    try {
+      live = mount(<Harness tabs={['files']} initialActive="files" />);
+      const container = live.container;
+      const tabs = [...container.querySelectorAll('[role="tab"]')];
+      expect(tabs.map((tab) => tab.getAttribute('data-testid'))).toEqual([
+        'dock-tab-files',
+        'dock-tab-plugin:acme:hub',
+        'dock-tab-plugin:acme:guide',
+      ]);
+      expect(container.querySelector('[data-testid="hub-title"]')?.textContent).toBe('hub');
+      expect(tabs[2]?.querySelector('.dock-tab-label')?.textContent).toBe('说明');
+      expect(tabs[2]?.querySelector('[data-testid="hub-title"]')).toBeNull();
+      const hubTab = tabs[1] as HTMLElement;
+      interact(() => hubTab.click());
+      expect(container.querySelector('[data-testid="hub-pane"]')?.textContent).toBe('hub');
+      interact(() => (tabs[2] as HTMLElement).click());
+      expect(container.querySelector('[data-testid="guide-pane"]')?.textContent).toBe('guide');
+    } finally {
+      await pluginRuntime.sync(api, []);
+    }
   });
 });

@@ -35,7 +35,7 @@ import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraf
 import type { SlashCommand } from '../../state/composer/slash';
 import { t as ui } from '../../i18n';
 import { VoiceButton } from './VoiceButton';
-import { PluginSlot } from '../../plugins/runtime';
+import { PluginPlanModeHint, PluginSlot, pluginRuntime } from '../../plugins/runtime';
 
 export interface ComposerProps {
   /** True while the composer must not accept input (an approval is pending). */
@@ -163,6 +163,11 @@ export function Composer({
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [dragging, setDragging] = useState(false);
+
+  // 插件 plan-mode 扩展：计划开关每次变化都通知注册的 onChange 钩子。
+  useEffect(() => {
+    pluginRuntime.notifyPlanMode(plan);
+  }, [plan]);
 
   useEffect(() => onAskRequested((ask) => {
     const snippet = snippetFor(ask);
@@ -557,6 +562,7 @@ export function Composer({
           >
             {plan ? ui('dyn.274a5d29aa') : ui('dyn.73ebb54e92')}
           </button>
+          <PluginPlanModeHint active={plan} />
           <span className={`composer-hint${notice === '' ? '' : ' is-notice'}`} role="status">
             {notice === '' ? (empty ? keyboardHint : '') : notice}
           </span>
@@ -579,6 +585,10 @@ export function Composer({
                 changeDraft(draft.trim() === '' ? text : `${draft.trimEnd()} ${text}`);
               },
             }}
+          />
+          <PluginSlot
+            name="conversation.input.model.options"
+            props={{ draft, context: 'session' }}
           />
           {modelSlot}
           <button

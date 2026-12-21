@@ -485,17 +485,41 @@ UTF-8 边界截断）。结果：
 `activate(ctx)`（或 default）。模块卸载时调用注册函数返回的 disposer 并移除 link。
 
 `ctx` 提供：`React`、`plugin`（`{ id, name?, version?, description? }`）、
-`registerSlot(slot, { id?, label?, title?, lead?, icon?, group?, order?, page?, render })`
+`registerSlot(slot, { id?, label?, title?, lead?, icon?, group?, order?, page?, tool?, render })`
 （返回 disposer）、`settings.registerSection(section)`（`settings.section` 的别名）、
-`api.callTool(tool, args)`、`api.route(method, path, init?)`、`api.routeJson(method, path, body?)`、
-`navigate('/p/<plugin>/<page>')`、`openSettings('pluginId:section')`。
-`render(props)` 收到宿主传入的槽位 props（设置分区为空对象；侧栏为
-`{ collapsed, openSettings }`；输入区为 `{ draft, insertText }`；页面为
-`{ plugin, page, subpath, path }`）。
+`locale.register(namespace, { zh?, en? })` / `locale.t(namespace, key, params?)` /
+`locale.getLocale()` / `locale.subscribe(listener)`、`modelDirectories.register({ id?, title?, models })`、
+`sidebarRight.openTab(tab, { props? })` / `sidebarRight.closeTab(tab?)`、`remote.workspaceFiles`
+（`sessionId`、`list(path?)`、`read(path)`、`write(path, text, expectedSha256?)`、`search(query)`、
+`paths(query, limit?)`，无活动会话时同步抛错，不猜会话 id）、`presets.register({ id?, name, description?,
+workbench, model?, order? })`、`widgets.register({ id?, title, description?, icon?, order?, render })`、
+`planMode.register({ id?, label, description?, order?, onChange(active, { sessionId }) })`、
+`codemode.register({ id?, label, description?, tools?, order?, run({ input, sessionId }) })` 与
+`codemode.list()`、`api.callTool(tool, args)`、`api.route(method, path, init?)`、
+`api.routeJson(method, path, body?)`、`navigate('/p/<plugin>/<page>')`、`openSettings('pluginId:section')`。
+
+客户端模块也可以直接命名导出 `presets`、`widgets`、`planMode`、`codemode`（数组、单个对象，或
+`(ctx) => ...` 工厂）；宿主在 `activate(ctx)` 之后自动注册并纳入同一份 disposer 生命周期。
+`render(props)` 收到宿主传入的槽位 props（设置分区为空对象；侧栏为 `{ collapsed, openSettings }`；
+输入区为 `{ draft, insertText }`；`conversation.input.model.options` 为 `{ model?, setModel?, draft,
+context }`；`plugins.item` 为 `{ plugin }`；`tool.call.toolview` 为 `{ tool, arguments, args, output,
+errorCode, done, failed, status, meta, row }`；右栏页为 `{ sessionId, tab, ...openedProps }`；页面为
+`{ plugin, page, subpath, path }`；小组件为 `{ plugin, navigate, openSettings, React }`）。
+
 支持的槽位：`settings.section`、`page`（`#/p/<plugin>/<page>`）、`sidebar.top`、`sidebar.footer`、
-`composer.left`、`composer.right`、`composer.overlay`。宿主对贡献做了错误边界隔离：一个插件
-模块抛错不会拖垮其他槽位或主界面。权限与信任边界与工具插件相同：安装即信任，资源与宿主
-同源，不附加 iframe 沙箱 CSP。
+`composer.left`、`composer.right`、`composer.overlay`、`plugins.item`、`tool.call.toolview`、
+`conversation.input.model.options`、`sidebar.right.pane.tab`、`sidebar.right.pane.title`、
+`sidebar.right.tab.document`。其中 `sidebar.right.pane.tab` 与 `sidebar.right.tab.document` 进入右栏
+停靠面板，tab key 为 `plugin:<plugin>:<id>`，已打开页的 props 存在运行时快照里；`sidebar.right.pane.title`
+使用与目标页相同的 `<id>` 注册，收到与页相同的 props 外加 `tabId`，只替换该页的页签标题（同插件的其它
+右栏页仍用自己的 label）；`tool.call.toolview`
+按 `tool` 精确匹配全名或本地工具名（`plugin.tool` / `plugin__tool` 的后缀），命中后替换默认工具卡正文；
+`plugins.item` 渲染在设置页对应插件行内（可省略 `only.id` 表示该插件全部贡献），同时宿主展示已注册
+preset/widget/planMode/codemode 数量；`modelDirectories` 的模型并入模型下拉框（同 id 以宿主目录优先）。
+`ctx.locale` 由宿主 i18n 的当前语言驱动；`sidebarRight.openTab` 通过窗口事件请宿主打开右栏，首页/设置页
+等无活动会话时忽略；`planMode` 的 `onChange` 在输入区计划开关变化时触发，开启时插件标签显示在输入区
+工具栏提示位。宿主对贡献做了错误边界隔离：一个插件模块抛错不会拖垮其他槽位或主界面。权限与信任边界与
+工具插件相同：安装即信任，资源与宿主同源，不附加 iframe 沙箱 CSP。
 
 ### `hooks/run`
 

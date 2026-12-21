@@ -13,6 +13,7 @@ import {
   setPluginEnabled,
 } from '../../api/workspace/workbenches';
 import { t } from '../../i18n';
+import { PluginSlot, usePluginRuntimeSnapshot } from '../../plugins/runtime';
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -55,6 +56,7 @@ export function PluginCatalogSection({
   onUpdatePlugin?: (plugin: PluginInfo) => Promise<string | null>;
 } = {}) {
   const [catalog, setCatalog] = useState<PluginCatalog | null>(null);
+  const runtime = usePluginRuntimeSnapshot();
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -322,6 +324,12 @@ export function PluginCatalogSection({
                     const isGitHub = homepage !== null && /^https?:\/\/(www\.)?github\.com\//i.test(homepage);
                     const canUpdate = homepage !== null && onUpdatePlugin !== undefined;
                     const hasActions = toggleable || hasPanel || homepage !== null || canUpdate;
+                    const extensionCounts = [
+                      runtime.presets.filter((item) => item.plugin === plugin.id).length > 0 ? `预设 ${runtime.presets.filter((item) => item.plugin === plugin.id).length}` : '',
+                      runtime.widgets.filter((item) => item.plugin === plugin.id).length > 0 ? `小组件 ${runtime.widgets.filter((item) => item.plugin === plugin.id).length}` : '',
+                      runtime.planModes.filter((item) => item.plugin === plugin.id).length > 0 ? `计划扩展 ${runtime.planModes.filter((item) => item.plugin === plugin.id).length}` : '',
+                      runtime.codemodes.filter((item) => item.plugin === plugin.id).length > 0 ? `代码模式 ${runtime.codemodes.filter((item) => item.plugin === plugin.id).length}` : '',
+                    ].filter((value) => value !== '');
                     return (
                       <article
                         className={`settings-plugin-row${hasPanel ? ' settings-plugin-row-clickable' : ''}`}
@@ -451,6 +459,22 @@ export function PluginCatalogSection({
                                 {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
                               </span>
                             )}
+                          </div>
+                        )}
+                        {(extensionCounts.length > 0 || runtime.contributions.some((item) => item.plugin === plugin.id && item.slot === 'plugins.item')) && (
+                          <div
+                            className="settings-plugin-row-extensions"
+                            onClick={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                          >
+                            {extensionCounts.length > 0 && (
+                              <div className="settings-plugin-row-extension-counts" data-testid={`settings-plugin-extensions-${plugin.id}`}>
+                                {extensionCounts.map((label) => (
+                                  <span key={label} className="settings-plugin-extension-badge">{label}</span>
+                                ))}
+                              </div>
+                            )}
+                            <PluginSlot name="plugins.item" only={{ plugin: plugin.id }} props={{ plugin }} />
                           </div>
                         )}
                       </article>

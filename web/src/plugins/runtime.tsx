@@ -1,6 +1,7 @@
 // Native plugin runtime: loads same-origin client modules contributed through
-// `plugin.json` `contributes.client` and lets them register React slots that
-// render inside the host app (settings, sidebar, composer, pages).
+// `plugin.json` `contributes.client` and lets them register React slots,
+// right-hand dock tabs, model directories, presets, widgets, plan-mode hooks,
+// codemode handlers and locale dictionaries inside the host app.
 //
 // This is deliberately not an iframe: a plugin module runs in the app's own
 // realm, gets the host React instance and an authenticated API handle, and can
@@ -10,6 +11,23 @@ import * as React from 'react';
 import { useSyncExternalStore } from 'react';
 import type { AgentClient } from '../api/core/client';
 import type { PluginInfo } from '../api/core/protocol';
+import {
+  getLocale,
+  subscribeLocale,
+  type Locale,
+} from '../i18n';
+import {
+  listDir,
+  readFile,
+  searchFiles,
+  searchPaths,
+  writeFile,
+  type DirListing,
+  type FileText,
+  type PathSearchResult,
+  type SaveResult,
+  type SearchAnswer,
+} from '../api/workspace/workbench';
 import '../styles/panels/plugins-native.css';
 
 export type PluginSlotName =
@@ -19,12 +37,18 @@ export type PluginSlotName =
   | 'sidebar.footer'
   | 'composer.left'
   | 'composer.right'
-  | 'composer.overlay';
+  | 'composer.overlay'
+  | 'plugins.item'
+  | 'tool.call.toolview'
+  | 'conversation.input.model.options'
+  | 'sidebar.right.pane.tab'
+  | 'sidebar.right.pane.title'
+  | 'sidebar.right.tab.document';
 
 export interface PluginSlotRegistration {
   /** Stable id inside the plugin. Defaults to a generated slot index. */
   id?: string;
-  /** Human label for settings/page slots. */
+  /** Human label for settings/page/right-tab slots. */
   label?: string;
   title?: string;
   /** Optional supporting line under the settings/page title. */
@@ -33,10 +57,12 @@ export interface PluginSlotRegistration {
   group?: string;
   /** Smaller order renders first. */
   order?: number;
-  /** Text glyph shown in settings navigation. */
+  /** Text glyph shown in settings navigation or a right dock tab. */
   icon?: React.ReactNode;
   /** Page path segment for `#/p/<plugin>/<id>`. Defaults to `id`. */
   page?: string;
+  /** Tool name matched by `tool.call.toolview` (`plugin.tool` or local name). */
+  tool?: string;
   render: (props: Record<string, unknown>) => React.ReactNode;
 }
 
@@ -44,6 +70,120 @@ export interface PluginRouteInit {
   body?: BodyInit;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+}
+
+export interface PluginLocaleDictionaries {
+  zh?: Record<string, string>;
+  en?: Record<string, string>;
+}
+
+export interface PluginModelOption {
+  id: string;
+  name?: string;
+  contextWindowTokens?: number;
+  description?: string;
+}
+
+export interface PluginModelDirectory {
+  id?: string;
+  title?: string;
+  models: PluginModelOption[];
+}
+
+export interface PluginModelDirectoryRecord extends PluginModelDirectory {
+  plugin: string;
+  pluginTitle: string;
+  id: string;
+  key: string;
+}
+
+export interface PluginPresetContribution {
+  id?: string;
+  name: string;
+  description?: string;
+  workbench: string;
+  model?: string;
+  order?: number;
+}
+
+export interface PluginPresetRecord {
+  plugin: string;
+  pluginTitle: string;
+  id: string;
+  /** Host-unique id (`plugin:<plugin>:<local id>`). */
+  key: string;
+  name: string;
+  description: string;
+  workbench: string;
+  model: string;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PluginWidgetContribution {
+  id?: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  order?: number;
+  render: (props: Record<string, unknown>) => React.ReactNode;
+}
+
+export interface PluginWidgetRecord extends Omit<PluginWidgetContribution, 'id' | 'order'> {
+  plugin: string;
+  pluginTitle: string;
+  id: string;
+  key: string;
+  order: number;
+}
+
+export interface PluginPlanModeContribution {
+  id?: string;
+  label: string;
+  description?: string;
+  order?: number;
+  /** Called whenever the composer enters or leaves plan mode. */
+  onChange?: (active: boolean, context: { sessionId: string }) => void | Promise<void>;
+}
+
+export interface PluginPlanModeRecord extends PluginPlanModeContribution {
+  plugin: string;
+  pluginTitle: string;
+  id: string;
+  key: string;
+  order: number;
+}
+
+export interface PluginCodemodeContribution {
+  id?: string;
+  label: string;
+  description?: string;
+  tools?: string[];
+  order?: number;
+  run?: (input: { input: unknown; sessionId: string }) => unknown | Promise<unknown>;
+}
+
+export interface PluginCodemodeRecord extends PluginCodemodeContribution {
+  plugin: string;
+  pluginTitle: string;
+  id: string;
+  key: string;
+  order: number;
+}
+
+export interface PluginWorkspaceFiles {
+  readonly sessionId: string;
+  list(path?: string, options?: { sessionId?: string }): Promise<DirListing>;
+  read(path: string, options?: { sessionId?: string }): Promise<FileText>;
+  write(
+    path: string,
+    text: string,
+    expectedSha256?: string,
+    options?: { sessionId?: string },
+  ): Promise<SaveResult>;
+  search(query: string, options?: { sessionId?: string }): Promise<SearchAnswer>;
+  paths(query: string, limit?: number, options?: { sessionId?: string }): Promise<PathSearchResult>;
 }
 
 export interface PluginContext {
@@ -54,6 +194,36 @@ export interface PluginContext {
   /** Convenience alias for `registerSlot('settings.section', ...)`. */
   settings: {
     registerSection(section: PluginSlotRegistration): () => void;
+  };
+  locale: {
+    register(namespace: string, dictionaries: PluginLocaleDictionaries): () => void;
+    t(namespace: string, key: string, params?: Record<string, unknown>): string;
+    getLocale(): Locale;
+    subscribe(listener: () => void): () => void;
+  };
+  modelDirectories: {
+    register(directory: PluginModelDirectory): () => void;
+  };
+  sidebarRight: {
+    /** Open a plugin-contributed right dock tab; `tab` defaults to this plugin. */
+    openTab(tab: string, options?: { props?: Record<string, unknown> }): void;
+    closeTab(tab?: string): void;
+  };
+  remote: {
+    workspaceFiles: PluginWorkspaceFiles;
+  };
+  presets: {
+    register(preset: PluginPresetContribution): () => void;
+  };
+  widgets: {
+    register(widget: PluginWidgetContribution): () => void;
+  };
+  planMode: {
+    register(extension: PluginPlanModeContribution): () => void;
+  };
+  codemode: {
+    register(extension: PluginCodemodeContribution): () => void;
+    list(): readonly PluginCodemodeRecord[];
   };
   api: {
     /** Call one tool exposed by this plugin through `/api/plugins/{id}/call`. */
@@ -81,11 +251,33 @@ export interface PluginContribution {
   order: number;
   icon?: React.ReactNode;
   page: string;
+  tool?: string;
   render: (props: Record<string, unknown>) => React.ReactNode;
 }
 
-interface RuntimeSnapshot {
+export interface PluginClientModule {
+  activate?: (ctx: PluginContext) => unknown;
+  default?: ((ctx: PluginContext) => unknown) | { activate?: (ctx: PluginContext) => unknown; default?: (ctx: PluginContext) => unknown };
+  presets?: PluginPresetContribution[] | ((ctx: PluginContext) => PluginPresetContribution[]);
+  widgets?: PluginWidgetContribution[] | ((ctx: PluginContext) => PluginWidgetContribution[]);
+  planMode?: PluginPlanModeContribution | PluginPlanModeContribution[] | ((ctx: PluginContext) => PluginPlanModeContribution | PluginPlanModeContribution[]);
+  codemode?: PluginCodemodeContribution | PluginCodemodeContribution[] | ((ctx: PluginContext) => PluginCodemodeContribution | PluginCodemodeContribution[]);
+}
+
+interface LocaleRecord {
+  plugin: string;
+  namespace: string;
+  dictionaries: PluginLocaleDictionaries;
+}
+
+export interface RuntimeSnapshot {
   contributions: readonly PluginContribution[];
+  modelDirectories: readonly PluginModelDirectoryRecord[];
+  presets: readonly PluginPresetRecord[];
+  widgets: readonly PluginWidgetRecord[];
+  planModes: readonly PluginPlanModeRecord[];
+  codemodes: readonly PluginCodemodeRecord[];
+  openedTabs: Readonly<Record<string, unknown>>;
   errors: Readonly<Record<string, string>>;
   version: number;
 }
@@ -100,14 +292,76 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error);
 }
 
-class PluginRuntimeStore {
+function slugId(value: string): string {
+  const slug = value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug === '' ? 'item' : slug.slice(0, 48);
+}
+
+/** Host-unique right-dock tab key for a plugin contribution. */
+export function pluginDockTabKey(plugin: string, id: string): string {
+  return `plugin:${plugin}:${id}`;
+}
+
+/** Parse a plugin right-dock tab key; built-in keys return null. */
+export function parsePluginDockTabKey(key: string): { plugin: string; id: string } | null {
+  if (!key.startsWith('plugin:')) return null;
+  const rest = key.slice('plugin:'.length);
+  const split = rest.indexOf(':');
+  if (split <= 0 || split === rest.length - 1) return null;
+  return { plugin: rest.slice(0, split), id: rest.slice(split + 1) };
+}
+
+/** Validate a right-dock tab key (built-in or plugin-shaped). */
+export function isDockTabKey(value: string): boolean {
+  const plugin = parsePluginDockTabKey(value);
+  if (plugin === null) return !value.startsWith('plugin:');
+  return /^[a-z0-9][a-z0-9._-]*$/.test(plugin.plugin) && /^[A-Za-z0-9._-]+$/.test(plugin.id);
+}
+
+
+function interpolate(template: string, params?: Record<string, unknown>): string {
+  if (params === undefined) return template;
+  return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
+    const value = params[name];
+    return value === undefined ? whole : String(value);
+  });
+}
+
+export class PluginRuntimeStore {
   private contributions: PluginContribution[] = [];
+  private modelDirectories: PluginModelDirectoryRecord[] = [];
+  private presets: PluginPresetRecord[] = [];
+  private widgets: PluginWidgetRecord[] = [];
+  private planModes: PluginPlanModeRecord[] = [];
+  private codemodes: PluginCodemodeRecord[] = [];
+  private openedTabs: Record<string, unknown> = {};
+  private locales = new Map<string, LocaleRecord>();
   private errors: Record<string, string> = {};
   private loaded = new Map<string, LoadedPlugin>();
   private loading = new Map<string, string>();
   private api: AgentClient | null = null;
+  private activeSessionId = '';
+  private sequence = 0;
   private listeners = new Set<() => void>();
-  private snapshot: RuntimeSnapshot = { contributions: [], errors: {}, version: 0 };
+  private localeListeners = new Set<() => void>();
+  private snapshot: RuntimeSnapshot = {
+    contributions: [],
+    modelDirectories: [],
+    presets: [],
+    widgets: [],
+    planModes: [],
+    codemodes: [],
+    openedTabs: {},
+    errors: {},
+    version: 0,
+  };
+
+  constructor() {
+    subscribeLocale(() => {
+      for (const listener of [...this.localeListeners]) listener();
+      this.emit();
+    });
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -118,13 +372,84 @@ class PluginRuntimeStore {
 
   getSnapshot = (): RuntimeSnapshot => this.snapshot;
 
+  setActiveSession(sessionId: string): void {
+    this.activeSessionId = sessionId;
+  }
+
+  getActiveSession(): string {
+    return this.activeSessionId;
+  }
+
   private emit(): void {
     this.snapshot = {
       contributions: [...this.contributions],
+      modelDirectories: [...this.modelDirectories],
+      presets: [...this.presets],
+      widgets: [...this.widgets],
+      planModes: [...this.planModes],
+      codemodes: [...this.codemodes],
+      openedTabs: { ...this.openedTabs },
       errors: { ...this.errors },
       version: this.snapshot.version + 1,
     };
-    for (const listener of this.listeners) listener();
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  private nextId(input: { id?: string; label?: string; title?: string; name?: string }): string {
+    const explicit = (input.id ?? '').trim();
+    if (explicit !== '') return slugId(explicit);
+    const label = (input.label ?? input.title ?? input.name ?? '').trim();
+    if (label !== '') return slugId(label);
+    return `item-${String(++this.sequence)}`;
+  }
+
+  /** Ask the host to reveal a plugin-contributed right dock tab. */
+  openRightTab(plugin: string, tab: string, props: Record<string, unknown> = {}): string {
+    const key = tab.startsWith('plugin:') ? tab : pluginDockTabKey(plugin, slugId(tab));
+    this.openedTabs = { ...this.openedTabs, [key]: { ...(this.openedTabs[key] as Record<string, unknown> | undefined), ...props } };
+    this.emit();
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('h-agent:open-dock-tab', { detail: { tab: key, props } }));
+    }
+    return key;
+  }
+
+  closeRightTab(tab?: string): void {
+    if (tab !== undefined) {
+      const next = { ...this.openedTabs };
+      delete next[tab];
+      this.openedTabs = next;
+      this.emit();
+    }
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('h-agent:close-dock-tab', { detail: { tab } }));
+    }
+  }
+
+  /** Fire registered plan-mode hooks; failures never break the composer. */
+  notifyPlanMode(active: boolean): void {
+    for (const extension of [...this.planModes]) {
+      if (extension.onChange === undefined) continue;
+      try {
+        const result = extension.onChange(active, { sessionId: this.activeSessionId });
+        if (result !== undefined && typeof (result as Promise<unknown>).catch === 'function') {
+          void (result as Promise<unknown>).catch((error: unknown) => {
+            console.warn(`[plugin:${extension.plugin}] plan-mode hook failed`, error);
+          });
+        }
+      } catch (error) {
+        console.warn(`[plugin:${extension.plugin}] plan-mode hook failed`, error);
+      }
+    }
+  }
+
+  /** Run one plugin-contributed codemode handler by plugin/local id. */
+  async runCodemode(plugin: string, id: string, input: unknown): Promise<unknown> {
+    const key = `${plugin}:${slugId(id)}`;
+    const found = this.codemodes.find((item) => item.key === key || (item.plugin === plugin && item.id === id));
+    if (found === undefined) throw new Error(`unknown plugin codemode extension ${plugin}:${id}`);
+    if (found.run === undefined) throw new Error(`plugin codemode extension ${key} has no run handler`);
+    return await found.run({ input, sessionId: this.activeSessionId });
   }
 
   /** Load any not-yet-loaded client contributions and unload removed ones. */
@@ -158,17 +483,32 @@ class PluginRuntimeStore {
 
   private unload(id: string): void {
     const loaded = this.loaded.get(id);
-    if (loaded === undefined) return;
-    for (const dispose of loaded.disposers) {
-      try {
-        dispose();
-      } catch {
-        // A plugin disposer failing must not block removal.
+    if (loaded !== undefined) {
+      for (const dispose of loaded.disposers) {
+        try {
+          dispose();
+        } catch {
+          // A plugin disposer failing must not block removal.
+        }
       }
+      for (const link of loaded.links) link.remove();
+      this.loaded.delete(id);
     }
-    for (const link of loaded.links) link.remove();
-    this.loaded.delete(id);
     this.contributions = this.contributions.filter((item) => item.plugin !== id);
+    this.modelDirectories = this.modelDirectories.filter((item) => item.plugin !== id);
+    this.presets = this.presets.filter((item) => item.plugin !== id);
+    this.widgets = this.widgets.filter((item) => item.plugin !== id);
+    this.planModes = this.planModes.filter((item) => item.plugin !== id);
+    this.codemodes = this.codemodes.filter((item) => item.plugin !== id);
+    for (const [key, record] of [...this.locales.entries()]) {
+      if (record.plugin === id) this.locales.delete(key);
+    }
+    const prefix = `plugin:${id}:`;
+    const nextTabs: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(this.openedTabs)) {
+      if (!key.startsWith(prefix)) nextTabs[key] = value;
+    }
+    this.openedTabs = nextTabs;
   }
 
   private async load(plugin: PluginInfo): Promise<void> {
@@ -191,24 +531,15 @@ class PluginRuntimeStore {
       links.push(link);
     }
     try {
-      const module = (await import(/* @vite-ignore */ `${base}/${entry}`)) as {
-        activate?: (ctx: PluginContext) => unknown;
-        default?: (ctx: PluginContext) => unknown;
-      };
+      const module = (await import(/* @vite-ignore */ `${base}/${entry}`)) as PluginClientModule;
       // The plugin may have been disabled while the module was in flight.
       if (this.api !== api || this.loading.get(plugin.id) !== entry) {
         for (const link of links) link.remove();
         return;
       }
-      const disposers: Array<() => void> = [];
-      const context = this.createContext(plugin, api, disposers);
-      const activate = module.activate ?? module.default;
-      if (typeof activate === 'function') {
-        await activate(context);
-      } else {
-        throw new Error('client module exports neither activate nor a default function');
-      }
-      this.loaded.set(plugin.id, { entry, disposers, links });
+      const loaded = await this.runModule(plugin, module, api);
+      loaded.links.push(...links);
+      this.loaded.set(plugin.id, loaded);
       delete this.errors[plugin.id];
       this.loading.delete(plugin.id);
       this.emit();
@@ -221,19 +552,105 @@ class PluginRuntimeStore {
     }
   }
 
+  private async runModule(
+    plugin: PluginInfo,
+    module: PluginClientModule,
+    api: AgentClient,
+  ): Promise<LoadedPlugin> {
+    const disposers: Array<() => void> = [];
+    const context = this.createContext(plugin, api, disposers);
+    try {
+      const activate = module.activate ?? (typeof module.default === 'function' ? module.default : module.default?.activate ?? module.default?.default);
+      if (typeof activate === 'function') {
+        await activate(context);
+      } else if (
+        module.presets === undefined &&
+        module.widgets === undefined &&
+        module.planMode === undefined &&
+        module.codemode === undefined
+      ) {
+        throw new Error('client module exports neither activate nor a default function');
+      }
+      this.registerExports(context, module, disposers);
+    } catch (error) {
+      for (const dispose of disposers) {
+        try {
+          dispose();
+        } catch {
+          // Ignore disposer failures while rolling back a failed activation.
+        }
+      }
+      throw error;
+    }
+    return { entry: plugin.client?.entry ?? 'embedded', disposers, links: [] };
+  }
+
+  /**
+   * Register an already-imported client module. The URL loader (`sync`) and
+   * embedders/tests use the same activation path so module exports (`presets`,
+   * `widgets`, `planMode`, `codemode`) behave identically in both.
+   */
+  async registerModule(
+    plugin: { id: string; name?: string; version?: string; description?: string },
+    api: AgentClient,
+    module: PluginClientModule,
+  ): Promise<void> {
+    this.api = api;
+    const full = plugin as PluginInfo;
+    try {
+      const loaded = await this.runModule(full, module, api);
+      this.loaded.set(plugin.id, loaded);
+      delete this.errors[plugin.id];
+      this.emit();
+    } catch (error) {
+      this.errors[plugin.id] = errorMessage(error);
+      this.emit();
+      throw error;
+    }
+  }
+
+  private registerExports(
+    context: PluginContext,
+    module: PluginClientModule,
+    disposers: Array<() => void>,
+  ): void {
+    const resolve = <T,>(value: T[] | ((ctx: PluginContext) => T[]) | undefined): T[] => {
+      if (value === undefined) return [];
+      return typeof value === 'function' ? (value as (ctx: PluginContext) => T[])(context) : value;
+    };
+    const resolveList = <T,>(
+      value: T | T[] | ((ctx: PluginContext) => T | T[]) | undefined,
+    ): T[] => {
+      if (value === undefined) return [];
+      const evaluated = typeof value === 'function'
+        ? (value as (ctx: PluginContext) => T | T[])(context)
+        : value;
+      return Array.isArray(evaluated) ? evaluated : [evaluated];
+    };
+    for (const preset of resolve(module.presets)) disposers.push(context.presets.register(preset));
+    for (const widget of resolve(module.widgets)) disposers.push(context.widgets.register(widget));
+    for (const extension of resolveList(module.planMode)) disposers.push(context.planMode.register(extension));
+    for (const extension of resolveList(module.codemode)) disposers.push(context.codemode.register(extension));
+  }
+
   private createContext(
     plugin: PluginInfo,
     api: AgentClient,
     disposers: Array<() => void>,
   ): PluginContext {
     let sequence = 0;
+    const pluginTitle = plugin.name || plugin.id;
+    const track = (dispose: () => void): (() => void) => {
+      disposers.push(dispose);
+      return dispose;
+    };
     const registerSlot = (slot: PluginSlotName, input: PluginSlotRegistration): (() => void) => {
       const id = (input.id ?? `slot-${String(++sequence)}`).trim();
       if (id === '') throw new Error('a plugin slot contribution needs a non-empty id');
       if (typeof input.render !== 'function') throw new Error(`slot ${id} has no render function`);
       const item: PluginContribution = {
         plugin: plugin.id,
-        pluginTitle: plugin.name || plugin.id,
+        pluginTitle,
         slot,
         id,
         label: input.label ?? input.title ?? id,
@@ -243,6 +660,7 @@ class PluginRuntimeStore {
         order: input.order ?? 0,
         ...(input.icon === undefined ? {} : { icon: input.icon }),
         page: input.page ?? id,
+        ...(input.tool === undefined ? {} : { tool: input.tool }),
         render: input.render,
       };
       this.contributions = [...this.contributions.filter((known) => !(known.plugin === plugin.id && known.slot === slot && known.id === id)), item];
@@ -251,10 +669,29 @@ class PluginRuntimeStore {
         this.contributions = this.contributions.filter((known) => known !== item);
         this.emit();
       };
-      disposers.push(dispose);
-      return dispose;
+      return track(dispose);
     };
-    return {
+
+    const requireSession = (sessionId?: string): string => {
+      const resolved = sessionId ?? this.activeSessionId;
+      if (resolved === '') throw new Error('no active session for ctx.remote.workspaceFiles');
+      return resolved;
+    };
+
+    const workspaceFiles: PluginWorkspaceFiles = {
+      get sessionId() {
+        return thisActiveSession();
+      },
+      list: (path = '', options) => listDir(requireSession(options?.sessionId), path),
+      read: (path, options) => readFile(requireSession(options?.sessionId), path),
+      write: (path, text, expectedSha256, options) =>
+        writeFile(requireSession(options?.sessionId), path, text, expectedSha256),
+      search: (query, options) => searchFiles(requireSession(options?.sessionId), query),
+      paths: (query, limit = 20, options) => searchPaths(requireSession(options?.sessionId), query, limit),
+    };
+    const thisActiveSession = (): string => this.activeSessionId;
+
+    const context: PluginContext = {
       plugin: {
         id: plugin.id,
         name: plugin.name,
@@ -266,10 +703,169 @@ class PluginRuntimeStore {
       settings: {
         registerSection: (section) => registerSlot('settings.section', section),
       },
+      locale: {
+        register: (namespace, dictionaries) => {
+          const ns = namespace.trim();
+          if (ns === '') throw new Error('locale namespace must not be empty');
+          const key = `${plugin.id}:${ns}`;
+          const record: LocaleRecord = {
+            plugin: plugin.id,
+            namespace: ns,
+            dictionaries: dictionaries ?? {},
+          };
+          this.locales.set(key, record);
+          for (const listener of [...this.localeListeners]) listener();
+          this.emit();
+          return track(() => {
+            if (this.locales.get(key) === record) {
+              this.locales.delete(key);
+              for (const listener of [...this.localeListeners]) listener();
+              this.emit();
+            }
+          });
+        },
+        t: (namespace, key, params) => {
+          const record = this.locales.get(`${plugin.id}:${namespace.trim()}`);
+          const table = getLocale() === 'en'
+            ? (record?.dictionaries.en ?? record?.dictionaries.zh)
+            : record?.dictionaries.zh;
+          const template = table?.[key] ?? record?.dictionaries.en?.[key] ?? key;
+          return interpolate(template, params);
+        },
+        getLocale: () => getLocale(),
+        subscribe: (listener) => {
+          this.localeListeners.add(listener);
+          return () => {
+            this.localeListeners.delete(listener);
+          };
+        },
+      },
+      modelDirectories: {
+        register: (input) => {
+          const id = this.nextId({ id: input.id ?? input.title ?? 'models' });
+          const record: PluginModelDirectoryRecord = {
+            plugin: plugin.id,
+            pluginTitle,
+            id,
+            key: `${plugin.id}:${id}`,
+            title: input.title ?? pluginTitle,
+            models: Array.isArray(input.models) ? input.models.filter((model) => typeof model.id === 'string' && model.id.trim() !== '') : [],
+          };
+          this.modelDirectories = [...this.modelDirectories.filter((known) => known.key !== record.key), record];
+          this.emit();
+          return track(() => {
+            this.modelDirectories = this.modelDirectories.filter((known) => known !== record);
+            this.emit();
+          });
+        },
+      },
+      sidebarRight: {
+        openTab: (tab, options) => {
+          this.openRightTab(plugin.id, tab, options?.props ?? {});
+        },
+        closeTab: (tab) => {
+          const key = tab === undefined ? undefined : (tab.startsWith('plugin:') ? tab : pluginDockTabKey(plugin.id, slugId(tab)));
+          this.closeRightTab(key);
+        },
+      },
+      remote: {
+        workspaceFiles,
+      },
+      presets: {
+        register: (input) => {
+          const id = this.nextId({ id: input.id ?? input.name });
+          const record: PluginPresetRecord = {
+            plugin: plugin.id,
+            pluginTitle,
+            id,
+            key: `plugin:${plugin.id}:${id}`,
+            name: input.name || pluginTitle,
+            description: input.description ?? '',
+            workbench: input.workbench ?? 'general',
+            model: input.model ?? '',
+            order: input.order ?? 0,
+            createdAt: 0,
+            updatedAt: 0,
+          };
+          this.presets = [...this.presets.filter((known) => known.key !== record.key), record];
+          this.emit();
+          return track(() => {
+            this.presets = this.presets.filter((known) => known !== record);
+            this.emit();
+          });
+        },
+      },
+      widgets: {
+        register: (input) => {
+          const id = this.nextId({ id: input.id ?? input.title });
+          if (typeof input.render !== 'function') throw new Error(`widget ${id} needs a render function`);
+          const record: PluginWidgetRecord = {
+            plugin: plugin.id,
+            pluginTitle,
+            id,
+            key: `plugin:${plugin.id}:${id}`,
+            title: input.title || pluginTitle,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.icon === undefined ? {} : { icon: input.icon }),
+            order: input.order ?? 0,
+            render: input.render,
+          };
+          this.widgets = [...this.widgets.filter((known) => known.key !== record.key), record];
+          this.emit();
+          return track(() => {
+            this.widgets = this.widgets.filter((known) => known !== record);
+            this.emit();
+          });
+        },
+      },
+      planMode: {
+        register: (input) => {
+          const id = this.nextId({ id: input.id ?? input.label });
+          const record: PluginPlanModeRecord = {
+            plugin: plugin.id,
+            pluginTitle,
+            id,
+            key: `${plugin.id}:${id}`,
+            label: input.label || pluginTitle,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.onChange === undefined ? {} : { onChange: input.onChange }),
+            order: input.order ?? 0,
+          };
+          this.planModes = [...this.planModes.filter((known) => known.key !== record.key), record];
+          this.emit();
+          return track(() => {
+            this.planModes = this.planModes.filter((known) => known !== record);
+            this.emit();
+          });
+        },
+      },
+      codemode: {
+        register: (input) => {
+          const id = this.nextId({ id: input.id ?? input.label });
+          const record: PluginCodemodeRecord = {
+            plugin: plugin.id,
+            pluginTitle,
+            id,
+            key: `${plugin.id}:${id}`,
+            label: input.label || pluginTitle,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.tools === undefined ? {} : { tools: [...input.tools] }),
+            ...(input.run === undefined ? {} : { run: input.run }),
+            order: input.order ?? 0,
+          };
+          this.codemodes = [...this.codemodes.filter((known) => known.key !== record.key), record];
+          this.emit();
+          return track(() => {
+            this.codemodes = this.codemodes.filter((known) => known !== record);
+            this.emit();
+          });
+        },
+        list: () => [...this.codemodes],
+      },
       api: {
         callTool: (tool, args = {}) => api.callPlugin(plugin.id, tool, args),
         route: (method, path, init = {}) => api.pluginRoute(plugin.id, method, path, init),
-        routeJson: async <T = unknown>(method: string, path: string, body?: unknown): Promise<T> => {
+        routeJson: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
           const headers: Record<string, string> = {};
           if (body !== undefined) headers['Content-Type'] = 'application/json';
           const response = await api.pluginRoute(plugin.id, method, path, {
@@ -295,6 +891,7 @@ class PluginRuntimeStore {
           : `#/settings?section=${encodeURIComponent(target)}`;
       },
     };
+    return context;
   }
 
   /** Ask the host for the current catalog and synchronise loaded modules. */
@@ -323,6 +920,45 @@ export function usePluginContributions(slot: PluginSlotName): readonly PluginCon
   );
 }
 
+/** Subscribe to the whole runtime snapshot (widgets, directories, open tabs...). */
+export function usePluginRuntimeSnapshot(): RuntimeSnapshot {
+  return useSyncExternalStore(pluginRuntime.subscribe, pluginRuntime.getSnapshot, pluginRuntime.getSnapshot);
+}
+
+export function usePluginPresets(): readonly PluginPresetRecord[] {
+  const snapshot = usePluginRuntimeSnapshot();
+  return React.useMemo(
+    () => [...snapshot.presets].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin) || a.id.localeCompare(b.id)),
+    [snapshot],
+  );
+}
+
+export function usePluginModelDirectories(): readonly PluginModelDirectoryRecord[] {
+  const snapshot = usePluginRuntimeSnapshot();
+  return snapshot.modelDirectories;
+}
+
+export function usePluginWidgets(): readonly PluginWidgetRecord[] {
+  const snapshot = usePluginRuntimeSnapshot();
+  return React.useMemo(
+    () => [...snapshot.widgets].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin) || a.id.localeCompare(b.id)),
+    [snapshot],
+  );
+}
+
+export function usePluginPlanModes(): readonly PluginPlanModeRecord[] {
+  const snapshot = usePluginRuntimeSnapshot();
+  return React.useMemo(
+    () => [...snapshot.planModes].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin)),
+    [snapshot],
+  );
+}
+
+export function usePluginCodemodes(): readonly PluginCodemodeRecord[] {
+  const snapshot = usePluginRuntimeSnapshot();
+  return snapshot.codemodes;
+}
+
 class PluginSlotBoundary extends React.Component<
   { children: React.ReactNode; plugin: string },
   { failed: boolean }
@@ -345,8 +981,8 @@ class PluginSlotBoundary extends React.Component<
 export interface PluginSlotProps {
   name: PluginSlotName;
   props?: Record<string, unknown>;
-  /** Render just one contribution (plugin/id) — used for settings sections. */
-  only?: { plugin: string; id: string };
+  /** Render just one contribution (plugin/id), or all contributions of one plugin. */
+  only?: { plugin: string; id?: string };
 }
 
 /**
@@ -357,7 +993,7 @@ export function PluginSlot({ name, props = {}, only }: PluginSlotProps): React.R
   const items = usePluginContributions(name);
   const visible = only === undefined
     ? items
-    : items.filter((item) => item.plugin === only.plugin && item.id === only.id);
+    : items.filter((item) => item.plugin === only.plugin && (only.id === undefined || item.id === only.id));
   if (visible.length === 0) return null;
   return (
     <>
@@ -400,5 +1036,56 @@ export function PluginPageView({ plugin, page, subpath }: { plugin: string; page
         {match.render({ plugin, page, subpath, path: subpath }) as React.ReactNode}
       </PluginSlotBoundary>
     </div>
+  );
+}
+
+/** Widget board shown on the new-session landing page when plugins contribute widgets. */
+export function PluginWidgetBoard(): React.ReactElement | null {
+  const widgets = usePluginWidgets();
+  if (widgets.length === 0) return null;
+  return (
+    <section className="plugin-widget-board" data-testid="plugin-widget-board" aria-label="插件小组件">
+      {widgets.map((widget) => (
+        <PluginSlotBoundary key={widget.key} plugin={widget.plugin}>
+          <article className="plugin-widget-card" data-plugin-widget={widget.key}>
+            <header className="plugin-widget-head">
+              {widget.icon !== undefined && <span className="plugin-widget-icon" aria-hidden="true">{widget.icon}</span>}
+              <span className="plugin-widget-title">{widget.title}</span>
+            </header>
+            {widget.description !== undefined && widget.description !== '' && (
+              <p className="plugin-widget-desc">{widget.description}</p>
+            )}
+            <div className="plugin-widget-body">
+              {widget.render({
+                plugin: widget.plugin,
+                navigate: (target: string) => {
+                  window.location.hash = target.startsWith('#') ? target : `#${target.startsWith('/') ? target : `/${target}`}`;
+                },
+                openSettings: (section?: string) => {
+                  let target = section ?? '';
+                  if (target.includes(':') && !target.startsWith('plugin-')) {
+                    const [owner, ...rest] = target.split(':');
+                    target = pluginSectionKey(owner ?? '', rest.join(':'));
+                  }
+                  window.location.hash = target === '' ? '#/settings' : `#/settings?section=${encodeURIComponent(target)}`;
+                },
+                React,
+              })}
+            </div>
+          </article>
+        </PluginSlotBoundary>
+      ))}
+    </section>
+  );
+}
+
+/** Labels of plugin plan-mode extensions, shown while the composer plan toggle is on. */
+export function PluginPlanModeHint({ active }: { active: boolean }): React.ReactElement | null {
+  const extensions = usePluginPlanModes();
+  if (!active || extensions.length === 0) return null;
+  return (
+    <span className="plugin-plan-hint" data-testid="plugin-plan-hint" title={extensions.map((item) => item.description ?? item.label).join(' · ')}>
+      {extensions.map((item) => item.label).join(' · ')}
+    </span>
   );
 }

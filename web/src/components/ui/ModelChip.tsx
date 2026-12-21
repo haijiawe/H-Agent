@@ -15,6 +15,7 @@ import type { JSX } from 'react';
 import type { AgentApi } from '../../api/core/client';
 import type { ProviderCatalog, ProviderCatalogModel } from '../../api/providers/models';
 import { t as ui } from '../../i18n';
+import { usePluginModelDirectories } from '../../plugins/runtime';
 
 /** Only the three reads/writes this control makes. */
 type ModelApi = Pick<AgentApi, 'providerCatalog' | 'selectModel' | 'currentModel'>;
@@ -76,6 +77,9 @@ export function ModelChip({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const live = useRef(true);
+  // 插件通过 ctx.modelDirectories.register 贡献的模型目录：和宿主目录合并，
+  // 同 id 以宿主条目为准，插件只补缺。
+  const pluginDirectories = usePluginModelDirectories();
 
   const current = value ?? inner;
   const pick = (next: string): void => {
@@ -132,9 +136,28 @@ export function ModelChip({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, current, allowDefault]);
 
-  const models = catalog?.models ?? [];
+  const hostModels = loading ? [] : (catalog?.models ?? []);
+  const seenIds = new Set(hostModels.map((row) => row.id));
+  const extraModels: ProviderCatalogModel[] = [];
+  for (const directory of pluginDirectories) {
+    for (const model of directory.models) {
+      if (seenIds.has(model.id)) continue;
+      seenIds.add(model.id);
+      extraModels.push({
+        id: model.id,
+        name: model.name ?? model.id,
+        contextWindowTokens: model.contextWindowTokens ?? 0,
+        maxOutputTokens: 0,
+        reasoning: false,
+        reasoningEfforts: [],
+        capabilities: [],
+        configured: true,
+      });
+    }
+  }
+  const models = [...hostModels, ...extraModels];
   const known = models.some((row) => row.id === current);
-  const rows = loading || models.length === 0 ? [] : models;
+  const rows = models;
 
   if (rows.length === 0) {
     // Degraded: no catalogue (loading, empty, or unreadable). Type the id the

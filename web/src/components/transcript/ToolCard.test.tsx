@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { COLLAPSED_LINES, argHint, collapseOutput, toolLabel } from './ToolCard';
 import { ToolCard } from './ToolCard';
 import type { ToolRow } from '../../state/transcript/rows';
+import type { AgentClient } from '../../api/core/client';
+import { pluginRuntime } from '../../plugins/runtime';
 import { interact, mount } from '../../test/render';
 
 function toolRow(overrides: Partial<ToolRow> = {}): ToolRow {
@@ -144,6 +146,41 @@ describe('ToolCard', () => {
     interact(() => head()?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(head()?.getAttribute('aria-expanded')).toBe('false');
     view.unmount();
+  });
+
+  it('lets a plugin tool view replace the default body for its tool', async () => {
+    const api = {
+      baseUrl: 'http://127.0.0.1:1',
+      callPlugin: async () => ({ output: '{}', isError: false }),
+      pluginRoute: async () => new Response('{}'),
+    } as unknown as AgentClient;
+    await pluginRuntime.registerModule({ id: 'acme', name: 'Acme' }, api, {
+      activate(ctx) {
+        ctx.registerSlot('tool.call.toolview', {
+          id: 'probe',
+          tool: 'probe_line',
+          render: (props) => (
+            <div data-testid="custom-tool-view">{`${String(props.tool)}|${String(props.status)}`}</div>
+          ),
+        });
+      },
+    });
+    try {
+      const view = mount(
+        <ToolCard
+          row={toolRow({ tool: 'acme.probe_line', output: '{"status":200}', ok: true })}
+        />,
+      );
+      const head = view.container.querySelector('.tool-card-toggle');
+      interact(() => head?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      expect(view.container.querySelector('[data-testid="custom-tool-view"]')?.textContent).toBe(
+        'acme.probe_line|done',
+      );
+      expect(view.container.querySelector('.tool-output')).toBeNull();
+      view.unmount();
+    } finally {
+      await pluginRuntime.sync(api, []);
+    }
   });
 });
 

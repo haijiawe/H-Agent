@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DockStore, defaultDockForPack, withGlobalDockTabs, type DockStorage } from './dock';
+import { DockStore, defaultDockForPack, isDockTab, withGlobalDockTabs, type DockStorage } from './dock';
 
 beforeEach(() => {
   // Legacy tests use the real storage-backed constructor and reuse session ids.
@@ -201,5 +201,27 @@ describe('DockStore', () => {
     const store = new DockStore(storage);
     store.applyPack('s1', { dock: 'terminal', tabs: ['files', 'terminal'] });
     expect(store.getSnapshot('s1')).toEqual({ open: true, active: 'terminal', fullscreen: false });
+  });
+
+  it('accepts plugin-contributed right dock tabs and persists them', () => {
+    expect(isDockTab('plugin:subscription-hub:hub')).toBe(true);
+    expect(isDockTab('plugin:subscription-hub:')).toBe(false);
+    expect(isDockTab('plugin:Bad Id:hub')).toBe(false);
+    // A pack cannot declare a plugin tab before plugins load.
+    expect(defaultDockForPack({ dock: 'plugin:subscription-hub:hub', tabs: ['plugin:subscription-hub:hub'] }))
+      .toEqual({ open: false, active: 'files', fullscreen: false });
+
+    const storage = memoryStorage();
+    const store = new DockStore(storage);
+    store.setActive('s1', 'plugin:subscription-hub:hub');
+    store.setOpen('s1', true);
+    expect(store.getSnapshot('s1').active).toBe('plugin:subscription-hub:hub');
+
+    const reopened = new DockStore(storage);
+    expect(reopened.getSnapshot('s1')).toEqual({
+      open: true,
+      active: 'plugin:subscription-hub:hub',
+      fullscreen: false,
+    });
   });
 });

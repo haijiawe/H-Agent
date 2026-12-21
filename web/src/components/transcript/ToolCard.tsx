@@ -17,6 +17,7 @@ import { memo, useMemo, useState } from 'react';
 import type { ToolRow } from '../../state/transcript/rows';
 import type { ProcessDetail } from '../../state/preferences/preferences';
 import { t as ui } from '../../i18n';
+import { PluginSlot, usePluginContributions } from '../../plugins/runtime';
 
 
 export const COLLAPSED_LINES = 20;
@@ -224,6 +225,13 @@ export const ToolCard = memo(function ToolCard({
   // 一次之后就以读者的选择为准——包括把一个失败的卡片收起来。
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const toolViews = usePluginContributions('tool.call.toolview');
+  const customView = useMemo(() => {
+    const local = row.tool.includes('.') ? row.tool.slice(row.tool.lastIndexOf('.') + 1) : row.tool;
+    const localSep = row.tool.includes('__') ? row.tool.slice(row.tool.lastIndexOf('__') + 2) : local;
+    return toolViews.find((item) => item.tool === row.tool)
+      ?? toolViews.find((item) => item.tool === local || item.tool === localSep);
+  }, [toolViews, row.tool]);
   const verbose = detail === 'verbose';
   const args = useMemo(() => formatArgs(row.args), [row.args]);
   const hint = useMemo(() => argHint(row.args), [row.args]);
@@ -279,6 +287,25 @@ export const ToolCard = memo(function ToolCard({
 
       {open && (
         <div className="tool-card-body">
+          {customView !== undefined ? (
+            <PluginSlot
+              name="tool.call.toolview"
+              only={{ plugin: customView.plugin, id: customView.id }}
+              props={{
+                tool: row.tool,
+                arguments: row.args,
+                args: row.args,
+                output: row.output ?? '',
+                errorCode: row.errorCode,
+                done: row.done,
+                failed,
+                status: row.done ? (failed ? 'failed' : 'done') : 'running',
+                meta: row.meta,
+                row,
+              }}
+            />
+          ) : (
+            <>
           {args !== '' && (
             <details className="tool-section">
               <summary>{ui('ui.749d765242')}</summary>
@@ -307,6 +334,8 @@ export const ToolCard = memo(function ToolCard({
               <summary>{ui('ui.ee1790db12')}</summary>
               <pre className="mono tool-args">{formatArgs(row.meta)}</pre>
             </details>
+          )}
+            </>
           )}
         </div>
       )}
