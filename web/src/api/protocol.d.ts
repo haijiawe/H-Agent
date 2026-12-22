@@ -162,14 +162,6 @@ export interface PluginClient {
   css?: string;
 }
 
-/** One slash command contributed by a plugin. */
-export interface PluginCommandInfo {
-  name: string;
-  description?: string;
-  argumentHint?: string;
-  tool: string;
-}
-
 export interface PluginInfo {
   id: string;
   name: string;
@@ -180,12 +172,18 @@ export interface PluginInfo {
   version?: string;
   homepage?: string;
   tools?: string[];
-  /** Slash commands exposed by this plugin (imported external commands). */
   commands?: PluginCommandInfo[];
   permissions?: string[];
   ui?: PluginUi;
   client?: PluginClient;
   path?: string;
+}
+
+export interface PluginCommandInfo {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  tool: string;
 }
 
 export interface PluginCatalog {

@@ -601,3 +601,117 @@ export function apply(ctx: any) {
     drop(ptc_client);
     let _ = fs::remove_dir_all(&ptc_root);
 }
+
+#[test]
+fn imported_dsh_runtime_loads_tsx_without_local_transpiler() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-tsx");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/tsx-kit",
+          "version": "1.0.0",
+          "description": "TSX adapter kit",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.patch.yml"),
+        "- insert:\n    - id: tsx-entry\n      name: \"./lib/view.tsx\"\n",
+    );
+    write(
+        &source.join("lib/render.js"),
+        r#"export function render(node) {
+  if (node === null || node === undefined || node === false || node === true) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(render).join('');
+  const props = node.props || {};
+  const tag = String(node.type);
+  const attrs = ['id', 'data-kind', 'title', 'className']
+    .filter((key) => props[key] !== undefined)
+    .map((key) => `${key}=${props[key]}`)
+    .join(',');
+  return `<${tag}${attrs ? ' ' + attrs : ''}>${render(props.children)}</${tag}>`;
+}
+"#,
+    );
+    write(
+        &source.join("lib/view.tsx"),
+        r#"import { render } from './render.js';
+export const inject = ['tools'];
+export function apply(ctx: any) {
+  const items: string[] = ['a', 'b'];
+  const element = (
+    <section id="root" data-kind="tsx">
+      <header title="hi" />
+      {items.map((item) => <span className={item as string}>{item}</span>)}
+    </section>
+  );
+  ctx.tools.register({
+    name: 'tsx_ok',
+    description: 'TSX built-in transform',
+    parameters: { text: { type: 'string' } },
+    execute: async (args: { text: string }) => `${render(element as any)}:${args.text ?? ''}`,
+  });
+}
+"#,
+    );
+    let adapter = import_source(&source, &root, "tsx-kit");
+    let plugin_dir = adapter.parent().expect("plugin dir").to_path_buf();
+    assert!(
+        !plugin_dir.join("node_modules/typescript").exists()
+            && !plugin_dir.join("node_modules/esbuild").exists(),
+        "fixture must not carry a local transpiler"
+    );
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let call = client.request(
+        "tools/call",
+        json!({"name": "tsx_ok", "arguments": {"text": "done"}}),
+    );
+    assert_eq!(call["isError"], json!(false), "TSX call failed: {call}");
+    assert_eq!(
+        call["output"],
+        json!(
+            "<section id=root,data-kind=tsx><header title=hi></header><span className=a>a</span><span className=b>b</span></section>:done"
+        ),
+        "built-in TSX transform output: {call}"
+    );
+    drop(client);
+
+    // The legacy `module.register` loader thread shares the same TSX lowering
+    // path; exercise its load hook directly so the fallback cannot rot.
+    let probe = root.join("loader-probe.mjs");
+    write(
+        &probe,
+        r#"import { pathToFileURL } from 'node:url';
+const loader = await import(pathToFileURL(process.argv[2]).href);
+await loader.initialize({ parentURL: pathToFileURL(process.argv[2]).href });
+const result = await loader.load(
+  pathToFileURL(process.argv[3]).href,
+  {},
+  async () => ({ format: 'module', source: '' }),
+);
+const source = String(result.source ?? '');
+if (!source.includes('__h_jsx') || source.includes('<section')) {
+  throw new Error('legacy loader did not lower TSX: ' + source.slice(0, 160));
+}
+"#,
+    );
+    let probe_out = Command::new("node")
+        .arg(&probe)
+        .arg(plugin_dir.join("cordis_ts_loader.mjs"))
+        .arg(plugin_dir.join("lib/view.tsx"))
+        .output()
+        .expect("run loader probe");
+    assert!(
+        probe_out.status.success(),
+        "legacy loader probe failed: {}",
+        String::from_utf8_lossy(&probe_out.stderr)
+    );
+    let _ = fs::remove_dir_all(&root);
+}

@@ -56,7 +56,7 @@ describe('runSlash', () => {
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ name: 'fix', plugin: 'review-kit', tool: 'command_fix' });
-    const draft = externalCommandDraft(rows[0]);
+    const draft = externalCommandDraft(rows[0]!);
     expect(draft).toContain('review-kit.command_fix');
     expect(draft).toContain('[files...]');
     expect(draft.startsWith('/')).toBe(false);

@@ -352,4 +352,58 @@ mod tests {
         assert_eq!(result.code, "ptc_only");
         assert!(result.output.contains("run_script"));
     }
+
+    #[test]
+    fn ptc_only_tools_are_reachable_inside_run_script() {
+        use h_agent_tool::ptc::{install, RunScriptTool, SCRIPT_TOOL};
+        use std::time::Duration;
+
+        let script = RunScriptTool::new(8 * 1024 * 1024, Duration::from_secs(10));
+        let slot = script.slot();
+        let registry = Arc::new(Registry::new(vec![
+            Arc::new(Named("acme.native")) as Arc<dyn Tool>,
+            Arc::new(Named("acme.ptc")) as Arc<dyn Tool>,
+            Arc::new(script) as Arc<dyn Tool>,
+        ]));
+        let executor = Executor::new(
+            registry,
+            ExecutorOptions {
+                workspace: "/ws".to_string(),
+                ..ExecutorOptions::default()
+            },
+        );
+        install(&slot, Arc::new(executor.clone()));
+        let runner = ExecutorRunner {
+            executor,
+            auto_verify: None,
+            ptc_only: Arc::new(vec!["acme.ptc".to_string()]),
+        };
+        use h_agent_agent::ToolRunner;
+        let names: Vec<String> = runner.specs().into_iter().map(|spec| spec.name).collect();
+        assert_eq!(names, vec!["acme.native", SCRIPT_TOOL]);
+
+        // Direct invocation stays refused even though run_script is advertised.
+        let direct = runner
+            .run(h_agent_llm::ToolCall {
+                id: "c1".into(),
+                name: "acme.ptc".into(),
+                args: serde_json::json!({}),
+            })
+            .expect("run returns a tool result");
+        assert!(direct.is_error);
+        assert_eq!(direct.code, "ptc_only");
+
+        // The script runtime reaches the same tool through the executor registry.
+        let scripted = runner
+            .run(h_agent_llm::ToolCall {
+                id: "c2".into(),
+                name: SCRIPT_TOOL.into(),
+                args: serde_json::json!({
+                    "script": "tools[\"acme.ptc\"]({}).output"
+                }),
+            })
+            .expect("run_script returns a tool result");
+        assert!(!scripted.is_error, "script failed: {}", scripted.output);
+        assert_eq!(scripted.output, "ran");
+    }
 }

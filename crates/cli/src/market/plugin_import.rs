@@ -25,13 +25,16 @@
 //! Gemini `excludeTools` / MCP tool filters, and DSH Cordis runtime entries.
 //! Nothing in the source package is executed during import.
 //!
-//! Known boundaries: agent definitions are role guidance only (H-Agent cannot
-//! switch models per agent or isolate tools per role); DSH runtime is a
-//! compatibility subset, not the full service graph (only Node/JS modules are
-//! loadable — unbuilt TypeScript sources cannot run; unknown Cordis services
-//! may fail at runtime; `tools.restrict`/`presentAs` warn and do nothing;
-//! `ask` approvals are treated as deny); vendor commands are exposed through
-//! generated skills and plugin tools rather than a dedicated slash UI.
+//! DSH runtime is a compatibility subset, not the full service graph. Unbuilt
+//! `.ts/.mts/.cts` are stripped by Node 22.15+ (or by a plugin-local
+//! `typescript`/`esbuild` through the legacy `module.register` loader on Node
+//! 22.12–22.14); `.tsx` is lowered by the bundled JSX transform and prefers the
+//! plugin's own React runtime, falling back to plain element descriptors when
+//! none is installed. Unknown Cordis services degrade to inert proxies;
+//! `tools.restrict`, `presentAs` and `ask` approvals are enforced. Vendor
+//! commands get external slash-menu entries in the Web composer. Features that
+//! need in-process host semantics (missing modules, `!!js` config, `dsh.client`
+//! UI) remain `partial`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -46,6 +49,8 @@ use crate::configio;
 
 const ADAPTER_TEMPLATE: &str = include_str!("../../templates/plugin/compat_adapter.mjs");
 const DSH_RUNTIME_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_runtime.mjs");
+const DSH_TSX_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_tsx.mjs");
+const DSH_TS_LOADER_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_ts_loader.mjs");
 const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_tools.mjs");
 const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
 const DSH_SHIM_SCHEMASTERY: &str =
@@ -712,9 +717,15 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
             fs::write(&adapter, ADAPTER_TEMPLATE)
                 .map_err(|err| format!("write {}: {err}", adapter.display()))?;
             if !plan.dsh_runtime.is_empty() {
-                let runtime = staging.join("cordis_runtime.mjs");
-                fs::write(&runtime, DSH_RUNTIME_TEMPLATE)
-                    .map_err(|err| format!("write {}: {err}", runtime.display()))?;
+                for (name, body) in [
+                    ("cordis_runtime.mjs", DSH_RUNTIME_TEMPLATE),
+                    ("cordis_tsx.mjs", DSH_TSX_TEMPLATE),
+                    ("cordis_ts_loader.mjs", DSH_TS_LOADER_TEMPLATE),
+                ] {
+                    let path = staging.join(name);
+                    fs::write(&path, body)
+                        .map_err(|err| format!("write {}: {err}", path.display()))?;
+                }
                 write_dsh_shims(staging)?;
             }
         }
@@ -727,10 +738,44 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
 /// `node_modules` directories, so the original plugin files stay untouched.
 fn write_dsh_shims(staging: &Path) -> Result<(), String> {
     let root = staging.join("node_modules");
-    let files: [(&str, &str); 7] = [
+    let files: [(&str, &str); 8] = [
         ("@deepseek-ai/dsh-tools/index.mjs", DSH_SHIM_TOOLS),
         ("@deepseek-ai/cordis/index.mjs", DSH_SHIM_CORDIS),
         ("@deepseek-ai/schemastery/index.mjs", DSH_SHIM_SCHEMASTERY),
+        (
+            "@h-agent/cordis-jsx-runtime/index.mjs",
+            r#"// Lightweight automatic JSX runtime for imported .tsx plugins. Uses the
+// plugin's own React when it can resolve one; otherwise produces plain element
+// descriptors so the module still loads in an out-of-process host that does
+// not render React UI.
+let runtime = null;
+try {
+  const mod = await import('react/jsx-runtime');
+  if (mod && typeof mod.jsx === 'function') runtime = mod;
+  else if (mod && mod.default && typeof mod.default.jsx === 'function') runtime = mod.default;
+} catch (error) {
+  runtime = null;
+}
+function fallback(type, props, key) {
+  return { $$typeof: Symbol.for('h-agent.jsx'), type, props: props || {}, key: key === undefined ? null : key };
+}
+export const Fragment = runtime && runtime.Fragment ? runtime.Fragment : Symbol.for('h-agent.fragment');
+export function jsx(type, props, key) {
+  return runtime && typeof runtime.jsx === 'function' ? runtime.jsx(type, props, key) : fallback(type, props, key);
+}
+export function jsxs(type, props, key) {
+  return runtime && typeof runtime.jsxs === 'function' ? runtime.jsxs(type, props, key) : fallback(type, props, key);
+}
+export function createElement(type, props, ...children) {
+  if (runtime && typeof runtime.createElement === 'function') return runtime.createElement(type, props, ...children);
+  const merged = { ...(props || {}) };
+  if (children.length === 1) merged.children = children[0];
+  else if (children.length > 1) merged.children = children;
+  return fallback(type, merged, merged.key);
+}
+export default { Fragment, jsx, jsxs, createElement };
+"#,
+        ),
         (
             "cordis/index.mjs",
             "export * from '@deepseek-ai/cordis';\nexport { default } from '@deepseek-ai/cordis';\n",
@@ -759,6 +804,7 @@ fn write_dsh_shims(staging: &Path) -> Result<(), String> {
         "@deepseek-ai/schemastery/package.json",
         "cordis/package.json",
         "schemastery/package.json",
+        "@h-agent/cordis-jsx-runtime/package.json",
     ] {
         let path = root.join(relative);
         if path.exists() {

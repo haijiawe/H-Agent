@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { transformTsx } from './cordis_tsx.mjs';
 
 function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -317,9 +318,24 @@ async function installTypeScriptHook(warn) {
   }
   const strip = typeof moduleApi.stripTypeScriptTypes === 'function' ? moduleApi.stripTypeScriptTypes : null;
   if (typeof moduleApi.registerHooks !== 'function') {
+    // Older Node (22.12–22.14) has `module.register` but not `registerHooks`.
+    // Use a loader-thread hook so a plugin-local typescript/esbuild can still
+    // transpile sources, and so the same `.ts/.tsx` resolution rules apply.
+    if (typeof moduleApi.register === 'function' && (strip || (await loadOptionalTranspiler()))) {
+      try {
+        moduleApi.register(new URL('./cordis_ts_loader.mjs', import.meta.url), {
+          parentURL: import.meta.url,
+          data: { parentURL: import.meta.url },
+        });
+        return;
+      } catch (error) {
+        warn(`[dsh] could not register the TypeScript loader: ${error && error.message ? error.message : error}`);
+        return;
+      }
+    }
     warn(
       '[dsh] this Node.js runtime lacks module.registerHooks (Node 22.15+); ' +
-        'TypeScript sources need a build step or a newer Node',
+        'TypeScript sources need a build step, a newer Node, or a local typescript/esbuild dependency',
     );
     return;
   }
@@ -354,7 +370,17 @@ async function installTypeScriptHook(warn) {
         const source = readFileSync(new URL(url), 'utf8');
         const tsx = /\.tsx$/i.test(filePath);
         let transformed;
-        if (tsx || !strip) {
+        if (tsx && !fallback) {
+          // Built-in path: lower JSX to the automatic runtime, then let Node
+          // strip the TypeScript syntax that remains.
+          if (!strip) {
+            throw new Error(
+              `[dsh] cannot load ${filePath}: this Node.js runtime cannot strip TypeScript; ` +
+                'upgrade to Node 22.15+ or install typescript/esbuild in the plugin',
+            );
+          }
+          transformed = strip(transformTsx(source, filePath), { mode: 'transform' });
+        } else if (tsx || !strip) {
           if (!fallback) {
             throw new Error(
               `[dsh] cannot load ${filePath}: this Node.js runtime strips .ts/.mts/.cts only; ` +
