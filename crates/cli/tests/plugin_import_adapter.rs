@@ -994,6 +994,12 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
           anchor: React.createElement("span", null, "anchor")
         }, React.createElement(primitives.MenuItemButton, { onSelect: function () {} }, "Menu action")),
         React.createElement(primitives.Portal, { onKeyDownCapture: function () {} }, React.createElement("span", null, "portal child")),
+        React.createElement(primitives.Tooltip, { label: "Demo tip", shortcutKeys: ["Ctrl", "K"] }, React.createElement("span", null, "tip child")),
+        React.createElement(primitives.IconChevronDownOutlineRegular, { size: 12, className: "demo-icon" }),
+        React.createElement(primitives.PluginArtworkDefault, { size: 24 }),
+        React.createElement(primitives.IconUnknownFutureRegular, { size: 12 }),
+        React.createElement(primitives.IconLoadingOutlineRegular, { size: 12 }),
+        React.createElement(primitives.FishLogo, { size: 24 }),
         React.createElement(primitives.ShortcutKeys, { keys: ["Ctrl", "K"] }),
         React.createElement(primitives.ConnectionIndicator, { state: "disconnected", disconnectedLabel: "Offline" })
       );
@@ -1209,6 +1215,7 @@ for (const marker of [
   'dsh-shim-input', 'role="tablist"', 'aria-selected="true"', 'dsh-shim-dot',
   'dsh-shim-terminal', 'doc body', 'role="dialog"', 'modal body', 'modal footer',
   'role="menu"', 'role="menuitem"', 'Menu action', 'portal child', '<kbd', 'dsh-shim-connection',
+  '<svg', 'title="Demo tip · Ctrl+K"', 'demo-icon', 'dsh-shim-icon-spin',
 ]) {
   if (!settingsHtml.includes(marker)) throw new Error('primitives shim missing ' + marker + ': ' + settingsHtml);
 }

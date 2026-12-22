@@ -3013,7 +3013,14 @@ shim renders `Input`, `SegmentedTabs`, `StateDot`, `TerminalBlock`,
 `DetailDocument` (plus `detailDocumentState`/`useDetailDocumentLabels`),
 `Toast`, `Modal`, `Portal` (`useDocumentPortal` on slot props), `Menu`/
 `MenuItemButton`, `ConnectionIndicator`, `ShortcutKeys`, `Switch`/`Checkbox`
-and `Tag`/`Badge` as real interactive DOM instead of dropping them, and `remote.settings`
+and `Tag`/`Badge` as real interactive DOM instead of dropping them, `Icon*`/
+`PluginArtwork*`/`FishLogo` render as inline SVGs (known names get dedicated
+glyphs and unknown `Icon*` exports get a neutral glyph), `Tooltip` attaches a
+native `title` to its child, `useDismissOnOutsidePointer` dismisses on outside
+pointer input, `useModalLayer`/`closeTopModal`/`isBehindModal` maintain an
+overlay stack with Escape-to-close and focus restoration, `writeClipboard`
+writes via the Clipboard API with an `execCommand` fallback, and
+`focusWithoutRing` focuses without scrolling; `remote.settings`
 serves an `ui-settings` namespace view backed by page-local storage (with
 revisioned `mutate` and cross-plugin window events) while `openSettingsDocument`
 and unserved namespaces answer with structured refusals. Unbuilt TypeScript

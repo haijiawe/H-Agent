@@ -262,6 +262,12 @@ const BASE_THEME_CSS = `
 .dsh-shim-connection { padding: 4px 10px; border: 1px solid #dc2626; border-radius: 999px; background: transparent; color: #dc2626; font-size: 12px; cursor: pointer; }
 .dsh-shim-kbd-group { display: inline-flex; gap: 4px; }
 .dsh-shim-kbd { padding: 1px 5px; border: 1px solid var(--border, rgba(127, 127, 127, 0.35)); border-radius: 4px; font-size: 11px; font-family: inherit; }
+.dsh-shim-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; line-height: 0; vertical-align: middle; color: currentColor; }
+.dsh-shim-icon svg { display: block; }
+.dsh-shim-icon-spin svg { animation: dsh-shim-spin 1s linear infinite; }
+@keyframes dsh-shim-spin { to { transform: rotate(360deg); } }
+.dsh-shim-tooltip { display: inline-flex; }
+.dsh-shim-tooltip-label { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; }
 `;
 
 export async function activate(haCtx) {
@@ -277,6 +283,131 @@ export async function activate(haCtx) {
   };
   const cleanups = [];
   let disposed = false;
+
+  // Shared overlay layer stack for this adapter instance: primitives hooks and
+  // our shim Modal both register here so Escape/closeTopModal target the top
+  // overlay and `isBehindModal` can tell when a trigger sits behind it.
+  const modalStack = [];
+  const focusElement = (target) => {
+    const node = target && typeof target === 'object' && 'current' in target ? target.current : target;
+    if (!node || typeof node.focus !== 'function') return;
+    try {
+      node.focus({ preventScroll: true });
+    } catch {
+      try {
+        node.focus();
+      } catch {
+        // focus is best-effort
+      }
+    }
+  };
+  function useModalLayerImpl(ref, active, onClose) {
+    const onCloseRef = React.useRef(onClose);
+    onCloseRef.current = onClose;
+    React.useEffect(() => {
+      if (!active || typeof document === 'undefined') return undefined;
+      const element = ref && typeof ref === 'object' && 'current' in ref ? ref.current : ref;
+      const entry = {
+        element: element || null,
+        onClose: (event) => {
+          const callback = onCloseRef.current;
+          if (typeof callback === 'function') callback(event);
+        },
+      };
+      modalStack.push(entry);
+      const previous = document.activeElement;
+      if (entry.element && typeof entry.element.focus === 'function') focusElement(entry.element);
+      const onKeyDown = (event) => {
+        if (!event || event.key !== 'Escape') return;
+        if (modalStack[modalStack.length - 1] !== entry) return;
+        event.stopPropagation();
+        entry.onClose(event);
+      };
+      document.addEventListener('keydown', onKeyDown, true);
+      return () => {
+        document.removeEventListener('keydown', onKeyDown, true);
+        const index = modalStack.lastIndexOf(entry);
+        if (index >= 0) modalStack.splice(index, 1);
+        if (previous && typeof previous.focus === 'function') {
+          try {
+            previous.focus({ preventScroll: true });
+          } catch {
+            // element may have been detached
+          }
+        }
+      };
+    }, [active, ref]);
+  }
+  function closeTopModalImpl() {
+    const entry = modalStack[modalStack.length - 1];
+    if (!entry || typeof entry.onClose !== 'function') return false;
+    entry.onClose();
+    return true;
+  }
+  function isBehindModalImpl(target) {
+    if (modalStack.length === 0) return false;
+    const top = modalStack[modalStack.length - 1];
+    const element = top && top.element;
+    if (!element || !target) return false;
+    if (element === target) return false;
+    if (typeof element.contains === 'function' && element.contains(target)) return false;
+    return true;
+  }
+  function useDismissOnOutsidePointerImpl(ref, active, onDismiss, ...others) {
+    const dismissRef = React.useRef(onDismiss);
+    dismissRef.current = onDismiss;
+    React.useEffect(() => {
+      if (!active || typeof document === 'undefined') return undefined;
+      const refs = [ref, ...others];
+      const eventName =
+        typeof window !== 'undefined' && typeof window.PointerEvent === 'function'
+          ? 'pointerdown'
+          : 'mousedown';
+      const onPointerDown = (event) => {
+        const target = event && event.target;
+        for (const item of refs) {
+          const node = item && typeof item === 'object' && 'current' in item ? item.current : item;
+          if (node && typeof node.contains === 'function' && node.contains(target)) return;
+        }
+        const callback = dismissRef.current;
+        if (typeof callback === 'function') callback(event);
+      };
+      document.addEventListener(eventName, onPointerDown, true);
+      return () => document.removeEventListener(eventName, onPointerDown, true);
+    }, [active, ref]);
+  }
+  function writeClipboardImpl(value) {
+    const text = value === undefined || value === null ? '' : String(value);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(text).then(
+          () => true,
+          () => copyWithTextarea(text),
+        );
+      }
+    } catch {
+      // fall back to the selection-based copy below
+    }
+    return Promise.resolve(copyWithTextarea(text));
+  }
+  function copyWithTextarea(text) {
+    try {
+      if (typeof document === 'undefined') return false;
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      area.style.opacity = '0';
+      (document.body || document.documentElement).appendChild(area);
+      area.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      area.remove();
+      return !!ok;
+    } catch {
+      return false;
+    }
+  }
 
   const diagnostics = {
     package: DSH_PACKAGE_NAME,
@@ -411,9 +542,119 @@ export async function activate(haCtx) {
   // and make unknown icon/label exports harmless React components.
   const primitivesModule = (() => {
     const cache = new Map();
-    const passThrough = new Set(['Tooltip', 'Popover', 'HoverCard', 'Suspense', 'ErrorBoundary']);
+    const passThrough = new Set(['Popover', 'HoverCard', 'Suspense', 'ErrorBoundary']);
     const nullComponents = new Set(['Dropdown', 'Toaster', 'Select', 'Combobox']);
+    // Named DSH icon/artwork exports render as compact inline SVGs so icon-only
+    // buttons keep their affordance in H-Agent. Unknown Icon* exports still get
+    // a neutral glyph instead of collapsing to nothing.
+    const iconDefs = {
+      __fallback: { paths: ['M12 4l7 8-7 8-7-8z'] },
+      IconChevronDownOutlineRegular: { paths: ['M6 9l6 6 6-6'] },
+      IconChevronDownOutlineMedium: { paths: ['M6 9l6 6 6-6'] },
+      IconChevronUpOutlineRegular: { paths: ['M6 15l6-6 6 6'] },
+      IconChevronLeftOutlineMedium: { paths: ['M15 18l-6-6 6-6'] },
+      IconChevronLeftOutlineRegular: { paths: ['M15 18l-6-6 6-6'] },
+      IconChevronRightOutlineRegular: { paths: ['M9 6l6 6-6 6'] },
+      IconCheckOutlineRegular: { paths: ['M5 12.5l4.5 4.5L19 7'] },
+      IconCheckCircleFillRegular: {
+        paths: ['M21 12a9 9 0 11-18 0 9 9 0 0118 0', 'M8 12.5l2.8 2.8L16.5 9.5'],
+      },
+      IconCloseOutlineRegular: { paths: ['M6 6l12 12', 'M18 6L6 18'] },
+      IconCloseOutlineMedium: { paths: ['M6 6l12 12', 'M18 6L6 18'] },
+      IconDownloadOutlineRegular: { paths: ['M12 4v11', 'M7 11l5 5 5-5', 'M5 20h14'] },
+      IconInfoOutlineRegular: {
+        paths: ['M21 12a9 9 0 11-18 0 9 9 0 0118 0', 'M12 11v5', 'M12 7.5v.5'],
+      },
+      IconLoadingOutlineRegular: { spin: true, paths: ['M21 12a9 9 0 11-3-6.7'] },
+      IconPlusOutlineRegular: { paths: ['M12 5v14', 'M5 12h14'] },
+      IconRefreshOutlineRegular: { paths: ['M20 11a8 8 0 10-2.3 5.7', 'M20 4v7h-7'] },
+      IconTrashOutlineRegular: {
+        paths: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13', 'M10 11v6', 'M14 11v6'],
+      },
+      IconWarningOutlineRegular: { paths: ['M12 3l9.5 17h-19z', 'M12 9v5', 'M12 17.5v.5'] },
+      IconAppsAddOutlineRegular: {
+        paths: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M17 14v6', 'M14 17h6'],
+      },
+      IconArchiveOutlineMedium: { paths: ['M3 5h18v4H3z', 'M5 9v11h14V9', 'M10 13h4'] },
+      IconAgentPresetOutlineMedium: {
+        paths: ['M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z', 'M19 15l.8 1.8L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-1.2z'],
+      },
+      IconDataOutlineMedium: {
+        paths: [
+          'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z',
+          'M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6',
+          'M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
+        ],
+      },
+      IconNewChatOutlineRegular: { paths: ['M4 5h16v12H8l-4 4z', 'M12 8v6', 'M9 11h6'] },
+      IconNewChatOutlineMedium: { paths: ['M4 5h16v12H8l-4 4z', 'M12 8v6', 'M9 11h6'] },
+      IconPanelLeftOutlineRegular: { paths: ['M4 5h16v14H4z', 'M9 5v14'] },
+      IconPinFillRegular: {
+        fill: true,
+        paths: ['M9 3h6l-1 6 4 3v2h-5v7l-1 2-1-2v-7H6v-2l4-3z'],
+      },
+      IconPluginPinwheelOutlineRegular: {
+        paths: [
+          'M12 12c1-4 4-5 6-4-1 3-3 4-6 4z',
+          'M12 12c4 1 5 4 4 6-3-1-4-3-4-6z',
+          'M12 12c-1 4-4 5-6 4 1-3 3-4 6-4z',
+          'M12 12c-4-1-5-4-4-6 3 1 4 3 4 6z',
+        ],
+      },
+      IconRemoteConnectionOutlineMedium: { paths: ['M4 5h16v11H4z', 'M9 20h6', 'M12 16v4'] },
+      IconSettingsOutlineMedium: {
+        paths: [
+          'M12 8a4 4 0 100 8 4 4 0 000-8z',
+          'M12 3v3', 'M12 18v3', 'M3 12h3', 'M18 12h3',
+          'M5.6 5.6l2.1 2.1', 'M16.3 16.3l2.1 2.1', 'M18.4 5.6l-2.1 2.1', 'M7.7 16.3l-2.1 2.1',
+        ],
+      },
+      IconUserOutlineMedium: { paths: ['M12 12a4 4 0 100-8 4 4 0 000 8z', 'M4 21c0-4 3.6-7 8-7s8 3 8 7'] },
+      IconSearchOutlineRegular: { paths: ['M11 4a7 7 0 100 14 7 7 0 000-14z', 'M16.5 16.5L21 21'] },
+      PluginArtworkDefault: { paths: ['M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2z'] },
+      PluginArtworkLoop: { paths: ['M20 11a8 8 0 10-2.3 5.7', 'M20 4v7h-7', 'M4 13a8 8 0 002.3-5.7', 'M4 20v-7h7'] },
+      PluginArtworkSearch: { paths: ['M11 4a7 7 0 100 14 7 7 0 000-14z', 'M16.5 16.5L21 21'] },
+      PluginArtworkSubagent: {
+        paths: ['M7 8a3 3 0 100 6 3 3 0 000-6z', 'M17 10a3 3 0 100 6 3 3 0 000-6z', 'M10 11h4'],
+      },
+      PluginArtworkTerminal: { paths: ['M4 5h16v14H4z', 'M7 9l3 2.5L7 14', 'M12 14h5'] },
+      FishLogo: { paths: ['M3 12c4-4 9-5 14-2 2-1 3-2 4-4 0 3-1 5-3 6 2 1 3 3 3 6-1-2-2-3-4-4-5 3-10 2-14-2z', 'M7 11h.5'] },
+    };
     const makeComponent = (name) => {
+      const iconDef = iconDefs[name] || (/^Icon/.test(name) ? iconDefs.__fallback : null);
+      if (iconDef) {
+        const IconComponent = function DshShimIcon(props) {
+          const p = props || {};
+          const size = Number(p.size) || (/^PluginArtwork/.test(name) || name === 'FishLogo' ? 28 : 16);
+          return React.createElement(
+            'span',
+            {
+              className: ['dsh-shim-icon', iconDef.spin ? 'dsh-shim-icon-spin' : '', p.className || ''].filter(Boolean).join(' '),
+              'aria-hidden': p['aria-label'] ? undefined : 'true',
+              role: p['aria-label'] ? 'img' : undefined,
+              'aria-label': p['aria-label'],
+              style: p.style,
+            },
+            React.createElement(
+              'svg',
+              {
+                width: size,
+                height: size,
+                viewBox: '0 0 24 24',
+                fill: iconDef.fill ? 'currentColor' : 'none',
+                stroke: iconDef.fill ? 'none' : 'currentColor',
+                strokeWidth: iconDef.fill ? undefined : 1.8,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+                focusable: 'false',
+              },
+              (iconDef.paths || []).map((d, index) => React.createElement('path', { key: index, d })),
+            ),
+          );
+        };
+        IconComponent.displayName = name;
+        return IconComponent;
+      }
       const Component = function DshShimComponent(props) {
         const p = props || {};
         if (passThrough.has(name)) return p.children === undefined ? null : p.children;
@@ -465,14 +706,15 @@ export async function activate(haCtx) {
       return value;
     };
     const impl = {
-      useModalLayer: fn('useModalLayer'),
-      focusWithoutRing: fn('focusWithoutRing'),
-      writeClipboard: fn('writeClipboard', () => Promise.resolve(true)),
+      useModalLayer: useModalLayerImpl,
+      useDismissOnOutsidePointer: useDismissOnOutsidePointerImpl,
+      focusWithoutRing: (target) => focusElement(target),
+      writeClipboard: writeClipboardImpl,
       isDarwinDesktop: fn('isDarwinDesktop', () => false),
       isWindowsDesktop: fn('isWindowsDesktop', () => false),
-      isBehindModal: fn('isBehindModal', () => false),
+      isBehindModal: isBehindModalImpl,
       pointerModality: fn('pointerModality', () => 'pointer'),
-      closeTopModal: fn('closeTopModal', () => true),
+      closeTopModal: closeTopModalImpl,
       cx: (...parts) => parts.filter(Boolean).join(' '),
       clsx: (...parts) => parts.filter(Boolean).join(' '),
       useDetailDocumentLabels: (labels) => ({
@@ -647,6 +889,30 @@ export async function activate(haCtx) {
           React.createElement('span', null, String(p.text)),
         );
       },
+      Tooltip: function DshShimTooltip(props) {
+        const p = props || {};
+        if (p.disabled) return p.children === undefined ? null : p.children;
+        const label = p.label === undefined || p.label === null ? '' : String(p.label);
+        const keys = Array.isArray(p.shortcutKeys)
+          ? p.shortcutKeys.filter((key) => key !== undefined && key !== null && key !== '').map(String).join('+')
+          : '';
+        const title = [label, keys].filter(Boolean).join(' · ');
+        if (!title) return p.children === undefined ? null : p.children;
+        if (React.isValidElement && React.isValidElement(p.children)) {
+          const existing = p.children.props && p.children.props.title;
+          if (existing) return p.children;
+          try {
+            return React.cloneElement(p.children, { title });
+          } catch {
+            // fall through to a wrapper
+          }
+        }
+        return React.createElement(
+          'span',
+          { className: ['dsh-shim-tooltip', 'dsh-shim-tooltip-label', p.className || ''].filter(Boolean).join(' '), title },
+          p.children,
+        );
+      },
       Portal: function DshShimPortal(props) {
         const p = props || {};
         return React.createElement(
@@ -663,7 +929,10 @@ export async function activate(haCtx) {
       },
       Modal: function DshShimModal(props) {
         const p = props || {};
-        if (p.open === false) return null;
+        const open = p.open !== false;
+        const panelRef = React.useRef(null);
+        useModalLayerImpl(panelRef, open, p.onClose);
+        if (!open) return null;
         return React.createElement(
           'div',
           {
@@ -676,6 +945,8 @@ export async function activate(haCtx) {
           React.createElement(
             'div',
             {
+              ref: panelRef,
+              tabIndex: -1,
               className: ['dsh-shim-modal', p.className || ''].filter(Boolean).join(' '),
               role: 'dialog',
               'aria-modal': 'true',
