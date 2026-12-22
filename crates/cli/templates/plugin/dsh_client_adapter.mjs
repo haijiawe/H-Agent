@@ -44,16 +44,23 @@ const DIRECT_DSH_SLOTS = {
   'plugins.detail.section': 'plugins.item',
 };
 
-// DSH shell/owner slots: registered by DSH's own chrome (sidebar and panel
-// frames) and only meaningful to DSH's internal renderSlot tree. They stay in
-// the local registry so the chrome still renders, but are not gaps in the
-// H-Agent slot map and are reported separately from unmappedSlots.
+// DSH shell/owner slots: registered by DSH's own chrome (sidebar, panel frames,
+// settings modal) and only meaningful to the upstream package's internal
+// renderSlot tree. They stay in the local registry so those components still
+// render, but are not gaps in the H-Agent slot map and are reported separately
+// from unmappedSlots.
 const STRUCTURAL_DSH_SLOTS = new Set([
   'sidebar',
   'sidebar.panel.icon',
+  'sidebar.panel.trailing',
   'sidebar.panellist.trailing',
   'main.panel',
   'root',
+  'settings.trigger',
+  'settings.header',
+  'settings.action',
+  'settings.close',
+  'settings.section.view',
 ]);
 
 const BASE_THEME_CSS = `

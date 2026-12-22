@@ -1396,6 +1396,9 @@ export async function apply(ctx) {
   ctx.slots.register({ name: "conversation.input.right", id: "esm-composer" }, () => null);
   ctx.slots.register({ name: "sidebar", id: "shell" }, () => null);
   ctx.slots.register({ name: "sidebar.panel.icon", id: "panel-icon" }, () => null);
+  ctx.slots.register({ name: "sidebar.panel.trailing", id: "panel-trailing" }, () => null);
+  ctx.slots.register({ name: "settings.trigger", id: "settings-trigger" }, () => null);
+  ctx.slots.register({ name: "settings.section.view", id: "settings-section" }, () => null);
   const remote = ctx.remote;
   const bundles = await remote.pluginManager.listBundles({});
   if (!bundles.ok || bundles.value.length !== 1 || bundles.value[0].name !== "dsh-ui") {
@@ -1770,7 +1773,8 @@ if (!headChildren.some((node) => node.tagName === 'STYLE' && String(node.textCon
 const diagnostics = globalThis.__H_AGENT_DSH_CLIENT__ && globalThis.__H_AGENT_DSH_CLIENT__['@test/esm-ui'];
 if (!diagnostics) throw new Error('DSH client diagnostics were not published');
 if (diagnostics.unmappedSlots.includes('sidebar') || diagnostics.unmappedSlots.includes('sidebar.panel.icon')) throw new Error('structural slots leaked into unmappedSlots: ' + JSON.stringify(diagnostics.unmappedSlots));
-if (!diagnostics.structuralSlots.includes('sidebar') || !diagnostics.structuralSlots.includes('sidebar.panel.icon')) throw new Error('structural slots not recorded: ' + JSON.stringify(diagnostics.structuralSlots));
+if (diagnostics.unmappedSlots.includes('sidebar.panel.trailing') || diagnostics.unmappedSlots.includes('settings.trigger') || diagnostics.unmappedSlots.includes('settings.section.view')) throw new Error('upstream owner slots leaked into unmappedSlots: ' + JSON.stringify(diagnostics.unmappedSlots));
+if (!diagnostics.structuralSlots.includes('sidebar') || !diagnostics.structuralSlots.includes('sidebar.panel.icon') || !diagnostics.structuralSlots.includes('sidebar.panel.trailing') || !diagnostics.structuralSlots.includes('settings.trigger') || !diagnostics.structuralSlots.includes('settings.section.view')) throw new Error('structural slots not recorded: ' + JSON.stringify(diagnostics.structuralSlots));
 if (!diagnostics.inertServices.includes('mysteryService')) throw new Error('inert host service not recorded: ' + JSON.stringify(diagnostics.inertServices));
 if (diagnostics.inertServices.includes('modules') || diagnostics.inertServices.includes('configForms')) throw new Error('bridged services were reported inert: ' + JSON.stringify(diagnostics.inertServices));
 if (diagnostics.inertServices.includes('inputActions')) throw new Error('unused standard slot prop was reported inert: ' + JSON.stringify(diagnostics.inertServices));
