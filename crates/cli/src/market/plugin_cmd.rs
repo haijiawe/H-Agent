@@ -1752,6 +1752,7 @@ mod tests {
         let specs = vec![h_agent_plugin::ToolSpec {
             name: "hello".to_string(),
             description: "greets a caller".to_string(),
+            presentation: None,
             schema: serde_json::json!({
                 "type": "object",
                 "properties": {"name": {"type": "string"}},

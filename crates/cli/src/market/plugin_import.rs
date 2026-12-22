@@ -2573,6 +2573,8 @@ fn package_entry_file(package_dir: &Path, package: &Value) -> Option<PathBuf> {
         "index.cjs",
         "index.ts",
         "index.mts",
+        "index.cts",
+        "index.tsx",
     ] {
         let path = package_dir.join(fallback);
         if path.is_file() {
@@ -2620,6 +2622,8 @@ fn resolve_file_candidate(path: &Path) -> Option<PathBuf> {
             "index.cjs",
             "index.ts",
             "index.mts",
+            "index.cts",
+            "index.tsx",
         ] {
             let candidate = path.join(fallback);
             if candidate.is_file() {
@@ -2629,7 +2633,7 @@ fn resolve_file_candidate(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let raw = path.as_os_str();
-    for extension in ["js", "mjs", "cjs", "ts", "mts"] {
+    for extension in ["js", "mjs", "cjs", "ts", "mts", "cts", "tsx"] {
         let mut candidate = raw.to_os_string();
         candidate.push(".");
         candidate.push(extension);

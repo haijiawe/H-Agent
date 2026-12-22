@@ -186,6 +186,11 @@ pub struct ToolSpec {
     pub description: String,
     #[serde(default = "empty_schema")]
     pub schema: Value,
+    /// Optional presentation hint: `ptc` tools are hidden from the native tool
+    /// array (only callable from `run_script`), `both` stays visible natively
+    /// too. Absent/native means the historical native advertisement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<String>,
 }
 
 fn empty_schema() -> Value {

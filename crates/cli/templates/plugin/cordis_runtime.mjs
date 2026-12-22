@@ -245,6 +245,66 @@ function normalizeRestriction(filter) {
 }
 
 let tsHookInstalled = false;
+let optionalTranspiler;
+async function loadOptionalTranspiler() {
+  if (optionalTranspiler !== undefined) return optionalTranspiler;
+  optionalTranspiler = null;
+  try {
+    const mod = await import('typescript');
+    const ts = mod.default || mod;
+    if (ts && typeof ts.transpileModule === 'function') {
+      optionalTranspiler = (source, filePath, tsx) => {
+        const out = ts.transpileModule(source, {
+          fileName: filePath,
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+            jsx: tsx ? ts.JsxEmit.ReactJSX : ts.JsxEmit.None,
+            inlineSourceMap: false,
+          },
+        });
+        return out.outputText;
+      };
+      return optionalTranspiler;
+    }
+  } catch (error) {
+    // optional peer dependency: fall through to esbuild
+  }
+  try {
+    const mod = await import('esbuild');
+    const esbuild = mod.default || mod;
+    if (esbuild && typeof esbuild.transformSync === 'function') {
+      optionalTranspiler = (source, filePath) => {
+        const out = esbuild.transformSync(source, {
+          loader: /\.tsx$/i.test(filePath) ? 'tsx' : 'ts',
+          format: 'esm',
+          target: 'es2022',
+          sourcefile: filePath,
+        });
+        return out.code;
+      };
+      return optionalTranspiler;
+    }
+  } catch (error) {
+    // no optional transpiler; built-in stripping still covers .ts/.mts/.cts
+  }
+  return optionalTranspiler;
+}
+
+function isTypeScriptFile(url) {
+  return typeof url === 'string' && url.startsWith('file:') && /\.(ts|mts|cts|tsx)$/.test(new URL(url).pathname);
+}
+
+function rewriteTsSpecifier(specifier) {
+  if (/\.jsx?$/i.test(specifier)) {
+    return [specifier.replace(/\.jsx$/i, '.tsx'), specifier.replace(/\.js$/i, '.ts'), specifier.replace(/\.js$/i, '.mts')];
+  }
+  if (extname(specifier) === '') {
+    return [specifier, `${specifier}.ts`, `${specifier}.mts`, `${specifier}.tsx`, `${specifier}.cts`];
+  }
+  return [];
+}
+
 async function installTypeScriptHook(warn) {
   if (tsHookInstalled) return;
   tsHookInstalled = true;
@@ -255,8 +315,20 @@ async function installTypeScriptHook(warn) {
     warn('[dsh] node:module is unavailable; TypeScript plugin sources cannot be loaded');
     return;
   }
-  if (typeof moduleApi.registerHooks !== 'function' || typeof moduleApi.stripTypeScriptTypes !== 'function') {
-    warn('[dsh] this Node.js runtime lacks module.registerHooks/stripTypeScriptTypes; TypeScript sources need a build step');
+  const strip = typeof moduleApi.stripTypeScriptTypes === 'function' ? moduleApi.stripTypeScriptTypes : null;
+  if (typeof moduleApi.registerHooks !== 'function') {
+    warn(
+      '[dsh] this Node.js runtime lacks module.registerHooks (Node 22.15+); ' +
+        'TypeScript sources need a build step or a newer Node',
+    );
+    return;
+  }
+  const fallback = await loadOptionalTranspiler();
+  if (!strip && !fallback) {
+    warn(
+      '[dsh] this Node.js runtime lacks module.stripTypeScriptTypes and no typescript/esbuild package is installed; ' +
+        'TypeScript sources need a build step, a newer Node, or a local typescript/esbuild dependency',
+    );
     return;
   }
   moduleApi.registerHooks({
@@ -265,13 +337,7 @@ async function installTypeScriptHook(warn) {
         return nextResolve(specifier, context);
       } catch (error) {
         if (typeof specifier === 'string' && (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:'))) {
-          const attempts = [];
-          if (/\.js$/.test(specifier)) {
-            attempts.push(specifier.replace(/\.js$/, '.ts'), specifier.replace(/\.js$/, '.mts'));
-          } else if (extname(specifier) === '') {
-            attempts.push(`${specifier}.ts`, `${specifier}.mts`);
-          }
-          for (const attempt of attempts) {
+          for (const attempt of rewriteTsSpecifier(specifier)) {
             try {
               return nextResolve(attempt, context);
             } catch (inner) {
@@ -283,10 +349,38 @@ async function installTypeScriptHook(warn) {
       }
     },
     load(url, context, nextLoad) {
-      if (typeof url === 'string' && url.startsWith('file:') && /\.(ts|mts)$/.test(new URL(url).pathname)) {
+      if (isTypeScriptFile(url)) {
+        const filePath = new URL(url).pathname;
         const source = readFileSync(new URL(url), 'utf8');
-        const transformed = moduleApi.stripTypeScriptTypes(source, { mode: 'transform' });
-        return { format: 'module', source: transformed, shortCircuit: true };
+        const tsx = /\.tsx$/i.test(filePath);
+        let transformed;
+        if (tsx || !strip) {
+          if (!fallback) {
+            throw new Error(
+              `[dsh] cannot load ${filePath}: this Node.js runtime strips .ts/.mts/.cts only; ` +
+                'install typescript or esbuild in the plugin (or pre-build .tsx)',
+            );
+          }
+          transformed = fallback(source, filePath, tsx);
+        } else {
+          try {
+            transformed = strip(source, { mode: 'transform' });
+          } catch (error) {
+            if (/\.ts$/i.test(filePath) && /[<>]/.test(source) && fallback) {
+              transformed = fallback(source, filePath, true);
+            } else {
+              throw error;
+            }
+          }
+        }
+        let format = 'module';
+        if (/\.cts$/i.test(filePath) && !/\b(?:import|export)\b/.test(source)) {
+          transformed = fallback
+            ? fallback(source, filePath, false)
+            : strip(source, { mode: 'transform' });
+          format = 'commonjs';
+        }
+        return { format, source: transformed, shortCircuit: true };
       }
       return nextLoad(url, context);
     },
@@ -555,12 +649,6 @@ export async function startCordis({ root, entries, log }) {
             throw new Error(`ctx.tools.presentAs was already called in the same scope (entry ${entryId})`);
           }
           presentationModes.set(entryId, mode);
-          if (mode === 'ptc') {
-            warn(
-              `[dsh:${entryId}] ctx.tools.presentAs("ptc") was requested; H-Agent's plugin protocol ` +
-                'presents plugin tools natively, so the model still sees native schemas',
-            );
-          }
           return () => {
             if (presentationModes.get(entryId) === mode) presentationModes.delete(entryId);
           };
@@ -906,11 +994,16 @@ export async function startCordis({ root, entries, log }) {
     tools: () =>
       [...tools.values()]
         .filter((tool) => isToolVisible(tool.name).visible)
-        .map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        })),
+        .map((tool) => {
+          const row = {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          };
+          const mode = presentationModes.get(tool.entryId);
+          if (mode === 'ptc' || mode === 'both') row.presentation = mode;
+          return row;
+        }),
     async invoke(name, args) {
       const visibility = isToolVisible(name);
       if (!visibility.visible) {

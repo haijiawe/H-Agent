@@ -3434,6 +3434,7 @@ fn an_edit_with_a_manifest_pastes_the_verify_output() {
             },
         ),
         auto_verify: Some("test".to_owned()),
+        ptc_only: Arc::new(Vec::new()),
     };
 
     let result = h_agent_agent::ToolRunner::run(

@@ -65,6 +65,8 @@ pub struct PluginTool {
     /// Precomputed: the loop asks for the spec on every request and a plugin
     /// must not be asked again for a description it already gave.
     spec: ToolSpec,
+    /// Presentation hint from the plugin host (`ptc` hides native schema).
+    presentation: Option<String>,
     limits: Limits,
 }
 
@@ -76,6 +78,19 @@ impl PluginTool {
         spec: ToolSpec,
         limits: Limits,
     ) -> Self {
+        Self::new_with_presentation(host, plugin, tool, spec, None, limits)
+    }
+
+    /// Same as [`PluginTool::new`], carrying the protocol's optional
+    /// `presentation` hint (`ptc` hides the native schema; `both`/native keep it).
+    pub fn new_with_presentation(
+        host: Arc<h_agent_plugin::Host>,
+        plugin: impl Into<String>,
+        tool: impl Into<String>,
+        spec: ToolSpec,
+        presentation: Option<String>,
+        limits: Limits,
+    ) -> Self {
         let plugin = plugin.into();
         let tool = tool.into();
         let name = format!("{plugin}{}{tool}", PLUGIN_NAME_SEPARATOR);
@@ -85,8 +100,14 @@ impl PluginTool {
             tool,
             name,
             spec,
+            presentation,
             limits,
         }
+    }
+
+    /// The protocol's presentation hint, when the plugin declared one.
+    pub fn presentation(&self) -> Option<&str> {
+        self.presentation.as_deref()
     }
 
     /// `<plugin>.<tool>`.

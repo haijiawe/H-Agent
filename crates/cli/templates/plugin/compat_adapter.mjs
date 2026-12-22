@@ -714,11 +714,15 @@ function listTools() {
   if (dshRuntime) {
     for (const tool of dshRuntime.tools()) {
       if (!tools.some((existing) => existing.name === tool.name)) {
-        tools.push({
+        const row = {
           name: tool.name,
           description: tool.description,
           schema: tool.inputSchema || tool.schema || { type: 'object', properties: {} },
-        });
+        };
+        if (tool.presentation === 'ptc' || tool.presentation === 'both') {
+          row.presentation = tool.presentation;
+        }
+        tools.push(row);
       }
     }
   }

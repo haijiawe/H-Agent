@@ -71,11 +71,19 @@ pub(super) struct ExecutorRunner {
     /// `ToolRunner::auto_verify` and runs it only when the child's filtered tool
     /// list also advertises `verify`.
     pub(super) auto_verify: Option<String>,
+    /// Plugin tools presented as `ptc`-only: omitted from the advertised array
+    /// and refused on direct calls; `run_script` still reaches them through the
+    /// executor's own registry.
+    pub(super) ptc_only: Arc<Vec<String>>,
 }
 
 impl h_agent_agent::ToolRunner for ExecutorRunner {
     fn specs(&self) -> Vec<ToolSpec> {
-        self.executor.specs()
+        let mut specs = self.executor.specs();
+        if !self.ptc_only.is_empty() {
+            specs.retain(|spec| !self.ptc_only.iter().any(|name| name == &spec.name));
+        }
+        specs
     }
 
     fn parallel_safe(&self, name: &str) -> bool {
@@ -100,10 +108,14 @@ impl h_agent_agent::ToolRunner for ExecutorRunner {
         Some(Arc::new(ExecutorRunner {
             executor: wrapped,
             auto_verify: self.auto_verify.clone(),
+            ptc_only: Arc::clone(&self.ptc_only),
         }))
     }
 
     fn run(&self, call: h_agent_llm::ToolCall) -> h_agent_core::Result<h_agent_agent::ToolResult> {
+        if let Some(refused) = self.refuse_ptc_only(&call.name) {
+            return Ok(refused);
+        }
         let input = Call::from_tool_call(&call, self.executor.workspace());
         let mut out = self.executor.run(input);
         self.verify_after_edit(&call, &mut out);
@@ -118,7 +130,10 @@ impl h_agent_agent::ToolRunner for ExecutorRunner {
         // A batch group is read-only by construction, but this adapter owns the
         // auto-verify behaviour, so a single call or a group containing an edit
         // goes through `run` and cannot skip it.
-        if calls.len() <= 1 || calls.iter().any(|call| is_edit_tool(&call.name)) {
+        if calls.len() <= 1
+            || calls.iter().any(|call| is_edit_tool(&call.name))
+            || calls.iter().any(|call| self.is_ptc_only(&call.name))
+        {
             return calls.iter().cloned().map(|call| self.run(call)).collect();
         }
         let inputs = calls
@@ -137,6 +152,9 @@ impl h_agent_agent::ToolRunner for ExecutorRunner {
         call: h_agent_llm::ToolCall,
         workspace: &str,
     ) -> h_agent_core::Result<h_agent_agent::ToolResult> {
+        if let Some(refused) = self.refuse_ptc_only(&call.name) {
+            return Ok(refused);
+        }
         let input = Call::from_tool_call(&call, workspace);
         Ok(agent_result(
             self.executor
@@ -151,6 +169,9 @@ impl h_agent_agent::ToolRunner for ExecutorRunner {
         workspace: &str,
         approved_escalation: bool,
     ) -> h_agent_core::Result<h_agent_agent::ToolResult> {
+        if let Some(refused) = self.refuse_ptc_only(&call.name) {
+            return Ok(refused);
+        }
         let input = Call::from_tool_call(&call, workspace);
         let executor = self.executor.with_workspace(workspace.to_string());
         let executor = if approved_escalation {
@@ -163,6 +184,24 @@ impl h_agent_agent::ToolRunner for ExecutorRunner {
 }
 
 impl ExecutorRunner {
+    fn is_ptc_only(&self, name: &str) -> bool {
+        self.ptc_only.iter().any(|hidden| hidden == name)
+    }
+
+    fn refuse_ptc_only(&self, name: &str) -> Option<AgentToolResult> {
+        if !self.is_ptc_only(name) {
+            return None;
+        }
+        Some(AgentToolResult {
+            output: format!(
+                "tool {name} is presented as PTC-only; call it inside run_script as tools.{name}(args)"
+            ),
+            is_error: true,
+            code: "ptc_only".to_string(),
+            ..AgentToolResult::default()
+        })
+    }
+
     /// Run `verify` after a successful edit and fold the answer into the result.
     ///
     /// This is the behaviour `chat` has always had, moved here so a façade host
@@ -262,5 +301,55 @@ pub(super) fn agent_result(out: h_agent_tool::Result) -> h_agent_agent::ToolResu
             Some(Value::Object(out.meta))
         },
         parts: out.parts,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use h_agent_llm::ToolSpec as LlmSpec;
+    use h_agent_tool::{ExecutorOptions, Result as ToolResult, Tool};
+
+    struct Named(&'static str);
+
+    impl Tool for Named {
+        fn spec(&self) -> LlmSpec {
+            LlmSpec::of(self.0, "test tool")
+        }
+
+        fn call(&self, _call: Call) -> ToolResult {
+            ToolResult::ok("ran")
+        }
+    }
+
+    #[test]
+    fn ptc_only_tools_are_hidden_from_specs_and_refused_directly() {
+        let registry = Arc::new(Registry::new(vec![
+            Arc::new(Named("acme.native")) as Arc<dyn Tool>,
+            Arc::new(Named("acme.ptc")) as Arc<dyn Tool>,
+        ]));
+        let runner = ExecutorRunner {
+            executor: Executor::new(
+                registry,
+                ExecutorOptions {
+                    workspace: "/ws".to_string(),
+                    ..ExecutorOptions::default()
+                },
+            ),
+            auto_verify: None,
+            ptc_only: Arc::new(vec!["acme.ptc".to_string()]),
+        };
+        use h_agent_agent::ToolRunner;
+        let names: Vec<String> = runner.specs().into_iter().map(|spec| spec.name).collect();
+        assert_eq!(names, vec!["acme.native"]);
+        let call = h_agent_llm::ToolCall {
+            id: "c1".into(),
+            name: "acme.ptc".into(),
+            args: serde_json::json!({}),
+        };
+        let result = runner.run(call).expect("run returns a tool result");
+        assert!(result.is_error);
+        assert_eq!(result.code, "ptc_only");
+        assert!(result.output.contains("run_script"));
     }
 }

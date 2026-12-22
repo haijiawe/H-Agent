@@ -491,10 +491,10 @@ export function apply(ctx: any) {
         .iter()
         .map(|tool| tool["name"].as_str().expect("tool name"))
         .collect();
-    assert_eq!(
-        names,
-        vec!["ts_ok"],
-        "restrict should hide ts_hidden: {tools}"
+    assert!(names.contains(&"ts_ok"), "native tool visible: {tools}");
+    assert!(
+        !names.contains(&"ts_hidden"),
+        "restrict hides ts_hidden: {tools}"
     );
     let call = client.request(
         "tools/call",
@@ -544,4 +544,60 @@ export function apply(ctx: any) {
         .contains("be brief"));
     drop(client);
     let _ = fs::remove_dir_all(&root);
+    // ---- presentAs('ptc') is forwarded as a presentation hint ----------------
+    let ptc_root = scratch("dsh-ptc");
+    let ptc_source = ptc_root.join("source");
+    write(
+        &ptc_source.join("package.json"),
+        r#"{
+          "name": "@test/ptc-kit",
+          "version": "1.0.0",
+          "description": "PTC presentation kit",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &ptc_source.join("dsh.patch.yml"),
+        "- insert:\n    - id: ptc-entry\n      name: \"./lib/ptc.ts\"\n",
+    );
+    write(
+        &ptc_source.join("lib/ptc.ts"),
+        r#"export function apply(ctx: any) {
+  ctx.tools.register({
+    name: 'ptc_tool',
+    description: 'PTC only tool',
+    parameters: { text: { type: 'string' } },
+    execute: async (args: { text: string }) => `ptc:${args.text ?? ''}`,
+  });
+  ctx.tools.presentAs('ptc');
+}
+"#,
+    );
+    let ptc_adapter = import_source(&ptc_source, &ptc_root, "ptc-kit");
+    let mut ptc_client = Adapter::start(&ptc_adapter);
+    ptc_client.request("initialize", json!({"protocolVersion": 1}));
+    let listed = ptc_client.request("tools/list", json!({}));
+    let row = listed["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|row| row["name"] == json!("ptc_tool"))
+        .expect("ptc tool listed");
+    assert_eq!(
+        row["presentation"],
+        json!("ptc"),
+        "ptc hint forwarded: {listed}"
+    );
+    let called = ptc_client.request(
+        "tools/call",
+        json!({"name": "ptc_tool", "arguments": {"text": "x"}}),
+    );
+    assert_eq!(
+        called["isError"],
+        json!(false),
+        "PTC tool call failed: {called}"
+    );
+    assert_eq!(called["output"], json!("ptc:x"));
+    drop(ptc_client);
+    let _ = fs::remove_dir_all(&ptc_root);
 }

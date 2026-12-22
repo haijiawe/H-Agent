@@ -268,6 +268,9 @@ pub struct WiredTools {
     /// `run_script` advertised, every other allowed tool reachable from inside
     /// a script. Computed once at build from `ptc.enabled && ptc.root`.
     ptc_root: bool,
+    /// Tools a plugin presented as `ptc`-only: hidden from the native schema
+    /// array and refused on direct calls, still reachable inside `run_script`.
+    ptc_only: Vec<String>,
     /// `tools.spillBytes` / `tools.spillPreviewBytes` resolved at build time.
     spill_bytes: usize,
     spill_preview_bytes: usize,
@@ -340,6 +343,7 @@ impl WiredTools {
         let base: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
             executor: self.executor(),
             auto_verify: self.auto_verify.clone(),
+            ptc_only: Arc::new(self.ptc_only.clone()),
         });
         if self.ptc_root {
             return match h_agent_agent::ptc_root::PtcRootRunner::new(base) {
@@ -871,6 +875,7 @@ type PluginRegistration = (
     h_agent_agent::Hooks,
     Vec<String>,
     String,
+    Vec<String>,
 );
 
 fn register_plugins(
@@ -890,6 +895,7 @@ fn register_plugins(
     let mut plugin_hooks = h_agent_agent::Hooks::none();
     let mut mode_tools: Vec<String> = Vec::new();
     let mut plugin_prompt = String::new();
+    let mut ptc_only: Vec<String> = Vec::new();
     let mode_external: Vec<&str> = options
         .workbench
         .map(|pack| pack.external_plugins())
@@ -1064,6 +1070,10 @@ fn register_plugins(
             if mode_external.iter().any(|wanted| *wanted == plugin) {
                 mode_tools.push(name.clone());
             }
+            let presentation = spec.presentation.clone();
+            if presentation.as_deref() == Some("ptc") {
+                ptc_only.push(name.clone());
+            }
             // `h_agent_plugin::ToolSpec` is the plugin's own copy of the shape (the
             // plugin crate does not depend on the LLM crate), so the host's answer
             // is translated here rather than made to share a type.
@@ -1077,11 +1087,12 @@ fn register_plugins(
                         .expect("the empty schema is a constant")
                 },
             };
-            let tool = bridges::PluginTool::new(
+            let tool = bridges::PluginTool::new_with_presentation(
                 Arc::clone(&host),
                 plugin.clone(),
                 remote,
                 spec,
+                presentation,
                 options.limits,
             );
             // Plugin tools ask every time, for the reason MCP tools do: the
@@ -1091,7 +1102,13 @@ fn register_plugins(
         plugin_host = Some(host);
     }
 
-    Ok((plugin_host, plugin_hooks, mode_tools, plugin_prompt))
+    Ok((
+        plugin_host,
+        plugin_hooks,
+        mode_tools,
+        plugin_prompt,
+        ptc_only,
+    ))
 }
 
 /// Builds the full tool set for one command.
@@ -1785,6 +1802,7 @@ fn subagent_options(
             },
         ),
         auto_verify,
+        ptc_only: Arc::new(Vec::new()),
     });
     let mut sub = h_agent_subagent::Options::new(
         Arc::clone(&options.provider),
@@ -2061,7 +2079,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         &shared_bridge_rules,
         &logger,
     );
-    let (plugin_host, plugin_hooks, mode_plugin_tools, plugin_prompt) = register_plugins(
+    let (plugin_host, plugin_hooks, mode_plugin_tools, plugin_prompt, ptc_only) = register_plugins(
         &options,
         &registry,
         &mut bridge_rules,
@@ -2208,6 +2226,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         workbench_prompt,
         plugin_prompt,
         ptc_root,
+        ptc_only,
         spill_bytes: options.cfg.tools.spill_bytes,
         spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
     })
@@ -2262,6 +2281,7 @@ fn build_worker_runner(
             },
         ),
         auto_verify,
+        ptc_only: Arc::new(Vec::new()),
     });
     let mut sub = h_agent_subagent::Options::new(
         Arc::clone(&options.provider),
