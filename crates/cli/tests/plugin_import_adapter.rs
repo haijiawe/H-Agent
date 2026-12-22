@@ -1298,12 +1298,21 @@ fn imported_dsh_client_esm_bundle_mounts_and_unmounts() {
     );
     write(&source.join("lib/index.js"), "export function apply() {}\n");
     write(
+        &source.join("lib/chunk.js"),
+        "export const accent = 'rgb(7,8,9)';\n",
+    );
+    write(&source.join("lib/assets/icon.svg"), "<svg></svg>\n");
+    write(
         &source.join("lib/client.js"),
-        r#"export const meta = () => ({
-  stylesheets: { "esm.css": { text: () => ".esm-widget{color:rgb(4,5,6)}" } },
+        r#"import { accent } from './chunk.js';
+export const meta = () => ({
+  stylesheets: { "esm.css": { text: () => `.esm-widget{color:${accent}}` } },
 });
 export function apply(ctx) {
   ctx.slots.register({ name: "conversation.input.right", id: "esm-composer" }, () => null);
+  ctx.slots.register({ name: "sidebar", id: "shell" }, () => null);
+  ctx.slots.register({ name: "sidebar.panel.icon", id: "panel-icon" }, () => null);
+  ctx.get("modules");
 }
 "#,
     );
@@ -1324,6 +1333,14 @@ export function apply(ctx) {
     assert!(
         adapter_js.contains("\"esm\""),
         "ESM bundle mode not detected"
+    );
+    assert!(
+        target.join("client/chunk.js").is_file(),
+        "relative ESM chunk was not copied beside the bundle"
+    );
+    assert!(
+        target.join("client/assets/icon.svg").is_file(),
+        "relative client sidecar asset was not copied"
     );
 
     let probe = root.join("esm-client-probe.mjs");
@@ -1378,6 +1395,13 @@ await mod.activate(haCtx);
 const composer = registeredSlots.find((item) => item.slot === 'composer.right' && item.contribution.id === 'dsh-conversation.input.right-esm-composer');
 if (!composer) throw new Error('ESM bundle slot was not mapped: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
 if (!headChildren.some((node) => node.tagName === 'STYLE' && node.dataset.dshSheet === 'esm.css')) throw new Error('ESM bundle meta stylesheet was not injected');
+if (!headChildren.some((node) => node.tagName === 'STYLE' && String(node.textContent || '').includes('rgb(7,8,9)'))) throw new Error('ESM relative chunk was not linked into the bundle');
+const diagnostics = globalThis.__H_AGENT_DSH_CLIENT__ && globalThis.__H_AGENT_DSH_CLIENT__['@test/esm-ui'];
+if (!diagnostics) throw new Error('DSH client diagnostics were not published');
+if (diagnostics.unmappedSlots.includes('sidebar') || diagnostics.unmappedSlots.includes('sidebar.panel.icon')) throw new Error('structural slots leaked into unmappedSlots: ' + JSON.stringify(diagnostics.unmappedSlots));
+if (!diagnostics.structuralSlots.includes('sidebar') || !diagnostics.structuralSlots.includes('sidebar.panel.icon')) throw new Error('structural slots not recorded: ' + JSON.stringify(diagnostics.structuralSlots));
+if (!diagnostics.inertServices.includes('modules')) throw new Error('inert host service not recorded: ' + JSON.stringify(diagnostics.inertServices));
+if (diagnostics.inertServiceCalls.length !== 0) throw new Error('inert service proxy property read should not be treated as a call');
 for (const dispose of effects) dispose();
 if (registeredSlots.length !== 0) throw new Error('ESM unload left slot contributions behind');
 console.log('ok');

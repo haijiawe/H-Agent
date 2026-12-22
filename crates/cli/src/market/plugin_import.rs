@@ -149,6 +149,10 @@ struct DshClientPlan {
     package_name: String,
     /// Relative path of the built browser bundle inside the source package.
     relative: String,
+    /// Extra files next to the bundle (relative to its directory) copied
+    /// alongside `h-agent-dsh-bundle.js` so relative ESM chunks, styles and
+    /// assets still resolve under `/api/periphery/client/<plugin>/`.
+    sidecars: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -784,6 +788,25 @@ fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String
     let client_dir = staging.join("client");
     fs::create_dir_all(&client_dir)
         .map_err(|err| format!("create {}: {err}", client_dir.display()))?;
+    let bundle_dir = Path::new(&client.relative)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    for sidecar in &client.sidecars {
+        let source = staging.join(&bundle_dir).join(sidecar);
+        let destination = client_dir.join(sidecar);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("create {}: {err}", parent.display()))?;
+        }
+        fs::copy(&source, &destination).map_err(|err| {
+            format!(
+                "copy DSH client sidecar {} to {}: {err}",
+                source.display(),
+                destination.display()
+            )
+        })?;
+    }
     let bundle_path = client_dir.join("h-agent-dsh-bundle.js");
     fs::write(&bundle_path, &bytes)
         .map_err(|err| format!("write {}: {err}", bundle_path.display()))?;
@@ -2300,10 +2323,11 @@ fn collect_dsh_runtime(
             package_name.clone()
         };
         match resolve_dsh_client_bundle(source, package, client, plan) {
-            Ok(Some(relative)) => {
+            Ok(Some((relative, sidecars))) => {
                 plan.dsh_client = Some(DshClientPlan {
                     package_name: client_package_name,
                     relative,
+                    sidecars,
                 });
             }
             Ok(None) => {}
@@ -2673,12 +2697,119 @@ fn dsh_client_has_bare_esm_imports(source: &str) -> bool {
     false
 }
 
+fn collect_dsh_client_sidecars(source: &Path, bundle: &Path, plan: &mut Plan) -> Vec<String> {
+    const MAX_SIDECARS: usize = 512;
+    const MAX_SIDECAR_BYTES: u64 = 32 << 20;
+    let Some(directory) = bundle.parent() else {
+        return Vec::new();
+    };
+    let mut stack = vec![directory.to_path_buf()];
+    let mut files = Vec::new();
+    let mut total = 0u64;
+    let mut truncated = false;
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == "node_modules" || name == ".git" || name.starts_with('.') {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path == bundle || name == "h-agent-dsh-bundle.js" || name == "h-agent-dsh-client.js"
+            {
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if !matches!(
+                extension.as_str(),
+                "js" | "mjs"
+                    | "cjs"
+                    | "css"
+                    | "json"
+                    | "wasm"
+                    | "woff"
+                    | "woff2"
+                    | "ttf"
+                    | "otf"
+                    | "eot"
+                    | "png"
+                    | "jpg"
+                    | "jpeg"
+                    | "gif"
+                    | "svg"
+                    | "webp"
+                    | "ico"
+                    | "avif"
+                    | "bmp"
+                    | "mp3"
+                    | "mp4"
+                    | "webm"
+            ) {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.len() > crate::periphery::ui_plugins::MAX_ASSET_BYTES {
+                plan.partial = true;
+                plan.warnings.push(format!(
+                    "DSH client sidecar {:?} is {} bytes, larger than the {} byte client asset limit; it was not copied",
+                    path.strip_prefix(source).unwrap_or(&path),
+                    metadata.len(),
+                    crate::periphery::ui_plugins::MAX_ASSET_BYTES
+                ));
+                continue;
+            }
+            if files.len() >= MAX_SIDECARS
+                || total.saturating_add(metadata.len()) > MAX_SIDECAR_BYTES
+            {
+                truncated = true;
+                break;
+            }
+            let Ok(relative) = path.strip_prefix(directory) else {
+                continue;
+            };
+            files.push(relative.to_string_lossy().replace('\\', "/"));
+            total = total.saturating_add(metadata.len());
+        }
+        if truncated {
+            break;
+        }
+    }
+    if truncated {
+        plan.partial = true;
+        plan.warnings.push(format!(
+            "DSH client sidecar tree was truncated at {} files / {} bytes; some lazy chunks or assets may be missing",
+            MAX_SIDECARS, MAX_SIDECAR_BYTES
+        ));
+    }
+    files.sort();
+    files
+}
+
 fn resolve_dsh_client_bundle(
     source: &Path,
     package: &Value,
     client: &Value,
     plan: &mut Plan,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Vec<String>)>, String> {
     let mut candidate: Option<String> = None;
     if let Some(text) = client.as_str() {
         candidate = Some(text.trim().to_string());
@@ -2733,6 +2864,17 @@ fn resolve_dsh_client_bundle(
         .map_err(|_| format!("DSH client bundle {spec:?} resolves outside the plugin directory"))?
         .to_string_lossy()
         .replace('\\', "/");
+    if let Ok(metadata) = fs::metadata(&canonical) {
+        if metadata.len() > crate::periphery::ui_plugins::MAX_ASSET_BYTES {
+            plan.partial = true;
+            plan.warnings.push(format!(
+                "DSH client bundle {relative:?} is {} bytes, larger than the {} byte client asset limit; browser UI was not imported",
+                metadata.len(),
+                crate::periphery::ui_plugins::MAX_ASSET_BYTES
+            ));
+            return Ok(None);
+        }
+    }
     if let Ok(text) = fs::read_to_string(&canonical) {
         if !text.contains("__ModuleLoader__") && dsh_client_has_bare_esm_imports(&text) {
             plan.partial = true;
@@ -2741,7 +2883,8 @@ fn resolve_dsh_client_bundle(
             ));
         }
     }
-    Ok(Some(relative))
+    let sidecars = collect_dsh_client_sidecars(source, &canonical, plan);
+    Ok(Some((relative, sidecars)))
 }
 fn resolve_dsh_module(
     source: &Path,
@@ -4827,6 +4970,7 @@ mod tests {
             }"#,
         );
         write(&source.join("lib/index.js"), "export function apply() {}\n");
+        write(&source.join("lib/chunk.js"), "export const value = 1;\n");
         let bundle = "window.__ModuleLoader__.load({id:\"@acme/dsh-ui\",factory:function(require){var module={exports:{}};module.exports={apply:function(){}};return module.exports;},meta:function(){return {stylesheets:{\"demo.css\":{text:function(){return \".demo{}\";}}}};}});\n";
         write(&source.join("lib/client.js"), bundle);
         let report = import_plugin(&options(&source, &root)).expect("client import");
@@ -4857,6 +5001,10 @@ mod tests {
         assert_eq!(
             fs::read_to_string(target.join("client/h-agent-dsh-bundle.js")).expect("bundle copy"),
             bundle
+        );
+        assert!(
+            target.join("client/chunk.js").is_file(),
+            "sibling client chunk was not staged"
         );
         let _ = fs::remove_dir_all(&root);
 

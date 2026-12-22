@@ -44,6 +44,18 @@ const DIRECT_DSH_SLOTS = {
   'plugins.detail.section': 'plugins.item',
 };
 
+// DSH shell/owner slots: registered by DSH's own chrome (sidebar and panel
+// frames) and only meaningful to DSH's internal renderSlot tree. They stay in
+// the local registry so the chrome still renders, but are not gaps in the
+// H-Agent slot map and are reported separately from unmappedSlots.
+const STRUCTURAL_DSH_SLOTS = new Set([
+  'sidebar',
+  'sidebar.panel.icon',
+  'sidebar.panellist.trailing',
+  'main.panel',
+  'root',
+]);
+
 const BASE_THEME_CSS = `
 :root {
   --dsw-alias-label-primary: var(--text-primary, var(--color-text, #1f2328));
@@ -94,11 +106,17 @@ export async function activate(haCtx) {
     package: DSH_PACKAGE_NAME,
     plugin: pluginInfo.id || DSH_PACKAGE_NAME,
     unmappedSlots: [],
+    structuralSlots: [],
     missingModules: [],
+    inertServices: [],
+    inertServiceCalls: [],
     errors: [],
   };
   const unmappedSlots = new Set();
+  const structuralSlots = new Set();
   const missingModules = new Set();
+  const inertServices = new Set();
+  const inertServiceCalls = new Set();
 
   // ---- JSX runtime ------------------------------------------------
   function jsx(type, props, key) {
@@ -436,6 +454,14 @@ export async function activate(haCtx) {
   const inertCache = new Map();
   function inertService(name) {
     if (inertCache.has(name)) return inertCache.get(name);
+    if (!inertServices.has(name)) {
+      inertServices.add(name);
+      diagnostics.inertServices.push(name);
+      warn(
+        `DSH host service ${JSON.stringify(name)} has no H-Agent bridge; ` +
+          'calls use an inert compatibility proxy (see diagnostics.inertServices)',
+      );
+    }
     let proxy;
     const target = function dshMissingService() {
       return proxy;
@@ -448,6 +474,13 @@ export async function activate(haCtx) {
         if (property === 'toString') return () => `[dsh client service ${name}]`;
         if (property === 'dispose' || property === 'stop' || property === 'close') return () => {};
         if (property === 'ready' || property === 'initialized') return true;
+        if (typeof property === 'string' && !property.startsWith('_')) {
+          const call = `${name}.${property}`;
+          if (inertServiceCalls.size < 64 && !inertServiceCalls.has(call)) {
+            inertServiceCalls.add(call);
+            diagnostics.inertServiceCalls.push(call);
+          }
+        }
         return proxy;
       },
       apply() {
@@ -990,12 +1023,14 @@ export async function activate(haCtx) {
       return;
     }
 
-    if (name === 'sidebar.panel.icon' || name === 'sidebar.panellist.trailing' || name === 'main.panel' || name === 'root') {
+    if (STRUCTURAL_DSH_SLOTS.has(name)) {
       // Structural/owner slots that only make sense inside DSH's own shell.
-      if (!unmappedSlots.has(name)) {
-        unmappedSlots.add(name);
-        diagnostics.unmappedSlots.push(name);
-        warn(`DSH structural slot ${JSON.stringify(name)} is kept for renderSlot only (no H-Agent shell equivalent)`);
+      if (!structuralSlots.has(name)) {
+        structuralSlots.add(name);
+        diagnostics.structuralSlots.push(name);
+        warn(
+          `DSH structural slot ${JSON.stringify(name)} is kept for renderSlot only (no H-Agent shell equivalent)`,
+        );
       }
       return;
     }
@@ -1255,8 +1290,17 @@ export async function activate(haCtx) {
         get unmappedSlots() {
           return [...diagnostics.unmappedSlots];
         },
+        get structuralSlots() {
+          return [...structuralSlots];
+        },
         get missingModules() {
           return [...diagnostics.missingModules];
+        },
+        get inertServices() {
+          return [...inertServices];
+        },
+        get inertServiceCalls() {
+          return [...inertServiceCalls];
         },
         errors: diagnostics.errors,
       };
@@ -1264,8 +1308,15 @@ export async function activate(haCtx) {
       // diagnostics are best-effort
     }
     diagnostics.unmappedSlots = [...unmappedSlots];
+    diagnostics.structuralSlots = [...structuralSlots];
     diagnostics.missingModules = [...missingModules];
-    if (diagnostics.unmappedSlots.length > 0 || diagnostics.missingModules.length > 0) {
+    diagnostics.inertServices = [...inertServices];
+    diagnostics.inertServiceCalls = [...inertServiceCalls];
+    if (
+      diagnostics.unmappedSlots.length > 0 ||
+      diagnostics.missingModules.length > 0 ||
+      diagnostics.inertServices.length > 0
+    ) {
       warn('DSH client adapter diagnostics', diagnostics);
     }
     haCtx.effect(() => () => disposeAll(), 'dsh-client');

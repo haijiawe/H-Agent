@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use super::store::read_json;
 use crate::periphery::Response;
 
-const MAX_ASSET_BYTES: u64 = 4 << 20;
+/// Largest single file served from a plugin's browser asset tree. Imported DSH
+/// client bundles can include large lazy chunks; 16 MiB keeps a single asset
+/// bounded without rejecting ordinary Vite/Rollup fragment splits.
+pub(crate) const MAX_ASSET_BYTES: u64 = 16 << 20;
 /// Response-level isolation for plugin HTML. The `sandbox` directive applies
 /// even when a user opens the plugin URL as a top-level document, not only
 /// inside the settings-page iframe: `allow-scripts` keeps inline panels working,
