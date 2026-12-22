@@ -1069,15 +1069,19 @@ const document = {
     appendChild(node) {
       headChildren.push(node);
       if (node.tagName === 'SCRIPT') {
-        try {
-          const filePath = fileURLToPath(new URL(node.src));
-          const code = fs.readFileSync(filePath, 'utf8');
-          vm.runInThisContext(code, { filename: filePath });
-        } catch (error) {
-          if (typeof node.onerror === 'function') node.onerror(error);
-          return node;
-        }
-        if (typeof node.onload === 'function') node.onload();
+        const run = () => {
+          try {
+            const filePath = fileURLToPath(new URL(node.src));
+            const code = fs.readFileSync(filePath, 'utf8');
+            vm.runInThisContext(code, { filename: filePath });
+          } catch (error) {
+            if (typeof node.onerror === 'function') node.onerror(error);
+            return;
+          }
+          if (typeof node.onload === 'function') node.onload();
+        };
+        if (globalThis.__PROBE_ASYNC_SCRIPTS) setTimeout(run, 5);
+        else run();
       }
       return node;
     },
@@ -1123,8 +1127,29 @@ const haCtx = {
   },
 };
 
+globalThis.__PROBE_ASYNC_SCRIPTS = true;
 const mod = await import(pathToFileURL(moduleFile).href);
-await mod.activate(haCtx);
+const moduleFile2 = moduleFile.replace('.probe.mjs', '.probe2.mjs');
+fs.copyFileSync(clientFile, moduleFile2);
+const mod2 = await import(pathToFileURL(moduleFile2).href);
+const registeredSlots2 = [];
+const haCtx2 = {
+  ...haCtx,
+  plugin: { id: '@test/ui-kit-2', name: 'ui-kit-2' },
+  registerSlot(slot, contribution) {
+    const item = { slot, contribution, disposed: false };
+    registeredSlots2.push(item);
+    return () => {
+      item.disposed = true;
+      const index = registeredSlots2.indexOf(item);
+      if (index >= 0) registeredSlots2.splice(index, 1);
+    };
+  },
+};
+await Promise.all([mod.activate(haCtx), mod2.activate(haCtx2)]);
+if (!registeredSlots2.some((item) => item.slot === 'page' && item.contribution.id === 'dsh-panel-demo')) {
+  throw new Error('concurrent loader-mode activation lost the second bundle: ' + JSON.stringify(registeredSlots2.map((r) => [r.slot, r.contribution.id])));
+}
 
 const bySlot = (slot) => registeredSlots.filter((item) => item.slot === slot);
 const page = bySlot('page').find((item) => item.contribution.id === 'dsh-panel-demo');
@@ -1433,6 +1458,7 @@ export async function apply(ctx) {
   const offShortcut = ctx.shortcuts.register({ id: "settings.open", label: "Settings", aliases: ["settings"] });
   if (ctx.shortcuts.catalog.getSnapshot().some((item) => item.id !== "settings.open")) throw new Error("shortcuts catalog has unexpected entries");
   if (!ctx.shortcuts.catalog.getSnapshot().some((item) => item.id === "settings.open")) throw new Error("shortcuts.register did not publish to catalog");
+  if (!Array.isArray(ctx.shortcuts.catalog.getSnapshot().find((item) => item.id === "settings.open").keys)) throw new Error("shortcut catalog entry should expose keys array");
   offShortcut();
   if (ctx.shortcuts.catalog.getSnapshot().length !== 0) throw new Error("shortcuts disposer did not remove entry");
   if (typeof ctx.connection.reconnect !== "function") throw new Error("connection.reconnect missing");

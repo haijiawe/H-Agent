@@ -523,6 +523,10 @@ export async function activate(haCtx) {
       description: spec.description,
       aliases: Array.isArray(spec.aliases) ? [...spec.aliases] : [],
       defaults: spec.defaults && typeof spec.defaults === 'object' ? { ...spec.defaults } : {},
+      // DSH shortcut catalog entries expose presentation fields (`keys`,
+      // `aria`) that UI shells read without optional chaining on `keys`.
+      keys: Array.isArray(spec.keys) ? [...spec.keys] : [],
+      aria: typeof spec.aria === 'string' ? spec.aria : '',
     };
     shortcutSpecs.set(id, record);
     shortcutsCatalog.set([...shortcutSpecs.values()]);
@@ -1254,6 +1258,31 @@ export async function activate(haCtx) {
     return null;
   }
 
+  // DSH loader bundles read the global `window.__ModuleLoader__` object. When
+  // several adapters activate in parallel (H-Agent imports every plugin client
+  // at once), their capture/restore windows overlap and one bundle can run after
+  // another adapter already deleted the loader. Serialize loader-mode bundle
+  // evaluation through a shared per-page promise chain.
+  async function withModuleLoaderLock(run) {
+    const key = '__H_AGENT_DSH_MODULE_LOADER_LOCK__';
+    const previous = globalThis[key] || Promise.resolve();
+    let release;
+    const current = new Promise((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => current);
+    globalThis[key] = chained;
+    await previous;
+    try {
+      return await run();
+    } finally {
+      release();
+      chained.then(() => {
+        if (globalThis[key] === chained) delete globalThis[key];
+      });
+    }
+  }
+
   function runSetup(value) {
     const disposer = normalizeDisposer(value);
     if (disposer) cleanups.push(disposer);
@@ -1425,8 +1454,10 @@ export async function activate(haCtx) {
       return { failed: true };
     }
     componentDidCatch(error) {
-      diagnostics.errors.push(`render ${this.props.slot || ''}: ${error && error.message ? error.message : error}`);
-      warn('slot component failed', error);
+      const entry = this.props.entry ? `:${this.props.entry}` : '';
+      const where = `${this.props.slot || ''}${entry}`;
+      diagnostics.errors.push(`render ${where}: ${error && error.message ? error.message : error}`);
+      warn(`slot component failed in ${where}`, error);
     }
     render() {
       return this.state.failed ? null : this.props.children;
@@ -1451,7 +1482,11 @@ export async function activate(haCtx) {
     }
     return React.createElement(
       SlotBoundary,
-      { key: `${record.seq}`, slot: record.name },
+      {
+        key: `${record.seq}`,
+        slot: record.name,
+        entry: record.options && record.options.id !== undefined ? String(record.options.id) : '',
+      },
       element,
     );
   }
@@ -1813,47 +1848,49 @@ export async function activate(haCtx) {
     if (DSH_BUNDLE_MODE === 'esm') {
       loadedModule = await import(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
     } else {
-      const previous = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined;
-      const captured = [];
-      const collector = {
-        load(entry) {
-          captured.push(entry);
-          if (previous && previous !== collector && typeof previous.load === 'function') {
-            try {
-              previous.load(entry);
-            } catch {
-              // previous loader is not ours to repair
+      loadedModule = await withModuleLoaderLock(async () => {
+        const previous = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined;
+        const captured = [];
+        const collector = {
+          load(entry) {
+            captured.push(entry);
+            if (previous && previous !== collector && typeof previous.load === 'function') {
+              try {
+                previous.load(entry);
+              } catch {
+                // previous loader is not ours to repair
+              }
             }
-          }
-        },
-      };
-      if (typeof window !== 'undefined') window.__ModuleLoader__ = collector;
-      try {
-        await loadScript(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
-      } finally {
-        if (typeof window !== 'undefined') {
-          if (previous === undefined) {
-            try {
-              delete window.__ModuleLoader__;
-            } catch {
-              window.__ModuleLoader__ = undefined;
+          },
+        };
+        if (typeof window !== 'undefined') window.__ModuleLoader__ = collector;
+        try {
+          await loadScript(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
+        } finally {
+          if (typeof window !== 'undefined') {
+            if (previous === undefined) {
+              try {
+                delete window.__ModuleLoader__;
+              } catch {
+                window.__ModuleLoader__ = undefined;
+              }
+            } else {
+              window.__ModuleLoader__ = previous;
             }
-          } else {
-            window.__ModuleLoader__ = previous;
           }
         }
-      }
-      const entry =
-        captured.find((candidate) => candidate && candidate.id === DSH_PACKAGE_NAME) ||
-        captured[captured.length - 1];
-      if (!entry || typeof entry.factory !== 'function') {
-        throw new Error(
-          `DSH client bundle did not register a lazy-CJS factory for ${DSH_PACKAGE_NAME}`,
-        );
-      }
-      let meta = typeof entry.meta === 'function' ? entry.meta() : entry.meta;
-      applyMetaStyles(meta);
-      loadedModule = entry.factory(resolveModule);
+        const entry =
+          captured.find((candidate) => candidate && candidate.id === DSH_PACKAGE_NAME) ||
+          captured[captured.length - 1];
+        if (!entry || typeof entry.factory !== 'function') {
+          throw new Error(
+            `DSH client bundle did not register a lazy-CJS factory for ${DSH_PACKAGE_NAME}`,
+          );
+        }
+        const meta = typeof entry.meta === 'function' ? entry.meta() : entry.meta;
+        applyMetaStyles(meta);
+        return entry.factory(resolveModule);
+      });
     }
 
     if (DSH_BUNDLE_MODE === 'esm' && loadedModule && typeof loadedModule.meta === 'function') {
