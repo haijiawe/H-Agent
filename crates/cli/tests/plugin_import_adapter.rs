@@ -1391,6 +1391,13 @@ fn imported_dsh_client_esm_bundle_mounts_and_unmounts() {
         r#"import * as ReactNS from 'react';
 import { useState } from 'react';
 import { accent, tag } from './chunk.js';
+import { Service } from '@deepseek-ai/cordis';
+import { SettingsFormModel, rankByName, settingsNumberField, settingsTextField } from '@deepseek-ai/dsh-client-ui-primitives';
+import { SlotCore, standardHookPropName } from '@deepseek-ai/dsh-client-ui-slots';
+import { notifySubscribers, shallowEqual } from '@deepseek-ai/dsh-client-store';
+import { bindSettingsScope, createSettingsScopeController } from '@deepseek-ai/dsh-client-runtime';
+import * as dockkitNS from '@deepseek-ai/dsh-client-ui-dockkit';
+import { z } from 'zod';
 export const meta = () => ({
   stylesheets: { "esm.css": { text: () => `.esm-widget{color:${accent}}` } },
 });
@@ -1656,6 +1663,53 @@ export async function apply(ctx) {
       globalThis.__whenAccessDisposed = (globalThis.__whenAccessDisposed || 0) + 1;
     };
   });
+  if (!shallowEqual({ a: 1 }, { a: 1 }) || shallowEqual({ a: 1 }, { a: 2 })) {
+    throw new Error("dsh-client-store shallowEqual shim is incorrect");
+  }
+  let notified = 0;
+  const previousConsoleError = console.error;
+  console.error = () => {};
+  try {
+    notifySubscribers([() => { throw new Error("first listener"); }, () => { notified += 1; }], "compat-probe");
+  } finally {
+    console.error = previousConsoleError;
+  }
+  if (notified !== 1) throw new Error("notifySubscribers did not isolate a failing listener");
+  if (standardHookPropName("sessions") !== "useSessions" || standardHookPropName("useSessions") !== "useSessions" || typeof SlotCore !== "function") {
+    throw new Error("dsh-client-ui-slots compatibility exports are incomplete");
+  }
+  const parsedSchema = z.object({ enabled: z.boolean().optional() }).safeParse({ enabled: true });
+  if (!parsedSchema.success || parsedSchema.data.enabled !== true) {
+    throw new Error("zod schema shim did not parse");
+  }
+  if (!dockkitNS || typeof dockkitNS !== "object") {
+    throw new Error("namespace-only bare ESM import did not resolve a shim");
+  }
+  const runtimeScope = bindSettingsScope(ctx, { namespace: "compat-scope" });
+  await runtimeScope.set("enabled", true);
+  const settingsForm = new SettingsFormModel(runtimeScope, [settingsTextField("enabled"), settingsNumberField("count")]);
+  if (settingsForm.field("enabled").text !== "true" || !settingsForm.shell().available) {
+    throw new Error("SettingsFormModel did not project scope state");
+  }
+  settingsForm.actions().edit("enabled", "false");
+  if (!settingsForm.shell().dirty) throw new Error("SettingsFormModel edit did not mark dirty");
+  await settingsForm.save();
+  if (runtimeScope.getSnapshot().value.enabled !== "false" || settingsForm.shell().dirty) {
+    throw new Error("SettingsFormModel save did not reach the scope: " + JSON.stringify(runtimeScope.getSnapshot()));
+  }
+  settingsForm.dispose();
+  if (rankByName([{ name: "alpha" }, { name: "beta" }], "be")[0].name !== "beta") {
+    throw new Error("rankByName shim ordering is incorrect");
+  }
+  class ProbeService extends Service {
+    descriptors = ["ready"];
+    constructor(context) {
+      super(context, "probeCompatService");
+      if (!this.descriptors.includes("ready")) throw new Error("Service base did not initialize before provide");
+    }
+  }
+  const probeService = new ProbeService(ctx);
+  if (ctx.get("probeCompatService") !== probeService) throw new Error("Service base did not provide itself");
   ctx.get("mysteryService");
 }
 "#,

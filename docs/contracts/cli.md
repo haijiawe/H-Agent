@@ -3036,6 +3036,21 @@ recorded in `missingModules`/`inertServices`/`inertServiceCalls`. Import never
 executes the source package, and only the generated adapter starts it after
 installation.
 
+The generated client compatibility layer also exposes a cross-plugin shared
+service table on the page (including `uiSession`, `sidebarRight` and
+`sidebarRightTabs`, with descriptor/tab contributions queued and replayed
+after service construction so subclass fields are initialized first),
+`remote.$mount` contribution mounting, a Cordis `Service` base class, store
+`shallowEqual`/`notifySubscribers` helpers, runtime settings-scope controllers
+(`bindSettingsScope`/`createSettingsScopeController`), conversation event/view
+registries, `SettingsFormModel`, `settingsTextField`, `settingsNumberField`,
+`rankByName`, `standardHookPropName`, `SlotCore`, and safe `zod` and dockkit
+module shims. Owner slots `sidebar.workspaces`, `settings.plugins.tab` and
+`settings.plugin.item` map to `sidebar.top`, `settings.section` and
+`plugins.item`; DSH shell structural slots remain recorded in `structuralSlots`
+rather than `unmappedSlots`. Namespace-only bare ESM imports (`import * as ns`)
+always receive a generated shim, even when no member access is discovered.
+
 `<path>` may be a plugin directory, a local `.tar` / `.tar.gz` / `.tgz` archive,
 or a remote spec: `npm:<pkg>[@version|tag]` (optionally `?registry=<percent-encoded
 URL>`), `github:owner/repo#ref`, `git+<url>#ref`, an archive

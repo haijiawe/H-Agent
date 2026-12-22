@@ -62,6 +62,20 @@ const STRUCTURAL_DSH_SLOTS = new Set([
   'settings.action',
   'settings.close',
   'settings.section.view',
+  'rightbar',
+  'conversation.session.header.corner',
+  'conversation.hero.workspace',
+  'conversation.chat.node',
+  'conversation.details.tool',
+  'conversation',
+  'conversation.session',
+  'conversation.session.header',
+  'conversation.composer.bar',
+  'conversation.composer',
+  'conversation.composer.dock',
+  'conversation.approval.detail',
+  'conversation.input.dock',
+  'details',
 ]);
 
 const BASE_THEME_CSS = `
@@ -460,7 +474,14 @@ export async function activate(haCtx) {
       getSnapshot: () => state,
       get: () => state,
       set(next) {
-        const value = typeof next === 'function' ? next(state) : next;
+        let value;
+        if (typeof next === 'function') {
+          const draft = state && typeof state === 'object' ? (Array.isArray(state) ? [...state] : { ...state }) : state;
+          const result = next(draft);
+          value = result !== undefined ? result : draft;
+        } else {
+          value = next;
+        }
         if (Object.is(value, state)) return;
         state = value;
         for (const listener of [...listeners]) {
@@ -517,13 +538,472 @@ export async function activate(haCtx) {
     return { create };
   }
 
+  function shallowEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+      if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
+    }
+    return true;
+  }
+
+  // DSH store observers may contain a failing listener; isolate each callback
+  // the same way the upstream client-store does so one broken subscriber never
+  // starves the rest of the notification round.
+  function notifySubscribers(listeners, label, ...args) {
+    const list = listeners && typeof listeners[Symbol.iterator] === 'function' ? [...listeners] : [];
+    for (const listener of list) {
+      try {
+        listener(...args);
+      } catch (error) {
+        console.error(`${label || '[client-store]'} subscriber failed:`, error);
+      }
+    }
+  }
+
   const storeModule = {
     createSnapshotStore,
     createStore: createSnapshotStore,
     observable: createSnapshotStore,
     createObservable: createSnapshotStore,
     defineStore,
+    notifySubscribers,
+    shallowEqual,
   };
+
+  // ---- web-react / runtime client helpers -------------------------
+  // Real DSH packages import these helpers directly instead of the
+  // `.../client` subpath in older bundles. `bindSnapshotSelector` is a bare
+  // observable -> React selector hook bridge; it only depends on React, so a
+  // small native implementation keeps settings/welcome panels interactive.
+  function bindSnapshotSelector(source) {
+    const subscribe =
+      source && typeof source.subscribe === 'function'
+        ? (listener) => source.subscribe(listener)
+        : () => () => {};
+    const getSnapshot =
+      source && typeof source.getSnapshot === 'function'
+        ? () => source.getSnapshot()
+        : source && typeof source.get === 'function'
+          ? () => source.get()
+          : () => undefined;
+    return function useSelector(selector, isEqual) {
+      const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      const selected = typeof selector === 'function' ? selector(snapshot) : snapshot;
+      const ref = React.useRef({ snapshot, selected });
+      const equal = typeof isEqual === 'function' ? isEqual(ref.current.selected, selected) : Object.is(ref.current.selected, selected);
+      if (!Object.is(ref.current.snapshot, snapshot) || !equal) {
+        ref.current = { snapshot, selected };
+      }
+      return ref.current.selected;
+    };
+  }
+
+  function useInvoke(action) {
+    const actionRef = React.useRef(action);
+    actionRef.current = action;
+    const inflightRef = React.useRef(0);
+    const [pending, setPending] = React.useState(false);
+    const invoke = React.useCallback(() => {
+      inflightRef.current += 1;
+      setPending(true);
+      let result;
+      try {
+        result = actionRef.current();
+      } catch (error) {
+        inflightRef.current = Math.max(0, inflightRef.current - 1);
+        if (inflightRef.current === 0) setPending(false);
+        console.error('useInvoke action failed:', error);
+        return;
+      }
+      Promise.resolve(result)
+        .catch((error) => console.error('useInvoke action failed:', error))
+        .finally(() => {
+          inflightRef.current = Math.max(0, inflightRef.current - 1);
+          if (inflightRef.current === 0) setPending(false);
+        });
+    }, []);
+    return [invoke, pending];
+  }
+
+  function SessionProvider(props) {
+    const p = props || {};
+    const children = typeof p.children === 'function' ? p.children('h-agent') : p.children;
+    return children === undefined ? null : children;
+  }
+
+  function createSlotRenderer() {
+    return {
+      renderRoot(host, ownerProps) {
+        const render =
+          host && typeof host.renderSlot === 'function'
+            ? host.renderSlot
+            : (key, owner) => slotsService.renderSlot(key, owner);
+        try {
+          return render('root', ownerProps || {});
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
+  const webReactModule = {
+    bindSnapshotSelector,
+    createSlotRenderer,
+    useInvoke,
+    SessionProvider,
+  };
+
+  function createSettingsScopeController(spec) {
+    const namespace = String(spec && spec.namespace ? spec.namespace : '');
+    const store = createSnapshotStore({
+      status: 'ready',
+      writable: true,
+      value: undefined,
+      base: undefined,
+      user: undefined,
+      revision: 0,
+      error: null,
+    });
+    const controller = {
+      namespace,
+      store,
+      getSnapshot: () => store.getSnapshot(),
+      subscribe: (listener) => store.subscribe(listener),
+      async load() {
+        return store.getSnapshot();
+      },
+      async refresh() {
+        return controller.load();
+      },
+      async set(field, value) {
+        const key = String(field);
+        const current = store.getSnapshot();
+        const nextUser = { ...(current.user && typeof current.user === 'object' ? current.user : {}), [key]: value };
+        const nextValue = { ...(current.value && typeof current.value === 'object' ? current.value : {}), [key]: value };
+        store.set({
+          ...current,
+          status: 'ready',
+          writable: true,
+          value: nextValue,
+          user: nextUser,
+          revision: (Number(current.revision) || 0) + 1,
+        });
+        try {
+          emitLocalEvent('settings/changed', namespace);
+        } catch {
+          // advisory notification
+        }
+        return true;
+      },
+      async unset(field) {
+        const key = String(field);
+        const current = store.getSnapshot();
+        const nextUser = { ...(current.user && typeof current.user === 'object' ? current.user : {}) };
+        delete nextUser[key];
+        const nextValue = { ...(current.value && typeof current.value === 'object' ? current.value : {}) };
+        const base = current.base && typeof current.base === 'object' ? current.base : {};
+        if (Object.prototype.hasOwnProperty.call(base, key)) nextValue[key] = base[key];
+        else delete nextValue[key];
+        store.set({
+          ...current,
+          value: nextValue,
+          user: nextUser,
+          revision: (Number(current.revision) || 0) + 1,
+        });
+        try {
+          emitLocalEvent('settings/changed', namespace);
+        } catch {
+          // advisory notification
+        }
+        return true;
+      },
+      async mutate(ops) {
+        if (!Array.isArray(ops)) return false;
+        for (const op of ops) {
+          if (!op || typeof op !== 'object') continue;
+          const path = Array.isArray(op.path) ? op.path : [];
+          if (path.length === 0) continue;
+          if (String(op.op) === 'unset') await controller.unset(path[0]);
+          else await controller.set(path[0], op.value);
+        }
+        return true;
+      },
+      async dispose() {
+        return undefined;
+      },
+    };
+    return controller;
+  }
+
+  function bindSettingsScope(ctx, spec) {
+    const controller = createSettingsScopeController(spec);
+    try {
+      if (ctx && typeof ctx.effect === 'function') {
+        ctx.effect(() => {
+          const disposers = [];
+          if (typeof ctx.on === 'function') {
+            disposers.push(
+              ctx.on('settings/changed', (namespace) => {
+                if (namespace === undefined || String(namespace) === controller.namespace) controller.load();
+              }),
+            );
+            disposers.push(
+              ctx.on('connection/reset', () => {
+                controller.load();
+              }),
+            );
+          }
+          controller.load();
+          return () => {
+            for (const dispose of disposers) {
+              try {
+                if (typeof dispose === 'function') dispose();
+              } catch {
+                // ignore disposer failure
+              }
+            }
+            controller.dispose();
+          };
+        }, `runtime: ${controller.namespace} settings scope`);
+      } else {
+        controller.load();
+      }
+    } catch {
+      // scope creation must never break plugin activation
+    }
+    return controller;
+  }
+
+  class SettingsScopeController {}
+
+  class ConversationEventRegistry {
+    constructor() {
+      this.definitions = [];
+      this.fallbacks = [];
+    }
+    register(definition) {
+      if (definition && !this.definitions.includes(definition)) this.definitions.push(definition);
+      return () => {
+        const index = this.definitions.indexOf(definition);
+        if (index >= 0) this.definitions.splice(index, 1);
+      };
+    }
+    registerFallback(definition) {
+      if (definition && !this.fallbacks.includes(definition)) this.fallbacks.push(definition);
+      return () => {
+        const index = this.fallbacks.indexOf(definition);
+        if (index >= 0) this.fallbacks.splice(index, 1);
+      };
+    }
+    entries() {
+      return [...this.definitions];
+    }
+  }
+
+  class ConversationViewRegistry {
+    constructor() {
+      this.views = [];
+    }
+    register(view) {
+      if (view && !this.views.includes(view)) this.views.push(view);
+      return () => {
+        const index = this.views.indexOf(view);
+        if (index >= 0) this.views.splice(index, 1);
+      };
+    }
+    registerFallback(view) {
+      return this.register(view);
+    }
+    entries() {
+      return [...this.views];
+    }
+    get(kind) {
+      return this.views.find((view) => view && (view.kind === kind || view.id === kind));
+    }
+  }
+
+  function emptyAssistantBlock(blockType) {
+    if (blockType === 'text') return { kind: 'text', text: '' };
+    if (blockType === 'reasoning') return { kind: 'reasoning', text: '' };
+    if (blockType === 'tool-call') return { kind: 'tool-call', callId: '', name: '', argsRaw: '' };
+    return { kind: 'other', block: null };
+  }
+
+  function toAssistantBlock(block) {
+    if (!block || typeof block !== 'object') return { kind: 'other', block: null };
+    switch (block.type) {
+      case 'text':
+        return { kind: 'text', text: block.text };
+      case 'reasoning':
+        return { kind: 'reasoning', text: block.text };
+      case 'image':
+        return { kind: 'image', attachment: block.attachment };
+      case 'tool-call':
+        return { kind: 'tool-call', callId: String(block.id), name: block.name, argsRaw: block.arguments };
+      default:
+        return { kind: 'other', block };
+    }
+  }
+
+  function toAssistantBlocks(content) {
+    return Array.isArray(content) ? content.map(toAssistantBlock) : [];
+  }
+
+  const SURFACE_EVENT_TYPES = new Set([
+    'assistant/message',
+    'assistant/content',
+    'assistant/block',
+    'assistant/tool-call',
+  ]);
+  function isSurfaceEvent(event) {
+    if (!event || typeof event !== 'object' || !SURFACE_EVENT_TYPES.has(event.type)) return false;
+    return event.surfaceOp !== undefined;
+  }
+  function isAppendSurfaceEvent(event) {
+    return isSurfaceEvent(event) && event.surfaceOp === 'append';
+  }
+  function isReplacementSurfaceEvent(event) {
+    return isSurfaceEvent(event) && event.surfaceOp !== 'append';
+  }
+  function isTokenDelta(chunk) {
+    if (!chunk || typeof chunk !== 'object') return false;
+    switch (chunk.type) {
+      case 'text-delta':
+      case 'reasoning-delta':
+        return chunk.text !== '';
+      case 'tool-call-delta':
+        return chunk.argumentsDelta !== '' || chunk.name !== undefined;
+      default:
+        return false;
+    }
+  }
+
+  function contextForm(source) {
+    if (!source || typeof source !== 'object') return null;
+    const form = typeof source.form === 'string' ? source.form : null;
+    const known = ['user', 'system', 'tool', 'assistant', 'inject', 'context'];
+    return form && known.includes(form) ? form : null;
+  }
+
+  function contextProvenance(source) {
+    if (!source || typeof source !== 'object') return { role: 'inject', label: null };
+    const kind = typeof source.kind === 'string' ? source.kind : null;
+    if (!kind) return { role: 'inject', label: null };
+    if (kind === 'session-reference') {
+      const labels = Array.isArray(source.references)
+        ? source.references.map((item) => item && item.label).filter(Boolean)
+        : [];
+      return { role: 'recall', label: labels.length ? labels.join(', ') : kind };
+    }
+    if (kind === 'workspace-instructions') {
+      const paths = Array.isArray(source.changes)
+        ? source.changes.map((item) => item && item.path).filter(Boolean)
+        : [];
+      return { role: 'inject', label: paths.length ? paths.join(', ') : kind };
+    }
+    if (kind === 'plugin') return { role: 'inject', label: typeof source.plugin === 'string' ? source.plugin : kind };
+    if (kind === 'skill-invocation') return { role: 'inject', label: typeof source.name === 'string' ? source.name : kind };
+    return { role: 'inject', label: kind };
+  }
+
+  function conversationContextKey(kind, id) {
+    return `${kind.length}:${kind}${id}`;
+  }
+
+  function displayFailureMessage(failure) {
+    if (failure === null || typeof failure !== 'object') return String(failure);
+    if (failure.code === 'AUTH') return 'API key is invalid';
+    return typeof failure.message === 'string' ? failure.message : JSON.stringify(failure);
+  }
+
+  function resolveWorkspacePath(cwd, path) {
+    const value = String(path ?? '');
+    if (value.startsWith('/') || /^[A-Za-z]:[/\\]/.test(value) || value.startsWith('\\\\')) return value;
+    if (cwd === undefined || cwd === null || cwd === '') return value;
+    return `${String(cwd).replace(/[/\\]+$/, '')}/${value.replace(/^[/\\]+/, '')}`;
+  }
+
+  function workspaceTitleOf(cwd) {
+    if (cwd === undefined || cwd === null || cwd === '') return '';
+    return String(cwd).replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
+  }
+
+  class PendingWait {}
+  class SessionCreateError extends Error {}
+  class WorkspaceCreateError extends Error {}
+  class SessionProvideChannel {
+    constructor() {}
+    dispose() {}
+  }
+  class SessionHistoryService {
+    constructor() {}
+    handleMuxEnvelope() {}
+  }
+  class WorkspacesService {
+    constructor() {}
+    startInitialSelection() {}
+  }
+  class SlotsService {}
+  function createScope() {
+    return {};
+  }
+  function scopeOf(ctx) {
+    return ctx && typeof ctx === 'object' ? ctx.__dshScope : undefined;
+  }
+  function indexSubagentDescendants() {
+    return [];
+  }
+
+  const runtimeClientModule = {
+    ...storeModule,
+    bindSettingsScope,
+    createScope,
+    scopeOf,
+    contextForm,
+    contextProvenance,
+    conversationContextKey,
+    createSnapshotStore,
+    displayFailureMessage,
+    emptyAssistantBlock,
+    indexSubagentDescendants,
+    isAppendSurfaceEvent,
+    isReplacementSurfaceEvent,
+    isTokenDelta,
+    resolveWorkspacePath,
+    toAssistantBlock,
+    toAssistantBlocks,
+    workspaceTitleOf,
+    shallowEqual,
+    PendingWait,
+    ConversationEventRegistry,
+    ConversationViewRegistry,
+    SettingsScopeController,
+    SessionCreateError,
+    SessionProvideChannel,
+    SessionHistoryService,
+    SlotsService,
+    WorkspaceCreateError,
+    WorkspacesService,
+  };
+  // Keep forward compatibility for runtime exports that newer client packages
+  // add: an unresolved named import becomes a harmless callable stub instead of
+  // crashing the package at module evaluation time.
+  const runtimeClientProxy = new Proxy(runtimeClientModule, {
+    get(target, property) {
+      if (property in target) return target[property];
+      if (property === '__esModule') return true;
+      if (property === 'then' || typeof property !== 'string') return undefined;
+      const stub = function RuntimeCompatStub() {};
+      target[property] = stub;
+      return stub;
+    },
+  });
 
   function resolveSlotLabel(value, locale) {
     if (typeof value === 'string') return value;
@@ -543,10 +1023,26 @@ export async function activate(haCtx) {
     return undefined;
   }
 
+  class SlotOwnershipError extends Error {}
+  class StaleAuthorizationError extends Error {}
+
+  function standardHookPropName(name) {
+    const value = String(name ?? '');
+    if (!value) return 'useHook';
+    if (value.startsWith('use') && value.length > 3) return value;
+    return `use${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+  }
+
+  class SlotCore {}
+
   const slotsModule = {
     resolveSlotLabel,
     slotLabel: resolveSlotLabel,
     createSlotId: (value) => String(value ?? ''),
+    standardHookPropName,
+    SlotCore,
+    SlotOwnershipError,
+    StaleAuthorizationError,
   };
 
   // Primitives/UI-kit package shim: render known layout primitives sensibly
@@ -1032,6 +1528,200 @@ export async function activate(haCtx) {
           p.children === undefined ? null : p.children,
         );
       },
+      SettingsFormModel: class DshShimSettingsFormModel {
+        constructor(scope, specs) {
+          this.scope = scope || {};
+          this.specs = Array.isArray(specs) ? specs : [];
+          this.staged = new Map();
+          this.listeners = new Set();
+          this.saving = false;
+          this.failed = false;
+          this._disposed = false;
+          try {
+            if (this.scope && typeof this.scope.subscribe === 'function') {
+              this._unsubscribe = this.scope.subscribe(() => this.publish());
+            }
+          } catch {
+            this._unsubscribe = undefined;
+          }
+        }
+        _snapshot() {
+          try {
+            const snapshot = this.scope && typeof this.scope.getSnapshot === 'function' ? this.scope.getSnapshot() : {};
+            return snapshot && typeof snapshot === 'object' ? snapshot : {};
+          } catch {
+            return {};
+          }
+        }
+        _spec(field) {
+          return this.specs.find((spec) => spec && (spec.key === field || spec.field === field || spec.id === field));
+        }
+        _textOf(value) {
+          if (value === undefined || value === null) return '';
+          if (typeof value === 'string') return value;
+          if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+          try {
+            return JSON.stringify(value);
+          } catch {
+            return '';
+          }
+        }
+        field(field) {
+          const key = String(field);
+          const snapshot = this._snapshot();
+          const section = snapshot.value && typeof snapshot.value === 'object' ? snapshot.value : {};
+          const base = snapshot.base && typeof snapshot.base === 'object' ? snapshot.base : {};
+          const user = snapshot.user && typeof snapshot.user === 'object' ? snapshot.user : {};
+          const staged = this.staged.get(key);
+          const current = Object.prototype.hasOwnProperty.call(section, key) ? section[key] : base[key];
+          const text = staged ? staged.text : this._textOf(current);
+          return {
+            text,
+            value: text,
+            overridden: Object.prototype.hasOwnProperty.call(user, key),
+            invalid: false,
+            disabled: snapshot.writable === false,
+          };
+        }
+        shell() {
+          const snapshot = this._snapshot();
+          return {
+            available: snapshot.status === undefined || snapshot.status === 'ready',
+            writable: snapshot.writable !== false,
+            readOnly: snapshot.writable === false,
+            dirty: this.staged.size > 0,
+            invalid: false,
+            saving: this.saving,
+            failed: this.failed,
+          };
+        }
+        actions() {
+          return {
+            edit: (field, text) => {
+              this.staged.set(String(field), { text: String(text ?? ''), clear: false });
+              this.failed = false;
+              this.publish();
+            },
+            resetField: (field) => {
+              this.staged.set(String(field), { text: '', clear: true });
+              this.failed = false;
+              this.publish();
+            },
+            save: () => {
+              this.save();
+            },
+            discard: () => {
+              this.staged.clear();
+              this.failed = false;
+              this.publish();
+            },
+          };
+        }
+        bind(project) {
+          const store = createSnapshotStore(project());
+          this.listeners.add(() => {
+            try {
+              store.set(project());
+            } catch {
+              // projection failed; keep the last good snapshot
+            }
+          });
+          return store;
+        }
+        publish() {
+          for (const listener of [...this.listeners]) {
+            try {
+              listener();
+            } catch {
+              // isolate form subscribers
+            }
+          }
+        }
+        async save() {
+          if (this.saving || this.staged.size === 0) return;
+          this.saving = true;
+          this.failed = false;
+          this.publish();
+          let landed = true;
+          for (const [field, edit] of [...this.staged]) {
+            try {
+              if (edit.clear) {
+                if (this.scope && typeof this.scope.unset === 'function') await this.scope.unset(field);
+                else if (this.scope && typeof this.scope.set === 'function') await this.scope.set(field, undefined);
+              } else {
+                const spec = this._spec(field);
+                let value = edit.text;
+                if (spec && spec.kind === 'number') {
+                  const trimmed = String(edit.text ?? '').trim();
+                  if (trimmed === '') value = undefined;
+                  else if (Number.isFinite(Number(trimmed))) value = Number(trimmed);
+                  else {
+                    landed = false;
+                    continue;
+                  }
+                }
+                if (this.scope && typeof this.scope.set === 'function') await this.scope.set(field, value);
+              }
+            } catch {
+              landed = false;
+            }
+          }
+          if (landed) this.staged.clear();
+          this.saving = false;
+          this.failed = !landed;
+          this.publish();
+        }
+        dispose() {
+          if (this._disposed) return;
+          this._disposed = true;
+          this.listeners.clear();
+          try {
+            if (typeof this._unsubscribe === 'function') this._unsubscribe();
+          } catch {
+            // ignore
+          }
+        }
+      },
+      settingsNumberField: function DshShimSettingsNumberField(key) {
+        return { key: String(key ?? ''), field: String(key ?? ''), kind: 'number', defaultValue: undefined };
+      },
+      settingsTextField: function DshShimSettingsTextField(key) {
+        return { key: String(key ?? ''), field: String(key ?? ''), kind: 'text', defaultValue: '' };
+      },
+      rankByName: function DshShimRankByName(items, query) {
+        const list = Array.isArray(items) ? items.filter((item) => item && typeof item === 'object') : [];
+        const needle = String(query ?? '').trim().toLowerCase();
+        if (!needle) return list.slice();
+        const score = (item) => {
+          const name = String(item.name ?? '').toLowerCase();
+          const label = String(item.label ?? '').toLowerCase();
+          if (name === needle || label === needle) return 100;
+          if (name.startsWith(needle) || label.startsWith(needle)) return 80;
+          if (name.includes(needle) || label.includes(needle)) return 60;
+          return 0;
+        };
+        return list
+          .map((item, index) => ({ item, index, value: score(item) }))
+          .filter((entry) => entry.value > 0)
+          .sort((left, right) => right.value - left.value || left.index - right.index)
+          .map((entry) => entry.item);
+      },
+      extractMarkdownPlainText: function DshShimExtractMarkdownPlainText(source) {
+        if (source === undefined || source === null) return '';
+        return String(source)
+          .replace(/```[\s\S]*?```/g, (block) =>
+            block.replace(/^```[^\n]*\n?/, '').replace(/```$/, ''),
+          )
+          .replace(/`([^`]*)`/g, '$1')
+          .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/^#{1,6}\s+/gm, '')
+          .replace(/^\s{0,3}>\s?/gm, '')
+          .replace(/^\s*[-*+]\s+/gm, '')
+          .replace(/^\s*\d+[.)]\s+/gm, '')
+          .replace(/[*_~]{1,3}/g, '')
+          .trim();
+      },
     };
     return new Proxy(impl, {
       get(target, property) {
@@ -1060,6 +1750,8 @@ export async function activate(haCtx) {
     findDOMNode: () => null,
   };
 
+  const rootSlotHooks = new Map();
+  const scopedSlotAdapters = new Map();
   const slotsService = {
     entriesOfSlot(key) {
       return entriesOf(key).map((record) => ({ options: record.options, component: record.component }));
@@ -1081,8 +1773,29 @@ export async function activate(haCtx) {
     registerFactory(options, component) {
       return registerSlot(options, component);
     },
-    provideRoot() {
+    provideRoot(root) {
+      if (root && typeof root === 'object') {
+        if (root.hooks && typeof root.hooks === 'object') {
+          for (const [name, source] of Object.entries(root.hooks)) {
+            if (source !== undefined) rootSlotHooks.set(String(name), source);
+          }
+        }
+        if (root.props && typeof root.props === 'object') {
+          for (const [name, value] of Object.entries(root.props)) {
+            if (value !== undefined) rootSlotHooks.set(`prop:${String(name)}`, value);
+          }
+        }
+      }
       return () => {};
+    },
+    installScope(name, adapter) {
+      scopedSlotAdapters.set(String(name), adapter);
+      return () => {
+        if (scopedSlotAdapters.get(String(name)) === adapter) scopedSlotAdapters.delete(String(name));
+      };
+    },
+    bindStoreScope() {
+      return noop;
     },
     renderSlot(key, ownerProps, options) {
       return renderSlotEntries(key, ownerProps || {}, options || {});
@@ -1272,7 +1985,54 @@ export async function activate(haCtx) {
 
   const noop = () => {};
   const shortcutsCatalog = createSnapshotStore([]);
+  const shortcutsFixedCatalog = createSnapshotStore([]);
+  const shortcutsConfig = createSnapshotStore({
+    status: 'ready',
+    revision: 0,
+    document: { profiles: {}, overrides: {} },
+  });
   const shortcutSpecs = new Map();
+  const fixedShortcutSpecs = new Map();
+  function fixedShortcutRow(spec) {
+    if (!spec || typeof spec !== 'object') return null;
+    const id = spec.id !== undefined ? String(spec.id) : '';
+    if (!id) return null;
+    return {
+      ...spec,
+      id,
+      keys: Array.isArray(spec.keys) ? spec.keys.map(String) : [],
+      bindings: Array.isArray(spec.bindings) ? spec.bindings : [],
+      group: spec.group || 'general',
+    };
+  }
+  function registerFixedShortcut(spec) {
+    const row = fixedShortcutRow(spec);
+    if (!row) return noop;
+    fixedShortcutSpecs.set(row.id, row);
+    shortcutsFixedCatalog.set([...fixedShortcutSpecs.values()]);
+    return () => {
+      if (fixedShortcutSpecs.get(row.id) !== row) return;
+      fixedShortcutSpecs.delete(row.id);
+      shortcutsFixedCatalog.set([...fixedShortcutSpecs.values()]);
+    };
+  }
+  function detectShortcutPlatform() {
+    try {
+      const platform = String((typeof navigator !== 'undefined' && (navigator.platform || navigator.userAgent)) || '').toLowerCase();
+      if (platform.includes('mac')) return 'macos';
+      if (platform.includes('linux')) return 'linux';
+      return 'windows';
+    } catch {
+      return 'windows';
+    }
+  }
+  function describeShortcutBinding(binding) {
+    if (!binding || typeof binding !== 'object') return '';
+    if (Array.isArray(binding.keys)) return binding.keys.map(String).join('+');
+    const code = typeof binding.code === 'string' ? binding.code : '';
+    const modifiers = Array.isArray(binding.modifiers) ? binding.modifiers.map(String) : [];
+    return [...modifiers, code].filter(Boolean).join('+');
+  }
   function registerShortcut(spec) {
     const id = spec && spec.id !== undefined ? String(spec.id) : '';
     if (!id) return noop;
@@ -1296,11 +2056,91 @@ export async function activate(haCtx) {
     };
   }
   const layoutPanelInfo = createSnapshotStore({ activePanelId: '', panels: [] });
+  const sharedServices =
+    typeof window !== 'undefined'
+      ? window.__H_AGENT_DSH_SHARED_SERVICES__ ||
+        (window.__H_AGENT_DSH_SHARED_SERVICES__ = new Map())
+      : new Map();
+  const sharedPendingUiSession =
+    typeof window !== 'undefined'
+      ? window.__H_AGENT_DSH_PENDING_UI_SESSION__ ||
+        (window.__H_AGENT_DSH_PENDING_UI_SESSION__ = [])
+      : [];
+  const uiSessionFallback = {
+    provide(descriptor) {
+      if (descriptor && typeof descriptor === 'object') sharedPendingUiSession.push(descriptor);
+      return noop;
+    },
+    registerPendingInteraction: () => noop,
+    pendingInteractions: {
+      getSnapshot: () => new Map(),
+      subscribe: () => noop,
+    },
+    bindings: new Map(),
+    resolve: () => undefined,
+    adapter: {
+      current: { getSnapshot: () => undefined, subscribe: () => noop },
+      resolve: () => undefined,
+      renderArea: (_binding, props) => (props && props.children !== undefined ? props.children : null),
+    },
+  };
+  const pendingSidebarRightTabDefinitions = [];
+  const sidebarRightTabsFallback = {
+    register(definition) {
+      if (definition) pendingSidebarRightTabDefinitions.push(definition);
+      return noop;
+    },
+    entries: () => [],
+    guide: () => [],
+    get: () => undefined,
+    candidates: () => [],
+    active: () => [],
+    subscribe: () => noop,
+    subscribeChanges: () => noop,
+    onDidChange: () => noop,
+  };
+  const sidebarRightFallback = {
+    tabs: sidebarRightTabsFallback,
+    open: noop,
+    close: noop,
+    focus: noop,
+    show: noop,
+    hide: noop,
+    toggle: noop,
+    state: createSnapshotStore({ shown: false, expanded: false, mode: 'docked', activeTabId: '', tabs: [] }),
+    subscribe: () => noop,
+  };
   function provideService(name, value) {
     const key = String(name);
+    if (key === 'uiSession' && value && typeof value.provide === 'function') {
+      const flush = () => {
+        if (sharedServices.get(key) !== value) return;
+        for (const descriptor of sharedPendingUiSession.splice(0)) {
+          try {
+            value.provide(descriptor);
+          } catch {
+            // incompatible pending contribution is isolated
+          }
+        }
+      };
+      if (typeof queueMicrotask === 'function') queueMicrotask(flush);
+      else setTimeout(flush, 0);
+    }
+    if (key === 'sidebarRightTabs' && value && typeof value.register === 'function' && pendingSidebarRightTabDefinitions.length > 0) {
+      for (const definition of pendingSidebarRightTabDefinitions.splice(0)) {
+        try {
+          const dispose = value.register(definition);
+          if (typeof dispose === 'function') cleanups.push(dispose);
+        } catch {
+          // duplicate or incompatible registration is isolated
+        }
+      }
+    }
     services.set(key, value);
+    sharedServices.set(key, value);
     const dispose = () => {
       if (services.get(key) === value) services.delete(key);
+      if (sharedServices.get(key) === value) sharedServices.delete(key);
     };
     cleanups.push(dispose);
     return dispose;
@@ -1625,6 +2465,31 @@ export async function activate(haCtx) {
       return { isLoopback: true, ...base };
     },
     $on: onRemoteEvent,
+    async $mount(contribution) {
+      // DSH client bundles mount generated TypeRT remote namespaces. H-Agent
+      // exposes only the bridges it implements; return an async disposer so
+      // packages with optional remote-backed UI can finish activating and
+      // degrade to their empty/unsupported states.
+      const mounted = contribution && typeof contribution === 'object' ? contribution : null;
+      if (mounted && mounted.dispose && typeof mounted.dispose === 'function') {
+        return async () => {
+          try {
+            await mounted.dispose();
+          } catch {
+            // ignore
+          }
+        };
+      }
+      return async () => {};
+    },
+    get pluginRecommendations() {
+      return {
+        describe: async () => ({
+          ok: false,
+          error: { code: 'unsupported', message: 'H-Agent does not host the DSH plugin recommendation service' },
+        }),
+      };
+    },
     $off(name, listener) {
       const listeners = remoteEventListeners.get(String(name));
       if (listeners) listeners.delete(listener);
@@ -2350,10 +3215,150 @@ export async function activate(haCtx) {
     panelInfo: layoutPanelInfo,
   };
 
+  const sessionsListStore = createSnapshotStore({ ids: [], byId: {}, current: undefined, sessions: [] });
+  const emptySessionsSnapshot = { ids: [], byId: {}, current: undefined, sessions: [] };
+  const emptyWorkspacesSnapshot = { items: [], archivedSessionIds: [], currentId: '' };
+  const sessionPendingInteractionsStore = createSnapshotStore(new Map());
+  const emptyChatSnapshot = {
+    order: [],
+    nodes: new Map(),
+    busy: false,
+    status: 'idle',
+    messages: [],
+    pendingInteraction: null,
+  };
+  function createConversationTarget(sessionId) {
+    const store = createSnapshotStore(emptyChatSnapshot);
+    return {
+      sessionId: String(sessionId ?? ''),
+      getSnapshot: () => store.getSnapshot(),
+      subscribe: (listener) => store.subscribe(listener),
+      subscribeChanges: (listener) => store.subscribe(listener),
+      onDidChange: (listener) => store.subscribe(listener),
+      dispose: noop,
+    };
+  }
+  function createSessionBinding(sessionId) {
+    const id = sessionId === undefined || sessionId === null ? '' : String(sessionId);
+    const store = createSnapshotStore({
+      id,
+      sessionId: id,
+      title: '',
+      status: 'idle',
+      messages: [],
+      pendingInteraction: null,
+      workspaceId: '',
+      cwd: '',
+    });
+    return {
+      id,
+      sessionId: id,
+      getSnapshot: () => store.getSnapshot(),
+      subscribe: (listener) => store.subscribe(listener),
+      get: (key) => store.getSnapshot()[key],
+      target: () => createConversationTarget(id),
+      conversation: null,
+    };
+  }
+  const conversationEventRegistry = new ConversationEventRegistry();
+  const conversationViewRegistry = new ConversationViewRegistry();
+  const conversationFacade = {
+    send: async () => ({ ok: true }),
+    cancel: async () => ({ ok: true }),
+    retry: async () => ({ ok: true }),
+    compact: async () => ({ ok: true }),
+    setModel: async () => ({ ok: true }),
+    getSnapshot: () => emptyChatSnapshot,
+    subscribe: () => noop,
+    attachments: {
+      list: async () => [],
+      add: async () => ({ ok: false, error: { code: 'unsupported', message: 'attachments are managed by H-Agent' } }),
+      upload: async () => ({ ok: false, error: { code: 'unsupported', message: 'attachments are managed by H-Agent' } }),
+      remove: async () => false,
+      subscribe: () => noop,
+    },
+  };
+  const sessionProviders = [];
+  const sessionsService = {
+    list: sessionsListStore,
+    pendingInteractions: sessionPendingInteractionsStore,
+    binding: (sessionId) => createSessionBinding(sessionId),
+    provide(descriptor) {
+      if (!descriptor || typeof descriptor !== 'object') return noop;
+      sessionProviders.push(descriptor);
+      return () => {
+        const index = sessionProviders.indexOf(descriptor);
+        if (index >= 0) sessionProviders.splice(index, 1);
+      };
+    },
+    scope: () => ({
+      get: (name) => {
+        if (name === 'conversation') return conversationFacade;
+        if (name === 'sessions') return sessionsService;
+        return undefined;
+      },
+      provide: () => noop,
+    }),
+    open: async () => undefined,
+    fork: async () => undefined,
+    create: async () => undefined,
+    search: async () => [],
+    searchResultLimit: 25,
+    select: noop,
+    scopeOf: () => undefined,
+    subscribe: (listener) => sessionsListStore.subscribe(listener),
+    getSnapshot: () => sessionsListStore.getSnapshot(),
+  };
+  const workspacesService = {
+    create: async () => undefined,
+    rename: async () => undefined,
+    delete: async () => undefined,
+    archiveSession: async () => undefined,
+    insertSessionBefore: async () => undefined,
+    startSession: noop,
+    getSnapshot: () => ({ currentId: '', items: [] }),
+    subscribe: () => noop,
+  };
+  const defaultThemeSnapshot = {
+    preference: 'system',
+    revision: 0,
+    active: {
+      id: 'system',
+      colorScheme: (() => {
+        try {
+          return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        } catch {
+          return 'light';
+        }
+      })(),
+      tokens: {},
+    },
+  };
+  const defaultThemeService = {
+    getSnapshot: () => defaultThemeSnapshot,
+    getTheme: () => defaultThemeSnapshot,
+    resolveTheme: () => defaultThemeSnapshot,
+    useTheme: (selector) => (typeof selector === 'function' ? selector(defaultThemeSnapshot) : defaultThemeSnapshot),
+    subscribe: () => noop,
+    register: () => noop,
+    setTheme: noop,
+  };
+  const shortcutsService = {
+    catalog: shortcutsCatalog,
+    config: shortcutsConfig,
+    fixedCatalog: shortcutsFixedCatalog,
+    platform: detectShortcutPlatform(),
+    runtime: 'web',
+    register: registerShortcut,
+    registerFixed: registerFixedShortcut,
+    edit: async () => ({ status: 'saved' }),
+    recording: () => noop,
+    describeBinding: describeShortcutBinding,
+  };
   const services = new Map([
     ['layout', layoutService],
     ['reflect', reflectService],
-    ['shortcuts', { catalog: shortcutsCatalog, register: registerShortcut }],
+    ['shortcuts', shortcutsService],
     ['productAnalytics', { track: noop }],
     ['uiWorkspace', { startSession: noop, selectWorkspace: noop }],
     [
@@ -2377,14 +3382,70 @@ export async function activate(haCtx) {
         },
       },
     ],
-    ['connection', { state: createSnapshotStore({ status: 'connected' }), reconnect: noop }],
-    ['theme', { resolveTheme: () => ({}), useTheme: () => ({}) }],
+    ['connection', { state: createSnapshotStore({ status: 'connected' }), isLoopback: true, reconnect: noop }],
+    ['theme', defaultThemeService],
     ['modules', modulesService],
     ['configForms', configFormsService],
     ['inputTriggers', { registerSource: () => noop }],
+    ['sessions', sessionsService],
+    ['workspaces', workspacesService],
+    ['conversationEvents', conversationEventRegistry],
+    ['conversationViews', conversationViewRegistry],
+    ['conversation', conversationFacade],
+    ['settingsScope', { bind: (spec) => createSettingsScopeController(spec) }],
+    ['sidebarRight', haCtx.sidebarRight || sidebarRightFallback],
+    ['sidebarRightTabs', sidebarRightTabsFallback],
+    [
+      'conversation.attachments',
+      {
+        list: async () => [],
+        add: async () => ({ ok: false, error: { code: 'unsupported', message: 'attachments are managed by H-Agent' } }),
+        upload: async () => ({ ok: false, error: { code: 'unsupported', message: 'attachments are managed by H-Agent' } }),
+        remove: async () => false,
+        subscribe: () => noop,
+      },
+    ],
+    [
+      'actionCards',
+      {
+        register: () => noop,
+      },
+    ],
+    [
+      'pluginNavigation',
+      {
+        openBundle: (name) => {
+          try {
+            if (typeof haCtx.navigate === 'function') haCtx.navigate('#/settings');
+          } catch {
+            // navigation is best-effort
+          }
+        },
+        openPlugin: () => noop,
+        openSettings: () => noop,
+      },
+    ],
     [
       'uiConversation',
       {
+        events: {
+          register: (definition) => conversationEventRegistry.register(definition),
+          registerFallback: (definition) => conversationEventRegistry.registerFallback(definition),
+          entries: () => conversationEventRegistry.entries(),
+        },
+        views: {
+          register: (view) => conversationViewRegistry.register(view),
+          registerFallback: (view) => conversationViewRegistry.registerFallback(view),
+          entries: () => conversationViewRegistry.entries(),
+        },
+        binding: (binding) => ({
+          target: () => createConversationTarget(binding && (binding.sessionId || binding.id || binding)),
+          getSnapshot: () => emptyChatSnapshot,
+          subscribe: () => noop,
+        }),
+        imageUrl: () => '',
+        peekImageUrl: () => '',
+        inspectRequestPrompt: () => null,
         userText: {
           register: (rule) => {
             if (!rule || typeof rule !== 'object' || typeof rule.match !== 'function') return noop;
@@ -2398,14 +3459,32 @@ export async function activate(haCtx) {
       },
     ],
   ]);
+  const mergedRemoteService = new Proxy(dshRemoteService, {
+    get(target, property) {
+      if (property in target) return target[property];
+      const hostRemote = haCtx.remote;
+      if (hostRemote && typeof hostRemote === 'object' && property in hostRemote) {
+        const value = hostRemote[property];
+        return typeof value === 'function' ? value.bind(hostRemote) : value;
+      }
+      if (property === '__esModule' || property === 'then') return undefined;
+      if (typeof property === 'string') return inertService(`remote.${property}`);
+      return undefined;
+    },
+    has(_target, property) {
+      return property in dshRemoteService || !!(haCtx.remote && typeof haCtx.remote === 'object' && property in haCtx.remote);
+    },
+  });
+
   function getService(name) {
+    if (sharedServices.has(name)) return sharedServices.get(name);
     if (services.has(name)) return services.get(name);
     if (name === 'slots') return slotsService;
     if (name === 'locale') return localeService;
-    if (name === 'remote') {
-      return haCtx.remote && haCtx.remote.pluginManager ? haCtx.remote : dshRemoteService;
-    }
-    if (name === 'sidebarRight') return haCtx.sidebarRight || inertService('sidebarRight');
+    if (name === 'uiSession') return uiSessionFallback;
+    if (name === 'remote') return mergedRemoteService;
+    if (name === 'sidebarRight') return haCtx.sidebarRight || sidebarRightFallback;
+    if (name === 'sidebarRightTabs') return sidebarRightTabsFallback;
     if (name === 'modelDirectories') return haCtx.modelDirectories || inertService('modelDirectories');
     if (name === 'React') return React;
     if (name === 'plugin') return pluginInfo;
@@ -2414,6 +3493,129 @@ export async function activate(haCtx) {
 
   // ---- module table for the lazy-CJS factory ----------------------
   const moduleCache = new Map();
+  const cordisModule = {
+    Context: function Context() {},
+    Service: class Service {
+      constructor(ctx, name) {
+        this.ctx = ctx;
+        this.name = name;
+        if (ctx && typeof ctx.provide === 'function' && name) {
+          try {
+            this.dispose = ctx.provide(String(name), this);
+          } catch {
+            this.dispose = noop;
+          }
+        }
+      }
+    },
+  };
+  const zodSchemaProxy = new Proxy(function ZodCompatSchema() {}, {
+    get(_target, property) {
+      if (property === '__esModule' || property === 'then') return undefined;
+      if (property === 'safeParse') {
+        return (value) => ({ success: true, data: value === undefined ? {} : value });
+      }
+      if (property === 'parse') return (value) => (value === undefined ? {} : value);
+      if (property === 'parseAsync') return async (value) => (value === undefined ? {} : value);
+      if (property === 'optional' || property === 'nullable' || property === 'default' || property === 'transform') {
+        return () => zodSchemaProxy;
+      }
+      if (property === 'shape') return {};
+      return () => zodSchemaProxy;
+    },
+    apply() {
+      return zodSchemaProxy;
+    },
+  });
+  function zodFactory() {
+    return zodSchemaProxy;
+  }
+  const zodNamespace = new Proxy(function zodCompat() {}, {
+    get(_target, property) {
+      if (property === 'z') return zodNamespace;
+      if (property === '__esModule' || property === 'then') return undefined;
+      if (property === 'coerce') return zodNamespace;
+      return zodFactory;
+    },
+  });
+  const dockkitModule = (() => {
+    const generic = genericModule('@deepseek-ai/dsh-client-ui-dockkit');
+    const extractTrue = () => false;
+    const stub = {
+      EMPTY_HISTORY: { past: [], future: [] },
+      DOCK_ZONES: ['center', 'left', 'right', 'top', 'bottom'],
+      MAX_DOCK_PANES: 2,
+      FLOAT_MIN_SIZE: { width: 240, height: 180 },
+      FLOAT_DEFAULT_SIZE: { width: 420, height: 320 },
+      DRAG_THRESHOLD: 4,
+      MIN_PANE_FRACTION: 0.15,
+      DOCK_EDGE_FRACTION: 0.15,
+      SPLIT_MINIMUMS: {},
+      canSplit: extractTrue,
+      canStepBack: () => false,
+      canStepForward: () => false,
+      dockPaneCount: () => 0,
+      dockPaneIds: () => [],
+      activeDockPaneId: () => '',
+      topRightPaneId: () => '',
+      getPane: () => null,
+      getNode: () => null,
+      getSplit: () => null,
+      getTab: () => null,
+      findParent: () => null,
+      findTabPane: () => null,
+      findPaneContentTab: () => undefined,
+      containsPoint: () => false,
+      passedThreshold: () => false,
+      clampSizes: () => ({}),
+      dividerSizes: () => [],
+      resizedRect: (rect) => rect,
+      movedRect: (rect) => rect,
+      floatRectAt: (rect) => rect,
+      zoneAt: () => 'center',
+      zoneInRect: () => 'center',
+      insertionIndex: () => 0,
+      createIdMinter: () => {
+        let next = 0;
+        return () => `dock-${++next}`;
+      },
+      createInitialState: () => ({
+        version: 1,
+        activePaneId: '',
+        expanded: true,
+        mode: 'docked',
+        panes: {},
+        splits: {},
+        tabs: {},
+      }),
+      halvesFit: () => false,
+      replay: (state) => state,
+      record: (history) => history,
+      stepBack: (state) => ({ state, applied: 0 }),
+      stepForward: (state) => ({ state, applied: 0 }),
+      applyOp: (state) => state,
+      planSettle: () => [],
+      planSetExpanded: () => [],
+      planSetMode: () => [],
+      planSplitPane: () => [],
+      planOpenContent: () => ({ ops: [] }),
+      planAddTab: () => [],
+      planDropTab: () => [],
+      planDuplicateTab: () => ({ ops: [] }),
+      planPlaceTab: () => [],
+      planFloatTab: () => ({ ops: [] }),
+      planUnfloatPane: () => [],
+      planResizeSplit: () => [],
+    };
+    return new Proxy(stub, {
+      get(target, property) {
+        if (property in target) return target[property];
+        if (property === '__esModule') return true;
+        if (property === 'then' || typeof property !== 'string') return undefined;
+        return generic[property];
+      },
+    });
+  })();
   function genericModule(name) {
     const cache = new Map();
     const call = function dshShimExport() {
@@ -2446,10 +3648,14 @@ export async function activate(haCtx) {
       else if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') mod = jsxRuntime;
       else if (id === 'react-dom') mod = reactDomModule;
       else if (id === 'react-dom/client') mod = { ...reactDomModule, createRoot: () => ({ render: noop, unmount: noop }) };
-      else if (id === '@deepseek-ai/dsh-client-ui-slots/client' || id.startsWith('@deepseek-ai/dsh-client-ui-slots/')) mod = slotsModule;
-      else if (id === '@deepseek-ai/dsh-client-ui-primitives/client' || id.startsWith('@deepseek-ai/dsh-client-ui-primitives/')) mod = primitivesModule;
+      else if (id === '@deepseek-ai/dsh-client-ui-slots' || id === '@deepseek-ai/dsh-client-ui-slots/client' || id.startsWith('@deepseek-ai/dsh-client-ui-slots/')) mod = slotsModule;
+      else if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client' || id.startsWith('@deepseek-ai/dsh-client-ui-primitives/')) mod = primitivesModule;
+      else if (id === '@deepseek-ai/dsh-client-web-react' || id.startsWith('@deepseek-ai/dsh-client-web-react/')) mod = webReactModule;
+      else if (id === '@deepseek-ai/dsh-client-runtime' || id === '@deepseek-ai/dsh-client-runtime/client' || id.startsWith('@deepseek-ai/dsh-client-runtime/')) mod = runtimeClientProxy;
       else if (id === '@deepseek-ai/dsh-client-store' || id.startsWith('@deepseek-ai/dsh-client-store/')) mod = storeModule;
-      else if (id === '@deepseek-ai/cordis') mod = { Context: function Context() {}, Service: class Service {} };
+      else if (id === '@deepseek-ai/dsh-client-ui-dockkit' || id.startsWith('@deepseek-ai/dsh-client-ui-dockkit/')) mod = dockkitModule;
+      else if (id === 'zod') mod = zodNamespace;
+      else if (id === '@deepseek-ai/cordis') mod = cordisModule;
       else {
         missingModules.add(id);
         warn(
@@ -2576,6 +3782,45 @@ export async function activate(haCtx) {
     return value;
   }
 
+  let ctxPluginAccessor;
+  function mountNestedPlugin(plugin, config) {
+    try {
+      const target = plugin && typeof plugin === 'object' && plugin.default !== undefined ? plugin.default : plugin;
+      if (typeof target === 'function') {
+        const source = Function.prototype.toString.call(target);
+        const isClass = /^\s*class\s/.test(source);
+        const looksLikeService =
+          target.prototype &&
+          target.prototype.constructor === target &&
+          target.prototype.__proto__ &&
+          target.prototype.__proto__.constructor &&
+          target.prototype.__proto__.constructor.name === 'Service';
+        if (isClass || looksLikeService) {
+          const instance = new target(dshCtx, config);
+          if (instance && typeof instance.apply === 'function') {
+            const result = instance.apply(dshCtx, config);
+            return normalizeDisposer(result) || noop;
+          }
+          return noop;
+        }
+        const result = target(dshCtx, config);
+        return normalizeDisposer(result) || noop;
+      }
+      if (target && typeof target.apply === 'function') {
+        const result = target.apply(dshCtx, config);
+        return normalizeDisposer(result) || noop;
+      }
+      if (target && typeof target === 'object' && typeof target.install === 'function') {
+        const result = target.install(dshCtx, config);
+        return normalizeDisposer(result) || noop;
+      }
+    } catch (error) {
+      diagnostics.errors.push(`plugin: ${error && error.message ? error.message : error}`);
+      warn('nested plugin failed', error);
+    }
+    return noop;
+  }
+
   const dshCtx = new Proxy(function dshContext() {}, {
     get(_target, property) {
       if (property === 'slots') return slotsService;
@@ -2600,18 +3845,58 @@ export async function activate(haCtx) {
       if (property === 'inject') {
         return (_deps, callback) => {
           if (typeof callback === 'function') {
+            let result;
+            let disposer = noop;
             try {
-              return runSetup(callback(dshCtx));
+              result = callback(dshCtx);
+              const normalized = normalizeDisposer(result);
+              if (normalized) {
+                disposer = normalized;
+                cleanups.push(disposer);
+              }
             } catch (error) {
               diagnostics.errors.push(`inject: ${error && error.message ? error.message : error}`);
             }
+            const handle = function dshInjectDispose() {
+              try {
+                disposer();
+              } catch {
+                // ignore
+              }
+            };
+            handle.then = (resolve, reject) => {
+              try {
+                return Promise.resolve(result).then(resolve, reject);
+              } catch (error) {
+                if (typeof reject === 'function') return Promise.resolve(reject(error));
+                return Promise.reject(error);
+              }
+            };
+            handle.catch = (reject) => Promise.resolve(result).catch(reject);
+            handle.finally = (done) => Promise.resolve(result).finally(done);
+            handle.dispose = handle;
+            return handle;
           }
-          return noop;
+          return Promise.resolve(noop);
         };
       }
       if (property === 'logger' || property === 'console') return console;
       if (property === 'config') return {};
-      if (property === 'plugin') return pluginInfo;
+      if (property === 'plugin') {
+        if (!ctxPluginAccessor) {
+          const mount = function dshPluginCompat(plugin, config) {
+            return mountNestedPlugin(plugin, config);
+          };
+          ctxPluginAccessor = new Proxy(mount, {
+            get(target, key) {
+              if (key in target) return target[key];
+              if (pluginInfo && typeof pluginInfo === 'object' && key in pluginInfo) return pluginInfo[key];
+              return undefined;
+            },
+          });
+        }
+        return ctxPluginAccessor;
+      }
       if (property === 'React') return React;
       if (property === 'then') return undefined;
       if (typeof property !== 'string') return undefined;
@@ -2688,7 +3973,11 @@ export async function activate(haCtx) {
     let injected = {};
     if (typeof opts.inject === 'function') {
       try {
-        injected = opts.inject(storeActions) || {};
+        const injectArg =
+          ownerProps && typeof ownerProps === 'object' && Object.prototype.hasOwnProperty.call(ownerProps, 'sessionId')
+            ? ownerProps.sessionId
+            : ownerProps;
+        injected = opts.inject(injectArg, ownerProps) || {};
       } catch (error) {
         diagnostics.errors.push(`slot ${record.name} inject: ${error && error.message ? error.message : error}`);
       }
@@ -2700,11 +3989,11 @@ export async function activate(haCtx) {
       renderSlotChain: (key, props, options) => renderSlotEntries(key, props || {}, options || {}),
       renderFactorySlot: (key, props, options) => renderSlotEntries(key, props || {}, options || {}),
       useSession: (selector) => safeHook(selector, {}),
-      useSessions: (selector) => safeHook(selector, []),
+      useSessions: (selector) => safeHook(selector, emptySessionsSnapshot),
       useSessionStatus: (selector) => safeHook(selector, {}),
       useSessionRetainInfo: (selector) => safeHook(selector, {}),
       useSessionAccess: () => true,
-      useWorkspaces: (selector) => safeHook(selector, []),
+      useWorkspaces: (selector) => safeHook(selector, emptyWorkspacesSnapshot),
       useWorkspaceAccess: () => true,
       useRemoteAccess: () => true,
       usePanelInfo: (selector) => safeHook(selector, { activePanelId: '', panels: [] }),
@@ -2732,11 +4021,64 @@ export async function activate(haCtx) {
       collapsed: false,
     };
     const props = { ...standard, ...(ownerProps || {}), ...(typeof injected === 'object' && injected ? injected : {}) };
+    for (const [name, source] of rootSlotHooks) {
+      if (name.startsWith('prop:')) {
+        props[name.slice(5)] = source;
+      } else {
+        props[standardHookPropName(name)] = makeSelectorHook(source);
+      }
+    }
     if (injected && injected.hooks && typeof injected.hooks === 'object') {
       for (const [name, source] of Object.entries(injected.hooks)) {
-        const propName = name.startsWith('use') ? name : `use${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+        const propName = standardHookPropName(name);
         props[propName] = makeSelectorHook(source);
       }
+    }
+    try {
+      const sid = ownerProps && typeof ownerProps === 'object' ? ownerProps.sessionId : undefined;
+      if (sid !== undefined && sid !== null && sid !== '') {
+        const adapter = scopedSlotAdapters.get('session') || scopedSlotAdapters.get('session-maybe');
+        if (adapter && typeof adapter.resolve === 'function') {
+          const binding = adapter.resolve(sid);
+          const hooks = binding && binding.hooks && typeof binding.hooks === 'object' ? binding.hooks : null;
+          if (hooks) {
+            for (const [name, source] of Object.entries(hooks)) {
+              if (source !== undefined) props[standardHookPropName(name)] = makeSelectorHook(source);
+            }
+          }
+          if (binding && binding.props && typeof binding.props === 'object') {
+            for (const [name, value] of Object.entries(binding.props)) {
+              if (value !== undefined) props[name] = value;
+            }
+          }
+        }
+        for (const descriptor of sessionProviders) {
+          if (!descriptor || typeof descriptor.resolve !== 'function') continue;
+          try {
+            const contributed = descriptor.resolve({
+              sessionId: sid,
+              key: sid,
+              ctx: dshCtx,
+              get: (name) => getService(String(name)),
+            });
+            if (!contributed || typeof contributed !== 'object') continue;
+            if (contributed.hooks && typeof contributed.hooks === 'object') {
+              for (const [name, source] of Object.entries(contributed.hooks)) {
+                if (source !== undefined) props[standardHookPropName(name)] = makeSelectorHook(source);
+              }
+            }
+            if (contributed.props && typeof contributed.props === 'object') {
+              for (const [name, value] of Object.entries(contributed.props)) {
+                if (value !== undefined) props[name] = value;
+              }
+            }
+          } catch {
+            // provider is advisory for this render
+          }
+        }
+      }
+    } catch (error) {
+      diagnostics.errors.push(`session scope hook: ${error && error.message ? error.message : error}`);
     }
     if (storeInstance) {
       props.useStore = makeSelectorHook(storeInstance);
@@ -3034,6 +4376,87 @@ export async function activate(haCtx) {
     }
 
     if (name === 'settings.general.group') {
+      return;
+    }
+
+    // DSH plugin-manager tabs and onboarding notices are only reachable inside
+    // DSH's own plugin/settings modals. Surface them as H-Agent settings
+    // sections so imported packages stay discoverable and interactive.
+    if (name === 'plugins.tab') {
+      registerHa(record, 'settings.section', {
+        id: `dsh-plugins-tab-${entryId}`,
+        label: labelForRecord(record, 'plugins'),
+        title: labelForRecord(record, 'plugins'),
+        order: 800 + order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    if (name === 'sidebar.workspaces') {
+      registerHa(record, 'sidebar.top', {
+        id: `dsh-sidebar-workspaces-${entryId}`,
+        label: labelForRecord(record, 'workspaces'),
+        title: labelForRecord(record, 'workspaces'),
+        order: -10 + order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    if (name === 'settings.plugins.tab') {
+      const tabLabel = labelForRecord(record, 'plugins');
+      registerHa(record, 'settings.section', {
+        id: `dsh-settings-plugin-tab-${entryId}`,
+        label: tabLabel,
+        title: tabLabel,
+        order: 840 + order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    if (name === 'settings.plugin.item') {
+      const itemLabel = labelForRecord(record, entryId);
+      registerHa(record, 'plugins.item', {
+        id: `dsh-settings-plugin-item-${entryId}`,
+        label: itemLabel,
+        title: itemLabel,
+        order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    if (name === 'settings.onboarding') {
+      let onboardingLabel = resolveSlotLabel(opts.label, localeService.getLocale());
+      if (!onboardingLabel && typeof opts.locale === 'string' && opts.locale.trim() !== '') {
+        const localized = localeService.t(opts.locale.trim(), 'welcome.title');
+        if (localized && localized !== 'welcome.title') onboardingLabel = localized;
+      }
+      onboardingLabel = onboardingLabel || pluginInfo.name || pluginInfo.id || 'onboarding';
+      registerHa(record, 'settings.section', {
+        id: `dsh-settings-onboarding-${entryId}`,
+        label: onboardingLabel,
+        title: onboardingLabel,
+        order: 950 + order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    // Conversation views are rendered by DSH as full-height views next to the
+    // chat. H-Agent's right dock is the closest native surface: it passes
+    // `sessionId` to the slot component, which `inject(sessionId)` consumes.
+    if (name === 'conversation.view') {
+      const viewLabel = labelForRecord(record, 'conversation view');
+      registerHa(record, 'sidebar.right.pane.tab', {
+        id: `dsh-conversation-view-${entryId}`,
+        label: viewLabel,
+        title: viewLabel,
+        order: 100 + order,
+        render: mappedRender(record, {}),
+      });
       return;
     }
 

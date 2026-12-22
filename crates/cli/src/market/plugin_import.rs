@@ -2038,6 +2038,12 @@ fn collect_import_clause_names(
     }
     if namespace {
         remember_namespace_exports(requests, specifier);
+        // A namespace-only import may never touch a member in the source that
+        // is scanned here (or may only pass the namespace object around). Keep
+        // an entry so the rewritten specifier always has a generated shim;
+        // an empty set still emits the default export and avoids a dangling
+        // `h-agent-dsh-shims/...` import at runtime.
+        requests.entry(specifier.to_string()).or_default();
     }
 }
 

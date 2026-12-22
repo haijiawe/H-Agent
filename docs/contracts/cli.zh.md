@@ -2519,6 +2519,18 @@ DSH 客户端模块通过惰性兼容代理降级（带诊断）而不崩溃；�
 `missingModules`/`inertServices`/`inertServiceCalls`。导入过程不执行源包，只有安装后
 启动生成的适配器才会加载它。
 
+生成的客户端兼容层还提供页面级跨插件共享服务表（含 `uiSession`、`sidebarRight` 与
+`sidebarRightTabs`，并把这些服务的 descriptor/tab 贡献排到构造完成后的微任务重放，
+避免子类字段尚未初始化就被调用）、`remote.$mount` 贡献挂载、Cordis `Service` 基类、
+store 的 `shallowEqual`/`notifySubscribers` 辅助函数、运行时设置作用域控制器
+（`bindSettingsScope`/`createSettingsScopeController`）、会话事件/视图注册表、
+`SettingsFormModel`、`settingsTextField`、`settingsNumberField`、`rankByName`、
+`standardHookPropName`、`SlotCore`，以及安全的 `zod` 与 dockkit 模块 shim。上游槽位
+`sidebar.workspaces`、`settings.plugins.tab`、`settings.plugin.item` 分别映射到
+`sidebar.top`、`settings.section`、`plugins.item`；DSH 外壳结构槽仍单独记入
+`structuralSlots` 而不进入 `unmappedSlots`。仅命名空间的裸 ESM 导入（`import * as ns`）
+即使未扫描到成员访问，也总会生成 shim 文件，不会留下悬空的 `h-agent-dsh-shims/...` 引用。
+
 `<path>` 可以是插件目录、本地 `.tar` / `.tar.gz` / `.tgz` 归档，或远程规格：`npm:<pkg>[@version|tag]`
 （可加 `?registry=<百分号编码的 URL>`）、`github:owner/repo#ref`、`git+<url>#ref`、`<url>.tgz`/`.tar.gz`/`.tar`
 以及裸 npm 包名。npm 先查 `H_AGENT_NPM_REGISTRY`/`NPM_CONFIG_REGISTRY`/`npm_config_registry`，
