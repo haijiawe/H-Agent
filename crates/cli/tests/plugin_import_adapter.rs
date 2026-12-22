@@ -1600,6 +1600,7 @@ if (diagnostics.unmappedSlots.includes('sidebar') || diagnostics.unmappedSlots.i
 if (!diagnostics.structuralSlots.includes('sidebar') || !diagnostics.structuralSlots.includes('sidebar.panel.icon')) throw new Error('structural slots not recorded: ' + JSON.stringify(diagnostics.structuralSlots));
 if (!diagnostics.inertServices.includes('mysteryService')) throw new Error('inert host service not recorded: ' + JSON.stringify(diagnostics.inertServices));
 if (diagnostics.inertServices.includes('modules') || diagnostics.inertServices.includes('configForms')) throw new Error('bridged services were reported inert: ' + JSON.stringify(diagnostics.inertServices));
+if (diagnostics.inertServices.includes('inputActions')) throw new Error('unused standard slot prop was reported inert: ' + JSON.stringify(diagnostics.inertServices));
 if (diagnostics.inertServiceCalls.length !== 0) throw new Error('inert service proxy property read should not be treated as a call');
 const listCall = fetchCalls.find((call) => call.url === '/api/plugins');
 if (!listCall || listCall.headers.Authorization !== 'Bearer probe-token' || listCall.headers['X-H-Agent-Protocol'] !== '1') throw new Error('H-Agent plugin catalog request was not authenticated: ' + JSON.stringify(fetchCalls));

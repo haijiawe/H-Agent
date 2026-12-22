@@ -493,6 +493,23 @@ export async function activate(haCtx) {
     inertCache.set(name, proxy);
     return proxy;
   }
+  // For standard slot props that may never be touched: only announce the
+  // inert service (and record it in diagnostics) on first real use.
+  function lazyInertService(name) {
+    return new Proxy(function dshLazyService() {}, {
+      get(_target, property) {
+        if (property === 'then' || property === 'toJSON') return undefined;
+        if (property === Symbol.toPrimitive || property === 'toString') return () => `[dsh client service ${name}]`;
+        return inertService(name)[property];
+      },
+      apply() {
+        return inertService(name)();
+      },
+      construct() {
+        return inertService(name)();
+      },
+    });
+  }
 
   const noop = () => {};
   const shortcutsCatalog = createSnapshotStore([]);
@@ -1369,7 +1386,7 @@ export async function activate(haCtx) {
       useAccess: () => true,
       useConversation: (selector) => safeHook(selector, {}),
       useInput: (selector) => safeHook(selector, {}),
-      inputActions: inertService('inputActions'),
+      inputActions: lazyInertService('inputActions'),
       useChat: (selector) => safeHook(selector, {}),
       useTrajectory: (selector) => safeHook(selector, []),
       toggleSidebar: noop,
