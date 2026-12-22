@@ -2486,7 +2486,7 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | Agent Plugins 1.0 / OpenAI Codex（`plugin.json` 或 `.codex-plugin/plugin.json`、`skills/`、`mcp.json`/`.mcp.json`、`hooks/hooks.json`） | 技能、清单声明的 context、MCP 服务器、command 钩子 |
 | Claude Code（`.claude-plugin/plugin.json`，或自动发现的 `commands/`、`agents/`、`skills/`、`hooks/hooks.json`、`.mcp.json`） | 技能复制到 `<dataDir>/skills/`；`commands/*.md` 保留为生成技能并提供 `command_<slug>` 工具（参数展开、行内 shell、`allowed-tools`）；`agents/*.md` 转为生成技能（`<plugin>-agent-*`）并保留角色元数据说明；MCP 与钩子 |
 | Gemini CLI（`gemini-extension.json`） | `contextFileName`（默认 `GEMINI.md`）作为适配器 context 提示词；`commands/**/*.toml` 为生成技能加 `command_<slug>` 工具；导入 `skills/`、`agents/` 与内联 `mcpServers`（含 `httpUrl` 和 `includeTools`/`excludeTools`）；`excludeTools` 由适配器强制生效 |
-| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.server` 或 `dsh.client`） | 声明式资产（技能、命令、agent、context、MCP、钩子）加进程外 Cordis 运行时子集：bundle patch YAML（`insert`/`disable`/`remove`），可加载的 Node/JS 模块复制进适配器插件，生成 `cordis_runtime.mjs` 与 `@deepseek-ai/{dsh-tools,cordis,schemastery}` shim；工具、工具守卫、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step` 经 JSON-RPC 桥接；缺失/动态条目或不支持的运行时部分保持 `partial: true` 并给出 warning |
+| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.server` 或 `dsh.client`） | 声明式资产（技能、命令、agent、context、MCP、钩子）加进程外 Cordis 运行时子集：bundle patch YAML（`insert`/`disable`/`remove`），可加载的 Node/JS 模块复制进适配器插件，生成 `cordis_runtime.mjs` 与 `@deepseek-ai/{dsh-tools,cordis,schemastery}` shim；工具、工具守卫、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step` 经 JSON-RPC 桥接，配置中的 `!!js` 表达式在条目挂载时求值；缺失条目或不支持的运行时部分保持 `partial: true` 并给出 warning |
 
 落盘位置：插件目录在 `<pluginRoot>/<name>/`（非原生布局会生成 Node 适配器的 `plugin.json`，
 原有清单若存在则保留为 `.h-agent-upstream-plugin.json`）；生成或复制的技能在

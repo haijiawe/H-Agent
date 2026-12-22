@@ -645,17 +645,20 @@ fn imported_dsh_runtime_loads_tsx_without_local_transpiler() {
 export const inject = ['tools'];
 export function apply(ctx: any) {
   const items: string[] = ['a', 'b'];
+  const extra: string[] = ['x', 'y'];
   const element = (
     <section id="root" data-kind="tsx">
       <header title="hi" />
       {items.map((item) => <span className={item as string}>{item}</span>)}
+      <footer title="spread">{...extra}</footer>
     </section>
   );
+  const inline = `${render(<em>inline</em>)}`;
   ctx.tools.register({
     name: 'tsx_ok',
     description: 'TSX built-in transform',
     parameters: { text: { type: 'string' } },
-    execute: async (args: { text: string }) => `${render(element as any)}:${args.text ?? ''}`,
+    execute: async (args: { text: string }) => `${render(element as any)}:${inline}:${args.text ?? ''}`,
   });
 }
 "#,
@@ -677,7 +680,7 @@ export function apply(ctx: any) {
     assert_eq!(
         call["output"],
         json!(
-            "<section id=root,data-kind=tsx><header title=hi></header><span className=a>a</span><span className=b>b</span></section>:done"
+            "<section id=root,data-kind=tsx><header title=hi></header><span className=a>a</span><span className=b>b</span><footer title=spread>xy</footer></section>:<em>inline</em>:done"
         ),
         "built-in TSX transform output: {call}"
     );
@@ -713,5 +716,71 @@ if (!source.includes('__h_jsx') || source.includes('<section')) {
         "legacy loader probe failed: {}",
         String::from_utf8_lossy(&probe_out.stderr)
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_runtime_evaluates_dynamic_js_config() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-dyn-cfg");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/dyn-config",
+          "version": "1.0.0",
+          "description": "Dynamic config kit",
+          "dsh": {"bundle": {"patch": "./dsh.yaml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.yaml"),
+        r#"- insert:
+    - id: dyn-entry
+      name: "./lib/main.js"
+      config:
+        greeting: !!js 'hi-' + 'there'
+        doubled: !!js 21 * 2
+        matcher: !!js/regexp /^ab+c$/i
+        compute: !!js/function (x) => x * 2
+        nested:
+          items: !!js [1, 2, 3]
+"#,
+    );
+    write(
+        &source.join("lib/main.js"),
+        r#"export function apply(ctx, config) {
+  const ok =
+    config.greeting === 'hi-there' &&
+    config.doubled === 42 &&
+    config.matcher instanceof RegExp &&
+    config.matcher.test('ABBC') &&
+    config.compute(21) === 42 &&
+    Array.isArray(config.nested.items) &&
+    config.nested.items.length === 3;
+  ctx.tools.register({
+    name: 'dyn_ok',
+    description: 'Dynamic config evaluated',
+    parameters: {},
+    execute: async () =>
+      `${ok ? config.greeting : 'bad'}:${config.doubled}:${config.nested.items.join(',')}`,
+  });
+}
+"#,
+    );
+    let adapter = import_source(&source, &root, "dyn-config");
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let call = client.request("tools/call", json!({"name": "dyn_ok", "arguments": {}}));
+    assert_eq!(
+        call["isError"],
+        json!(false),
+        "dynamic config call failed: {call}"
+    );
+    assert_eq!(call["output"], json!("hi-there:42:1,2,3"));
+    drop(client);
     let _ = fs::remove_dir_all(&root);
 }

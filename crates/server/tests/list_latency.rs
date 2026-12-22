@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,13 @@ use h_agent_server::Server;
 use serde_json::{json, Value};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+/// Both cases assert wall-clock p95 budgets against real filesystem reads; run
+/// them one at a time so they do not compete for the same disk queue.
+fn bench_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 struct TempGuard(PathBuf);
 
@@ -131,6 +138,9 @@ fn percentile(sorted: &[Duration], percent: usize) -> Duration {
 
 #[test]
 fn listing_one_hundred_sessions_stays_under_100ms_p95() {
+    let _bench = bench_lock()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let fixture = Fixture::start("hundred");
     for index in 0..100 {
         fixture.create(index);
@@ -166,6 +176,9 @@ fn listing_one_hundred_sessions_stays_under_100ms_p95() {
 
 #[test]
 fn concurrent_session_listing_stays_under_250ms_p95() {
+    let _bench = bench_lock()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     const READERS: usize = 8;
     const PER_READER: usize = 25;
 

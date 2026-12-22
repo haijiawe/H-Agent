@@ -290,15 +290,40 @@ function decodeEntities(text) {
 
 function normalizeText(raw) {
   if (raw.trim() === '') return '';
-  const lines = raw.split(/\r?\n/);
-  if (lines.length === 1) return raw.replace(/\s+/g, ' ');
-  const kept = [];
-  for (const line of lines) {
-    const collapsed = line.replace(/\s+/g, ' ');
-    if (collapsed.trim() !== '') kept.push(collapsed.trim());
+  const lines = raw.split(/\r\n|\n|\r/);
+  let lastNonEmpty = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].trim() !== '') {
+      lastNonEmpty = i;
+      break;
+    }
   }
-  if (kept.length === 0) return '';
-  return ` ${kept.join(' ')} `;
+  let out = '';
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i].replace(/\t/g, ' ');
+    if (i !== 0) line = line.replace(/^ +/, '');
+    if (i !== lines.length - 1) line = line.replace(/ +$/, '');
+    if (line !== '') {
+      if (i !== lastNonEmpty) line += ' ';
+      out += line;
+    }
+  }
+  return out;
+}
+
+// JSX children keep spread markers (`{...items}`) so a single spread child
+// becomes `[...items]` instead of the invalid `children: ...items`.
+function describeChildren(children) {
+  if (children.length === 0) return null;
+  const spread = children.some((child) => child.spread);
+  const codes = children.map((child) => child.code);
+  if (!spread && codes.length === 1) {
+    return { text: codes[0], multiple: false };
+  }
+  if (!spread) {
+    return { text: `[${codes.join(', ')}]`, multiple: true };
+  }
+  return { text: `[${codes.join(', ')}]`, multiple: true };
 }
 
 function tagExpression(tag) {
@@ -412,22 +437,18 @@ function parseJsxElement(src, start, state) {
 
   if (fragment) {
     state.used = true;
-    const propsText =
-      children.length === 0
-        ? '{}'
-        : children.length === 1
-          ? `{ children: ${children[0]} }`
-          : `{ children: [${children.join(', ')}] }`;
-    const helper = children.length > 1 ? '__h_jsxs' : '__h_jsx';
+    const described = describeChildren(children);
+    const propsText = described ? `{ children: ${described.text} }` : '{}';
+    const helper = described && described.multiple ? '__h_jsxs' : '__h_jsx';
     return { code: `${helper}(__h_Fragment, ${propsText})`, end: i };
   }
 
   state.used = true;
   const entries = [...props];
-  if (children.length === 1) entries.push(`children: ${children[0]}`);
-  else if (children.length > 1) entries.push(`children: [${children.join(', ')}]`);
+  const described = describeChildren(children);
+  if (described) entries.push(`children: ${described.text}`);
   const propsText = entries.length === 0 ? '{}' : `{ ${entries.join(', ')} }`;
-  const helper = children.length > 1 ? '__h_jsxs' : '__h_jsx';
+  const helper = described && described.multiple ? '__h_jsxs' : '__h_jsx';
   const type = tagExpression(tag);
   const code =
     keyProp !== null
@@ -457,7 +478,7 @@ function parseChildren(src, start, state, tag) {
       }
       const child = parseJsxElement(src, i, state);
       if (!child) return null;
-      children.push(child.code);
+      children.push({ code: child.code, spread: false });
       i = child.end;
       continue;
     }
@@ -467,9 +488,9 @@ function parseChildren(src, start, state, tag) {
       const inner = braced.inner.trim();
       if (inner !== '' && !inner.startsWith('/*')) {
         if (inner.startsWith('...')) {
-          children.push(`...${lowerExpression(inner.slice(3), state)}`);
+          children.push({ code: `...${lowerExpression(inner.slice(3), state)}`, spread: true });
         } else {
-          children.push(lowerExpression(braced.inner, state));
+          children.push({ code: lowerExpression(braced.inner, state), spread: false });
         }
       }
       i = braced.end;
@@ -478,8 +499,34 @@ function parseChildren(src, start, state, tag) {
     let j = i;
     while (j < src.length && src[j] !== '<' && src[j] !== '{') j += 1;
     const text = normalizeText(decodeEntities(src.slice(i, j)));
-    if (text !== '') children.push(JSON.stringify(text));
+    if (text !== '') children.push({ code: JSON.stringify(text), spread: false });
     i = j;
+  }
+  return null;
+}
+
+function lowerTemplate(src, start, state) {
+  let i = start + 1;
+  let out = '`';
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\') {
+      out += src.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      return { code: `${out}\``, end: i + 1 };
+    }
+    if (ch === '$' && src[i + 1] === '{') {
+      const braced = readBraced(src, i + 1);
+      if (!braced) return null;
+      out += `\${${lowerExpression(braced.inner, state)}}`;
+      i = braced.end;
+      continue;
+    }
+    out += ch;
+    i += 1;
   }
   return null;
 }
@@ -503,9 +550,15 @@ function transformCode(src, state) {
       continue;
     }
     if (ch === '`') {
-      const end = skipTemplate(src, i);
-      out += src.slice(i, end);
-      i = end;
+      const lowered = lowerTemplate(src, i, state);
+      if (lowered) {
+        out += lowered.code;
+        i = lowered.end;
+      } else {
+        const end = skipTemplate(src, i);
+        out += src.slice(i, end);
+        i = end;
+      }
       prev = { type: 'value' };
       continue;
     }

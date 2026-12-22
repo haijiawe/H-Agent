@@ -82,6 +82,10 @@ fn trace_reports_the_request_trim_and_the_refused_one() {
 }
 #[test]
 fn cache_probe_refuses_to_spend_tokens_without_yes() {
+    // More than argument validation: it loads config through `H_AGENT_HOME`, so
+    // hold the env lock instead of observing another test's fixture home.
+    let dir = TempDir::new("cache-probe");
+    let _home = AgentHome::set(&dir);
     let (code, stdout, stderr) = run_cli(&["cache", "probe", "--model", "probe-model"]);
     assert_eq!(code, 2, "{stderr}");
     assert!(stdout.contains("would probe probe-model"), "{stdout}");

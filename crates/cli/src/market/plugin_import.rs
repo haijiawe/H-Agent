@@ -26,14 +26,16 @@
 //! Nothing in the source package is executed during import.
 //!
 //! DSH runtime is a compatibility subset, not the full service graph. Unbuilt
-//! `.ts/.mts/.cts` are stripped by Node 22.15+ (or by a plugin-local
-//! `typescript`/`esbuild` through the legacy `module.register` loader on Node
-//! 22.12–22.14); `.tsx` is lowered by the bundled JSX transform and prefers the
+//! `.ts/.mts/.cts/.tsx` are handled by Node 22.15+ directly, and Node 22.13–22.14
+//! through `module.register` with its built-in stripper; Node 22.12 falls back
+//! to a plugin-local `typescript`/`esbuild`. `.tsx` is lowered by the bundled
+//! JSX transform and prefers the
 //! plugin's own React runtime, falling back to plain element descriptors when
 //! none is installed. Unknown Cordis services degrade to inert proxies;
-//! `tools.restrict`, `presentAs` and `ask` approvals are enforced. Vendor
-//! commands get external slash-menu entries in the Web composer. Features that
-//! need in-process host semantics (missing modules, `!!js` config, `dsh.client`
+//! `tools.restrict`, `presentAs` and `ask` approvals are enforced; `!!js`
+//! config expressions are evaluated by the runtime when an entry mounts.
+//! Vendor commands get external slash-menu entries in the Web composer.
+//! Features that need in-process host semantics (missing modules, `dsh.client`
 //! UI) remain `partial`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2475,13 +2477,9 @@ fn process_dsh_row(
         ));
         return;
     };
-    let config = object.get("config").cloned().unwrap_or_else(|| json!({}));
-    if contains_dynamic_js(&config) {
-        plan.partial = true;
-        plan.skipped.push(format!(
-            "DSH runtime entry {id:?} in {label} uses a `!!js` config expression that cannot be evaluated at import time; skipped"
-        ));
-        return;
+    let mut config = object.get("config").cloned().unwrap_or_else(|| json!({}));
+    if config.is_null() {
+        config = json!({});
     }
     match resolve_dsh_module(source, package, package_name, spec) {
         Ok(path) => {
@@ -2489,7 +2487,7 @@ fn process_dsh_row(
             let entry = DshRuntimeEntry {
                 id: id.clone(),
                 path,
-                config: if config.is_null() { json!({}) } else { config },
+                config,
             };
             push_dsh_entry(source, entry, entries, plan);
         }
@@ -2517,15 +2515,6 @@ fn push_dsh_entry(
         entries.retain(|existing| existing.id != entry.id);
     }
     entries.push(entry);
-}
-
-fn contains_dynamic_js(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.trim_start().starts_with("!!js"),
-        Value::Array(items) => items.iter().any(contains_dynamic_js),
-        Value::Object(map) => map.values().any(contains_dynamic_js),
-        _ => false,
-    }
 }
 
 fn resolve_dsh_module(
@@ -4360,8 +4349,8 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
 
-        // Dynamic `!!js` config rows cannot be evaluated at import time and
-        // are skipped with a report instead of executing the expression.
+        // Dynamic `!!js` config rows are carried into the runtime config verbatim
+        // and evaluated by `cordis_runtime.mjs` when the entry mounts.
         let root = scratch("dsh-dynamic");
         let source = root.join("source");
         write(
@@ -4373,21 +4362,18 @@ mod tests {
             "- insert:\n    - id: dynamic\n      name: \"./index.js\"\n      config:\n        token: !!js ctx.token\n",
         );
         write(&source.join("index.js"), "export function apply() {}\n");
-        write(
-            &source.join("skills/demo/SKILL.md"),
-            "---\nname: demo\ndescription: Demo\n---\n\nDemo.\n",
-        );
         let report = import_plugin(&options(&source, &root)).expect("dynamic config import");
-        assert!(report.partial);
-        assert!(
-            report
-                .skipped
-                .iter()
-                .any(|item| item.contains("!!js") && item.contains("dynamic")),
-            "skipped: {:?}",
-            report.skipped
+        assert!(!report.partial, "warnings: {:?}", report.warnings);
+        assert!(report.skipped.is_empty(), "skipped: {:?}", report.skipped);
+        let target = root.join("plugins/dsh-dynamic");
+        assert!(target.join("adapter.mjs").is_file());
+        assert!(target.join("cordis_runtime.mjs").is_file());
+        let marker = read_json(&target.join(MARKER));
+        assert_eq!(
+            marker["dshRuntime"][0]["config"]["token"], "!!js ctx.token",
+            "dynamic config should be preserved: {}",
+            marker["dshRuntime"]
         );
-        assert!(!root.join("plugins/dsh-dynamic/cordis_runtime.mjs").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

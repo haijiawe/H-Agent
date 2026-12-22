@@ -190,6 +190,50 @@ function normalizeToolResult(definition, result, args) {
   return stringifyValue(result);
 }
 
+function evaluateDynamicJs(text, entryId, warn) {
+  const match = /^!!js(\/[A-Za-z0-9_-]+)?\s*([\s\S]*)$/.exec(text);
+  if (!match) return text;
+  const tag = match[1] || '';
+  const body = match[2].trim();
+  try {
+    if (tag === '/regexp') {
+      const literal = /^\/([\s\S]*)\/([a-z]*)$/.exec(body);
+      return literal ? new RegExp(literal[1], literal[2]) : new RegExp(body);
+    }
+    if (tag === '/function') {
+      const fn = new Function(`return (${body});`)();
+      if (typeof fn !== 'function') throw new TypeError('value is not a function');
+      return fn;
+    }
+    if (tag === '' || tag === '/expression' || tag === '/value') {
+      return new Function(`"use strict"; return (${body});`)();
+    }
+    throw new Error(`unsupported YAML tag !!js${tag}`);
+  } catch (error) {
+    warn(
+      `[dsh:${entryId}] !!js config expression failed: ${error && error.message ? error.message : error}`,
+    );
+    return undefined;
+  }
+}
+
+function resolveDynamicConfig(value, entryId, warn) {
+  if (typeof value === 'string') {
+    return value.trimStart().startsWith('!!js') ? evaluateDynamicJs(value, entryId, warn) : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveDynamicConfig(item, entryId, warn));
+  }
+  if (isObject(value)) {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = resolveDynamicConfig(item, entryId, warn);
+    }
+    return out;
+  }
+  return value;
+}
+
 function normalizeConfig(plugin, rawConfig) {
   const schema = plugin && (plugin.Config || (plugin.default && plugin.default.Config));
   if (typeof schema === 'function') {
@@ -915,7 +959,8 @@ export async function startCordis({ root, entries, log }) {
           : mod && mod.default && typeof mod.default === 'object'
             ? mod.default
             : mod;
-      const config = normalizeConfig(pluginForConfig, entry.config);
+      const rawConfig = resolveDynamicConfig(entry.config, entryId, warn);
+      const config = normalizeConfig(pluginForConfig, rawConfig);
       let ctxRef = null;
       const services = createServices(entryId, () => ctxRef, config, 0);
       if (typeof mod.Config === 'function') {
@@ -957,7 +1002,7 @@ export async function startCordis({ root, entries, log }) {
           mod.default && typeof mod.default === 'object' && typeof mod.default.apply === 'function'
             ? mod.default
             : mod;
-        mounted = mountPlugin(entryId, plugin, entry.config, undefined, services, 0);
+        mounted = mountPlugin(entryId, plugin, rawConfig, undefined, services, 0);
         if (typeof mounted === 'function') disposers.push(mounted);
       }
       if (mounted && typeof mounted.Config === 'function' && typeof mod.apply !== 'function') {
