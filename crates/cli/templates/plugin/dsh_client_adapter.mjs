@@ -1,0 +1,1278 @@
+// H-Agent native client adapter for an imported DSH web client bundle.
+//
+// Loaded as a native ES module through `contributes.client.entry`. The original
+// DSH client bundle is served next to this file as `./h-agent-dsh-bundle.js` and
+// follows DSH's lazy-CJS module-loader format (`window.__ModuleLoader__.load`).
+// This adapter emulates the Cordis/DSH client surface third-party UI plugins
+// use (slots, locale, effects, stores, React/jsx-runtime) and maps common DSH
+// slots onto H-Agent's native slots. Everything is unregistered on unload.
+
+const DSH_PACKAGE_NAME = __HA_DSH_PACKAGE_NAME__;
+const DSH_BUNDLE_MODE = __HA_DSH_BUNDLE_MODE__;
+
+const H_AGENT_SLOTS = new Set([
+  'settings.section',
+  'page',
+  'sidebar.top',
+  'sidebar.footer',
+  'composer.left',
+  'composer.right',
+  'composer.overlay',
+  'plugins.item',
+  'tool.call.toolview',
+  'conversation.input.model.options',
+  'sidebar.right.pane.tab',
+  'sidebar.right.pane.title',
+  'sidebar.right.tab.document',
+]);
+
+const DIRECT_DSH_SLOTS = {
+  'conversation.input.left': 'composer.left',
+  'conversation.input.right': 'composer.right',
+  'conversation.session.header.actions': 'composer.right',
+  'conversation.session.header.views.actions': 'composer.right',
+  'conversation.input.activity': 'composer.right',
+  'sidebar.brand.mark': 'sidebar.top',
+  'sidebar.brand.name': 'sidebar.top',
+  'sidebar.toggle.badge': 'sidebar.top',
+  'shell.leading': 'sidebar.top',
+  'sidebar.footer.action': 'sidebar.footer',
+  'sidebar.settings': 'sidebar.footer',
+  'shell.overlay': 'composer.overlay',
+  'plugins.detail.actions': 'plugins.item',
+  'plugins.detail.badge': 'plugins.item',
+  'plugins.detail.section': 'plugins.item',
+};
+
+const BASE_THEME_CSS = `
+:root {
+  --dsw-alias-label-primary: var(--text-primary, var(--color-text, #1f2328));
+  --dsw-alias-label-secondary: var(--text-secondary, var(--color-text-secondary, #57606a));
+  --dsw-alias-label-tertiary: var(--text-tertiary, #6e7781);
+  --dsw-alias-label-caption: var(--text-tertiary, #6e7781);
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-interactive-bg-hover: rgba(127, 127, 127, 0.12);
+  --dsw-alias-border-l3: rgba(127, 127, 127, 0.28);
+  --dsw-alias-button-elevated-fill: var(--surface, #ffffff);
+  --dsw-alias-button-floating-hover: rgba(127, 127, 127, 0.1);
+  --dsw-radius-sm: 6px;
+  --dsw-radius-md: 8px;
+  --dsw-radius-lg: 12px;
+  --ds-transition-duration: 0.15s;
+  --ds-transition-duration-slow: 0.22s;
+  --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ds-font-family-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --dsh-windows-titlebar-height: 40px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dsw-alias-label-primary: var(--text-primary, #e6edf3);
+    --dsw-alias-label-secondary: var(--text-secondary, #9aa4ae);
+    --dsw-alias-label-tertiary: var(--text-tertiary, #7d8590);
+    --dsw-alias-button-elevated-fill: var(--surface, #22272e);
+    --dsw-alias-label-primary-inverted: #1f2328;
+  }
+}
+[data-dsh-client-root] { color: var(--dsw-alias-label-primary); }
+`;
+
+export async function activate(haCtx) {
+  const React = haCtx.React;
+  const Fragment = (React && React.Fragment) || Symbol.for('react.fragment');
+  const pluginInfo = haCtx.plugin || {};
+  const warn = (...args) => {
+    try {
+      console.warn('[dsh-client]', ...args);
+    } catch {
+      // console unavailable
+    }
+  };
+  const cleanups = [];
+  let disposed = false;
+
+  const diagnostics = {
+    package: DSH_PACKAGE_NAME,
+    plugin: pluginInfo.id || DSH_PACKAGE_NAME,
+    unmappedSlots: [],
+    missingModules: [],
+    errors: [],
+  };
+  const unmappedSlots = new Set();
+  const missingModules = new Set();
+
+  // ---- JSX runtime ------------------------------------------------
+  function jsx(type, props, key) {
+    const config = props ? { ...props } : {};
+    if (key !== undefined) config.key = key;
+    const children = config.children;
+    delete config.children;
+    return React.createElement(type === Fragment ? React.Fragment || Fragment : type, config, children);
+  }
+  const jsxRuntime = {
+    Fragment,
+    jsx,
+    jsxs: jsx,
+    jsxDEV: jsx,
+    createElement: React.createElement,
+  };
+
+  // ---- react-dom / store / slots module shims ---------------------
+  function createSnapshotStore(initial) {
+    let state = initial;
+    const listeners = new Set();
+    return {
+      getSnapshot: () => state,
+      get: () => state,
+      set(next) {
+        const value = typeof next === 'function' ? next(state) : next;
+        if (Object.is(value, state)) return;
+        state = value;
+        for (const listener of [...listeners]) {
+          try {
+            listener(state);
+          } catch {
+            // a broken listener must not break others
+          }
+        }
+      },
+      update(next) {
+        this.set(next);
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+  }
+
+  function defineStore(definition) {
+    const def = definition && typeof definition === 'object' ? definition : {};
+    const actionDefs = def.actions && typeof def.actions === 'object' ? def.actions : {};
+    function create() {
+      let state = typeof def.init === 'function' ? def.init() : def.init && typeof def.init === 'object' ? { ...def.init } : {};
+      const listeners = new Set();
+      const actions = {};
+      for (const [name, action] of Object.entries(actionDefs)) {
+        if (typeof action !== 'function') continue;
+        actions[name] = (...args) => {
+          const draft = state && typeof state === 'object' ? { ...state } : state;
+          const result = action(draft, ...args);
+          state = result !== undefined ? result : draft;
+          for (const listener of [...listeners]) {
+            try {
+              listener(state);
+            } catch {
+              // one broken listener must not block the rest
+            }
+          }
+          return result;
+        };
+      }
+      return {
+        getSnapshot: () => state,
+        get: () => state,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        actions,
+      };
+    }
+    return { create };
+  }
+
+  const storeModule = {
+    createSnapshotStore,
+    createStore: createSnapshotStore,
+    observable: createSnapshotStore,
+    createObservable: createSnapshotStore,
+    defineStore,
+  };
+
+  function resolveSlotLabel(value, locale) {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'function') {
+      try {
+        const resolved = value(locale);
+        if (resolved !== undefined && resolved !== null) return String(resolved);
+      } catch {
+        return undefined;
+      }
+    }
+    if (value && typeof value === 'object') {
+      const lang = String(locale || localeService.getLocale() || 'zh').toLowerCase();
+      const direct = lang.startsWith('zh') ? value.zh || value['zh-CN'] : value.en || value['en-US'];
+      return direct || value.zh || value.en || value.default || value.label || undefined;
+    }
+    return undefined;
+  }
+
+  const slotsModule = {
+    resolveSlotLabel,
+    slotLabel: resolveSlotLabel,
+    createSlotId: (value) => String(value ?? ''),
+  };
+
+  // Primitives/UI-kit package shim: render known layout primitives sensibly
+  // and make unknown icon/label exports harmless React components.
+  const primitivesModule = (() => {
+    const cache = new Map();
+    const passThrough = new Set(['Tooltip', 'Popover', 'HoverCard', 'Suspense', 'ErrorBoundary']);
+    const nullComponents = new Set(['Menu', 'Dropdown', 'Modal', 'Dialog', 'Toast', 'Toaster', 'Portal', 'Select', 'Combobox']);
+    const makeComponent = (name) => {
+      const Component = function DshShimComponent(props) {
+        const p = props || {};
+        if (passThrough.has(name)) return p.children === undefined ? null : p.children;
+        if (nullComponents.has(name)) return null;
+        if (name === 'Tag' || name === 'Badge' || name === 'Chip' || name === 'Label') {
+          return React.createElement('span', { className: 'dsh-shim-badge' }, p.children);
+        }
+        if (name === 'Button' || name === 'IconButton' || name === 'IconButtonRegular') {
+          return React.createElement(
+            'button',
+            { type: p.type || 'button', className: p.className, disabled: p.disabled, title: p.label || p.title, onClick: p.onClick },
+            p.children,
+          );
+        }
+        return p.children === undefined ? null : p.children;
+      };
+      Component.displayName = name;
+      return Component;
+    };
+    const fn = (name, impl) => {
+      const value = function DshShimFunction(...args) {
+        return impl ? impl(...args) : undefined;
+      };
+      value.displayName = name;
+      return value;
+    };
+    const impl = {
+      useModalLayer: fn('useModalLayer'),
+      focusWithoutRing: fn('focusWithoutRing'),
+      writeClipboard: fn('writeClipboard', () => Promise.resolve(true)),
+      isDarwinDesktop: fn('isDarwinDesktop', () => false),
+      isWindowsDesktop: fn('isWindowsDesktop', () => false),
+      isBehindModal: fn('isBehindModal', () => false),
+      cx: (...parts) => parts.filter(Boolean).join(' '),
+      clsx: (...parts) => parts.filter(Boolean).join(' '),
+    };
+    return new Proxy(impl, {
+      get(target, property) {
+        if (typeof property !== 'string') return undefined;
+        if (property in target) return target[property];
+        if (property === '__esModule') return true;
+        if (property === 'default') return primitivesProxy;
+        if (!cache.has(property)) {
+          const capitalized = /^[A-Z]/.test(property);
+          if (capitalized) {
+            cache.set(property, makeComponent(property));
+          } else {
+            cache.set(property, fn(property));
+          }
+        }
+        return cache.get(property);
+      },
+    });
+  })();
+  let primitivesProxy;
+  primitivesProxy = primitivesModule;
+
+  const reactDomModule = {
+    createPortal: (children) => children,
+    flushSync: (fn) => fn(),
+    findDOMNode: () => null,
+  };
+
+  const slotsService = {
+    entriesOfSlot(key) {
+      return entriesOf(key).map((record) => ({ options: record.options, component: record.component }));
+    },
+    subscribe(key, listener) {
+      if (!listeners.has(key)) listeners.set(key, new Set());
+      listeners.get(key).add(listener);
+      return () => {
+        const set = listeners.get(key);
+        if (set) set.delete(listener);
+      };
+    },
+    entries(key) {
+      return entriesOf(key).map((record) => ({ options: record.options, module: record.module || null }));
+    },
+    getVersion(key) {
+      return slotVersions.get(String(key)) || 0;
+    },
+    registerFactory(options, component) {
+      return registerSlot(options, component);
+    },
+    provideRoot() {
+      return () => {};
+    },
+    renderSlot(key, ownerProps, options) {
+      return renderSlotEntries(key, ownerProps || {}, options || {});
+    },
+    renderSlotChain(key, ownerProps, options) {
+      return renderSlotEntries(key, ownerProps || {}, options || {});
+    },
+    has(key) {
+      return entriesOf(key).length > 0;
+    },
+  };
+
+  // ---- locale -----------------------------------------------------
+  const localeDictionaries = new Map();
+  const localeListeners = new Set();
+  let localeRevision = 0;
+  function notifyLocale() {
+    localeRevision += 1;
+    for (const listener of [...localeListeners]) {
+      try {
+        listener();
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+  function interpolate(template, params) {
+    if (!params || typeof template !== 'string') return template;
+    return template.replace(/\{(\w+)\}/g, (match, key) =>
+      params[key] === undefined || params[key] === null ? match : String(params[key]),
+    );
+  }
+  const localeService = {
+    register(namespace, dictionaries) {
+      const ns = String(namespace || '').trim();
+      if (!ns) return () => {};
+      const record = { dictionaries: dictionaries && typeof dictionaries === 'object' ? dictionaries : {} };
+      localeDictionaries.set(ns, record);
+      let haDispose = null;
+      try {
+        if (haCtx.locale && typeof haCtx.locale.register === 'function') {
+          const zh = record.dictionaries.zh || {};
+          const en = record.dictionaries.en || zh;
+          haDispose = haCtx.locale.register(ns, { zh, en });
+        }
+      } catch (error) {
+        diagnostics.errors.push(`locale.register ${ns}: ${error && error.message ? error.message : error}`);
+      }
+      notifyLocale();
+      let active = true;
+      return () => {
+        if (!active) return;
+        active = false;
+        if (localeDictionaries.get(ns) === record) localeDictionaries.delete(ns);
+        if (typeof haDispose === 'function') {
+          try {
+            haDispose();
+          } catch {
+            // ignore
+          }
+        }
+        notifyLocale();
+      };
+    },
+    bind(namespace) {
+      const ns = String(namespace || '').trim();
+      const bound = function boundLocale(key, params) {
+        return localeService.t(ns, key, params);
+      };
+      bound.t = bound;
+      bound.namespace = ns;
+      return bound;
+    },
+    getSnapshot() {
+      return { locale: localeService.getLocale(), revision: localeRevision };
+    },
+    resolveText(value) {
+      if (value === undefined || value === null) return '';
+      if (typeof value === 'string') return value;
+      if (typeof value === 'object') {
+        const lang = String(localeService.getLocale() || 'zh').toLowerCase();
+        const direct = lang.startsWith('zh')
+          ? value.zh || value['zh-CN'] || value['zh-Hans']
+          : value.en || value['en-US'] || value['en-GB'];
+        const chosen = direct !== undefined ? direct : value.default !== undefined ? value.default : value.text;
+        if (chosen !== undefined && chosen !== null) return interpolate(String(chosen), value.params);
+      }
+      return String(value);
+    },
+    t(namespace, key, params) {
+      const ns = String(namespace || '').trim();
+      const record = localeDictionaries.get(ns);
+      let raw;
+      try {
+        if (haCtx.locale && typeof haCtx.locale.t === 'function') {
+          const value = haCtx.locale.t(ns, key, params);
+          if (value !== undefined && value !== key) raw = value;
+        }
+      } catch {
+        // fall through to local dictionaries
+      }
+      if (raw === undefined) {
+        const lang = localeService.getLocale();
+        const dict = record && record.dictionaries ? record.dictionaries : {};
+        const table = String(lang).toLowerCase().startsWith('zh')
+          ? dict.zh || dict.en
+          : dict.en || dict.zh;
+        raw = (table && table[key]) ?? (dict.zh && dict.zh[key]) ?? (dict.en && dict.en[key]) ?? key;
+      }
+      return interpolate(raw, params);
+    },
+    getLocale() {
+      try {
+        if (haCtx.locale && typeof haCtx.locale.getLocale === 'function') return haCtx.locale.getLocale();
+      } catch {
+        // ignore
+      }
+      return 'zh';
+    },
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      localeListeners.add(listener);
+      return () => localeListeners.delete(listener);
+    },
+  };
+
+  // ---- inert services --------------------------------------------
+  const inertCache = new Map();
+  function inertService(name) {
+    if (inertCache.has(name)) return inertCache.get(name);
+    let proxy;
+    const target = function dshMissingService() {
+      return proxy;
+    };
+    proxy = new Proxy(target, {
+      get(_target, property) {
+        if (property === 'then' || property === 'catch' || property === 'finally') return undefined;
+        if (property === 'toJSON') return () => ({ service: name, unavailable: true });
+        if (property === Symbol.toPrimitive) return () => `[dsh client service ${name}]`;
+        if (property === 'toString') return () => `[dsh client service ${name}]`;
+        if (property === 'dispose' || property === 'stop' || property === 'close') return () => {};
+        if (property === 'ready' || property === 'initialized') return true;
+        return proxy;
+      },
+      apply() {
+        return proxy;
+      },
+      construct() {
+        return proxy;
+      },
+    });
+    inertCache.set(name, proxy);
+    return proxy;
+  }
+
+  const noop = () => {};
+  const shortcutsCatalog = createSnapshotStore([]);
+  const layoutPanelInfo = createSnapshotStore({ activePanelId: '', panels: [] });
+  function provideService(name, value) {
+    const key = String(name);
+    services.set(key, value);
+    const dispose = () => {
+      if (services.get(key) === value) services.delete(key);
+    };
+    cleanups.push(dispose);
+    return dispose;
+  }
+  const reflectService = {
+    provide: provideService,
+    get: (name) => getService(String(name)),
+  };
+  const services = new Map([
+    ['layout', { toggleSidebar: noop, selectPanel: noop, setWidth: noop, openSidebar: noop, closeSidebar: noop, panelInfo: layoutPanelInfo }],
+    ['reflect', reflectService],
+    ['shortcuts', { catalog: shortcutsCatalog, register: () => () => {} }],
+    ['productAnalytics', { track: noop }],
+    ['uiWorkspace', { startSession: noop, selectWorkspace: noop }],
+    ['remoteAccess', { can: () => true, use: () => true, whenAccess: (_name, callback) => { if (typeof callback === 'function') { try { const result = callback(); if (result && typeof result.next === 'function') { let guard = 0; let step = result.next(); while (!step.done && guard < 200) { step = result.next(); guard += 1; } } } catch (error) { diagnostics.errors.push('remoteAccess.whenAccess: ' + (error && error.message ? error.message : error)); } } return noop; } }],
+    ['connection', { state: createSnapshotStore({ status: 'connected' }) }],
+    ['theme', { resolveTheme: () => ({}), useTheme: () => ({}) }],
+  ]);
+  function getService(name) {
+    if (services.has(name)) return services.get(name);
+    if (name === 'slots') return slotsService;
+    if (name === 'locale') return localeService;
+    if (name === 'remote') return haCtx.remote || inertService('remote');
+    if (name === 'sidebarRight') return haCtx.sidebarRight || inertService('sidebarRight');
+    if (name === 'modelDirectories') return haCtx.modelDirectories || inertService('modelDirectories');
+    if (name === 'React') return React;
+    if (name === 'plugin') return pluginInfo;
+    return inertService(name);
+  }
+
+  // ---- module table for the lazy-CJS factory ----------------------
+  const moduleCache = new Map();
+  function genericModule(name) {
+    const cache = new Map();
+    const call = function dshShimExport() {
+      const first = arguments[0];
+      if (typeof first === 'function') return undefined;
+      if (first && typeof first === 'object' && 'children' in first) return first.children ?? null;
+      return null;
+    };
+    let proxy;
+    proxy = new Proxy(call, {
+      get(_target, property) {
+        if (property === '__esModule') return true;
+        if (property === 'default') return proxy;
+        if (property === 'then') return undefined;
+        if (typeof property !== 'string') return undefined;
+        if (!cache.has(property)) cache.set(property, genericModule(`${name}.${property}`));
+        return cache.get(property);
+      },
+      apply() {
+        return call.apply(null, arguments);
+      },
+    });
+    return proxy;
+  }
+  function resolveModule(id) {
+    if (moduleCache.has(id)) return moduleCache.get(id);
+    let mod;
+    try {
+      if (id === 'react') mod = React;
+      else if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') mod = jsxRuntime;
+      else if (id === 'react-dom') mod = reactDomModule;
+      else if (id === 'react-dom/client') mod = { ...reactDomModule, createRoot: () => ({ render: noop, unmount: noop }) };
+      else if (id === '@deepseek-ai/dsh-client-ui-slots/client' || id.startsWith('@deepseek-ai/dsh-client-ui-slots/')) mod = slotsModule;
+      else if (id === '@deepseek-ai/dsh-client-ui-primitives/client' || id.startsWith('@deepseek-ai/dsh-client-ui-primitives/')) mod = primitivesModule;
+      else if (id === '@deepseek-ai/dsh-client-store' || id.startsWith('@deepseek-ai/dsh-client-store/')) mod = storeModule;
+      else if (id === '@deepseek-ai/cordis') mod = { Context: function Context() {}, Service: class Service {} };
+      else {
+        missingModules.add(id);
+        warn(
+          `module ${JSON.stringify(id)} is not bundled with H-Agent; ` +
+            'using an inert compatibility proxy (imports resolve, UI parts that depend on DSH internals stay inert)',
+        );
+        mod = genericModule(id);
+      }
+    } catch (error) {
+      missingModules.add(id);
+      mod = genericModule(id);
+    }
+    moduleCache.set(id, mod);
+    return mod;
+  }
+
+  // ---- slot registry ---------------------------------------------
+  const registry = new Map();
+  const listeners = new Map();
+  const slotVersions = new Map();
+  let sequence = 0;
+  let settingsSectionRegistered = false;
+
+  function entriesOf(name) {
+    const list = registry.get(name);
+    if (!list || list.length === 0) return [];
+    return [...list].sort((a, b) => {
+      const ao = Number(a.options.order ?? 0) || 0;
+      const bo = Number(b.options.order ?? 0) || 0;
+      if (ao !== bo) return ao - bo;
+      const ap = Number(a.options.priority ?? 0) || 0;
+      const bp = Number(b.options.priority ?? 0) || 0;
+      if (ap !== bp) return ap - bp;
+      return a.seq - b.seq;
+    });
+  }
+
+  function notify(name) {
+    slotVersions.set(name, (slotVersions.get(name) || 0) + 1);
+    const direct = listeners.get(name);
+    if (direct) {
+      for (const listener of [...direct]) {
+        try {
+          listener();
+        } catch (error) {
+          warn('slot listener failed', error);
+        }
+      }
+    }
+  }
+
+  function normalizeDisposer(value) {
+    if (typeof value === 'function') return value;
+    if (Array.isArray(value)) {
+      const items = value.map(normalizeDisposer).filter(Boolean);
+      return () => {
+        for (const item of items.reverse()) {
+          try {
+            item();
+          } catch {
+            // ignore
+          }
+        }
+      };
+    }
+    if (value && typeof value === 'object') {
+      if (typeof value.next === 'function') {
+        const disposers = [];
+        try {
+          let guard = 0;
+          let step = value.next();
+          while (!step.done && guard < 5000) {
+            const item = normalizeDisposer(step.value);
+            if (item) disposers.push(item);
+            guard += 1;
+            step = value.next();
+          }
+        } catch (error) {
+          diagnostics.errors.push(`generator: ${error && error.message ? error.message : error}`);
+        }
+        return normalizeDisposer(disposers);
+      }
+      if (typeof value.dispose === 'function') {
+        return () => {
+          try {
+            value.dispose();
+          } catch {
+            // ignore
+          }
+        };
+      }
+    }
+    return null;
+  }
+
+  function runSetup(value) {
+    const disposer = normalizeDisposer(value);
+    if (disposer) cleanups.push(disposer);
+    return value;
+  }
+
+  const dshCtx = new Proxy(function dshContext() {}, {
+    get(_target, property) {
+      if (property === 'slots') return slotsService;
+      if (property === 'locale') return localeService;
+      if (property === 'effect') {
+        return (execute, label) => {
+          try {
+            return runSetup(execute());
+          } catch (error) {
+            diagnostics.errors.push(`effect ${label || ''}: ${error && error.message ? error.message : error}`);
+            warn(`effect ${label || ''} failed`, error);
+            return undefined;
+          }
+        };
+      }
+      if (property === 'on') return () => noop;
+      if (property === 'get') return (name) => getService(String(name));
+      if (property === 'provide') {
+        return provideService;
+      }
+      if (property === 'inject') {
+        return (_deps, callback) => {
+          if (typeof callback === 'function') {
+            try {
+              return runSetup(callback(dshCtx));
+            } catch (error) {
+              diagnostics.errors.push(`inject: ${error && error.message ? error.message : error}`);
+            }
+          }
+          return noop;
+        };
+      }
+      if (property === 'logger' || property === 'console') return console;
+      if (property === 'config') return {};
+      if (property === 'plugin') return pluginInfo;
+      if (property === 'React') return React;
+      if (property === 'then') return undefined;
+      if (typeof property !== 'string') return undefined;
+      return getService(property);
+    },
+    has() {
+      return true;
+    },
+    set(_target, property, value) {
+      if (typeof property === 'string') services.set(property, value);
+      return true;
+    },
+  });
+
+  // ---- entry props and H-Agent slot mapping ----------------------
+  function safeHook(selector, fallback) {
+    if (typeof selector !== 'function') return fallback;
+    try {
+      return selector(fallback);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function makeSelectorHook(source) {
+    return function useStore(selector) {
+      const select = typeof selector === 'function' ? selector : (value) => value;
+      const isStore = source && typeof source.getSnapshot === 'function' && typeof source.subscribe === 'function';
+      if (!isStore) return safeHook(selector, source);
+      if (typeof React.useSyncExternalStore === 'function') {
+        return React.useSyncExternalStore(
+          (listener) => source.subscribe(listener),
+          () => select(source.getSnapshot()),
+          () => select(source.getSnapshot()),
+        );
+      }
+      return select(source.getSnapshot());
+    };
+  }
+
+  function storeInstanceOf(record) {
+    const store = record && record.options ? record.options.store : null;
+    if (!store) return null;
+    if (typeof store.create === 'function') {
+      if (!record.storeInstance) record.storeInstance = store.create();
+      return record.storeInstance;
+    }
+    return store;
+  }
+
+  function entryProps(record, ownerProps) {
+    const opts = record.options || {};
+    const storeInstance = storeInstanceOf(record);
+    const storeActions = storeInstance && storeInstance.actions ? storeInstance.actions : undefined;
+    let injected = {};
+    if (typeof opts.inject === 'function') {
+      try {
+        injected = opts.inject(storeActions) || {};
+      } catch (error) {
+        diagnostics.errors.push(`slot ${record.name} inject: ${error && error.message ? error.message : error}`);
+      }
+    } else if (opts.inject && typeof opts.inject === 'object') {
+      injected = opts.inject;
+    }
+    const standard = {
+      renderSlot: (key, props, options) => renderSlotEntries(key, props || {}, options || {}),
+      renderSlotChain: (key, props, options) => renderSlotEntries(key, props || {}, options || {}),
+      renderFactorySlot: (key, props, options) => renderSlotEntries(key, props || {}, options || {}),
+      useSession: (selector) => safeHook(selector, {}),
+      useSessions: (selector) => safeHook(selector, []),
+      useSessionStatus: (selector) => safeHook(selector, {}),
+      useSessionRetainInfo: (selector) => safeHook(selector, {}),
+      useSessionAccess: () => true,
+      useWorkspaces: (selector) => safeHook(selector, []),
+      useWorkspaceAccess: () => true,
+      useRemoteAccess: () => true,
+      usePanelInfo: (selector) => safeHook(selector, { activePanelId: '', panels: [] }),
+      usePanels: (selector) => safeHook(selector, []),
+      useEntryPins: (selector) => safeHook(selector, []),
+      useEntryActions: (selector) => safeHook(selector, false),
+      useShortcuts: (selector) => safeHook(selector, []),
+      useDocumentPortal: () => null,
+      useDocumentViewport: () => ({}),
+      useMediaQuery: () => false,
+      useMobile: () => false,
+      useTheme: (selector) => safeHook(selector, {}),
+      useProjection: (selector) => safeHook(selector, undefined),
+      useAccess: () => true,
+      useConversation: (selector) => safeHook(selector, {}),
+      useInput: (selector) => safeHook(selector, {}),
+      inputActions: inertService('inputActions'),
+      useChat: (selector) => safeHook(selector, {}),
+      useTrajectory: (selector) => safeHook(selector, []),
+      toggleSidebar: noop,
+      startSession: noop,
+      selectPanel: noop,
+      trackEntryClick: noop,
+      wide: true,
+      collapsed: false,
+    };
+    const props = { ...standard, ...(ownerProps || {}), ...(typeof injected === 'object' && injected ? injected : {}) };
+    if (injected && injected.hooks && typeof injected.hooks === 'object') {
+      for (const [name, source] of Object.entries(injected.hooks)) {
+        const propName = name.startsWith('use') ? name : `use${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+        props[propName] = makeSelectorHook(source);
+      }
+    }
+    if (storeInstance) {
+      props.useStore = makeSelectorHook(storeInstance);
+      if (storeActions) props.actions = storeActions;
+    } else if (opts.store) {
+      props.useStore = makeSelectorHook(opts.store);
+    }
+    if (typeof opts.locale === 'string' && opts.locale.trim() !== '') {
+      const ns = opts.locale.trim();
+      props.t = (key, params) => localeService.t(ns, key, params);
+    }
+    return props;
+  }
+
+  class SlotBoundary extends React.Component {
+    constructor(props) {
+      super(props);
+      this.state = { failed: false };
+    }
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+    componentDidCatch(error) {
+      diagnostics.errors.push(`render ${this.props.slot || ''}: ${error && error.message ? error.message : error}`);
+      warn('slot component failed', error);
+    }
+    render() {
+      return this.state.failed ? null : this.props.children;
+    }
+  }
+
+  function renderRecord(record, ownerProps) {
+    if (!record || record.disposed) return null;
+    const component = record.component;
+    if (component === null || component === undefined) return null;
+    const props = entryProps(record, ownerProps);
+    let element;
+    try {
+      if (typeof component === 'function' || (typeof component === 'object' && component !== null && component.$$typeof)) {
+        element = React.createElement(component, props);
+      } else {
+        element = component;
+      }
+    } catch (error) {
+      diagnostics.errors.push(`create ${record.name}: ${error && error.message ? error.message : error}`);
+      return null;
+    }
+    return React.createElement(
+      SlotBoundary,
+      { key: `${record.seq}`, slot: record.name },
+      element,
+    );
+  }
+
+  function renderSlotEntries(name, ownerProps, options) {
+    let entries = entriesOf(name);
+    if (options && options.only !== undefined && options.only !== null) {
+      entries = entries.filter(
+        (record) => record.options.id === options.only || record.options.key === options.only,
+      );
+    }
+    if (entries.length === 0) return options && options.fallback !== undefined ? options.fallback : null;
+    return React.createElement(
+      React.Fragment || Fragment,
+      null,
+      entries.map((record) => renderRecord(record, ownerProps)),
+    );
+  }
+
+  function mappedRender(record, extraProps) {
+    return (props) => {
+      if (!record || record.disposed) return null;
+      const owner = { ...(extraProps || {}), ...(props || {}) };
+      if (record.name === 'plugins.detail.actions' || record.name === 'plugins.detail.badge' || record.name === 'plugins.detail.section') {
+        const pkg = pluginInfo.name || pluginInfo.id || DSH_PACKAGE_NAME;
+        owner.subject = owner.subject || { kind: 'bundle', pkg };
+      }
+      if (record.name === 'plugins.detail.badge' || record.name === 'plugins.detail.actions' || record.name === 'plugins.detail.section') {
+        owner.plugin = owner.plugin || pluginInfo;
+      }
+      return renderRecord(record, owner);
+    };
+  }
+
+  function labelForRecord(record, fallback) {
+    const opts = record.options || {};
+    const label =
+      resolveSlotLabel(opts.label, localeService.getLocale()) ||
+      resolveSlotLabel(opts.title, localeService.getLocale()) ||
+      (typeof opts.id === 'string' ? opts.id : '') ||
+      (typeof opts.key === 'string' ? opts.key : '') ||
+      fallback ||
+      'DSH';
+    return String(label);
+  }
+
+  function registerHa(record, slot, contribution) {
+    try {
+      const dispose = haCtx.registerSlot(slot, contribution);
+      if (typeof dispose === 'function') record.haDisposers.push(dispose);
+    } catch (error) {
+      diagnostics.errors.push(`registerSlot ${slot}: ${error && error.message ? error.message : error}`);
+      warn(`could not map DSH slot ${record.name} -> ${slot}`, error);
+    }
+  }
+
+  function ensureSettingsSection() {
+    if (settingsSectionRegistered) return;
+    settingsSectionRegistered = true;
+    try {
+      const dispose = haCtx.registerSlot('settings.section', {
+        id: 'dsh-settings',
+        label: pluginInfo.name || pluginInfo.id || 'DSH Settings',
+        lead: 'Settings contributed by an imported DSH plugin',
+        order: 900,
+        render: () =>
+          React.createElement(
+            'div',
+            { className: 'dsh-client-settings', 'data-dsh-client-root': '' },
+            renderSettingsRows(),
+          ),
+      });
+      if (typeof dispose === 'function') cleanups.push(dispose);
+    } catch (error) {
+      diagnostics.errors.push(`settings.section: ${error && error.message ? error.message : error}`);
+    }
+  }
+
+  function settingsRowEntries() {
+    const rows = [];
+    for (const [name, list] of registry.entries()) {
+      if (name === 'settings.general.item' || /^settings\.general\.group\.[^.]+\.item$/.test(name)) {
+        rows.push(...list);
+      }
+    }
+    return rows.sort((a, b) => {
+      const ao = Number(a.options.order ?? 0) || 0;
+      const bo = Number(b.options.order ?? 0) || 0;
+      if (ao !== bo) return ao - bo;
+      return a.seq - b.seq;
+    });
+  }
+
+  function renderSettingsRows() {
+    const rows = settingsRowEntries();
+    return rows.map((record) =>
+      renderRecord(record, {
+        subject: { kind: 'bundle', pkg: pluginInfo.name || pluginInfo.id || DSH_PACKAGE_NAME },
+      }),
+    );
+  }
+
+  function registerMappedSlot(record) {
+    const name = record.name;
+    const opts = record.options || {};
+    const entryId = String(opts.id ?? opts.key ?? `dsh-${record.seq}`);
+    const order = Number(opts.order ?? 0) || 0;
+
+    if (name === 'sidebar.panellist') {
+      const pageId = String(opts.id ?? opts.key ?? entryId);
+      registerHa(record, 'page', {
+        id: `dsh-panel-${pageId}`,
+        label: labelForRecord(record, pageId),
+        order,
+        page: pageId,
+        render: (props) => {
+          const mains = entriesOf('main').filter((candidate) => {
+            const key = candidate.options.key ?? candidate.options.id;
+            return key === pageId;
+          });
+          const target = mains.length > 0 ? mains[mains.length - 1] : null;
+          if (target) return renderRecord(target, { wide: true, ...(props || {}) });
+          return renderRecord(record, { wide: true, ...(props || {}) });
+        },
+      });
+      return;
+    }
+
+    if (name === 'main') {
+      const key = String(opts.key ?? opts.id ?? entryId);
+      const panels = entriesOf('sidebar.panellist');
+      const hasPanel = panels.some((candidate) => String(candidate.options.id ?? candidate.options.key) === key);
+      if (hasPanel) return;
+      registerHa(record, 'page', {
+        id: `dsh-panel-${key}`,
+        label: labelForRecord(record, key),
+        order,
+        page: key,
+        render: (props) => renderRecord(record, { wide: true, ...(props || {}) }),
+      });
+      return;
+    }
+
+    if (name === 'plugins.detail.actions' || name === 'plugins.detail.badge' || name === 'plugins.detail.section') {
+      registerHa(record, 'plugins.item', {
+        id: `dsh-${name}-${entryId}`,
+        order,
+        render: mappedRender(record, {}),
+      });
+      return;
+    }
+
+    if (name === 'settings.general.item' || /^settings\.general\.group\.[^.]+\.item$/.test(name)) {
+      ensureSettingsSection();
+      return;
+    }
+
+    if (name === 'settings.general.group') {
+      return;
+    }
+
+    if (name === 'sidebar.panel.icon' || name === 'sidebar.panellist.trailing' || name === 'main.panel' || name === 'root') {
+      // Structural/owner slots that only make sense inside DSH's own shell.
+      if (!unmappedSlots.has(name)) {
+        unmappedSlots.add(name);
+        diagnostics.unmappedSlots.push(name);
+        warn(`DSH structural slot ${JSON.stringify(name)} is kept for renderSlot only (no H-Agent shell equivalent)`);
+      }
+      return;
+    }
+
+    if (H_AGENT_SLOTS.has(name)) {
+      const contribution = {
+        id: entryId,
+        label: labelForRecord(record, entryId),
+        title: labelForRecord(record, entryId),
+        order,
+        render: mappedRender(record, {}),
+      };
+      if (typeof opts.lead === 'string') contribution.lead = opts.lead;
+      if (typeof opts.group === 'string') contribution.group = opts.group;
+      if (opts.icon !== undefined) contribution.icon = opts.icon;
+      if (typeof opts.page === 'string') contribution.page = opts.page;
+      if (typeof opts.tool === 'string') contribution.tool = opts.tool;
+      registerHa(record, name, contribution);
+      return;
+    }
+
+    const mapped = DIRECT_DSH_SLOTS[name];
+    if (mapped && H_AGENT_SLOTS.has(mapped)) {
+      const contribution = {
+        id: `dsh-${name}-${entryId}`,
+        label: labelForRecord(record, entryId),
+        title: labelForRecord(record, entryId),
+        order,
+        render: mappedRender(record, {}),
+      };
+      registerHa(record, mapped, contribution);
+      return;
+    }
+
+    // Unknown DSH slot: keep it in the local registry (owner components can
+    // still render it via renderSlot) and record the gap for diagnostics.
+    if (!unmappedSlots.has(name)) {
+      unmappedSlots.add(name);
+      diagnostics.unmappedSlots.push(name);
+      warn(
+        `DSH slot ${JSON.stringify(name)} has no H-Agent slot mapping; ` +
+          'its component stays registered for DSH-internal renderSlot use only',
+      );
+    }
+  }
+
+  function disposeRecord(record) {
+    if (record.disposed) return;
+    record.disposed = true;
+    const list = registry.get(record.name);
+    if (list) {
+      const index = list.indexOf(record);
+      if (index >= 0) list.splice(index, 1);
+      if (list.length === 0) registry.delete(record.name);
+    }
+    for (const dispose of record.haDisposers.splice(0).reverse()) {
+      try {
+        dispose();
+      } catch {
+        // ignore
+      }
+    }
+    notify(record.name);
+  }
+
+  function registerSlot(options, component, module) {
+    let opts = options;
+    if (typeof opts === 'string') opts = { name: opts };
+    if (!opts || typeof opts !== 'object') opts = {};
+    const name = String(opts.name ?? opts.slot ?? '').trim();
+    if (!name) {
+      warn('ctx.slots.register called without a slot name');
+      return noop;
+    }
+    const record = { name, options: opts, component, module: module || null, seq: ++sequence, disposed: false, haDisposers: [] };
+    const list = registry.get(name) || [];
+    list.push(record);
+    registry.set(name, list);
+    notify(name);
+    registerMappedSlot(record);
+    return () => disposeRecord(record);
+  }
+
+  function injectSlot(key, callback) {
+    const slotKey = String(key || '');
+    if (typeof callback !== 'function') return noop;
+    let active = true;
+    const localDisposers = [];
+    try {
+      const result = callback();
+      const disposer = normalizeDisposer(result);
+      if (disposer) localDisposers.push(disposer);
+    } catch (error) {
+      diagnostics.errors.push(`slots.inject ${slotKey}: ${error && error.message ? error.message : error}`);
+      warn(`slots.inject ${slotKey} failed`, error);
+    }
+    return () => {
+      if (!active) return;
+      active = false;
+      for (const dispose of localDisposers.reverse()) {
+        try {
+          dispose();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+
+  Object.assign(slotsService, { register: registerSlot, inject: injectSlot });
+
+  // ---- styles and bundle loading ---------------------------------
+  function injectStyle(key, text) {
+    if (typeof document === 'undefined' || typeof text !== 'string' || text.trim() === '') return;
+    const style = document.createElement('style');
+    style.dataset.dshClient = DSH_PACKAGE_NAME;
+    style.dataset.dshSheet = key;
+    style.textContent = text;
+    document.head.appendChild(style);
+    const remove = () => style.remove();
+    cleanups.push(remove);
+  }
+
+  function applyMetaStyles(meta) {
+    if (!meta || typeof meta !== 'object') return;
+    const sheets = meta.stylesheets;
+    if (!sheets || typeof sheets !== 'object') return;
+    for (const [key, sheet] of Object.entries(sheets)) {
+      try {
+        let text = '';
+        if (typeof sheet === 'string') text = sheet;
+        else if (sheet && typeof sheet.text === 'function') text = sheet.text({});
+        else if (sheet && typeof sheet.text === 'string') text = sheet.text;
+        injectStyle(key, text);
+      } catch (error) {
+        diagnostics.errors.push(`style ${key}: ${error && error.message ? error.message : error}`);
+      }
+    }
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      if (typeof document === 'undefined') {
+        reject(new Error('document is unavailable'));
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.dataset.dshClient = DSH_PACKAGE_NAME;
+      script.onload = () => {
+        script.remove();
+        resolve();
+      };
+      script.onerror = () => {
+        script.remove();
+        reject(new Error(`failed to load DSH client bundle ${src}`));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function disposeAll() {
+    if (disposed) return;
+    disposed = true;
+    for (const list of [...registry.values()]) {
+      for (const record of [...list]) disposeRecord(record);
+    }
+    for (const cleanup of cleanups.reverse()) {
+      try {
+        cleanup();
+      } catch {
+        // ignore cleanup failures
+      }
+    }
+    cleanups.length = 0;
+    try {
+      const key = pluginInfo.id || DSH_PACKAGE_NAME;
+      if (globalThis.__H_AGENT_DSH_CLIENT__) delete globalThis.__H_AGENT_DSH_CLIENT__[key];
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    injectStyle('@h-agent/base-theme', BASE_THEME_CSS);
+    let loadedModule;
+    if (DSH_BUNDLE_MODE === 'esm') {
+      loadedModule = await import(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
+    } else {
+      const previous = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined;
+      const captured = [];
+      const collector = {
+        load(entry) {
+          captured.push(entry);
+          if (previous && previous !== collector && typeof previous.load === 'function') {
+            try {
+              previous.load(entry);
+            } catch {
+              // previous loader is not ours to repair
+            }
+          }
+        },
+      };
+      if (typeof window !== 'undefined') window.__ModuleLoader__ = collector;
+      try {
+        await loadScript(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
+      } finally {
+        if (typeof window !== 'undefined') {
+          if (previous === undefined) {
+            try {
+              delete window.__ModuleLoader__;
+            } catch {
+              window.__ModuleLoader__ = undefined;
+            }
+          } else {
+            window.__ModuleLoader__ = previous;
+          }
+        }
+      }
+      const entry =
+        captured.find((candidate) => candidate && candidate.id === DSH_PACKAGE_NAME) ||
+        captured[captured.length - 1];
+      if (!entry || typeof entry.factory !== 'function') {
+        throw new Error(
+          `DSH client bundle did not register a lazy-CJS factory for ${DSH_PACKAGE_NAME}`,
+        );
+      }
+      let meta = typeof entry.meta === 'function' ? entry.meta() : entry.meta;
+      applyMetaStyles(meta);
+      loadedModule = entry.factory(resolveModule);
+    }
+
+    if (DSH_BUNDLE_MODE === 'esm' && loadedModule && typeof loadedModule.meta === 'function') {
+      applyMetaStyles(loadedModule.meta());
+    }
+    const candidate =
+      loadedModule && typeof loadedModule.apply === 'function'
+        ? loadedModule
+        : loadedModule && loadedModule.default && typeof loadedModule.default.apply === 'function'
+          ? loadedModule.default
+          : loadedModule;
+    const apply = candidate && typeof candidate.apply === 'function' ? candidate.apply : candidate && typeof candidate.default === 'function' ? candidate.default : typeof candidate === 'function' ? candidate : null;
+    if (typeof apply !== 'function') {
+      throw new Error(`DSH client bundle ${DSH_PACKAGE_NAME} exports no apply(ctx) function`);
+    }
+
+    const result = apply.call(candidate, dshCtx, {});
+    if (result && typeof result.then === 'function') await result;
+
+    try {
+      const key = pluginInfo.id || DSH_PACKAGE_NAME;
+      const store = (globalThis.__H_AGENT_DSH_CLIENT__ = globalThis.__H_AGENT_DSH_CLIENT__ || {});
+      store[key] = {
+        package: DSH_PACKAGE_NAME,
+        plugin: key,
+        get unmappedSlots() {
+          return [...diagnostics.unmappedSlots];
+        },
+        get missingModules() {
+          return [...diagnostics.missingModules];
+        },
+        errors: diagnostics.errors,
+      };
+    } catch {
+      // diagnostics are best-effort
+    }
+    diagnostics.unmappedSlots = [...unmappedSlots];
+    diagnostics.missingModules = [...missingModules];
+    if (diagnostics.unmappedSlots.length > 0 || diagnostics.missingModules.length > 0) {
+      warn('DSH client adapter diagnostics', diagnostics);
+    }
+    haCtx.effect(() => () => disposeAll(), 'dsh-client');
+  } catch (error) {
+    disposeAll();
+    throw error;
+  }
+}
+
+export default activate;

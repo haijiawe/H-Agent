@@ -2486,7 +2486,7 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | Agent Plugins 1.0 / OpenAI Codex（`plugin.json` 或 `.codex-plugin/plugin.json`、`skills/`、`mcp.json`/`.mcp.json`、`hooks/hooks.json`） | 技能、清单声明的 context、MCP 服务器、command 钩子 |
 | Claude Code（`.claude-plugin/plugin.json`，或自动发现的 `commands/`、`agents/`、`skills/`、`hooks/hooks.json`、`.mcp.json`） | 技能复制到 `<dataDir>/skills/`；`commands/*.md` 保留为生成技能并提供 `command_<slug>` 工具（参数展开、行内 shell、`allowed-tools`）；`agents/*.md` 转为生成技能（`<plugin>-agent-*`）并保留角色元数据说明；MCP 与钩子 |
 | Gemini CLI（`gemini-extension.json`） | `contextFileName`（默认 `GEMINI.md`）作为适配器 context 提示词；`commands/**/*.toml` 为生成技能加 `command_<slug>` 工具；导入 `skills/`、`agents/` 与内联 `mcpServers`（含 `httpUrl` 和 `includeTools`/`excludeTools`）；`excludeTools` 由适配器强制生效 |
-| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.server` 或 `dsh.client`） | 声明式资产（技能、命令、agent、context、MCP、钩子）加进程外 Cordis 运行时子集：bundle patch YAML（`insert`/`disable`/`remove`），可加载的 Node/JS 模块复制进适配器插件，生成 `cordis_runtime.mjs` 与 `@deepseek-ai/{dsh-tools,cordis,schemastery}` shim；工具、工具守卫、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step` 经 JSON-RPC 桥接，配置中的 `!!js` 表达式在条目挂载时求值；缺失条目或不支持的运行时部分保持 `partial: true` 并给出 warning |
+| DSH / Cordis（`package.json` 含 `dsh.bundle`、`dsh.server` 或 `dsh.client`） | 声明式资产（技能、命令、agent、context、MCP、钩子）加进程外 Cordis 运行时子集：bundle patch YAML（`insert`/`disable`/`remove`），可加载的 Node/JS 模块复制进适配器插件，生成 `cordis_runtime.mjs`、随 staging 自带单文件 sucrase 3.35.1（按需加载未构建的 `.ts/.mts/.cts/.tsx` 并支持完整 TS/TSX 语法，JSX 走 `@h-agent/cordis-jsx-runtime`）与 `@deepseek-ai/{dsh-tools,cordis,schemastery}` shim；工具、工具守卫、`tools/pre-execute`、`tools/post-execute`、`agent/pre-step` 经 JSON-RPC 桥接，配置中的 `!!js` 表达式与动态/非布尔 `disabled` 条件在条目挂载前求值（静态 `disabled: true` 在导入时剔除）。Web 端的 `dsh.client` bundle 会复制为 `client/h-agent-dsh-bundle.js` 并生成原生客户端适配器 `client/h-agent-dsh-client.js`（清单写入 `contributes.client.entry`），模拟 `window.__ModuleLoader__` lazy-CJS、React/jsx-runtime 与常见 `@deepseek-ai/dsh-client-*` shim，并把常见 DSH 槽位映射到 H-Agent 槽位；未映射槽位与未知模块惰性降级并记录在 `globalThis.__H_AGENT_DSH_CLIENT__`。缺失条目、非 Web/无法解析的 `dsh.client`、或含裸 `import` 的 ESM 客户端 bundle 保持 `partial: true` 并给出 warning |
 
 落盘位置：插件目录在 `<pluginRoot>/<name>/`（非原生布局会生成 Node 适配器的 `plugin.json`，
 原有清单若存在则保留为 `.h-agent-upstream-plugin.json`）；生成或复制的技能在
@@ -2509,10 +2509,11 @@ shell；外部 agent 只保留为角色说明（H-Agent 不能按 agent 切换�
 隔离）。其它事件与非 command 钩子条目记入 `skipped`。源目录复制有 5000 文件 /
 128 MiB 上限，并拒绝符号链接。
 
-DSH 运行时兼容是有意为之的子集，不是完整的 Cordis 服务图：只复制可加载的
-Node/JS 模块，未构建的 TypeScript 源不能直接运行；未知 Cordis 服务可能告警或
-在运行时失败；宿主协议没有审批弹窗，因此 DSH `ask` 按 deny 处理；
-`ctx.tools.restrict` 与 `presentAs` 仅告警不生效。导入过程不执行源包，只有安装后
+DSH 运行时兼容是有意为之的子集，不是完整的 Cordis 服务图：未知 Cordis 服务与未知
+DSH 客户端模块通过惰性兼容代理降级（带诊断）而不崩溃；未映射的 DSH 客户端槽位保留在
+插件本地槽位注册表中。未构建的 TypeScript 源由生成适配器加载时随包自带的 sucrase
+副本转译。缺失模块、非 Web 或无法解析的 `dsh.client` bundle、含裸 `import` 的 ESM
+客户端 bundle 保持 `partial: true` 并给出 warning；导入过程不执行源包，只有安装后
 启动生成的适配器才会加载它。
 
 `--dry-run` 只做规划与报告，不写插件目录、技能和 `config.json`。`--as <name>` 为非原生布局

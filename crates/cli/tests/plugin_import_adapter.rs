@@ -700,7 +700,7 @@ const result = await loader.load(
   async () => ({ format: 'module', source: '' }),
 );
 const source = String(result.source ?? '');
-if (!source.includes('__h_jsx') || source.includes('<section')) {
+if (!(source.includes('_jsx') || source.includes('__h_jsx')) || source.includes('<section')) {
   throw new Error('legacy loader did not lower TSX: ' + source.slice(0, 160));
 }
 "#,
@@ -782,5 +782,619 @@ fn imported_dsh_runtime_evaluates_dynamic_js_config() {
     );
     assert_eq!(call["output"], json!("hi-there:42:1,2,3"));
     drop(client);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_runtime_evaluates_dynamic_disabled_conditions() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-dyn-disabled");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/dyn-disabled",
+          "version": "1.0.0",
+          "description": "Dynamic disabled kit",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.patch.yml"),
+        r#"- insert:
+    - id: computed-off
+      name: "./lib/tool.js"
+      disabled: "!!js 1 > 2"
+      config:
+        tool: computed_enabled
+    - id: computed-on
+      name: "./lib/tool.js"
+      disabled: "!!js 2 > 1"
+      config:
+        tool: computed_disabled
+    - id: function-on
+      name: "./lib/tool.js"
+      disabled: !!js/function () => true
+      config:
+        tool: function_disabled
+    - id: string-off
+      name: "./lib/tool.js"
+      disabled: "!!js 'off'"
+      config:
+        tool: string_false_enabled
+    - id: static-on
+      name: "./lib/tool.js"
+      disabled: true
+      config:
+        tool: static_disabled
+"#,
+    );
+    write(
+        &source.join("lib/tool.js"),
+        r#"export const inject = ['tools'];
+export function apply(ctx, config) {
+  ctx.tools.register({
+    name: config.tool,
+    description: 'Dynamic disabled probe',
+    parameters: {},
+    execute: async () => 'ok:' + config.tool,
+  });
+}
+"#,
+    );
+    let adapter = import_source(&source, &root, "dyn-disabled");
+    let plugin_dir = adapter.parent().expect("plugin dir").to_path_buf();
+    let marker: Value = serde_json::from_str(
+        &fs::read_to_string(plugin_dir.join(".h-agent-import.json")).expect("marker"),
+    )
+    .expect("marker json");
+    let entries = marker["dshRuntime"].as_array().expect("entries");
+    assert_eq!(
+        entries.len(),
+        4,
+        "static true row stays omitted: {entries:?}"
+    );
+    let computed = entries
+        .iter()
+        .find(|entry| entry["id"] == "computed-off")
+        .expect("computed-off entry");
+    assert_eq!(
+        computed["disabled"],
+        json!("!!js 1 > 2"),
+        "dynamic disabled expression preserved: {computed}"
+    );
+
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let tools = client.request("tools/list", json!({}));
+    let names: Vec<&str> = tools["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool name"))
+        .collect();
+    assert!(
+        names.contains(&"computed_enabled"),
+        "false condition mounts: {tools}"
+    );
+    assert!(
+        names.contains(&"string_false_enabled"),
+        "off string mounts: {tools}"
+    );
+    for disabled in ["computed_disabled", "function_disabled", "static_disabled"] {
+        assert!(
+            !names.contains(&disabled),
+            "{disabled} should not be mounted: {tools}"
+        );
+    }
+    let call = client.request(
+        "tools/call",
+        json!({"name": "computed_enabled", "arguments": {}}),
+    );
+    assert_eq!(
+        call["isError"],
+        json!(false),
+        "dynamic disabled call failed: {call}"
+    );
+    assert_eq!(call["output"], json!("ok:computed_enabled"));
+    drop(client);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let react_pkg = repo.join("web/node_modules/react/package.json");
+    if !react_pkg.is_file() {
+        eprintln!("SKIPPED: web/node_modules/react is not installed");
+        return;
+    }
+    let root = scratch("dsh-client-ui");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/ui-kit",
+          "version": "1.0.0",
+          "description": "DSH React UI kit",
+          "type": "module",
+          "exports": {
+            ".": "./lib/index.js",
+            "./client": {"types": "./lib/client.d.ts", "default": "./lib/client.js"}
+          },
+          "dsh": {"client": {"platform": "web", "inject": ["slots"]}}
+        }"#,
+    );
+    write(&source.join("lib/index.js"), "export function apply() {}\n");
+    write(
+        &source.join("lib/client.js"),
+        r#"window.__ModuleLoader__.load({
+  id: "@test/ui-kit",
+  factory: function (require) {
+    var module = { exports: {} };
+    var React = require("react");
+    var jsx = require("react/jsx-runtime");
+    var slots = require("@deepseek-ai/dsh-client-ui-slots/client");
+    var primitives = require("@deepseek-ai/dsh-client-ui-primitives/client");
+    var store = require("@deepseek-ai/dsh-client-store");
+    function Panel(props) {
+      return jsx.jsx("div", { "data-demo-panel": "1", children: "Sidebar Panel" });
+    }
+    function Main(props) {
+      return jsx.jsx("div", { "data-demo-main": props.wide ? "wide" : "narrow", children: "Demo Main" });
+    }
+    function Badge() {
+      return jsx.jsxs(primitives.Tag, { children: ["Plugin ", "Badge"] });
+    }
+    function SettingRow() {
+      var snapshot = store.createSnapshotStore({ value: "Demo setting value" }).getSnapshot();
+      return React.createElement("div", { "data-demo-setting": "1" }, snapshot.value);
+    }
+    function apply(ctx) {
+      if (typeof jsx.jsxs !== "function" || typeof slots.resolveSlotLabel !== "function") {
+        throw new Error("DSH module shims are incomplete");
+      }
+      var bound = ctx.locale.bind("demo");
+      if (typeof bound !== "function" || bound("panel") !== "panel" && bound("panel") !== undefined) {
+        throw new Error("locale.bind shim is incomplete");
+      }
+      if (typeof ctx.locale.getSnapshot !== "function" || typeof ctx.locale.resolveText !== "function") {
+        throw new Error("locale snapshot/resolveText shims are missing");
+      }
+      if (typeof ctx.slots.entries !== "function" || typeof ctx.slots.getVersion !== "function") {
+        throw new Error("slots entries/getVersion shims are missing");
+      }
+      ctx.provide("demoBoundService", { ready: true });
+      if (!ctx.get("demoBoundService").ready) throw new Error("ctx.provide did not register a service");
+      var navStore = store.defineStore({
+        init: function () { return { view: "list" }; },
+        actions: { setView: function (draft, view) { draft.view = view; } }
+      });
+      var nav = navStore.create();
+      nav.actions.setView("package");
+      if (nav.getSnapshot().view !== "package") throw new Error("defineStore action did not update state");
+      ctx.effect(function () {
+        return ctx.locale.register("demo", { zh: { panel: "面板" }, en: { panel: "Panel" } });
+      });
+      ctx.slots.inject("sidebar", function* () {
+        yield ctx.slots.register({ name: "sidebar.panellist", id: "demo", label: function () { return "Demo Panel"; } }, Panel);
+        yield ctx.slots.register({ name: "main", key: "demo" }, Main);
+        yield ctx.slots.register({ name: "settings.general.group.demo.item", id: "demo-setting", label: "Demo setting" }, SettingRow);
+        yield ctx.slots.register({ name: "plugins.detail.badge", id: "demo-badge" }, Badge);
+        yield ctx.slots.register({ name: "conversation.input.left", id: "demo-composer" }, function () {
+          return jsx.jsx("span", { "data-demo-composer": "1", children: "Composer addition" });
+        });
+        yield ctx.slots.register({ name: "dsh.only.slot", id: "local-only" }, function () { return null; });
+      });
+    }
+    module.exports = { apply: apply, inject: ["slots", "locale"] };
+    return module.exports;
+  },
+  meta: function () {
+    return { stylesheets: { "demo.css": { text: function () { return ".demo-panel{color:rgb(1,2,3)}"; } } } };
+  }
+});
+"#,
+    );
+    let report = import_plugin(&ImportOptions {
+        source: source.clone(),
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "ui-kit".to_string(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("client import");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    assert!(report.skipped.is_empty(), "skipped: {:?}", report.skipped);
+    let target = PathBuf::from(&report.plugin_dir);
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(target.join("plugin.json")).expect("manifest"))
+            .expect("manifest json");
+    assert_eq!(
+        manifest["contributes"]["client"]["entry"],
+        json!("h-agent-dsh-client.js"),
+        "manifest: {manifest}"
+    );
+    let adapter_js =
+        fs::read_to_string(target.join("client/h-agent-dsh-client.js")).expect("client adapter");
+    assert!(
+        adapter_js.contains("\"@test/ui-kit\""),
+        "package placeholder not filled"
+    );
+    assert!(
+        adapter_js.contains("\"loader\""),
+        "bundle mode placeholder not filled"
+    );
+    assert!(
+        !adapter_js.contains("__HA_DSH_"),
+        "adapter still has placeholders"
+    );
+    assert!(
+        fs::read_to_string(target.join("client/h-agent-dsh-bundle.js"))
+            .expect("bundle copy")
+            .contains("__ModuleLoader__"),
+        "bundle copy missing"
+    );
+
+    let probe = root.join("client-probe.mjs");
+    write(
+        &probe,
+        r#"import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const [pluginDir, repoRoot] = process.argv.slice(2);
+const webRequire = createRequire(path.join(repoRoot, 'web', 'package.json'));
+const React = webRequire('react');
+const { renderToStaticMarkup } = webRequire('react-dom/server');
+
+const headChildren = [];
+function removeNode(node) {
+  const index = headChildren.indexOf(node);
+  if (index >= 0) headChildren.splice(index, 1);
+}
+const document = {
+  head: {
+    appendChild(node) {
+      headChildren.push(node);
+      if (node.tagName === 'SCRIPT') {
+        try {
+          const filePath = fileURLToPath(new URL(node.src));
+          const code = fs.readFileSync(filePath, 'utf8');
+          vm.runInThisContext(code, { filename: filePath });
+        } catch (error) {
+          if (typeof node.onerror === 'function') node.onerror(error);
+          return node;
+        }
+        if (typeof node.onload === 'function') node.onload();
+      }
+      return node;
+    },
+  },
+  createElement(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      dataset: {},
+      style: {},
+      children: [],
+      appendChild(child) { this.children.push(child); return child; },
+      remove() { removeNode(this); },
+    };
+  },
+};
+globalThis.document = document;
+globalThis.window = {};
+globalThis.self = globalThis.window;
+
+const clientFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.js');
+const moduleFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.probe.mjs');
+fs.copyFileSync(clientFile, moduleFile);
+
+const registeredSlots = [];
+const effects = [];
+const haCtx = {
+  React,
+  plugin: { id: '@test/ui-kit', name: 'ui-kit' },
+  effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); },
+  registerSlot(slot, contribution) {
+    const item = { slot, contribution, disposed: false };
+    registeredSlots.push(item);
+    return () => {
+      item.disposed = true;
+      const index = registeredSlots.indexOf(item);
+      if (index >= 0) registeredSlots.splice(index, 1);
+    };
+  },
+  locale: {
+    register() { return () => {}; },
+    t(namespace, key) { return key; },
+    getLocale() { return 'en'; },
+  },
+};
+
+const mod = await import(pathToFileURL(moduleFile).href);
+await mod.activate(haCtx);
+
+const bySlot = (slot) => registeredSlots.filter((item) => item.slot === slot);
+const page = bySlot('page').find((item) => item.contribution.id === 'dsh-panel-demo');
+if (!page) throw new Error('sidebar.panellist was not mapped to page: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
+const pageHtml = renderToStaticMarkup(React.createElement(page.contribution.render, {}));
+if (!pageHtml.includes('data-demo-main') || !pageHtml.includes('Demo Main')) throw new Error('panel page did not render main: ' + pageHtml);
+const settings = bySlot('settings.section').find((item) => item.contribution.id === 'dsh-settings');
+if (!settings) throw new Error('settings item did not register settings.section');
+const settingsHtml = renderToStaticMarkup(React.createElement(settings.contribution.render, {}));
+if (!settingsHtml.includes('Demo setting value')) throw new Error('settings row did not render: ' + settingsHtml);
+const composer = bySlot('composer.left').find((item) => item.contribution.id.includes('demo-composer'));
+if (!composer) throw new Error('conversation.input.left did not map to composer.left');
+const composerHtml = renderToStaticMarkup(React.createElement(composer.contribution.render, {}));
+if (!composerHtml.includes('data-demo-composer')) throw new Error('composer slot did not render: ' + composerHtml);
+const badge = bySlot('plugins.item').find((item) => item.contribution.id.includes('demo-badge'));
+if (!badge) throw new Error('plugins.detail.badge did not map to plugins.item');
+const badgeHtml = renderToStaticMarkup(React.createElement(badge.contribution.render, {}));
+if (!badgeHtml.includes('Plugin') || !badgeHtml.includes('Badge')) throw new Error('badge did not render through primitives shim: ' + badgeHtml);
+const styles = headChildren.filter((node) => node.tagName === 'STYLE');
+if (!styles.some((node) => node.dataset.dshSheet === 'demo.css' && String(node.textContent).includes('rgb(1,2,3)'))) throw new Error('bundle meta stylesheet was not injected');
+if (!styles.some((node) => node.dataset.dshSheet === '@h-agent/base-theme')) throw new Error('base theme variables were not injected');
+const diagnostics = globalThis.__H_AGENT_DSH_CLIENT__ && globalThis.__H_AGENT_DSH_CLIENT__['@test/ui-kit'];
+if (!diagnostics) throw new Error('diagnostics entry missing');
+if (!diagnostics.unmappedSlots.includes('dsh.only.slot')) throw new Error('unmapped slot not recorded: ' + JSON.stringify(diagnostics));
+for (const dispose of effects) dispose();
+if (registeredSlots.length !== 0) throw new Error('unload left H-Agent slots behind: ' + JSON.stringify(registeredSlots.map((r) => r.slot)));
+if (headChildren.some((node) => node.tagName === 'STYLE')) throw new Error('unload left injected styles behind');
+if (globalThis.__H_AGENT_DSH_CLIENT__['@test/ui-kit']) throw new Error('unload left diagnostics behind');
+console.log('ok');
+"#,
+    );
+    let output = Command::new("node")
+        .arg(&probe)
+        .arg(&target)
+        .arg(&repo)
+        .output()
+        .expect("run DSH client probe");
+    if !output.status.success() {
+        panic!(
+            "DSH client probe failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_runtime_transpiles_full_typescript_with_bundled_sucrase() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-full-ts");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/full-ts",
+          "version": "1.0.0",
+          "description": "Full TypeScript syntax kit",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.patch.yml"),
+        "- insert:\n    - id: full-ts\n      name: \"./lib/full.ts\"\n",
+    );
+    write(
+        &source.join("lib/full.ts"),
+        r#"enum Mode {
+  Off = 0,
+  On = 1,
+}
+interface Shape {
+  label: string;
+  count: number;
+}
+const modes = [Mode.Off, Mode.On] as const;
+const pick = <T,>(items: readonly T[], index: number): T | undefined => items[index];
+const shape = { label: 'full', count: pick([7, 8, 9], 2) } satisfies Shape;
+export const inject = ['tools'];
+export function apply(ctx: any) {
+  ctx.tools.register({
+    name: 'ts_full',
+    description: 'Full TypeScript syntax',
+    parameters: {},
+    execute: async (): Promise<string> =>
+      `${Mode.On}:${shape.label}:${shape.count}:${modes.join(',')}`,
+  });
+}
+"#,
+    );
+    let adapter = import_source(&source, &root, "full-ts");
+    let plugin_dir = adapter.parent().expect("plugin dir").to_path_buf();
+    assert!(plugin_dir.join("sucrase.bundle.cjs").is_file());
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let tools = client.request("tools/list", json!({}));
+    assert!(
+        tools["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .any(|tool| tool["name"] == "ts_full"),
+        "full TypeScript module did not register: {tools}"
+    );
+    let call = client.request("tools/call", json!({"name": "ts_full", "arguments": {}}));
+    assert_eq!(call["isError"], json!(false), "full TS call failed: {call}");
+    assert_eq!(call["output"], json!("1:full:9:0,1"));
+    drop(client);
+
+    // The legacy loader-thread path must use the same bundled transpiler.
+    let probe = root.join("full-ts-loader-probe.mjs");
+    write(
+        &probe,
+        r#"import { pathToFileURL } from 'node:url';
+const loader = await import(pathToFileURL(process.argv[2]).href);
+await loader.initialize({ parentURL: pathToFileURL(process.argv[2]).href });
+const result = await loader.load(
+  pathToFileURL(process.argv[3]).href,
+  {},
+  async () => ({ format: 'module', source: '' }),
+);
+const source = String(result.source ?? '');
+if (!source.includes('Mode[Mode["On"] = On]')) throw new Error('enum was not lowered: ' + source.slice(0, 200));
+for (const syntax of ['interface Shape', 'satisfies Shape', '<T,>']) {
+  if (source.includes(syntax)) throw new Error('TypeScript syntax remained (' + syntax + '): ' + source.slice(0, 240));
+}
+"#,
+    );
+    let output = Command::new("node")
+        .arg(&probe)
+        .arg(plugin_dir.join("cordis_ts_loader.mjs"))
+        .arg(plugin_dir.join("lib/full.ts"))
+        .output()
+        .expect("run full TS loader probe");
+    if !output.status.success() {
+        panic!(
+            "full TS loader probe failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_client_esm_bundle_mounts_and_unmounts() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    if !repo.join("web/node_modules/react/package.json").is_file() {
+        eprintln!("SKIPPED: web/node_modules/react is not installed");
+        return;
+    }
+    let root = scratch("dsh-client-esm");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/esm-ui",
+          "version": "1.0.0",
+          "description": "ESM DSH React UI",
+          "type": "module",
+          "exports": {".": "./lib/index.js", "./client": "./lib/client.js"},
+          "dsh": {"client": {"platform": "web"}}
+        }"#,
+    );
+    write(&source.join("lib/index.js"), "export function apply() {}\n");
+    write(
+        &source.join("lib/client.js"),
+        r#"export const meta = () => ({
+  stylesheets: { "esm.css": { text: () => ".esm-widget{color:rgb(4,5,6)}" } },
+});
+export function apply(ctx) {
+  ctx.slots.register({ name: "conversation.input.right", id: "esm-composer" }, () => null);
+}
+"#,
+    );
+    let report = import_plugin(&ImportOptions {
+        source: source.clone(),
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "esm-ui".to_string(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("esm client import");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    let target = PathBuf::from(&report.plugin_dir);
+    let adapter_js =
+        fs::read_to_string(target.join("client/h-agent-dsh-client.js")).expect("client adapter");
+    assert!(
+        adapter_js.contains("\"esm\""),
+        "ESM bundle mode not detected"
+    );
+
+    let probe = root.join("esm-client-probe.mjs");
+    write(
+        &probe,
+        r#"import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const [pluginDir, repoRoot] = process.argv.slice(2);
+const webRequire = createRequire(path.join(repoRoot, 'web', 'package.json'));
+const React = webRequire('react');
+const headChildren = [];
+function removeNode(node) {
+  const index = headChildren.indexOf(node);
+  if (index >= 0) headChildren.splice(index, 1);
+}
+globalThis.document = {
+  head: { appendChild(node) { headChildren.push(node); return node; } },
+  createElement(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      dataset: {},
+      style: {},
+      children: [],
+      appendChild(child) { this.children.push(child); return child; },
+      remove() { removeNode(this); },
+    };
+  },
+};
+globalThis.window = {};
+globalThis.self = globalThis.window;
+const clientFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.js');
+const moduleFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.probe.mjs');
+fs.copyFileSync(clientFile, moduleFile);
+const registeredSlots = [];
+const effects = [];
+const haCtx = {
+  React,
+  plugin: { id: '@test/esm-ui', name: 'esm-ui' },
+  effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); },
+  registerSlot(slot, contribution) {
+    const item = { slot, contribution };
+    registeredSlots.push(item);
+    return () => { const index = registeredSlots.indexOf(item); if (index >= 0) registeredSlots.splice(index, 1); };
+  },
+  locale: { register() { return () => {}; }, t(namespace, key) { return key; }, getLocale() { return 'en'; } },
+};
+const mod = await import(pathToFileURL(moduleFile).href);
+await mod.activate(haCtx);
+const composer = registeredSlots.find((item) => item.slot === 'composer.right' && item.contribution.id === 'dsh-conversation.input.right-esm-composer');
+if (!composer) throw new Error('ESM bundle slot was not mapped: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
+if (!headChildren.some((node) => node.tagName === 'STYLE' && node.dataset.dshSheet === 'esm.css')) throw new Error('ESM bundle meta stylesheet was not injected');
+for (const dispose of effects) dispose();
+if (registeredSlots.length !== 0) throw new Error('ESM unload left slot contributions behind');
+console.log('ok');
+"#,
+    );
+    let output = Command::new("node")
+        .arg(&probe)
+        .arg(&target)
+        .arg(&repo)
+        .output()
+        .expect("run ESM client probe");
+    if !output.status.success() {
+        panic!(
+            "ESM client probe failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }

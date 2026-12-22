@@ -1,17 +1,63 @@
 // Loader-thread TypeScript hook for Node versions that have `module.register`
 // but not `module.registerHooks` (22.12–22.14). It mirrors the inline hook in
 // cordis_runtime.mjs: resolve `.js`/extensionless specifiers to TS sources and
-// transform `.ts/.mts/.cts/.tsx` using the built-in stripper when available or
-// the plugin's own typescript/esbuild otherwise.
+// transform `.ts/.mts/.cts/.tsx` with the bundled sucrase build (no local
+// typescript/esbuild dependency needed). If the bundle is missing it falls
+// back to Node's built-in stripper or a plugin-local transpiler.
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transformTsx } from './cordis_tsx.mjs';
 
 let parentURL = import.meta.url;
 let strip = null;
 let transpiler = null;
+let sucraseTransform = null;
+
+function loadBundledSucrase() {
+  if (typeof sucraseTransform === 'function') return sucraseTransform;
+  try {
+    const base =
+      typeof parentURL === 'string' && parentURL.startsWith('file:')
+        ? dirname(fileURLToPath(parentURL))
+        : process.cwd();
+    const require = createRequire(join(base, 'cordis_runtime.mjs'));
+    const mod = require(join(base, 'sucrase.bundle.cjs'));
+    if (mod && typeof mod.transform === 'function') sucraseTransform = mod.transform;
+  } catch (error) {
+    sucraseTransform = null;
+  }
+  return sucraseTransform;
+}
+
+function transformWithSucrase(source, filePath, tsx) {
+  if (typeof sucraseTransform !== 'function') return null;
+  const options = {
+    transforms: tsx ? ['typescript', 'jsx'] : ['typescript'],
+    filePath,
+    jsxRuntime: 'automatic',
+    jsxImportSource: '@h-agent/cordis-jsx-runtime',
+    production: true,
+  };
+  try {
+    return sucraseTransform(source, options).code;
+  } catch (error) {
+    if (!tsx && /[<>]/.test(source)) {
+      try {
+        return sucraseTransform(source, {
+          ...options,
+          transforms: ['typescript', 'jsx'],
+        }).code;
+      } catch (inner) {
+        // report the original error below
+      }
+    }
+    const message = error && error.message ? error.message : String(error);
+    throw new Error(`[dsh] cannot transform ${filePath}: ${message}`);
+  }
+}
 
 function makeTypeScriptTranspiler(ts) {
   return (source, filePath, tsx) => {
@@ -42,14 +88,16 @@ function makeEsbuildTranspiler(esbuild) {
 
 export async function initialize(data) {
   if (data && typeof data.parentURL === 'string') parentURL = data.parentURL;
+  loadBundledSucrase();
   try {
     const moduleApi = await import('node:module');
     if (typeof moduleApi.stripTypeScriptTypes === 'function') {
       strip = moduleApi.stripTypeScriptTypes;
     }
   } catch (error) {
-    // old runtime: rely on the optional transpiler
+    // old runtime: rely on the bundled sucrase or optional transpiler
   }
+  if (typeof sucraseTransform === 'function') return;
   if (!strip || !transpiler) {
     try {
       const require = createRequire(parentURL);
@@ -124,20 +172,23 @@ export async function load(url, context, nextLoad) {
   const source = readFileSync(filePath, 'utf8');
   const tsx = /\.tsx$/i.test(filePath);
   let transformed;
-  if (tsx && transpiler) {
+  const viaSucrase = transformWithSucrase(source, filePath, tsx);
+  if (viaSucrase !== null) {
+    transformed = viaSucrase;
+  } else if (tsx && transpiler) {
     transformed = transpiler(source, filePath, true);
   } else if (tsx) {
     if (!strip) {
       throw new Error(
-        `[dsh] cannot load ${filePath}: this Node.js runtime cannot strip TypeScript; ` +
-          'upgrade to Node 22.15+ or install typescript/esbuild in the plugin',
+        `[dsh] cannot load ${filePath}: sucrase.bundle.cjs is missing and this Node.js runtime cannot strip TypeScript; ` +
+          're-import the plugin or install typescript/esbuild in the plugin',
       );
     }
     transformed = strip(transformTsx(source, filePath), { mode: 'transform' });
   } else if (!strip) {
     if (!transpiler) {
       throw new Error(
-        `[dsh] cannot load ${filePath}: install typescript or esbuild in the plugin or upgrade Node`,
+        `[dsh] cannot load ${filePath}: sucrase.bundle.cjs is missing; re-import the plugin or install typescript/esbuild in the plugin`,
       );
     }
     transformed = transpiler(source, filePath, false);
@@ -151,9 +202,11 @@ export async function load(url, context, nextLoad) {
   }
   let format = 'module';
   if (/\.cts$/i.test(filePath) && !/\b(?:import|export)\b/.test(source)) {
-    transformed = transpiler
-      ? transpiler(source, filePath, false)
-      : strip(source, { mode: 'transform' });
+    if (viaSucrase === null) {
+      transformed = transpiler
+        ? transpiler(source, filePath, false)
+        : strip(source, { mode: 'transform' });
+    }
     format = 'commonjs';
   }
   return { format, source: transformed, shortCircuit: true };

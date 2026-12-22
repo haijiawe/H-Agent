@@ -53,6 +53,8 @@ const ADAPTER_TEMPLATE: &str = include_str!("../../templates/plugin/compat_adapt
 const DSH_RUNTIME_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_runtime.mjs");
 const DSH_TSX_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_tsx.mjs");
 const DSH_TS_LOADER_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_ts_loader.mjs");
+const DSH_SUCRASE_TEMPLATE: &str = include_str!("../../templates/plugin/sucrase.bundle.cjs");
+const DSH_CLIENT_TEMPLATE: &str = include_str!("../../templates/plugin/dsh_client_adapter.mjs");
 const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_tools.mjs");
 const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
 const DSH_SHIM_SCHEMASTERY: &str =
@@ -133,6 +135,20 @@ struct DshRuntimeEntry {
     path: String,
     #[serde(default)]
     config: Value,
+    /// DSH accepts boolean `disabled` and dynamic expressions such as
+    /// `!!js/...`. Static `true` entries are dropped at import time; any
+    /// other non-false value is carried to the runtime so the expression can
+    /// be evaluated in the plugin context before mounting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    disabled: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DshClientPlan {
+    /// Package identity DSH registers with `window.__ModuleLoader__.load`.
+    package_name: String,
+    /// Relative path of the built browser bundle inside the source package.
+    relative: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -225,6 +241,7 @@ struct Plan {
     mcp_tool_filters: Vec<McpToolFilter>,
     commands: Vec<ImportedCommand>,
     dsh_runtime: Vec<DshRuntimeEntry>,
+    dsh_client: Option<DshClientPlan>,
     skipped: Vec<String>,
     warnings: Vec<String>,
     partial: bool,
@@ -698,7 +715,7 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
                     Value::Object(item)
                 })
                 .collect();
-            let manifest = json!({
+            let mut manifest = json!({
                 "name": plan.name,
                 "version": version,
                 "description": plan.description,
@@ -708,6 +725,14 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
                 "permissions": generated_permissions(plan),
                 "commands": commands,
             });
+            if plan.dsh_client.is_some() {
+                if let Some(object) = manifest.as_object_mut() {
+                    object.insert(
+                        "contributes".into(),
+                        json!({ "client": { "entry": "h-agent-dsh-client.js" } }),
+                    );
+                }
+            }
             let manifest_path = staging.join("plugin.json");
             fs::write(
                 &manifest_path,
@@ -723,6 +748,7 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
                     ("cordis_runtime.mjs", DSH_RUNTIME_TEMPLATE),
                     ("cordis_tsx.mjs", DSH_TSX_TEMPLATE),
                     ("cordis_ts_loader.mjs", DSH_TS_LOADER_TEMPLATE),
+                    ("sucrase.bundle.cjs", DSH_SUCRASE_TEMPLATE),
                 ] {
                     let path = staging.join(name);
                     fs::write(&path, body)
@@ -730,9 +756,46 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
                 }
                 write_dsh_shims(staging)?;
             }
+            if let Some(client) = &plan.dsh_client {
+                write_dsh_client(staging, client)?;
+            }
         }
     }
     Ok(())
+}
+
+fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String> {
+    let source_path = staging.join(&client.relative);
+    let bytes = fs::read(&source_path)
+        .map_err(|err| format!("read DSH client bundle {}: {err}", source_path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mode = if text.contains("__ModuleLoader__") {
+        "loader"
+    } else if text.contains("export ")
+        || text.contains("export{")
+        || text.contains("export default")
+        || text.contains("import ")
+        || text.contains("import{")
+    {
+        "esm"
+    } else {
+        "loader"
+    };
+    let client_dir = staging.join("client");
+    fs::create_dir_all(&client_dir)
+        .map_err(|err| format!("create {}: {err}", client_dir.display()))?;
+    let bundle_path = client_dir.join("h-agent-dsh-bundle.js");
+    fs::write(&bundle_path, &bytes)
+        .map_err(|err| format!("write {}: {err}", bundle_path.display()))?;
+    let package_literal = serde_json::to_string(&client.package_name)
+        .map_err(|err| format!("serialize DSH package name: {err}"))?;
+    let mode_literal =
+        serde_json::to_string(mode).map_err(|err| format!("serialize DSH client mode: {err}"))?;
+    let script = DSH_CLIENT_TEMPLATE
+        .replace("__HA_DSH_PACKAGE_NAME__", &package_literal)
+        .replace("__HA_DSH_BUNDLE_MODE__", &mode_literal);
+    let adapter = client_dir.join("h-agent-dsh-client.js");
+    fs::write(&adapter, script).map_err(|err| format!("write {}: {err}", adapter.display()))
 }
 
 /// Make the Cordis compatibility packages resolvable without overwriting a
@@ -740,7 +803,7 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
 /// `node_modules` directories, so the original plugin files stay untouched.
 fn write_dsh_shims(staging: &Path) -> Result<(), String> {
     let root = staging.join("node_modules");
-    let files: [(&str, &str); 8] = [
+    let files: [(&str, &str); 10] = [
         ("@deepseek-ai/dsh-tools/index.mjs", DSH_SHIM_TOOLS),
         ("@deepseek-ai/cordis/index.mjs", DSH_SHIM_CORDIS),
         ("@deepseek-ai/schemastery/index.mjs", DSH_SHIM_SCHEMASTERY),
@@ -779,6 +842,14 @@ export default { Fragment, jsx, jsxs, createElement };
 "#,
         ),
         (
+            "@h-agent/cordis-jsx-runtime/jsx-runtime.mjs",
+            "export { Fragment, jsx, jsxs, createElement } from './index.mjs';\nexport { jsx as jsxDEV } from './index.mjs';\n",
+        ),
+        (
+            "@h-agent/cordis-jsx-runtime/jsx-dev-runtime.mjs",
+            "export { Fragment, jsx, jsxs, createElement } from './index.mjs';\nexport { jsx as jsxDEV } from './index.mjs';\n",
+        ),
+        (
             "cordis/index.mjs",
             "export * from '@deepseek-ai/cordis';\nexport { default } from '@deepseek-ai/cordis';\n",
         ),
@@ -806,7 +877,6 @@ export default { Fragment, jsx, jsxs, createElement };
         "@deepseek-ai/schemastery/package.json",
         "cordis/package.json",
         "schemastery/package.json",
-        "@h-agent/cordis-jsx-runtime/package.json",
     ] {
         let path = root.join(relative);
         if path.exists() {
@@ -819,6 +889,12 @@ export default { Fragment, jsx, jsxs, createElement };
         fs::write(&path, SHIM_PACKAGE_JSON)
             .map_err(|err| format!("write {}: {err}", path.display()))?;
     }
+    let jsx_package = root.join("@h-agent/cordis-jsx-runtime/package.json");
+    if let Some(parent) = jsx_package.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+    }
+    fs::write(&jsx_package, JSX_SHIM_PACKAGE_JSON)
+        .map_err(|err| format!("write {}: {err}", jsx_package.display()))?;
     Ok(())
 }
 
@@ -828,6 +904,19 @@ const SHIM_PACKAGE_JSON: &str = r#"{
   "type": "module",
   "main": "index.mjs",
   "exports": { ".": "./index.mjs" }
+}
+"#;
+
+const JSX_SHIM_PACKAGE_JSON: &str = r#"{
+  "name": "@h-agent/cordis-jsx-runtime",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./jsx-runtime": "./jsx-runtime.mjs",
+    "./jsx-dev-runtime": "./jsx-dev-runtime.mjs"
+  }
 }
 "#;
 
@@ -995,6 +1084,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             mcp_tool_filters: Vec::new(),
             commands: Vec::new(),
             dsh_runtime: Vec::new(),
+            dsh_client: None,
             skipped: Vec::new(),
             warnings: Vec::new(),
             // Native plugins bring their own runtime and need no adapter.
@@ -1103,6 +1193,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         mcp_tool_filters: Vec::new(),
         commands: Vec::new(),
         dsh_runtime: Vec::new(),
+        dsh_client: None,
         skipped: Vec::new(),
         warnings: Vec::new(),
         partial: false,
@@ -1132,6 +1223,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         && plan.context.is_none()
         && plan.commands.is_empty()
         && plan.dsh_runtime.is_empty()
+        && plan.dsh_client.is_none()
     {
         return Err(format!(
             "{} declares the {} layout but has no importable skills, commands, agents, context, hooks, MCP servers or runtime modules",
@@ -2201,11 +2293,26 @@ fn collect_dsh_runtime(
     if let Some(server) = dsh.get("server").and_then(Value::as_str) {
         direct.push((format!("{package_name}-server"), server.to_string()));
     }
-    if let Some(client) = dsh.get("client").and_then(Value::as_str) {
-        plan.partial = true;
-        plan.skipped.push(format!(
-            "DSH client bundle {client:?} is browser UI code and has no H-Agent client extension equivalent; skipped"
-        ));
+    if let Some(client) = dsh.get("client") {
+        let client_package_name = if package_name.is_empty() {
+            "dsh-client".to_string()
+        } else {
+            package_name.clone()
+        };
+        match resolve_dsh_client_bundle(source, package, client, plan) {
+            Ok(Some(relative)) => {
+                plan.dsh_client = Some(DshClientPlan {
+                    package_name: client_package_name,
+                    relative,
+                });
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                plan.partial = true;
+                plan.warnings
+                    .push(format!("DSH client bundle was not imported: {reason}"));
+            }
+        }
     }
     if let Some(patch) = dsh.get("patch") {
         collect_patch_docs(source, "dsh.patch", patch, &mut docs, plan)?;
@@ -2242,6 +2349,7 @@ fn collect_dsh_runtime(
                     },
                     path,
                     config: json!({}),
+                    disabled: None,
                 },
                 &mut entries,
                 plan,
@@ -2255,20 +2363,22 @@ fn collect_dsh_runtime(
         }
     }
     if entries.is_empty() {
-        if plan.skills.is_empty()
-            && plan.mcp.is_empty()
-            && plan.hooks.is_empty()
-            && plan.context.is_none()
-            && plan.commands.is_empty()
-        {
-            return Ok(());
-        }
-        plan.partial = true;
-        plan.warnings.push(
-            "DSH/Cordis bundle has no loadable runtime module entry that could be adapted; \
+        if plan.dsh_client.is_none() {
+            if plan.skills.is_empty()
+                && plan.mcp.is_empty()
+                && plan.hooks.is_empty()
+                && plan.context.is_none()
+                && plan.commands.is_empty()
+            {
+                return Ok(());
+            }
+            plan.partial = true;
+            plan.warnings.push(
+                "DSH/Cordis bundle has no loadable runtime module entry that could be adapted; \
              only declarative assets were imported"
-                .to_string(),
-        );
+                    .to_string(),
+            );
+        }
     } else {
         plan.dsh_runtime = entries;
     }
@@ -2436,6 +2546,7 @@ fn process_dsh_row(
                         id,
                         path,
                         config: json!({}),
+                        disabled: None,
                     },
                     entries,
                     plan,
@@ -2458,16 +2569,25 @@ fn process_dsh_row(
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("entry-{}", *counter));
+    let mut dynamic_disabled = None;
     if let Some(value) = object.get("disabled") {
         match value {
-            Value::Bool(true) => return,
-            Value::Bool(false) => {}
-            _ => {
-                plan.partial = true;
-                plan.skipped.push(format!(
-                    "DSH runtime entry {id:?} in {label} has a dynamic or non-boolean `disabled`; skipped"
-                ));
+            Value::Bool(true) => {
+                // Static disable: drop any earlier definition so a later
+                // re-enable can insert the row again.
+                disabled.insert(id.clone());
+                entries.retain(|entry| entry.id != id);
                 return;
+            }
+            Value::Bool(false) | Value::Null => {
+                disabled.remove(&id);
+            }
+            _ => {
+                // Dynamic/non-boolean `disabled` (for example `!!js ...` or a
+                // `!!js/function`). Keep the row and let the runtime evaluate
+                // it in the plugin context before mounting.
+                disabled.remove(&id);
+                dynamic_disabled = Some(value.clone());
             }
         }
     }
@@ -2488,6 +2608,7 @@ fn process_dsh_row(
                 id: id.clone(),
                 path,
                 config,
+                disabled: dynamic_disabled,
             };
             push_dsh_entry(source, entry, entries, plan);
         }
@@ -2517,6 +2638,111 @@ fn push_dsh_entry(
     entries.push(entry);
 }
 
+fn exports_subpath_entry(exports: &Value, subpath: &str) -> Option<String> {
+    let map = exports.as_object()?;
+    let target = map.get(subpath)?;
+    exports_entry(target)
+}
+
+fn dsh_client_has_bare_esm_imports(source: &str) -> bool {
+    // Only used when the file is not a lazy-CJS DSH bundle. Minified ESM is
+    // usually one line, so scan the whole text for static import/export-from
+    // specifiers rather than depending on line layout.
+    let mut rest = source;
+    while let Some(position) = rest.find(" from ") {
+        rest = &rest[position + 6..];
+        let trimmed = rest.trim_start();
+        let Some(quote) = trimmed.chars().next().filter(|c| *c == '\'' || *c == '"') else {
+            continue;
+        };
+        let after = &trimmed[quote.len_utf8()..];
+        let Some(end) = after.find(quote) else {
+            continue;
+        };
+        let specifier = after[..end].trim();
+        if !specifier.is_empty()
+            && !specifier.starts_with('.')
+            && !specifier.starts_with('/')
+            && !specifier.starts_with("node:")
+            && (specifier.contains('/') || specifier.starts_with('@'))
+        {
+            return true;
+        }
+        rest = &after[end + quote.len_utf8()..];
+    }
+    false
+}
+
+fn resolve_dsh_client_bundle(
+    source: &Path,
+    package: &Value,
+    client: &Value,
+    plan: &mut Plan,
+) -> Result<Option<String>, String> {
+    let mut candidate: Option<String> = None;
+    if let Some(text) = client.as_str() {
+        candidate = Some(text.trim().to_string());
+    } else if let Some(object) = client.as_object() {
+        if let Some(platform) = object.get("platform").and_then(Value::as_str) {
+            let lower = platform.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "web" | "browser" | "universal") {
+                plan.partial = true;
+                plan.warnings.push(format!(
+                    "DSH client platform {platform:?} is not web; browser UI was not imported"
+                ));
+                return Ok(None);
+            }
+        }
+        if let Some(path) = object
+            .get("entry")
+            .or_else(|| object.get("main"))
+            .and_then(Value::as_str)
+        {
+            if !path.trim().is_empty() {
+                candidate = Some(path.trim().to_string());
+            }
+        }
+    }
+    if candidate.is_none() {
+        candidate = package
+            .get("exports")
+            .and_then(|exports| exports_subpath_entry(exports, "./client"));
+    }
+    let Some(spec) = candidate.filter(|value| !value.trim().is_empty()) else {
+        return Err(
+            "package.json declares `dsh.client` but has no `exports[\"./client\"]` entry"
+                .to_string(),
+        );
+    };
+    let candidate_path = source.join(&spec);
+    let relative = confined_relative(source, &candidate_path)
+        .map_err(|_| format!("DSH client entry {spec:?} escapes the plugin directory"))?;
+    let full = source.join(&relative);
+    let file = resolve_file_candidate(&full)
+        .ok_or_else(|| format!("DSH client bundle {spec:?} does not exist"))?;
+    let canonical = file
+        .canonicalize()
+        .map_err(|err| format!("cannot resolve DSH client bundle {spec:?}: {err}"))?;
+    if !canonical.starts_with(source) {
+        return Err(format!(
+            "DSH client bundle {spec:?} resolves outside the plugin directory"
+        ));
+    }
+    let relative = canonical
+        .strip_prefix(source)
+        .map_err(|_| format!("DSH client bundle {spec:?} resolves outside the plugin directory"))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    if let Ok(text) = fs::read_to_string(&canonical) {
+        if !text.contains("__ModuleLoader__") && dsh_client_has_bare_esm_imports(&text) {
+            plan.partial = true;
+            plan.warnings.push(format!(
+                "DSH client bundle {relative:?} is an ES module with bare imports; H-Agent loads DSH bundles in the lazy-CJS window.__ModuleLoader__ format, so the browser build needs to be rebundled by the DSH client preset"
+            ));
+        }
+    }
+    Ok(Some(relative))
+}
 fn resolve_dsh_module(
     source: &Path,
     package: &Value,
@@ -4579,6 +4805,131 @@ mod tests {
             .skipped
             .iter()
             .any(|item| item.contains("${user_config.token}")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dsh_client_bundle_becomes_native_ui_adapter_and_preserves_dynamic_disabled() {
+        let root = scratch("dsh-client");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{
+              "name": "@acme/dsh-ui",
+              "version": "1.2.3",
+              "description": "DSH React UI bundle",
+              "type": "module",
+              "exports": {
+                ".": "./lib/index.js",
+                "./client": {"types": "./lib/client.d.ts", "default": "./lib/client.js"}
+              },
+              "dsh": {"client": {"platform": "web", "inject": ["slots"]}}
+            }"#,
+        );
+        write(&source.join("lib/index.js"), "export function apply() {}\n");
+        let bundle = "window.__ModuleLoader__.load({id:\"@acme/dsh-ui\",factory:function(require){var module={exports:{}};module.exports={apply:function(){}};return module.exports;},meta:function(){return {stylesheets:{\"demo.css\":{text:function(){return \".demo{}\";}}}};}});\n";
+        write(&source.join("lib/client.js"), bundle);
+        let report = import_plugin(&options(&source, &root)).expect("client import");
+        assert!(
+            !report.partial,
+            "client-only bundle should import cleanly: {:?}",
+            report.warnings
+        );
+        assert!(report.skipped.is_empty(), "skipped: {:?}", report.skipped);
+        let target = root.join("plugins").join(&report.name);
+        let manifest = read_json(&target.join("plugin.json"));
+        assert_eq!(
+            manifest["contributes"]["client"]["entry"],
+            json!("h-agent-dsh-client.js"),
+            "manifest: {manifest}"
+        );
+        let adapter = fs::read_to_string(target.join("client/h-agent-dsh-client.js"))
+            .expect("client adapter");
+        assert!(
+            adapter.contains("\"@acme/dsh-ui\""),
+            "package name not injected"
+        );
+        assert!(adapter.contains("\"loader\""), "bundle mode not injected");
+        assert!(
+            !adapter.contains("__HA_DSH_"),
+            "adapter placeholders remain"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("client/h-agent-dsh-bundle.js")).expect("bundle copy"),
+            bundle
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        // Dynamic `disabled` conditions are kept on the runtime entry instead
+        // of being treated as statically disabled at import time.
+        let root = scratch("dsh-client-dynamic-disabled");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{"name":"@acme/dyn","version":"1.0.0","dsh":{"bundle":{"patch":"./patch.yml"}}}"#,
+        );
+        write(
+            &source.join("patch.yml"),
+            "- insert:\n    - id: computed\n      name: \"./index.js\"\n      disabled: \"!!js ctx.feature\"\n    - id: static\n      name: \"./index.js\"\n      disabled: true\n",
+        );
+        write(&source.join("index.js"), "export function apply() {}\n");
+        let report = import_plugin(&options(&source, &root)).expect("dynamic disabled import");
+        assert!(!report.partial, "warnings: {:?}", report.warnings);
+        let target = root.join("plugins").join(&report.name);
+        let marker = read_json(&target.join(MARKER));
+        let entries = marker["dshRuntime"].as_array().expect("entries");
+        assert_eq!(entries.len(), 1, "static disabled row omitted: {entries:?}");
+        assert_eq!(entries[0]["id"], "computed");
+        assert_eq!(entries[0]["disabled"], "!!js ctx.feature");
+        let _ = fs::remove_dir_all(&root);
+
+        // ESM client builds that still carry bare imports cannot run in the
+        // browser loader; importing stays possible but must be reported.
+        let root = scratch("dsh-client-esm-bare");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{"name":"@acme/esm-ui","version":"1.0.0","type":"module","exports":{".":"./index.js","./client":"./client.js"},"dsh":{"client":{"platform":"web"}}}"#,
+        );
+        write(&source.join("index.js"), "export function apply() {}\n");
+        write(
+            &source.join("client.js"),
+            "import { jsx } from 'react/jsx-runtime';\nexport function apply() {}\n",
+        );
+        let report = import_plugin(&options(&source, &root)).expect("esm client import");
+        assert!(report.partial, "bare ESM imports should flag partial");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("bare imports")),
+            "warnings: {:?}",
+            report.warnings
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        // A web client declaration without a resolvable bundle is partial.
+        let root = scratch("dsh-client-missing");
+        let source = root.join("source");
+        write(
+            &source.join("package.json"),
+            r#"{"name":"@acme/no-client","version":"1.0.0","dsh":{"client":{"platform":"web"}}}"#,
+        );
+        write(&source.join("index.js"), "export function apply() {}\n");
+        write(
+            &source.join("skills/notes/SKILL.md"),
+            "---\nname: notes\ndescription: Notes\n---\n\nTake notes.\n",
+        );
+        let report = import_plugin(&options(&source, &root)).expect("missing client import");
+        assert!(report.partial);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("exports[\"./client\"]")),
+            "warnings: {:?}",
+            report.warnings
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

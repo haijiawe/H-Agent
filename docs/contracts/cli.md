@@ -2966,7 +2966,7 @@ import.
 | Agent Plugins 1.0 / OpenAI Codex (`plugin.json` or `.codex-plugin/plugin.json`, `skills/`, `mcp.json`/`.mcp.json`, `hooks/hooks.json`) | skills, manifest-declared context, MCP servers, command hooks |
 | Claude Code (`.claude-plugin/plugin.json` or auto-discovered `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `.mcp.json`) | skills copied under `<dataDir>/skills/`; `commands/*.md` preserved as generated skills plus `command_<slug>` tools (argument expansion, inline shell, `allowed-tools`); `agents/*.md` converted to generated skills (`<plugin>-agent-*`) with role metadata notes; MCP servers and hooks |
 | Gemini CLI (`gemini-extension.json`) | `contextFileName` (default `GEMINI.md`) as an adapter context prompt; `commands/**/*.toml` as generated skills plus `command_<slug>` tools; `skills/`, `agents/` and inline `mcpServers` (including `httpUrl` and `includeTools`/`excludeTools`) imported; `excludeTools` enforced by the adapter |
-| DSH / Cordis (`package.json` with `dsh.bundle`, `dsh.server` or `dsh.client`) | declarative assets (skills, commands, agents, context, MCP, hooks) plus an out-of-process Cordis runtime subset: bundle patch YAML (`insert`/`disable`/`remove`), loadable Node/JS modules copied into an adapter plugin, generated `cordis_runtime.mjs` and `@deepseek-ai/{dsh-tools,cordis,schemastery}` shims; tools, tool guards, `tools/pre-execute`, `tools/post-execute` and `agent/pre-step` are bridged over JSON-RPC, and `!!js` config expressions are evaluated when an entry mounts; missing entries or unsupported runtime pieces keep `partial: true` with warnings |
+| DSH / Cordis (`package.json` with `dsh.bundle`, `dsh.server` or `dsh.client`) | declarative assets (skills, commands, agents, context, MCP, hooks) plus an out-of-process Cordis runtime subset: bundle patch YAML (`insert`/`disable`/`remove`), loadable Node/JS modules copied into an adapter plugin, generated `cordis_runtime.mjs`, a bundled single-file sucrase 3.35.1 for complete on-demand `.ts/.mts/.cts/.tsx` loading (JSX via `@h-agent/cordis-jsx-runtime`) and `@deepseek-ai/{dsh-tools,cordis,schemastery}` shims; tools, tool guards, `tools/pre-execute`, `tools/post-execute` and `agent/pre-step` are bridged over JSON-RPC, `!!js` config expressions and dynamic/non-boolean `disabled` conditions are evaluated before an entry mounts (static `disabled: true` is dropped at import). A web `dsh.client` bundle is copied as `client/h-agent-dsh-bundle.js` with a generated `client/h-agent-dsh-client.js` native client adapter (`contributes.client.entry`) that emulates `window.__ModuleLoader__` lazy-CJS, React/jsx-runtime and common `@deepseek-ai/dsh-client-*` shims and maps common DSH slots onto H-Agent slots; unmapped slots and unknown modules degrade lazily and are recorded under `globalThis.__H_AGENT_DSH_CLIENT__`. Missing entries, non-web or unresolvable `dsh.client` bundles, or ESM client bundles with bare imports keep `partial: true` with warnings |
 
 Install layout: the plugin directory goes under `<pluginRoot>/<name>/`
 (non-native layouts receive a generated `plugin.json` with a Node adapter and
@@ -2999,12 +2999,14 @@ non-command hook entries are reported in `skipped`. The source tree is copied
 with a bound of 5000 files / 128 MiB and symbolic links are refused.
 
 DSH runtime compatibility is a deliberate subset, not the full Cordis service
-graph: only loadable Node/JS modules are copied, so unbuilt TypeScript sources
-cannot run; unknown Cordis services may warn or fail at runtime; DSH `ask`
-approvals are treated as deny because the host protocol has no approval prompt;
-`ctx.tools.restrict` and `presentAs` are no-ops with warnings. Import never
-executes the source package; only the generated adapter starts it after
-installation.
+graph: unknown Cordis services and unknown DSH client modules degrade through
+lazy compatibility proxies (with diagnostics) instead of crashing; unmapped DSH
+client slots stay in the plugin's local slot registry. Unbuilt TypeScript
+sources are transpiled by the bundled sucrase copy when the generated adapter
+loads them. Missing modules, non-web or unresolvable `dsh.client` bundles, and
+ESM client bundles with bare imports keep `partial: true` with warnings; import
+never executes the source package, and only the generated adapter starts it
+after installation.
 
 `--dry-run` plans and reports without writing the plugin directory, skills or
 `config.json`. `--as <name>` overrides the derived name for non-native layouts.

@@ -8,6 +8,7 @@
 // in-process service graph.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transformTsx } from './cordis_tsx.mjs';
@@ -217,6 +218,28 @@ function evaluateDynamicJs(text, entryId, warn) {
   }
 }
 
+async function resolveDisabled(raw, entryId, warn) {
+  if (raw === undefined || raw === null) return false;
+  let value = resolveDynamicConfig(raw, entryId, warn);
+  if (typeof value === 'function') {
+    try {
+      value = await value();
+    } catch (error) {
+      warn(
+        `[dsh:${entryId}] !!js/function disabled expression failed: ${error && error.message ? error.message : error}; entry stays enabled`,
+      );
+      return false;
+    }
+  }
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    if (text === '' || text === 'false' || text === '0' || text === 'no' || text === 'off') return false;
+    if (text === 'true' || text === '1' || text === 'yes' || text === 'on') return true;
+    return value.trim() !== '';
+  }
+  return Boolean(value);
+}
+
 function resolveDynamicConfig(value, entryId, warn) {
   if (typeof value === 'string') {
     return value.trimStart().startsWith('!!js') ? evaluateDynamicJs(value, entryId, warn) : value;
@@ -350,9 +373,51 @@ function rewriteTsSpecifier(specifier) {
   return [];
 }
 
-async function installTypeScriptHook(warn) {
+let sucraseTransform = null;
+
+function loadBundledSucrase(root) {
+  if (sucraseTransform) return sucraseTransform;
+  try {
+    const require = createRequire(join(root, 'cordis_runtime.mjs'));
+    const mod = require(join(root, 'sucrase.bundle.cjs'));
+    if (mod && typeof mod.transform === 'function') sucraseTransform = mod.transform;
+  } catch (error) {
+    sucraseTransform = null;
+  }
+  return sucraseTransform;
+}
+
+function transformWithSucrase(source, filePath, tsx) {
+  if (typeof sucraseTransform !== 'function') return null;
+  const options = {
+    transforms: tsx ? ['typescript', 'jsx'] : ['typescript'],
+    filePath,
+    jsxRuntime: 'automatic',
+    jsxImportSource: '@h-agent/cordis-jsx-runtime',
+    production: true,
+  };
+  try {
+    return sucraseTransform(source, options).code;
+  } catch (error) {
+    if (!tsx && /[<>]/.test(source)) {
+      try {
+        return sucraseTransform(source, {
+          ...options,
+          transforms: ['typescript', 'jsx'],
+        }).code;
+      } catch (inner) {
+        // report the original error below
+      }
+    }
+    const message = error && error.message ? error.message : String(error);
+    throw new Error(`[dsh] cannot transform ${filePath}: ${message}`);
+  }
+}
+
+async function installTypeScriptHook(warn, root) {
   if (tsHookInstalled) return;
   tsHookInstalled = true;
+  loadBundledSucrase(root);
   let moduleApi;
   try {
     moduleApi = await import('node:module');
@@ -365,7 +430,7 @@ async function installTypeScriptHook(warn) {
     // Older Node (22.12–22.14) has `module.register` but not `registerHooks`.
     // Use a loader-thread hook so a plugin-local typescript/esbuild can still
     // transpile sources, and so the same `.ts/.tsx` resolution rules apply.
-    if (typeof moduleApi.register === 'function' && (strip || (await loadOptionalTranspiler()))) {
+    if (typeof moduleApi.register === 'function' && (strip || typeof sucraseTransform === 'function' || (await loadOptionalTranspiler()))) {
       try {
         moduleApi.register(new URL('./cordis_ts_loader.mjs', import.meta.url), {
           parentURL: import.meta.url,
@@ -384,7 +449,7 @@ async function installTypeScriptHook(warn) {
     return;
   }
   const fallback = await loadOptionalTranspiler();
-  if (!strip && !fallback) {
+  if (!strip && !fallback && typeof sucraseTransform !== 'function') {
     warn(
       '[dsh] this Node.js runtime lacks module.stripTypeScriptTypes and no typescript/esbuild package is installed; ' +
         'TypeScript sources need a build step, a newer Node, or a local typescript/esbuild dependency',
@@ -414,7 +479,10 @@ async function installTypeScriptHook(warn) {
         const source = readFileSync(new URL(url), 'utf8');
         const tsx = /\.tsx$/i.test(filePath);
         let transformed;
-        if (tsx && !fallback) {
+        const viaSucrase = transformWithSucrase(source, filePath, tsx);
+        if (viaSucrase !== null) {
+          transformed = viaSucrase;
+        } else if (tsx && !fallback) {
           // Built-in path: lower JSX to the automatic runtime, then let Node
           // strip the TypeScript syntax that remains.
           if (!strip) {
@@ -445,9 +513,11 @@ async function installTypeScriptHook(warn) {
         }
         let format = 'module';
         if (/\.cts$/i.test(filePath) && !/\b(?:import|export)\b/.test(source)) {
-          transformed = fallback
-            ? fallback(source, filePath, false)
-            : strip(source, { mode: 'transform' });
+          if (viaSucrase === null) {
+            transformed = fallback
+              ? fallback(source, filePath, false)
+              : strip(source, { mode: 'transform' });
+          }
           format = 'commonjs';
         }
         return { format, source: transformed, shortCircuit: true };
@@ -471,7 +541,7 @@ export async function startCordis({ root, entries, log }) {
   const warn = (message) => {
     if (typeof log === 'function') log(message);
   };
-  await installTypeScriptHook(warn);
+  await installTypeScriptHook(warn, root);
 
   function isToolVisible(name) {
     for (const mask of toolRestrictions) {
@@ -937,6 +1007,10 @@ export async function startCordis({ root, entries, log }) {
   async function mountEntry(entry, index) {
     const entryId =
       typeof entry.id === 'string' && entry.id !== '' ? entry.id : `entry-${index + 1}`;
+    if (await resolveDisabled(entry.disabled, entryId, warn)) {
+      warn(`[dsh:${entryId}] disabled by its runtime disabled condition; not mounted`);
+      return;
+    }
     const relative = typeof entry.path === 'string' ? entry.path : '';
     if (relative === '') {
       warn(`[dsh:${entryId}] runtime entry has no module path; skipped`);
