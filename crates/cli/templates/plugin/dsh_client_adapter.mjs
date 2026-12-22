@@ -496,6 +496,25 @@ export async function activate(haCtx) {
 
   const noop = () => {};
   const shortcutsCatalog = createSnapshotStore([]);
+  const shortcutSpecs = new Map();
+  function registerShortcut(spec) {
+    const id = spec && spec.id !== undefined ? String(spec.id) : '';
+    if (!id) return noop;
+    const record = {
+      id,
+      label: spec.label,
+      description: spec.description,
+      aliases: Array.isArray(spec.aliases) ? [...spec.aliases] : [],
+      defaults: spec.defaults && typeof spec.defaults === 'object' ? { ...spec.defaults } : {},
+    };
+    shortcutSpecs.set(id, record);
+    shortcutsCatalog.set([...shortcutSpecs.values()]);
+    return () => {
+      if (shortcutSpecs.get(id) !== record) return;
+      shortcutSpecs.delete(id);
+      shortcutsCatalog.set([...shortcutSpecs.values()]);
+    };
+  }
   const layoutPanelInfo = createSnapshotStore({ activePanelId: '', panels: [] });
   function provideService(name, value) {
     const key = String(name);
@@ -717,12 +736,14 @@ export async function activate(haCtx) {
       emitLocalEvent(name, payload);
       emitRemoteEvent(name, payload);
     },
-    // DSH's own settings document API is not mapped onto H-Agent preferences:
-    // answer with structured refusals so callers show a failure instead of
-    // crashing on an undefined method.
+    // DSH's settings document has no H-Agent preference mapping yet: describe
+    // answers with a valid empty document so the settings shell renders, while
+    // writes and native document opening refuse with a structured error.
     settings: {
-      describe: async () =>
-        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+      describe: async () => ({
+        ok: true,
+        value: configFormsStore.getSnapshot().view,
+      }),
       mutate: async () =>
         remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
       openSettingsDocument: async () =>
@@ -954,28 +975,65 @@ export async function activate(haCtx) {
       },
     },
   };
-  const configFormsStore = createSnapshotStore({ view: { namespaces: [] } });
+  const configFormsStore = createSnapshotStore({
+    status: 'ready',
+    view: { revision: 0, hasDocument: false, namespaces: [] },
+    error: null,
+  });
+  const configFormsFace = {
+    getSnapshot: () => configFormsStore.getSnapshot(),
+    get: () => configFormsStore.getSnapshot(),
+    subscribe: (listener) => configFormsStore.subscribe(listener),
+    ensure: () => Promise.resolve(),
+    set: (next) => configFormsStore.set(next),
+    update: (next) => configFormsStore.update(next),
+  };
   const developerToolsStore = createSnapshotStore(false);
   const configFormsService = {
-    describe: () => configFormsStore,
+    describe: () => configFormsFace,
     // DSH's "show coding view" preference has no H-Agent equivalent; keep the
     // switch local so a settings page that reads it does not crash.
     developerTools: {
-      enabled: developerToolsStore,
+      enabled: {
+        getSnapshot: () => developerToolsStore.getSnapshot(),
+        subscribe: (listener) => developerToolsStore.subscribe(listener),
+      },
       async setEnabled(next) {
         developerToolsStore.set(!!next);
         return { ok: true };
       },
     },
     get: (id) => {
-      const forms = configFormsStore.getSnapshot();
-      const namespaces =
-        forms && forms.view && Array.isArray(forms.view.namespaces) ? forms.view.namespaces : [];
-      if (!namespaces.some((view) => view && view.ns === id)) return undefined;
+      const namespace = String(id ?? '');
+      const local = createSnapshotStore({
+        status: 'ready',
+        value: namespace === 'ui-settings' ? { enabled: developerToolsStore.getSnapshot() } : undefined,
+        revision: 0,
+        writable: namespace === 'ui-settings',
+      });
+      const writeLocal = (enabled) => {
+        if (namespace !== 'ui-settings') return false;
+        developerToolsStore.set(enabled);
+        const before = local.getSnapshot();
+        local.set({
+          ...before,
+          value: { enabled },
+          revision: (Number(before.revision) || 0) + 1,
+        });
+        return true;
+      };
       return {
-        getSnapshot: () => ({ status: 'ready', view: { ns: id } }),
-        mutate: async () =>
-          remoteFailure('unsupported', 'DSH configuration forms are not bridged to H-Agent plugins'),
+        getSnapshot: () => local.getSnapshot(),
+        subscribe: (listener) => local.subscribe(listener),
+        async set(field, value) {
+          return field === 'enabled' ? writeLocal(!!value) : false;
+        },
+        async unset(field) {
+          return field === 'enabled' ? writeLocal(false) : false;
+        },
+        async mutate() {
+          return false;
+        },
       };
     },
   };
@@ -1001,7 +1059,7 @@ export async function activate(haCtx) {
   const services = new Map([
     ['layout', layoutService],
     ['reflect', reflectService],
-    ['shortcuts', { catalog: shortcutsCatalog, register: () => () => {} }],
+    ['shortcuts', { catalog: shortcutsCatalog, register: registerShortcut }],
     ['productAnalytics', { track: noop }],
     ['uiWorkspace', { startSession: noop, selectWorkspace: noop }],
     [

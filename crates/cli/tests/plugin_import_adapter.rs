@@ -1413,13 +1413,29 @@ export async function apply(ctx) {
   }
   if (!ctx.remote.$host.isLoopback) throw new Error("remote.$host.isLoopback missing");
   const settingsAnswer = await ctx.remote.settings.describe();
-  if (settingsAnswer.ok || !settingsAnswer.error || settingsAnswer.error.code !== "unsupported") {
-    throw new Error("remote.settings.describe should refuse cleanly: " + JSON.stringify(settingsAnswer));
+  if (!settingsAnswer.ok || !settingsAnswer.value || !Array.isArray(settingsAnswer.value.namespaces)) {
+    throw new Error("remote.settings.describe should return an empty settings document: " + JSON.stringify(settingsAnswer));
   }
-  if (typeof ctx.connection.reconnect !== "function") throw new Error("connection.reconnect missing");
+  if (settingsAnswer.value.hasDocument !== false) throw new Error("settings document should report no native document");
+  const describeFace = ctx.configForms.describe();
+  if (typeof describeFace.ensure !== "function" || typeof describeFace.subscribe !== "function") {
+    throw new Error("configForms.describe should be a describe face with ensure/subscribe");
+  }
+  await describeFace.ensure();
+  if (describeFace.getSnapshot().view.hasDocument !== false) throw new Error("configForms describe view should report hasDocument false");
   if (ctx.configForms.developerTools.enabled.getSnapshot() !== false) throw new Error("developerTools initial state wrong");
-  await ctx.configForms.developerTools.setEnabled(true);
-  if (ctx.configForms.developerTools.enabled.getSnapshot() !== true) throw new Error("developerTools.setEnabled did not update store");
+  const uiSettings = ctx.configForms.get("ui-settings");
+  if (!uiSettings || uiSettings.getSnapshot().value.enabled !== false) throw new Error("configForms.get(ui-settings) missing local enabled value");
+  if (!(await uiSettings.set("enabled", true))) throw new Error("configForms ui-settings set(enabled) should succeed");
+  if (uiSettings.getSnapshot().value.enabled !== true || ctx.configForms.developerTools.enabled.getSnapshot() !== true) {
+    throw new Error("configForms ui-settings set enabled did not sync");
+  }
+  const offShortcut = ctx.shortcuts.register({ id: "settings.open", label: "Settings", aliases: ["settings"] });
+  if (ctx.shortcuts.catalog.getSnapshot().some((item) => item.id !== "settings.open")) throw new Error("shortcuts catalog has unexpected entries");
+  if (!ctx.shortcuts.catalog.getSnapshot().some((item) => item.id === "settings.open")) throw new Error("shortcuts.register did not publish to catalog");
+  offShortcut();
+  if (ctx.shortcuts.catalog.getSnapshot().length !== 0) throw new Error("shortcuts disposer did not remove entry");
+  if (typeof ctx.connection.reconnect !== "function") throw new Error("connection.reconnect missing");
   ctx.configForms.describe();
   ctx.layout.selectPanel("plugins");
   ctx.get("remoteAccess").whenAccess("demo", function* () {
