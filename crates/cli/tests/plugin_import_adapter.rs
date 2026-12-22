@@ -1336,6 +1336,14 @@ export async function apply(ctx) {
   if (removed.ok || removed.error.code !== "unsupported") {
     throw new Error("removeBundle should fail cleanly: " + JSON.stringify(removed));
   }
+  const detail = await remote.pluginManager.readBundleDetail("dsh-ui", "en", {});
+  if (!detail.ok || detail.value.status !== "found" || !detail.value.markdown.includes("demo") || !detail.value.markdown.includes("search")) {
+    throw new Error("readBundleDetail bridge failed: " + JSON.stringify(detail));
+  }
+  const missingDetail = await remote.pluginManager.readBundleDetail("missing", "en", {});
+  if (!missingDetail.ok || missingDetail.value.status !== "none") {
+    throw new Error("readBundleDetail missing answer failed: " + JSON.stringify(missingDetail));
+  }
   if (typeof ctx.modules.entries.state.getSnapshot !== "function") {
     throw new Error("ctx.modules.entries.state is not an observable store");
   }
@@ -1426,7 +1434,15 @@ globalThis.fetch = async (url, init) => {
       async json() {
         return {
           plugins: [
-            { id: 'dsh-ui', name: 'DSH UI', enabled: true, source: 'process', version: '1.0.0', description: 'demo' },
+            {
+              id: 'dsh-ui',
+              name: 'DSH UI',
+              enabled: true,
+              source: 'process',
+              version: '1.0.0',
+              description: 'demo',
+              tools: ['search'],
+            },
           ],
         };
       },

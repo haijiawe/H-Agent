@@ -678,11 +678,30 @@ export async function activate(haCtx) {
           'unsupported',
           'H-Agent plugins cannot be uninstalled from the DSH plugin manager; remove the installed plugin directory instead',
         ),
-      readBundleDetail: async () =>
-        remoteFailure(
-          'unsupported',
-          'Plugin detail pages are not bridged from DSH; inspect the plugin page or README instead',
-        ),
+      readBundleDetail: (name) =>
+        remoteAnswer(async () => {
+          const wanted = String(name);
+          const plugin = (await hAgentPlugins()).find((item) => dshPluginId(item) === wanted);
+          if (!plugin) return { status: 'none' };
+          const id = dshPluginId(plugin);
+          const title = plugin && typeof plugin.name === 'string' && plugin.name !== '' ? plugin.name : id;
+          const lines = [`# ${title}`, ''];
+          if (plugin.description) lines.push(String(plugin.description), '');
+          lines.push(`- ID: \`${id}\``);
+          if (plugin.version) lines.push(`- Version: \`${String(plugin.version)}\``);
+          if (plugin.source) lines.push(`- Source: \`${String(plugin.source)}\``);
+          lines.push(`- Enabled: ${plugin.enabled === false ? 'no' : 'yes'}`);
+          if (Array.isArray(plugin.tools) && plugin.tools.length > 0) {
+            lines.push('', '## Tools', '', ...plugin.tools.map((tool) => `- \`${String(tool)}\``));
+          }
+          if (Array.isArray(plugin.permissions) && plugin.permissions.length > 0) {
+            lines.push('', '## Permissions', '', ...plugin.permissions.map((permission) => `- \`${String(permission)}\``));
+          }
+          if (typeof plugin.homepage === 'string' && plugin.homepage !== '') {
+            lines.push('', `[Project page](${plugin.homepage})`);
+          }
+          return { status: 'found', path: 'README.md', markdown: lines.join('\n') };
+        }),
     },
     pluginInventory: {
       list: async () => ({ ok: true, value: { managementAvailable: true } }),
