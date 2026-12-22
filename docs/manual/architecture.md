@@ -118,7 +118,7 @@
 `contributes.ui` 界面面板）。`crates/workbench` 只做纯声明解析与工具名单计算；`crates/runtime` 按模式
 激活外部插件、把插件工具并入白名单并注入其提示词节；`crates/cli` 统一扫描插件目录、提供编辑/目录/
 重扫与全局启停接口，并在 Web 宿主每轮构建前比较能力文件指纹；`crates/server` 暴露 `GET /api/plugins`、
-`POST /api/plugins/reload` 与 `POST /api/plugins/{name}/enable|disable`。创造模式 `creator` 就是这套机制的默认使用者。
+`POST /api/plugins/reload` 与 `POST /api/plugins/{name}/enable|disable|remove`（`remove` 卸载进程/市集插件包并删除安装目录）。创造模式 `creator` 就是这套机制的默认使用者。
 | `examples/` | 能跑的样例（一个插件） | 要么一直能跑，要么删掉 |
 | `scripts/` | `sync.cjs`、安装脚本 | 运行时不许依赖它们 |
 | `bin/` | 发布二进制，手工重建 | 不是 cargo 产物 |

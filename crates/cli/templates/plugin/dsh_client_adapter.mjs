@@ -579,7 +579,7 @@ export async function activate(haCtx) {
       installed: true,
       listedByDefault: true,
       optional: !builtin,
-      removable: source !== 'builtin',
+      removable: source === 'process' || source === 'market',
       enabled,
       version: plugin && plugin.version ? String(plugin.version) : '0.0.0',
       source,
@@ -673,11 +673,23 @@ export async function activate(haCtx) {
         }
         return { ok: true, value: { application: 'applied' } };
       },
-      removeBundle: async () =>
-        remoteFailure(
-          'unsupported',
-          'H-Agent plugins cannot be uninstalled from the DSH plugin manager; remove the installed plugin directory instead',
-        ),
+      async removeBundle(name) {
+        const target = String(name);
+        const answer = await remoteAnswer(() =>
+          hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/remove`, { method: 'POST' }),
+        );
+        if (!answer.ok) return answer;
+        const event = { name: target, enabled: false, removed: true };
+        emitRemoteEvent('plugin-manager/changed', event);
+        try {
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+            window.dispatchEvent(new Event('h-agent:plugins-changed'));
+          }
+        } catch {
+          // the event is advisory; the catalog reload also happened server-side
+        }
+        return { ok: true, value: { application: 'applied' } };
+      },
       setPluginEnabled(entryId, enabled) {
         return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled);
       },

@@ -62,6 +62,7 @@ struct FakeAdmin {
     credential_writes: Mutex<Vec<String>>,
     plugin_reloads: Mutex<u32>,
     plugin_toggles: Mutex<Vec<(String, bool)>>,
+    plugin_removals: Mutex<Vec<String>>,
 }
 
 impl FakeAdmin {
@@ -138,6 +139,26 @@ impl Admin for FakeAdmin {
                     name: name.to_string(),
                     enabled,
                     message: "toggled".into(),
+                })
+            }
+            "files" => Err(Problem::Invalid(
+                "built-in plugin is composed by a mode".into(),
+            )),
+            _ => Err(Problem::NotFound),
+        }
+    }
+
+    fn remove_plugin(&self, name: &str) -> Result<MutationReply, Problem> {
+        match name {
+            "weather" => {
+                self.plugin_removals
+                    .lock()
+                    .expect("plugin removals")
+                    .push(name.to_string());
+                Ok(MutationReply {
+                    name: name.to_string(),
+                    enabled: false,
+                    message: "removed".into(),
                 })
             }
             "files" => Err(Problem::Invalid(
@@ -786,6 +807,38 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
     assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
     let (status, _) = fixture.api_body("POST", "/api/plugins/ghost/enable", Some(&json!({})));
     assert_eq!(status, 404);
+
+    // Uninstalling is the same guarded POST shape, reaches the admin with the
+    // plugin name, and refuses built-ins and unknown names like toggling does.
+    let (status, _) = fixture.api_without_origin("POST", "/api/plugins/weather/remove", None);
+    assert_eq!(status, 403);
+    assert!(fixture
+        .admin
+        .plugin_removals
+        .lock()
+        .expect("plugin removals")
+        .is_empty());
+
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/weather/remove", None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["name"], json!("weather"));
+    assert_eq!(value["enabled"], json!(false));
+    assert_eq!(
+        *fixture
+            .admin
+            .plugin_removals
+            .lock()
+            .expect("plugin removals"),
+        vec!["weather".to_string()]
+    );
+
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/files/remove", None);
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    let (status, _) = fixture.api_body("POST", "/api/plugins/ghost/remove", None);
+    assert_eq!(status, 404);
+    let (status, _) = fixture.api("GET", "/api/plugins/weather/remove");
+    assert!(status == 404 || status == 405, "unexpected status {status}");
 }
 
 #[test]

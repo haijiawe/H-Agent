@@ -768,6 +768,11 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/plugins/{name}/remove",
+        purpose: "卸载一个进程/市集插件包：删除安装目录并从 plugins.enabled 移除，推进能力纪元",
+    },
+    Route {
+        method: "POST",
         path: "/api/plugins/{name}/call",
         purpose: "替插件自己的界面面板调用该进程插件的一个工具（仅 process/market 插件）",
     },

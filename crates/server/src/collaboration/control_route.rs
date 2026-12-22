@@ -834,6 +834,19 @@ pub trait Admin: Send + Sync {
         ))
     }
 
+    /// Remove an installed process plugin package or a market bundle and drop
+    /// its global switch. Built-in preset modules and UI-only panels are
+    /// refused: a built-in belongs to a mode and a UI-only panel is not a
+    /// package the host owns. The directory is deleted from disk (a market
+    /// bundle only after its install record still verifies), the name is
+    /// cleared from `plugins.enabled`, any cached plugin host is dropped and a
+    /// fresh capability epoch is published.
+    fn remove_plugin(&self, _name: &str) -> Result<MutationReply, Problem> {
+        Err(Problem::Io(
+            "plugin removal is not available in this process".to_string(),
+        ))
+    }
+
     /// Call one tool on an installed process plugin for its own UI panel.
     /// Only process and market plugins are callable; built-in modules and
     /// static UI bundles have no plugin process behind them.

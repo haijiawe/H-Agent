@@ -268,6 +268,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 116 | `POST` | `/api/plugins/{name}/enable` | Add a process/market plugin to `plugins.enabled` in `config.json` | `200` |
 | 117 | `POST` | `/api/plugins/{name}/disable` | Remove a process/market plugin from `plugins.enabled`; files stay installed | `200` |
 | 118 | `POST` | `/api/plugins/{name}/call` | Call one tool on an installed process plugin for its own UI panel | `200` |
+| 119 | `POST` | `/api/plugins/{name}/remove` | Uninstall a process/market plugin package: delete its directory and drop its switch | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1638,6 +1639,18 @@ same namespace.
   synchronously. Built-in modules (`422`), UI-only plugins (`422`) and unknown
   names (`404`) are refused. A mode's explicit `plugins:` entries remain
   authoritative and still load even when they are not globally enabled.
+- `POST /api/plugins/{name}/remove` (same Origin guard) uninstalls a `process`
+  or `market` package and answers `MutationReply`
+  (`{name,enabled:false,message}`). A `process` package is deleted only when
+  its catalog directory resolves to a regular directory directly under the
+  plugin root; a `market` bundle is deleted through the market command, so a
+  modified or extra file still refuses the uninstall (`409`). A cached plugin
+  host is dropped, the name is cleared from `plugins.enabled`, the pack set is
+  rescanned and the capability epoch is bumped, so the next turn stops seeing
+  the plugin. Built-in modules (`422`), UI-only panels (`422`), unknown names
+  (`404`) and path-like names (`422`) are refused. Skills, experts and MCP
+  servers imported alongside a plugin live in their own stores and are left in
+  place.
 - `POST /api/plugins/{name}/call` (same Origin guard) runs one tool on behalf of
   that plugin's own UI panel. The body is `{tool,arguments}` and the reply is
   `{output,isError}` — the plugin's `tools/call` result. Only `process`/`market`

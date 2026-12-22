@@ -247,6 +247,7 @@ the Rust signatures live in the crates' README.md files.
 | 116 | `POST` | `/api/plugins/{name}/enable` | 把进程/市集插件写入 `config.json` 的 `plugins.enabled` | `200` |
 | 117 | `POST` | `/api/plugins/{name}/disable` | 把进程/市集插件从 `plugins.enabled` 移除，保留安装文件 | `200` |
 | 118 | `POST` | `/api/plugins/{name}/call` | 替插件自己的界面面板调用该进程插件的一个工具 | `200` |
+| 119 | `POST` | `/api/plugins/{name}/remove` | 卸载一个进程/市集插件包：删除安装目录并移除全局开关 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1359,6 +1360,7 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 - `GET /api/plugins` 回答 `PluginCatalog`：`{plugins:[{id,name,source,status,enabled,description,version,tools,permissions,ui,path}],errors?,notes?}`。`source` 为 `builtin`/`process`/`market`/`ui`。`process`/`market` 的 `enabled` 表示是否在 `config.json` 的 `plugins.enabled` 中；内置与纯界面条目恒为 `true`（没有全局进程开关）。`ui` 存在时为 `{entry,title?,revision?}`：`revision` 是面板目录内文件的不透明指纹，每次读取目录都会重算，资产变化时随之变化。发现过程不启动插件进程；与内置 id 同名的外部包会记入 `errors`，不覆盖内置插件。目录不携带提示词正文。设置页的插件面板打开期间会以低频轮询目录，`ui.revision` 变化时原地重载 iframe；面板资产以 `Cache-Control: no-store` 和沙箱 CSP 提供。
 - `POST /api/plugins/reload`（与其他 POST 路由同一 Origin 校验）重扫工作台根、推进能力纪元，并返回带 `notes` 的新目录。下一轮对话会重建运行时宿主、重做插件发现与握手，无需重启进程。
 - `POST /api/plugins/{name}/enable` 与 `/disable`（同一 Origin 校验）在共享配置锁下改写 `config.json` 的 `plugins.enabled`，校验结果、保留无关字段并推进能力纪元。回答 `MutationReply`（`{name,enabled,message}`），不会同步启停进程。内置模块（`422`）、纯界面插件（`422`）与未知插件名（`404`）会被拒绝；模式 `plugins:` 显式引用的插件仍按模式加载，不受全局开关强制禁用。
+- `POST /api/plugins/{name}/remove`（同一 Origin 校验）卸载一个 `process` 或 `market` 插件包，回答 `MutationReply`（`{name,enabled:false,message}`）。`process` 包仅当目录解析为插件根下的普通直接子目录时才会删除；`market` 包通过市集命令删除，被改过或含记录外文件的包仍会拒绝卸载（`409`）。删除时丢弃缓存的插件宿主、从 `plugins.enabled` 清掉名字、重扫包集合并推进能力纪元，下一轮对话不再看到该插件。内置模块（`422`）、纯界面插件（`422`）、未知插件名（`404`）与带路径分隔符的名字（`422`）会被拒绝。随插件一起导入的技能、专家与 MCP 服务器保存在各自的存储中，卸载插件不会删除它们。
 - `POST /api/plugins/{name}/call`（同一 Origin 校验）替插件自己的界面面板调用该进程插件的一个工具：请求体 `{tool,arguments}`，回答 `{output,isError}`（即插件 `tools/call` 的原始结果）。仅 `process`/`market` 插件可调用；内置模块、纯界面插件（`422`）与未知插件名（`404`）会被拒绝。控制层按插件名复用宿主并注入 `plugin-data/<name>` 数据目录，首次调用才启动子进程；工具自身报错保留为 `isError:true`，启动或传输失败按 `500` 返回。设置页的插件面板通过受限 `postMessage` 桥转发这个路由，iframe 只允许调用自己所属的插件。
 - Web 宿主每轮构建前还会比较能力文件指纹（模式文件、插件清单与资源、界面面板、技能文件），所以创造模式直接用文件工具写下的改动下一轮自动生效，无需点击重扫。
 - 模式里点名一个插件即启用它，缺失或加载失败会拒绝构建（`requires plugin "<name>"`）。插件工具以 `<plugin>.<tool>` 注册并并入显式工具白名单，`deny` 仍然最后减。

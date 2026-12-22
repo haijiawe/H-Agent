@@ -400,6 +400,35 @@ impl Control {
 }
 
 impl Control {
+    /// Drop one name from `plugins.enabled` without creating a config file that
+    /// was not there. Other keys and other plugin names are left untouched.
+    fn forget_enabled_plugin(&self, name: &str) -> Result<(), Problem> {
+        let config_path = self.config_file().map_err(Problem::Io)?;
+        if !config_path.is_file() {
+            return Ok(());
+        }
+        let target = name.to_string();
+        crate::configio::patch_root_at(&config_path, move |root| {
+            let Some(root) = root.as_object_mut() else {
+                return Err("config.json must be a JSON object".to_string());
+            };
+            let Some(plugins) = root
+                .get_mut("plugins")
+                .and_then(|value| value.as_object_mut())
+            else {
+                return Ok(());
+            };
+            if let Some(list) = plugins
+                .get_mut("enabled")
+                .and_then(|value| value.as_array_mut())
+            {
+                list.retain(|value| value.as_str().map(str::trim) != Some(target.as_str()));
+            }
+            Ok(())
+        })
+        .map_err(Problem::Io)
+    }
+
     fn ensure_plugin_host(
         &self,
         hosts: &mut std::collections::HashMap<String, Host>,
@@ -889,6 +918,107 @@ impl Admin for Control {
             } else {
                 format!("已停用插件 {target:?}；下一轮对话自动生效")
             },
+        })
+    }
+
+    fn remove_plugin(&self, name: &str) -> Result<MutationReply, Problem> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Problem::Invalid("a plugin name is required".to_string()));
+        }
+        // The name becomes a directory component below; refuse anything that
+        // could step outside the plugin root before looking at the catalog.
+        if name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains(':')
+        {
+            return Err(Problem::Invalid(format!(
+                "plugin name {name:?} must be a single directory name"
+            )));
+        }
+        let catalog = self.plugin_catalog();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == name)
+            .ok_or(Problem::NotFound)?;
+        let message = match plugin.source.as_str() {
+            "market" => {
+                // Market bundles are deleted through the market command so the
+                // install record's tamper check still guards the files.
+                let removed = self.market_remove(name)?;
+                removed.message
+            }
+            "process" => {
+                let root = fs::canonicalize(&self.plugin_root).map_err(|error| {
+                    Problem::Io(format!(
+                        "resolve plugin root {}: {error}",
+                        self.plugin_root.display()
+                    ))
+                })?;
+                let listed = plugin.path.trim();
+                if listed.is_empty() {
+                    return Err(Problem::Io(format!(
+                        "plugin {name:?} has no installed directory in the catalog"
+                    )));
+                }
+                let dir = fs::canonicalize(listed).map_err(|error| {
+                    Problem::Io(format!("resolve plugin directory {listed}: {error}"))
+                })?;
+                if dir.parent() != Some(root.as_path()) {
+                    return Err(Problem::Invalid(format!(
+                        "plugin {name:?} is not a package directly under {}",
+                        root.display()
+                    )));
+                }
+                let metadata = fs::symlink_metadata(&dir)
+                    .map_err(|error| Problem::Io(format!("inspect {}: {error}", dir.display())))?;
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(Problem::Invalid(format!(
+                        "plugin {name:?} at {} is not a regular directory",
+                        dir.display()
+                    )));
+                }
+                // Drop the cached host first so its child cannot keep using a
+                // directory that is about to disappear.
+                {
+                    let mut hosts = self
+                        .plugin_hosts
+                        .lock()
+                        .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
+                    hosts.remove(name);
+                }
+                fs::remove_dir_all(&dir)
+                    .map_err(|error| Problem::Io(format!("remove {}: {error}", dir.display())))?;
+                format!("已卸载插件 {name:?}；下一轮对话自动生效")
+            }
+            "builtin" => {
+                return Err(Problem::Invalid(format!(
+                    "built-in plugin {name:?} is composed by a mode and cannot be uninstalled"
+                )));
+            }
+            "ui" => {
+                return Err(Problem::Invalid(format!(
+                    "UI plugin {name:?} has no installed package for this host to remove"
+                )));
+            }
+            other => {
+                return Err(Problem::Invalid(format!(
+                    "plugin {name:?} from source {other:?} cannot be removed"
+                )));
+            }
+        };
+        self.forget_enabled_plugin(name)?;
+        if let Some(packs) = self.packs.as_ref() {
+            packs.reload();
+        }
+        crate::capabilities_epoch::bump();
+        Ok(MutationReply {
+            name: name.to_string(),
+            enabled: false,
+            message,
         })
     }
 
@@ -1613,6 +1743,94 @@ mod tests {
         ));
         assert!(matches!(
             control.set_plugin_enabled("ghost", true),
+            Err(Problem::NotFound)
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_plugin_deletes_the_package_clears_the_switch_and_bumps_the_epoch() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-plugin-remove-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        for name in ["panel", "keep"] {
+            let dir = plugin_root.join(name);
+            fs::create_dir_all(&dir).expect("plugin dir");
+            fs::write(
+                dir.join("plugin.json"),
+                format!(
+                    r#"{{
+                      "name": "{name}",
+                      "version": "1.0.0",
+                      "description": "a {name} plugin",
+                      "runtime": "node",
+                      "entry": "index.js"
+                    }}"#
+                ),
+            )
+            .expect("manifest");
+            fs::write(dir.join("index.js"), "// stub\n").expect("entry");
+        }
+        let config_path = root.join("config.json");
+        fs::write(
+            &config_path,
+            r#"{"debug":false,"plugins":{"enabled":["panel","keep"]}}"#,
+        )
+        .expect("config");
+
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: None,
+            plugin_root: plugin_root.clone(),
+            config_path: Some(config_path.clone()),
+            plugin_hosts: Mutex::new(HashMap::new()),
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        // Path-like names are refused before the catalog or disk is touched.
+        assert!(matches!(
+            control.remove_plugin("../panel"),
+            Err(Problem::Invalid(_))
+        ));
+        assert!(matches!(
+            control.remove_plugin(""),
+            Err(Problem::Invalid(_))
+        ));
+
+        let before = crate::capabilities_epoch::current();
+        let reply = control.remove_plugin("panel").expect("remove");
+        assert!(!reply.enabled);
+        assert_eq!(reply.name, "panel");
+        assert!(crate::capabilities_epoch::current() > before);
+        assert!(
+            !plugin_root.join("panel").exists(),
+            "package was not deleted"
+        );
+        assert!(
+            plugin_root.join("keep/plugin.json").is_file(),
+            "sibling plugin was deleted"
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(saved["plugins"]["enabled"], serde_json::json!(["keep"]));
+        assert_eq!(saved["debug"], serde_json::json!(false));
+        let listed = control.plugins().expect("catalog");
+        assert!(crate::plugin_catalog::find(&listed, "panel").is_none());
+        assert!(crate::plugin_catalog::find(&listed, "keep").is_some());
+
+        assert!(matches!(
+            control.remove_plugin("files"),
+            Err(Problem::Invalid(_))
+        ));
+        assert!(matches!(
+            control.remove_plugin("ghost"),
             Err(Problem::NotFound)
         ));
         let _ = fs::remove_dir_all(&root);

@@ -1333,8 +1333,12 @@ export async function apply(ctx) {
     throw new Error("pluginManager errors were not bridged: " + JSON.stringify(failed));
   }
   const removed = await remote.pluginManager.removeBundle("dsh-ui");
-  if (removed.ok || removed.error.code !== "unsupported") {
-    throw new Error("removeBundle should fail cleanly: " + JSON.stringify(removed));
+  if (!removed.ok || removed.value.application !== "applied") {
+    throw new Error("removeBundle bridge failed: " + JSON.stringify(removed));
+  }
+  const missingRemove = await remote.pluginManager.removeBundle("missing");
+  if (missingRemove.ok || missingRemove.error.code === undefined) {
+    throw new Error("removeBundle should fail cleanly for an unknown plugin: " + JSON.stringify(missingRemove));
   }
   const detail = await remote.pluginManager.readBundleDetail("dsh-ui", "en", {});
   if (!detail.ok || detail.value.status !== "found" || !detail.value.markdown.includes("demo") || !detail.value.markdown.includes("search")) {
@@ -1463,6 +1467,9 @@ globalThis.fetch = async (url, init) => {
   if (String(url) === '/api/plugins/dsh-ui/disable') {
     return { ok: true, status: 200, async json() { return { ok: true }; } };
   }
+  if (String(url) === '/api/plugins/dsh-ui/remove') {
+    return { ok: true, status: 200, async json() { return { name: 'dsh-ui', enabled: false, message: 'removed' }; } };
+  }
   return { ok: false, status: 404, async json() { return { error: { code: 'not_found', message: 'missing plugin' } }; } };
 };
 const clientFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.js');
@@ -1501,6 +1508,8 @@ const listCall = fetchCalls.find((call) => call.url === '/api/plugins');
 if (!listCall || listCall.headers.Authorization !== 'Bearer probe-token' || listCall.headers['X-H-Agent-Protocol'] !== '1') throw new Error('H-Agent plugin catalog request was not authenticated: ' + JSON.stringify(fetchCalls));
 const toggleCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/disable');
 if (!toggleCall || toggleCall.method !== 'POST') throw new Error('enable/disable bridge did not POST: ' + JSON.stringify(fetchCalls));
+const removeCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/remove');
+if (!removeCall || removeCall.method !== 'POST') throw new Error('removeBundle bridge did not POST: ' + JSON.stringify(fetchCalls));
 if (!navigations.includes('#/p/%40test%2Fesm-ui/dsh-panel-plugins')) throw new Error('layout.selectPanel did not navigate: ' + JSON.stringify(navigations));
 for (const dispose of effects) dispose();
 if (globalThis.__whenAccessDisposed !== 1) throw new Error('remoteAccess.whenAccess disposer was not tracked: ' + globalThis.__whenAccessDisposed);
