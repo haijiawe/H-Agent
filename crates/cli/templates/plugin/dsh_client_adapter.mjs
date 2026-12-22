@@ -678,6 +678,23 @@ export async function activate(haCtx) {
           'unsupported',
           'H-Agent plugins cannot be uninstalled from the DSH plugin manager; remove the installed plugin directory instead',
         ),
+      setPluginEnabled(entryId, enabled) {
+        return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled);
+      },
+      registries: async () =>
+        remoteFailure('unsupported', 'Plugin registries are managed by the H-Agent market instead'),
+      listVersions: async () =>
+        remoteFailure('unsupported', 'Version listings are managed by the H-Agent market instead'),
+      inspect: async () =>
+        remoteFailure('unsupported', 'Install inspection is managed by the H-Agent market instead'),
+      installBundle: async () =>
+        remoteFailure('unsupported', 'Install plugins with the H-Agent market or `h-agent plugin import` instead'),
+      cancelInstall: async () =>
+        remoteFailure('unsupported', 'There is no DSH install transaction to cancel in H-Agent'),
+      waitForInstall: async () =>
+        remoteFailure('unsupported', 'There is no DSH install transaction to wait for in H-Agent'),
+      updateBundle: async () =>
+        remoteFailure('unsupported', 'Update plugins with the H-Agent market or `h-agent plugin import --force` instead'),
       readBundleDetail: (name) =>
         remoteAnswer(async () => {
           const wanted = String(name);
@@ -732,12 +749,19 @@ export async function activate(haCtx) {
       },
     },
   };
-  const configFormsStore = createSnapshotStore({});
+  const configFormsStore = createSnapshotStore({ view: { namespaces: [] } });
   const configFormsService = {
     describe: () => configFormsStore,
     get: (id) => {
       const forms = configFormsStore.getSnapshot();
-      return forms && typeof forms === 'object' && Object.prototype.hasOwnProperty.call(forms, id) ? forms[id] : null;
+      const namespaces =
+        forms && forms.view && Array.isArray(forms.view.namespaces) ? forms.view.namespaces : [];
+      if (!namespaces.some((view) => view && view.ns === id)) return undefined;
+      return {
+        getSnapshot: () => ({ status: 'ready', view: { ns: id } }),
+        mutate: async () =>
+          remoteFailure('unsupported', 'DSH configuration forms are not bridged to H-Agent plugins'),
+      };
     },
   };
   const layoutService = {

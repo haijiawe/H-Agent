@@ -1344,6 +1344,18 @@ export async function apply(ctx) {
   if (!missingDetail.ok || missingDetail.value.status !== "none") {
     throw new Error("readBundleDetail missing answer failed: " + JSON.stringify(missingDetail));
   }
+  const rowToggle = await remote.pluginManager.setPluginEnabled("dsh-ui", false);
+  if (!rowToggle.ok || rowToggle.value.application !== "applied") {
+    throw new Error("setPluginEnabled bridge failed: " + JSON.stringify(rowToggle));
+  }
+  const installAttempt = await remote.pluginManager.installBundle("dsh-ui", {});
+  if (installAttempt.ok || installAttempt.error.code !== "unsupported") {
+    throw new Error("installBundle should fail cleanly: " + JSON.stringify(installAttempt));
+  }
+  const configurations = ctx.configForms.describe().getSnapshot();
+  if (!configurations || !configurations.view || !Array.isArray(configurations.view.namespaces)) {
+    throw new Error("configForms.describe shape changed: " + JSON.stringify(configurations));
+  }
   if (typeof ctx.modules.entries.state.getSnapshot !== "function") {
     throw new Error("ctx.modules.entries.state is not an observable store");
   }
