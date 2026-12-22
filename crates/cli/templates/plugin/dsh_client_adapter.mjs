@@ -86,6 +86,35 @@ const BASE_THEME_CSS = `
   }
 }
 [data-dsh-client-root] { color: var(--dsw-alias-label-primary); }
+.dsh-shim-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.35);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.dsh-shim-switch:disabled { opacity: 0.55; cursor: default; }
+.dsh-shim-switch.dsh-shim-switch-on { background: var(--accent, var(--dsw-alias-label-primary, #2563eb)); }
+.dsh-shim-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #fff;
+  transform: translateX(2px);
+  transition: transform 0.15s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.dsh-shim-switch.dsh-shim-switch-on .dsh-shim-switch-thumb { transform: translateX(18px); }
+.dsh-shim-switch.dsh-shim-checkbox { width: 18px; height: 18px; border-radius: 4px; }
+.dsh-shim-switch.dsh-shim-checkbox .dsh-shim-switch-thumb { width: 10px; height: 10px; border-radius: 2px; transform: translateX(4px); }
+.dsh-shim-switch.dsh-shim-checkbox.dsh-shim-switch-on .dsh-shim-switch-thumb { transform: translateX(4px); }
 `;
 
 export async function activate(haCtx) {
@@ -250,6 +279,30 @@ export async function activate(haCtx) {
             'button',
             { type: p.type || 'button', className: p.className, disabled: p.disabled, title: p.label || p.title, onClick: p.onClick },
             p.children,
+          );
+        }
+        if (name === 'Switch' || name === 'Checkbox') {
+          return React.createElement(
+            'button',
+            {
+              type: 'button',
+              role: name === 'Switch' ? 'switch' : 'checkbox',
+              'aria-checked': !!p.checked,
+              'aria-label': p.label || p['aria-label'] || undefined,
+              disabled: !!p.disabled,
+              className: [
+                'dsh-shim-switch',
+                name === 'Checkbox' ? 'dsh-shim-checkbox' : '',
+                p.checked ? 'dsh-shim-switch-on' : '',
+                p.className || '',
+              ]
+                .filter(Boolean)
+                .join(' '),
+              onClick: () => {
+                if (!p.disabled && typeof p.onChange === 'function') p.onChange(!p.checked);
+              },
+            },
+            React.createElement('span', { className: 'dsh-shim-switch-thumb', 'aria-hidden': 'true' }),
           );
         }
         return p.children === undefined ? null : p.children;
@@ -757,18 +810,18 @@ export async function activate(haCtx) {
       emitLocalEvent(name, payload);
       emitRemoteEvent(name, payload);
     },
-    // DSH's settings document has no H-Agent preference mapping yet: describe
-    // answers with a valid empty document so the settings shell renders, while
-    // writes and native document opening refuse with a structured error.
+    // H-Agent has no DSH Host settings daemon. The one namespace with a
+    // browser-visible meaning (`ui-settings.enabled`, the developer-tools
+    // preference) is bridged onto a page-local value; describe/mutate answer
+    // with real namespaced views so DSH's settings mirror and config forms work.
     settings: {
-      describe: async () => ({
-        ok: true,
-        value: configFormsStore.getSnapshot().view,
-      }),
-      mutate: async () =>
-        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+      describe: async () => ({ ok: true, value: settingsDescribeView() }),
+      mutate: async (namespace, ops, expectedRevision) => mutateSettings(namespace, ops, expectedRevision),
       openSettingsDocument: async () =>
-        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+        remoteFailure(
+          'unsupported',
+          'H-Agent has no host settings document to open; configure H-Agent in its own settings dialog',
+        ),
     },
     pluginManager: {
       listBundles: () =>
@@ -973,12 +1026,12 @@ export async function activate(haCtx) {
   };
 
   const clientSyncStore = createSnapshotStore({ syncing: false, failures: [] });
-  const modulesReleaseStore = createSnapshotStore(null);
+  const modulesReleaseStore = createSnapshotStore(undefined);
   const modulesService = {
     entries: {
       state: clientSyncStore,
       releaseChange: modulesReleaseStore,
-      dismissRelease: noop,
+      dismissRelease: () => modulesReleaseStore.set(undefined),
       async retry() {
         clientSyncStore.set({ syncing: true, failures: [] });
         try {
@@ -996,11 +1049,172 @@ export async function activate(haCtx) {
       },
     },
   };
+  // ---- DSH settings bridge (ui-settings) ---------------------------
+  // H-Agent has no DSH Host settings daemon. DSH's settings contract expects
+  // a describe document `{ namespaces, writable, hasDocument }` and revisioned
+  // namespace mutations. Only `ui-settings` has a meaning in this page: its
+  // scalar `enabled` preference (developer tools) is stored under
+  // `h-agent.dsh.ui-settings`; all other namespaces stay unserved instead of
+  // being invented, so DSH consumers correctly report their forms unavailable.
+  const UI_SETTINGS_NAMESPACE = 'ui-settings';
+  const UI_SETTINGS_STORAGE_KEY = 'h-agent.dsh.ui-settings';
+  const UI_SETTINGS_DEFAULT = Object.freeze({ enabled: true });
+  // Serialized Schemastery node for Schema.object({ enabled: Schema.boolean().default(true) }),
+  // mirroring DSH's DeveloperToolsSettingsSchema so ConfigForm validation accepts the view.
+  const UI_SETTINGS_SCHEMA = {
+    uid: 5,
+    refs: {
+      4: { type: 'boolean', meta: { default: true } },
+      5: { type: 'object', meta: { default: {} }, dict: { enabled: 4 } },
+    },
+  };
+  const settingsSource = `${pluginInfo.id || DSH_PACKAGE_NAME}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
+  function readStoredUiSettings() {
+    try {
+      if (typeof localStorage === 'undefined') return undefined;
+      const raw = localStorage.getItem(UI_SETTINGS_STORAGE_KEY);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && typeof parsed.enabled === 'boolean') {
+        return { enabled: parsed.enabled };
+      }
+    } catch {
+      // blocked or malformed storage falls back to defaults
+    }
+    return undefined;
+  }
+  function persistUiSettings(enabled, hasUserLayer) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      if (hasUserLayer) localStorage.setItem(UI_SETTINGS_STORAGE_KEY, JSON.stringify({ enabled: !!enabled }));
+      else localStorage.removeItem(UI_SETTINGS_STORAGE_KEY);
+    } catch {
+      // storage is optional; the in-memory value still serves this page
+    }
+  }
+  let uiSettingsRevision = 0;
+  let uiSettingsUser = readStoredUiSettings();
+  let uiSettingsState = {
+    enabled: uiSettingsUser ? uiSettingsUser.enabled : UI_SETTINGS_DEFAULT.enabled,
+  };
+  const developerToolsStore = createSnapshotStore(uiSettingsState.enabled);
+  function uiSettingsNamespaceView() {
+    return {
+      ns: UI_SETTINGS_NAMESPACE,
+      revision: uiSettingsRevision,
+      value: { enabled: uiSettingsState.enabled },
+      base: { enabled: UI_SETTINGS_DEFAULT.enabled },
+      ...(uiSettingsUser ? { user: { enabled: uiSettingsUser.enabled } } : {}),
+      schema: UI_SETTINGS_SCHEMA,
+    };
+  }
+  function settingsDescribeView() {
+    return { namespaces: [uiSettingsNamespaceView()], writable: true, hasDocument: false };
+  }
   const configFormsStore = createSnapshotStore({
     status: 'ready',
-    view: { revision: 0, hasDocument: false, namespaces: [] },
+    view: settingsDescribeView(),
     error: null,
   });
+  const configControllers = new Map();
+  function publishUiSettings() {
+    developerToolsStore.set(uiSettingsState.enabled);
+    configFormsStore.set({
+      status: 'ready',
+      view: settingsDescribeView(),
+      error: null,
+    });
+    for (const controller of configControllers.values()) controller.derive();
+  }
+  function broadcastSettingsChanged() {
+    emitRemoteEvent('settings/document-updated', {});
+    emitLocalEvent('settings/document-updated', {});
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('h-agent:dsh-settings-changed', {
+            detail: {
+              source: settingsSource,
+              revision: uiSettingsRevision,
+              enabled: uiSettingsState.enabled,
+              user: !!uiSettingsUser,
+            },
+          }),
+        );
+      }
+    } catch {
+      // cross-plugin notification is advisory
+    }
+  }
+  function adoptUiSettings(detail) {
+    let changed = false;
+    const revision = Number(detail.revision);
+    if (Number.isFinite(revision) && revision > uiSettingsRevision) {
+      uiSettingsRevision = revision;
+      changed = true;
+    }
+    const enabled = detail.enabled === true;
+    const hasUserLayer = detail.user === true;
+    if (enabled !== uiSettingsState.enabled || hasUserLayer !== !!uiSettingsUser) {
+      uiSettingsState = { enabled };
+      uiSettingsUser = hasUserLayer ? { enabled } : undefined;
+      changed = true;
+    }
+    if (!changed) return;
+    publishUiSettings();
+    emitRemoteEvent('settings/document-updated', {});
+    emitLocalEvent('settings/document-updated', {});
+  }
+  function mutateSettings(namespace, ops, expectedRevision) {
+    const ns = String(namespace ?? '');
+    if (ns !== UI_SETTINGS_NAMESPACE) {
+      return remoteFailure(
+        'unsupported',
+        `H-Agent only bridges the ${UI_SETTINGS_NAMESPACE} settings namespace; ${ns || '(empty)'} is not served`,
+      );
+    }
+    if (expectedRevision !== undefined && expectedRevision !== null) {
+      const expected = Number(expectedRevision);
+      if (!Number.isInteger(expected) || expected !== uiSettingsRevision) {
+        return remoteFailure(
+          'conflict',
+          `settings revision mismatch: expected ${String(expectedRevision)}, current ${uiSettingsRevision}`,
+        );
+      }
+    }
+    if (!Array.isArray(ops)) return remoteFailure('invalid', 'settings mutate expects an array of field operations');
+    if (ops.length === 0) return { ok: true, value: uiSettingsNamespaceView() };
+    let nextEnabled = uiSettingsState.enabled;
+    let nextUser = uiSettingsUser ? { ...uiSettingsUser } : undefined;
+    for (const op of ops) {
+      if (!op || typeof op !== 'object') return remoteFailure('invalid', 'settings operation must be an object');
+      const kind = String(op.op ?? '');
+      const path = Array.isArray(op.path) ? op.path.map(String) : [];
+      if (path.length !== 1 || path[0] !== 'enabled') {
+        return remoteFailure(
+          'unsupported',
+          `the ${UI_SETTINGS_NAMESPACE} namespace only exposes the scalar field "enabled"`,
+        );
+      }
+      if (kind === 'set') {
+        if (typeof op.value !== 'boolean') return remoteFailure('invalid', '"enabled" must be a boolean');
+        nextEnabled = op.value;
+        nextUser = { enabled: op.value };
+      } else if (kind === 'unset') {
+        nextEnabled = UI_SETTINGS_DEFAULT.enabled;
+        nextUser = undefined;
+      } else {
+        return remoteFailure('invalid', `unsupported settings operation ${JSON.stringify(kind)}`);
+      }
+    }
+    uiSettingsState = { enabled: nextEnabled };
+    uiSettingsUser = nextUser;
+    uiSettingsRevision += 1;
+    persistUiSettings(nextEnabled, !!nextUser);
+    publishUiSettings();
+    broadcastSettingsChanged();
+    return { ok: true, value: uiSettingsNamespaceView() };
+  }
   const configFormsFace = {
     getSnapshot: () => configFormsStore.getSnapshot(),
     get: () => configFormsStore.getSnapshot(),
@@ -1009,55 +1223,128 @@ export async function activate(haCtx) {
     set: (next) => configFormsStore.set(next),
     update: (next) => configFormsStore.update(next),
   };
-  const developerToolsStore = createSnapshotStore(false);
+  function createConfigController(namespace) {
+    const local = createSnapshotStore({
+      status: 'loading',
+      value: undefined,
+      base: undefined,
+      user: undefined,
+      revision: undefined,
+      writable: true,
+    });
+    const controller = {
+      getSnapshot: () => local.getSnapshot(),
+      subscribe: (listener) => local.subscribe(listener),
+      set: (field, value) => controller.mutate([{ op: 'set', path: [String(field)], value }]),
+      unset: (field) => controller.mutate([{ op: 'unset', path: [String(field)] }]),
+      async mutate(ops, expectedRevision) {
+        const answer = mutateSettings(namespace, ops, expectedRevision);
+        if (!answer.ok) return false;
+        controller.derive();
+        return true;
+      },
+      derive() {
+        if (namespace === UI_SETTINGS_NAMESPACE) {
+          const view = uiSettingsNamespaceView();
+          local.set({
+            status: 'ready',
+            value: { enabled: view.value.enabled },
+            base: { enabled: view.base.enabled },
+            user: view.user ? { enabled: view.user.enabled } : undefined,
+            revision: view.revision,
+            writable: true,
+          });
+          return;
+        }
+        local.set({
+          status: 'unavailable',
+          value: undefined,
+          base: undefined,
+          user: undefined,
+          revision: undefined,
+          writable: true,
+        });
+      },
+    };
+    controller.derive();
+    return controller;
+  }
   const configFormsService = {
     describe: () => configFormsFace,
-    // DSH's "show coding view" preference has no H-Agent equivalent; keep the
-    // switch local so a settings page that reads it does not crash.
     developerTools: {
       enabled: {
         getSnapshot: () => developerToolsStore.getSnapshot(),
         subscribe: (listener) => developerToolsStore.subscribe(listener),
       },
       async setEnabled(next) {
-        developerToolsStore.set(!!next);
-        return { ok: true };
+        const answer = mutateSettings(UI_SETTINGS_NAMESPACE, [
+          { op: 'set', path: ['enabled'], value: !!next },
+        ]);
+        if (!answer.ok) {
+          throw new Error(
+            'Developer tools preference was not saved: ' +
+              (answer.error && answer.error.message ? answer.error.message : 'refused'),
+          );
+        }
       },
     },
     get: (id) => {
       const namespace = String(id ?? '');
-      const local = createSnapshotStore({
-        status: 'ready',
-        value: namespace === 'ui-settings' ? { enabled: developerToolsStore.getSnapshot() } : undefined,
-        revision: 0,
-        writable: namespace === 'ui-settings',
-      });
-      const writeLocal = (enabled) => {
-        if (namespace !== 'ui-settings') return false;
-        developerToolsStore.set(enabled);
-        const before = local.getSnapshot();
-        local.set({
-          ...before,
-          value: { enabled },
-          revision: (Number(before.revision) || 0) + 1,
-        });
-        return true;
+      let controller = configControllers.get(namespace);
+      if (!controller) {
+        controller = createConfigController(namespace);
+        configControllers.set(namespace, controller);
+      } else {
+        controller.derive();
+      }
+      return controller;
+    },
+    whileServed(namespaces, register) {
+      const wanted = Array.isArray(namespaces) ? namespaces.map(String) : [];
+      let off;
+      const sync = () => {
+        const served = new Set(configFormsStore.getSnapshot().view.namespaces.map((view) => view.ns));
+        const active = wanted.some((ns) => served.has(ns));
+        if (active && !off) off = register(served);
+        else if (!active && off) {
+          off();
+          off = undefined;
+        }
       };
-      return {
-        getSnapshot: () => local.getSnapshot(),
-        subscribe: (listener) => local.subscribe(listener),
-        async set(field, value) {
-          return field === 'enabled' ? writeLocal(!!value) : false;
-        },
-        async unset(field) {
-          return field === 'enabled' ? writeLocal(false) : false;
-        },
-        async mutate() {
-          return false;
-        },
+      const unsubscribe = configFormsStore.subscribe(sync);
+      sync();
+      return () => {
+        unsubscribe();
+        if (off) {
+          off();
+          off = undefined;
+        }
       };
     },
   };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const onSharedSettings = (event) => {
+      const detail = event && event.detail;
+      if (!detail || typeof detail !== 'object' || detail.source === settingsSource) return;
+      adoptUiSettings(detail);
+    };
+    window.addEventListener('h-agent:dsh-settings-changed', onSharedSettings);
+    cleanups.push(() => window.removeEventListener('h-agent:dsh-settings-changed', onSharedSettings));
+    const onStorageSettings = (event) => {
+      if (!event || event.key !== UI_SETTINGS_STORAGE_KEY) return;
+      const stored = readStoredUiSettings();
+      const enabled = stored ? stored.enabled : UI_SETTINGS_DEFAULT.enabled;
+      if (enabled === uiSettingsState.enabled && !!stored === !!uiSettingsUser) return;
+      uiSettingsRevision += 1;
+      uiSettingsState = { enabled };
+      uiSettingsUser = stored || undefined;
+      publishUiSettings();
+      emitRemoteEvent('settings/document-updated', {});
+      emitLocalEvent('settings/document-updated', {});
+    };
+    window.addEventListener('storage', onStorageSettings);
+    cleanups.push(() => window.removeEventListener('storage', onStorageSettings));
+  }
   const layoutService = {
     toggleSidebar: noop,
     setWidth: noop,

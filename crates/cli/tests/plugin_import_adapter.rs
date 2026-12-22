@@ -955,7 +955,12 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
     }
     function SettingRow() {
       var snapshot = store.createSnapshotStore({ value: "Demo setting value" }).getSnapshot();
-      return React.createElement("div", { "data-demo-setting": "1" }, snapshot.value);
+      return React.createElement(
+        "div",
+        { "data-demo-setting": "1" },
+        snapshot.value,
+        React.createElement(primitives.Switch, { checked: true, label: "Demo switch", onChange: function () {} })
+      );
     }
     function apply(ctx) {
       if (typeof jsx.jsxs !== "function" || typeof slots.resolveSlotLabel !== "function") {
@@ -1160,6 +1165,9 @@ const settings = bySlot('settings.section').find((item) => item.contribution.id 
 if (!settings) throw new Error('settings item did not register settings.section');
 const settingsHtml = renderToStaticMarkup(React.createElement(settings.contribution.render, {}));
 if (!settingsHtml.includes('Demo setting value')) throw new Error('settings row did not render: ' + settingsHtml);
+    if (!settingsHtml.includes('role="switch"') || !settingsHtml.includes('aria-checked="true"')) {
+      throw new Error('primitives Switch did not render an interactive switch: ' + settingsHtml);
+    }
 const composer = bySlot('composer.left').find((item) => item.contribution.id.includes('demo-composer'));
 if (!composer) throw new Error('conversation.input.left did not map to composer.left');
 const composerHtml = renderToStaticMarkup(React.createElement(composer.contribution.render, {}));
@@ -1433,28 +1441,116 @@ export async function apply(ctx) {
   offReset();
   await ctx.modules.entries.retry();
   if (resetSeen !== 1) throw new Error("ctx.on disposer did not detach: " + resetSeen);
-  if (ctx.modules.entries.releaseChange.getSnapshot() !== null || typeof ctx.modules.entries.dismissRelease !== "function") {
+  if (ctx.modules.entries.releaseChange.getSnapshot() !== undefined || typeof ctx.modules.entries.dismissRelease !== "function") {
     throw new Error("modules.entries release fields missing");
+  }
+  ctx.modules.entries.releaseChange.set({ host: { version: "1" } });
+  ctx.modules.entries.dismissRelease();
+  if (ctx.modules.entries.releaseChange.getSnapshot() !== undefined) {
+    throw new Error("modules.entries.dismissRelease should clear releaseChange");
   }
   if (!ctx.remote.$host.isLoopback) throw new Error("remote.$host.isLoopback missing");
   const settingsAnswer = await ctx.remote.settings.describe();
   if (!settingsAnswer.ok || !settingsAnswer.value || !Array.isArray(settingsAnswer.value.namespaces)) {
-    throw new Error("remote.settings.describe should return an empty settings document: " + JSON.stringify(settingsAnswer));
+    throw new Error("remote.settings.describe should return a settings document: " + JSON.stringify(settingsAnswer));
   }
   if (settingsAnswer.value.hasDocument !== false) throw new Error("settings document should report no native document");
+  if (settingsAnswer.value.writable !== true) throw new Error("settings document should be writable");
   const describeFace = ctx.configForms.describe();
   if (typeof describeFace.ensure !== "function" || typeof describeFace.subscribe !== "function") {
     throw new Error("configForms.describe should be a describe face with ensure/subscribe");
   }
   await describeFace.ensure();
   if (describeFace.getSnapshot().view.hasDocument !== false) throw new Error("configForms describe view should report hasDocument false");
-  if (ctx.configForms.developerTools.enabled.getSnapshot() !== false) throw new Error("developerTools initial state wrong");
+  if (ctx.configForms.developerTools.enabled.getSnapshot() !== true) throw new Error("developerTools should default to enabled");
   const uiSettings = ctx.configForms.get("ui-settings");
-  if (!uiSettings || uiSettings.getSnapshot().value.enabled !== false) throw new Error("configForms.get(ui-settings) missing local enabled value");
+  const uiInitial = uiSettings.getSnapshot();
+  if (!uiSettings || uiInitial.status !== "ready" || uiInitial.value.enabled !== true || uiInitial.base.enabled !== true) {
+    throw new Error("configForms.get(ui-settings) missing ready default value: " + JSON.stringify(uiInitial));
+  }
+  const bridgedView = settingsAnswer.value.namespaces.find((row) => row && row.ns === "ui-settings");
+  if (
+    !bridgedView ||
+    bridgedView.revision !== uiInitial.revision ||
+    bridgedView.value.enabled !== true ||
+    !bridgedView.schema ||
+    !bridgedView.schema.refs ||
+    !bridgedView.schema.refs[String(bridgedView.schema.uid)]
+  ) {
+    throw new Error("remote.settings.describe missing ui-settings namespace view: " + JSON.stringify(bridgedView));
+  }
+  const revision0 = bridgedView.revision;
+  const setAnswer = await ctx.remote.settings.mutate(
+    "ui-settings",
+    [{ op: "set", path: ["enabled"], value: false }],
+    revision0,
+  );
+  if (
+    !setAnswer.ok ||
+    setAnswer.value.revision !== revision0 + 1 ||
+    setAnswer.value.value.enabled !== false ||
+    !setAnswer.value.user ||
+    setAnswer.value.user.enabled !== false
+  ) {
+    throw new Error("remote.settings.mutate should persist the ui-settings field: " + JSON.stringify(setAnswer));
+  }
+  if (uiSettings.getSnapshot().value.enabled !== false || ctx.configForms.developerTools.enabled.getSnapshot() !== false) {
+    throw new Error("remote.settings.mutate did not reach local configForms/developerTools");
+  }
+  const conflict = await ctx.remote.settings.mutate(
+    "ui-settings",
+    [{ op: "set", path: ["enabled"], value: true }],
+    revision0,
+  );
+  if (conflict.ok) throw new Error("stale settings revision must be refused");
+  const unknownNamespace = await ctx.remote.settings.mutate(
+    "other-plugin",
+    [{ op: "set", path: ["x"], value: 1 }],
+    setAnswer.value.revision,
+  );
+  if (unknownNamespace.ok) throw new Error("unserved settings namespace must stay refused");
+  const badField = await ctx.remote.settings.mutate(
+    "ui-settings",
+    [{ op: "set", path: ["other"], value: 1 }],
+    setAnswer.value.revision,
+  );
+  if (badField.ok) throw new Error("unknown ui-settings field must be refused");
   if (!(await uiSettings.set("enabled", true))) throw new Error("configForms ui-settings set(enabled) should succeed");
   if (uiSettings.getSnapshot().value.enabled !== true || ctx.configForms.developerTools.enabled.getSnapshot() !== true) {
     throw new Error("configForms ui-settings set enabled did not sync");
   }
+  let settingsEvents = 0;
+  const offSettingsEvent = ctx.remote.$on("settings/document-updated", () => {
+    settingsEvents += 1;
+  });
+  await ctx.configForms.developerTools.setEnabled(false);
+  if (ctx.configForms.developerTools.enabled.getSnapshot() !== false) throw new Error("developerTools.setEnabled did not update");
+  await ctx.configForms.developerTools.setEnabled(true);
+  const unsetAnswer = await ctx.remote.settings.mutate(
+    "ui-settings",
+    [{ op: "unset", path: ["enabled"] }],
+    uiSettings.getSnapshot().revision,
+  );
+  offSettingsEvent();
+  if (!unsetAnswer.ok || unsetAnswer.value.value.enabled !== true || unsetAnswer.value.user !== undefined) {
+    throw new Error("ui-settings unset should re-inherit the schema default: " + JSON.stringify(unsetAnswer));
+  }
+  if (settingsEvents < 3) throw new Error("settings/document-updated did not fire for writes: " + settingsEvents);
+  const unservedForm = ctx.configForms.get("some-plugin");
+  if (unservedForm.getSnapshot().status !== "unavailable" || unservedForm.getSnapshot().value !== undefined) {
+    throw new Error("unserved configForms namespace should be unavailable: " + JSON.stringify(unservedForm.getSnapshot()));
+  }
+  let servedActive = 0;
+  const stopServed = ctx.configForms.whileServed(["ui-settings"], (served) => {
+    servedActive += 1;
+    if (!served.has("ui-settings")) throw new Error("whileServed did not receive served namespaces");
+    return () => {
+      servedActive -= 1;
+    };
+  });
+  if (servedActive !== 1) throw new Error("whileServed should register while ui-settings is served");
+  stopServed();
+  if (servedActive !== 0) throw new Error("whileServed disposer should unregister");
   const offShortcut = ctx.shortcuts.register({ id: "settings.open", label: "Settings", aliases: ["settings"] });
   if (ctx.shortcuts.catalog.getSnapshot().some((item) => item.id !== "settings.open")) throw new Error("shortcuts catalog has unexpected entries");
   if (!ctx.shortcuts.catalog.getSnapshot().some((item) => item.id === "settings.open")) throw new Error("shortcuts.register did not publish to catalog");
