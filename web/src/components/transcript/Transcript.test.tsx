@@ -4,11 +4,14 @@
 // jsdom has no layout, so clientHeight is stubbed for the scroll container. That
 // is the only fake here: the virtualizer math, the row projection and the React
 // tree are real.
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentClient } from '../../api/core/client';
 import type { EventEnvelope } from '../../api/core/events';
 import { RowAccumulator, compressedBlocks, projectRows } from '../../state/transcript/rows';
 import type { Row } from '../../state/transcript/rows';
 import { preferencesStore } from '../../state/preferences/preferences';
+import { pluginRuntime } from '../../plugins/runtime';
 import { Transcript, emptyStateOf, flowGapBefore } from './Transcript';
 import { interact, mount } from '../../test/render';
 
@@ -546,6 +549,33 @@ describe('直播中的会话', () => {
     view.rerender(<Transcript rows={rows} rowKeys={accumulator.rowKeys()} />);
     expect(view.container.querySelector('.row-user')).not.toBeNull();
     expect(view.container.textContent).toContain('message number 1');
+    view.unmount();
+  });
+
+  it('原生插件可通过 conversation.user.text 接管用户正文渲染', async () => {
+    let dispose: (() => void) | undefined;
+    await pluginRuntime.registerModule(
+      { id: 'user-text-demo', name: 'User text demo', version: '1.0.0' },
+      { baseUrl: 'http://127.0.0.1:1' } as unknown as AgentClient,
+      {
+        activate(ctx) {
+          dispose = ctx.registerSlot('conversation.user.text', {
+            id: 'takeover',
+            render(props) {
+              return <span className="plugin-user-text">plugin:{String(props.text)}</span>;
+            },
+          });
+        },
+      },
+    );
+    const { rows, rowKeys } = rowsOf(1);
+    const view = mount(<Transcript rows={rows} rowKeys={rowKeys} />);
+    expect(view.container.querySelector('.plugin-slot-conversation-user-text')).not.toBeNull();
+    expect(view.container.querySelector('.plugin-user-text')?.textContent).toBe('plugin:message number 1');
+    expect(view.container.textContent).not.toContain('message number 1message number 1');
+    act(() => {
+      dispose?.();
+    });
     view.unmount();
   });
 });

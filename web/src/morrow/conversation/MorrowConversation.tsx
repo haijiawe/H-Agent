@@ -16,6 +16,7 @@ import type { SessionImageLoader } from '../../state/media/imageLoader';
 import { t as ui } from '../../i18n';
 import { preferencesStore } from '../../state/preferences/preferences';
 import type { ProcessDetail } from '../../state/preferences/preferences';
+import { PluginUserText } from '../../plugins/PluginUserText';
 
 export interface MorrowConversationProps {
   model: MorrowShellModel;
@@ -492,7 +493,7 @@ function Message({
     case 'user':
       return (
         <article className="mo-msg mo-msg-user">
-          <p className="mo-user-bubble">{message.text}</p>
+          <PluginUserText className="mo-user-bubble" text={message.text} />
           {message.attachments === undefined || message.attachments.length === 0 ? null : (
             <AttachmentGallery
               attachments={message.attachments}

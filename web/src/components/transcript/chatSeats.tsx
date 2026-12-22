@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Markdown } from '../ui/Markdown';
+import { PluginUserText } from '../../plugins/PluginUserText';
 import { UserContent } from '../../vendor/chat/chat/UserContent';
 import { ReasoningContent } from '../../vendor/chat/chat/ReasoningContent';
 import type { ImageAttachment } from '../../vendor/chat/contract/conversation';
@@ -177,6 +178,7 @@ export const renderSlot: RenderSlot = ((key: string, ...rest: readonly unknown[]
   return options?.fallback ?? null;
 }) as RenderSlot;
 
+// 用户正文交给原生插件槽位 conversation.user.text 渲染；没有贡献时保持默认纯文本。
 // 用户正文与推理正文都是「一段文本」，两种槽用同一个实现；判别联合在回调参数
 // 位置不相关，所以按键取成员，而不是指望 TS 收窄。
 export const renderFactorySlot: RenderFactorySlot = (key, props) => {
@@ -197,9 +199,15 @@ export const renderFactorySlot: RenderFactorySlot = (key, props) => {
     return <UserContent {...contentProps} />;
   }
   if (key === 'conversation.user.text') {
-    // UserContent 把正文交给这个槽，气泡壳由它自己画。
-    const text = props as unknown as { text: string };
-    return <p className="user-text">{text.text}</p>;
+    // UserContent 把正文交给这个槽：宿主默认画纯文本，原生插件可接管整段正文。
+    const text = props as unknown as { text: string; facts?: Record<string, unknown> };
+    return (
+      <PluginUserText
+        className="user-text"
+        text={text.text}
+        {...(text.facts === undefined ? {} : { facts: text.facts })}
+      />
+    );
   }
   const body = props as Omit<Extract<FactoryCall, { key: 'conversation.chat.reasoning.content' }>, 'key'>;
   return <ReasoningContent text={body.text} running={body.running} t={t} />;

@@ -508,15 +508,18 @@ workbench, model?, order? })`、`widgets.register({ id?, title, description?, ic
 客户端模块也可以直接命名导出 `presets`、`widgets`、`planMode`、`codemode`（数组、单个对象，或
 `(ctx) => ...` 工厂）；宿主在 `activate(ctx)` 之后自动注册并纳入同一份 disposer 生命周期。
 `render(props)` 收到宿主传入的槽位 props（设置分区为空对象；侧栏为 `{ collapsed, openSettings }`；
-输入区为 `{ draft, insertText }`；`conversation.input.model.options` 为 `{ model?, setModel?, draft,
+输入区为 `{ draft, insertText }`；`conversation.user.text` 为 `{ text, facts }`；
+`conversation.input.model.options` 为 `{ model?, setModel?, draft,
 context }`；`plugins.item` 为 `{ plugin }`；`tool.call.toolview` 为 `{ tool, arguments, args, output,
 errorCode, done, failed, status, meta, row }`；右栏页为 `{ sessionId, tab, ...openedProps }`；页面为
 `{ plugin, page, subpath, path }`；小组件为 `{ plugin, navigate, openSettings, React }`）。
 
 支持的槽位：`settings.section`、`page`（`#/p/<plugin>/<page>`）、`sidebar.top`、`sidebar.footer`、
 `composer.left`、`composer.right`、`composer.overlay`、`plugins.item`、`tool.call.toolview`、
-`conversation.input.model.options`、`sidebar.right.pane.tab`、`sidebar.right.pane.title`、
-`sidebar.right.tab.document`。其中 `sidebar.right.pane.tab` 与 `sidebar.right.tab.document` 进入右栏
+`conversation.user.text`、`conversation.input.model.options`、`sidebar.right.pane.tab`、
+`sidebar.right.pane.title`、`sidebar.right.tab.document`。其中 `conversation.user.text` 按 `order`
+取第一个贡献替换用户消息正文的默认纯文本渲染（经典对话流与 Morrow 对话流都生效），其余正文节点仍由插件返回的 React 树负责；没有贡献时
+保持宿主默认渲染；`sidebar.right.pane.tab` 与 `sidebar.right.tab.document` 进入右栏
 停靠面板，tab key 为 `plugin:<plugin>:<id>`，已打开页的 props 存在运行时快照里；`sidebar.right.pane.title`
 使用与目标页相同的 `<id>` 注册，收到与页相同的 props 外加 `tabId`，只替换该页的页签标题（同插件的其它
 右栏页仍用自己的 label）；`tool.call.toolview`

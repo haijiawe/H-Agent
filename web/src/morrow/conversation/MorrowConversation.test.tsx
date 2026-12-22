@@ -7,6 +7,8 @@ import { demoModel } from '../shared/demo';
 import { interact, mount, waitFor } from '../../test/render';
 import type { MorrowShellModel } from '../shared/types';
 import { preferencesStore } from '../../state/preferences/preferences';
+import type { AgentClient } from '../../api/core/client';
+import { pluginRuntime } from '../../plugins/runtime';
 
 function modelWith(messages: MorrowShellModel['messages']): MorrowShellModel {
   return { ...demoModel('demo-morrow'), messages };
@@ -303,6 +305,35 @@ describe('MorrowConversation message actions', () => {
     interact(() => branch?.click());
     await waitFor(() => onBranch.mock.calls.length > 0);
     expect(onBranch).toHaveBeenCalledWith(9);
+    view.unmount();
+  });
+
+  it('原生插件可通过 conversation.user.text 接管 Morrow 用户气泡', async () => {
+    let dispose: (() => void) | undefined;
+    await pluginRuntime.registerModule(
+      { id: 'morrow-user-text-demo', name: 'Morrow user text demo', version: '1.0.0' },
+      { baseUrl: 'http://127.0.0.1:1' } as unknown as AgentClient,
+      {
+        activate(ctx) {
+          dispose = ctx.registerSlot('conversation.user.text', {
+            id: 'takeover',
+            render(props) {
+              return <span className="plugin-user-text">plugin:{String(props.text)}</span>;
+            },
+          });
+        },
+      },
+    );
+    const view = mount(
+      <MorrowConversation model={modelWith([{ kind: 'user', id: 'u1', text: 'hello @[Tag](dsh-plugin:demo) end' }])} />,
+    );
+    expect(view.container.querySelector('[data-plugin-slot-host="conversation.user.text"]')).not.toBeNull();
+    expect(view.container.querySelector('.plugin-user-text')?.textContent).toBe(
+      'plugin:hello @[Tag](dsh-plugin:demo) end',
+    );
+    interact(() => {
+      dispose?.();
+    });
     view.unmount();
   });
 });

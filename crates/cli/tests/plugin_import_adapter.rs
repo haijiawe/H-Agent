@@ -1399,6 +1399,19 @@ export async function apply(ctx) {
   ctx.slots.register({ name: "sidebar.panel.trailing", id: "panel-trailing" }, () => null);
   ctx.slots.register({ name: "settings.trigger", id: "settings-trigger" }, () => null);
   ctx.slots.register({ name: "settings.section.view", id: "settings-section" }, () => null);
+  ctx.uiConversation.userText.register({
+    id: "tag",
+    order: 10,
+    match(text, from) {
+      const i = text.indexOf("@[", from);
+      if (i < 0) return undefined;
+      const close = text.indexOf("](", i + 2);
+      const end = text.indexOf(")", close + 2);
+      if (close < 0 || end < 0) return undefined;
+      return { id: "tag", start: i, end: end + 1, data: { label: text.slice(i + 2, close) } };
+    },
+  });
+  ctx.slots.register({ name: "conversation.user.text.node", key: "tag", priority: 100 }, ({ node, raw }) => raw + ":" + node.data.label);
   const remote = ctx.remote;
   const bundles = await remote.pluginManager.listBundles({});
   if (!bundles.ok || bundles.value.length !== 1 || bundles.value[0].name !== "dsh-ui") {
@@ -1661,6 +1674,7 @@ import { pathToFileURL } from 'node:url';
 const [pluginDir, repoRoot] = process.argv.slice(2);
 const webRequire = createRequire(path.join(repoRoot, 'web', 'package.json'));
 const React = webRequire('react');
+const { renderToStaticMarkup } = webRequire('react-dom/server');
 const headChildren = [];
 function removeNode(node) {
   const index = headChildren.indexOf(node);
@@ -1768,6 +1782,12 @@ const mod = await import(pathToFileURL(moduleFile).href);
 await mod.activate(haCtx);
 const composer = registeredSlots.find((item) => item.slot === 'composer.right' && item.contribution.id === 'dsh-conversation.input.right-esm-composer');
 if (!composer) throw new Error('ESM bundle slot was not mapped: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
+const userText = registeredSlots.find((item) => item.slot === 'conversation.user.text');
+if (!userText) throw new Error('user text node slot was not mapped: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
+const userTextHtml = renderToStaticMarkup(userText.contribution.render({ text: 'hello @[Tag](dsh-plugin:demo) end', facts: {} }));
+if (!userTextHtml.includes('hello ') || !userTextHtml.includes('@[Tag](dsh-plugin:demo):Tag') || !userTextHtml.includes(' end')) {
+  throw new Error('user text node was not tokenized and rendered: ' + userTextHtml);
+}
 if (!headChildren.some((node) => node.tagName === 'STYLE' && node.dataset.dshSheet === 'esm.css')) throw new Error('ESM bundle meta stylesheet was not injected');
 if (!headChildren.some((node) => node.tagName === 'STYLE' && String(node.textContent || '').includes('rgb(7,8,9)'))) throw new Error('ESM relative chunk was not linked into the bundle');
 const diagnostics = globalThis.__H_AGENT_DSH_CLIENT__ && globalThis.__H_AGENT_DSH_CLIENT__['@test/esm-ui'];

@@ -40,6 +40,7 @@ export type PluginSlotName =
   | 'composer.overlay'
   | 'plugins.item'
   | 'tool.call.toolview'
+  | 'conversation.user.text'
   | 'conversation.input.model.options'
   | 'sidebar.right.pane.tab'
   | 'sidebar.right.pane.title'

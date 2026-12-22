@@ -53,6 +53,7 @@ describe('plugin runtime extension points', () => {
         captured = ctx;
         disposeSlot = ctx.registerSlot('plugins.item', { id: 'row', render: () => null });
         ctx.registerSlot('tool.call.toolview', { id: 'probe', tool: 'probe_line', render: () => null });
+        ctx.registerSlot('conversation.user.text', { id: 'user-text', render: () => null });
         ctx.registerSlot('conversation.input.model.options', { id: 'models', render: () => null });
         ctx.registerSlot('sidebar.right.pane.tab', { id: 'hub', label: '右栏', render: () => null });
         ctx.registerSlot('sidebar.right.pane.title', { id: 'hub-title', render: () => null });
@@ -74,6 +75,7 @@ describe('plugin runtime extension points', () => {
     const snapshot = store.getSnapshot();
     expect(snapshot.contributions.map((item) => item.slot).sort()).toEqual([
       'conversation.input.model.options',
+      'conversation.user.text',
       'plugins.item',
       'sidebar.right.pane.tab',
       'sidebar.right.pane.title',

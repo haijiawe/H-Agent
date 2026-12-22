@@ -20,6 +20,7 @@ const H_AGENT_SLOTS = new Set([
   'composer.overlay',
   'plugins.item',
   'tool.call.toolview',
+  'conversation.user.text',
   'conversation.input.model.options',
   'sidebar.right.pane.tab',
   'sidebar.right.pane.title',
@@ -290,6 +291,9 @@ export async function activate(haCtx) {
   };
   const cleanups = [];
   let disposed = false;
+  // Rules registered through ctx.uiConversation.userText.register(...): they
+  // tokenize plain user text before DSH components render individual nodes.
+  const userTextRules = [];
 
   // Shared overlay layer stack for this adapter instance: primitives hooks and
   // our shim Modal both register here so Escape/closeTopModal target the top
@@ -2122,7 +2126,21 @@ export async function activate(haCtx) {
     ['modules', modulesService],
     ['configForms', configFormsService],
     ['inputTriggers', { registerSource: () => noop }],
-    ['uiConversation', { userText: { register: () => noop } }],
+    [
+      'uiConversation',
+      {
+        userText: {
+          register: (rule) => {
+            if (!rule || typeof rule !== 'object' || typeof rule.match !== 'function') return noop;
+            if (!userTextRules.includes(rule)) userTextRules.push(rule);
+            return () => {
+              const index = userTextRules.indexOf(rule);
+              if (index >= 0) userTextRules.splice(index, 1);
+            };
+          },
+        },
+      },
+    ],
   ]);
   function getService(name) {
     if (services.has(name)) return services.get(name);
@@ -2621,11 +2639,94 @@ export async function activate(haCtx) {
     );
   }
 
+  function collectUserTextNodes(text) {
+    const rules = userTextRules
+      .filter((rule) => rule && typeof rule.match === 'function')
+      .slice()
+      .sort((a, b) => (Number(a.order ?? 0) || 0) - (Number(b.order ?? 0) || 0));
+    const nodes = [];
+    let from = 0;
+    while (from < text.length) {
+      let best = null;
+      for (const rule of rules) {
+        let match;
+        try {
+          match = rule.match(text, from);
+        } catch (error) {
+          diagnostics.errors.push(`uiConversation.userText rule: ${error && error.message ? error.message : error}`);
+          continue;
+        }
+        if (!match || typeof match !== 'object') continue;
+        const start = Number(match.start);
+        const end = Number(match.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < from || end <= start || end > text.length) continue;
+        if (
+          !best ||
+          start < best.start ||
+          (start === best.start && (Number(rule.order ?? 0) || 0) < (Number(best.rule.order ?? 0) || 0))
+        ) {
+          best = { id: String(match.id ?? rule.id ?? ''), start, end, data: match.data || {}, rule };
+        }
+      }
+      if (!best) break;
+      nodes.push(best);
+      from = best.end;
+    }
+    return nodes;
+  }
+
+  function renderDshUserText(props) {
+    const text = props && typeof props.text === 'string' ? props.text : '';
+    const records = entriesOf('conversation.user.text.node')
+      .filter((candidate) => candidate && !candidate.disposed)
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(b.options.priority ?? 0) || 0) - (Number(a.options.priority ?? 0) || 0) || a.seq - b.seq,
+      );
+    const nodes = collectUserTextNodes(text);
+    if (nodes.length === 0 || records.length === 0) return React.createElement(Fragment, null, text);
+    const children = [];
+    let cursor = 0;
+    for (const item of nodes) {
+      if (item.start > cursor) children.push(text.slice(cursor, item.start));
+      const raw = text.slice(item.start, item.end);
+      const candidate = records.find((record) => {
+        const key = record.options.key ?? record.options.id;
+        return key === undefined || String(key) === item.id;
+      });
+      if (candidate) {
+        children.push(
+          renderRecord(candidate, {
+            node: { id: item.id, start: item.start, end: item.end, data: item.data },
+            raw,
+          }),
+        );
+      } else {
+        children.push(raw);
+      }
+      cursor = item.end;
+    }
+    if (cursor < text.length) children.push(text.slice(cursor));
+    return React.createElement(Fragment, null, ...children);
+  }
+
   function registerMappedSlot(record) {
     const name = record.name;
     const opts = record.options || {};
     const entryId = String(opts.id ?? opts.key ?? `dsh-${record.seq}`);
     const order = Number(opts.order ?? 0) || 0;
+
+    if (name === 'conversation.user.text.node') {
+      const priority = Number(opts.priority ?? 0) || 0;
+      registerHa(record, 'conversation.user.text', {
+        id: `dsh-${name}-${entryId}`,
+        label: labelForRecord(record, entryId),
+        order: -priority,
+        render: (props) => renderDshUserText(props || {}),
+      });
+      return;
+    }
 
     if (name === 'sidebar.panellist') {
       const pageId = String(opts.id ?? opts.key ?? entryId);
