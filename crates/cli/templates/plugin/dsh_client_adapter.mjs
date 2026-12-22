@@ -115,6 +115,153 @@ const BASE_THEME_CSS = `
 .dsh-shim-switch.dsh-shim-checkbox { width: 18px; height: 18px; border-radius: 4px; }
 .dsh-shim-switch.dsh-shim-checkbox .dsh-shim-switch-thumb { width: 10px; height: 10px; border-radius: 2px; transform: translateX(4px); }
 .dsh-shim-switch.dsh-shim-checkbox.dsh-shim-switch-on .dsh-shim-switch-thumb { transform: translateX(4px); }
+.dsh-shim-input {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  border-radius: 8px;
+  background: var(--bg, transparent);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.dsh-shim-input:focus { border-color: var(--accent, var(--dsw-alias-label-primary, #2563eb)); }
+.dsh-shim-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+}
+.dsh-shim-segmented-tab {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-shim-segmented-tab-active { background: var(--accent, var(--dsw-alias-label-primary, #2563eb)); color: #fff; }
+.dsh-shim-dot { display: inline-block; flex: none; border-radius: 999px; background: rgba(127, 127, 127, 0.45); }
+.dsh-shim-dot[data-state='ongoing'], .dsh-shim-dot[data-state='active'], .dsh-shim-dot[data-state='running'] {
+  background: var(--accent, var(--dsw-alias-label-primary, #2563eb));
+  animation: dsh-shim-pulse 1.4s ease-in-out infinite;
+}
+.dsh-shim-dot[data-state='error'], .dsh-shim-dot[data-state='failed'] { background: #dc2626; }
+@keyframes dsh-shim-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.dsh-shim-terminal {
+  margin: 8px 0;
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #111827;
+  color: #e5e7eb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.dsh-shim-terminal-command { color: #93c5fd; margin-bottom: 4px; }
+.dsh-shim-detail { margin: 8px 0; font-size: 13px; }
+.dsh-shim-detail-title { margin: 0 0 6px; font-size: 14px; }
+.dsh-shim-detail-markdown {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.06);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dsh-shim-detail-error { display: flex; gap: 8px; align-items: center; color: #dc2626; }
+.dsh-shim-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 10000;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(17, 24, 39, 0.92);
+  color: #f9fafb;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  transform: translateX(-50%);
+}
+.dsh-shim-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.dsh-shim-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(80vh, 720px);
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 12px;
+  background: var(--bg, var(--surface, #fff));
+  color: inherit;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+}
+.dsh-shim-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.dsh-shim-modal-title { margin: 0; font-size: 15px; }
+.dsh-shim-modal-close { border: 0; background: transparent; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.dsh-shim-modal-body { padding: 14px 16px; overflow: auto; font-size: 13px; }
+.dsh-shim-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.dsh-shim-menu-wrap { position: relative; display: inline-flex; align-items: center; }
+.dsh-shim-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 9500;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  border-radius: 10px;
+  background: var(--bg, var(--surface, #fff));
+  color: inherit;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+.dsh-shim-menu-end { left: auto; right: 0; }
+.dsh-shim-menu-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-shim-menu-item:hover:not(:disabled) { background: rgba(127, 127, 127, 0.12); }
+.dsh-shim-menu-item:disabled { opacity: 0.5; cursor: default; }
+.dsh-shim-connection { padding: 4px 10px; border: 1px solid #dc2626; border-radius: 999px; background: transparent; color: #dc2626; font-size: 12px; cursor: pointer; }
+.dsh-shim-kbd-group { display: inline-flex; gap: 4px; }
+.dsh-shim-kbd { padding: 1px 5px; border: 1px solid var(--border, rgba(127, 127, 127, 0.35)); border-radius: 4px; font-size: 11px; font-family: inherit; }
 `;
 
 export async function activate(haCtx) {
@@ -265,7 +412,7 @@ export async function activate(haCtx) {
   const primitivesModule = (() => {
     const cache = new Map();
     const passThrough = new Set(['Tooltip', 'Popover', 'HoverCard', 'Suspense', 'ErrorBoundary']);
-    const nullComponents = new Set(['Menu', 'Dropdown', 'Modal', 'Dialog', 'Toast', 'Toaster', 'Portal', 'Select', 'Combobox']);
+    const nullComponents = new Set(['Dropdown', 'Toaster', 'Select', 'Combobox']);
     const makeComponent = (name) => {
       const Component = function DshShimComponent(props) {
         const p = props || {};
@@ -324,8 +471,285 @@ export async function activate(haCtx) {
       isDarwinDesktop: fn('isDarwinDesktop', () => false),
       isWindowsDesktop: fn('isWindowsDesktop', () => false),
       isBehindModal: fn('isBehindModal', () => false),
+      pointerModality: fn('pointerModality', () => 'pointer'),
+      closeTopModal: fn('closeTopModal', () => true),
       cx: (...parts) => parts.filter(Boolean).join(' '),
       clsx: (...parts) => parts.filter(Boolean).join(' '),
+      useDetailDocumentLabels: (labels) => ({
+        title: '详情',
+        loading: '加载中…',
+        retry: '重试',
+        copy: '复制',
+        copied: '已复制',
+        ...(labels && typeof labels === 'object' ? labels : {}),
+      }),
+      detailDocumentState: (state) =>
+        state && typeof state === 'object' && typeof state.status === 'string' ? state : { status: 'loading' },
+      StateDot: function DshShimStateDot(props) {
+        const p = props || {};
+        const size = Number(p.size) || 8;
+        return React.createElement('span', {
+          className: 'dsh-shim-dot',
+          'data-state': String(p.state || 'idle'),
+          'aria-hidden': 'true',
+          style: { width: `${size}px`, height: `${size}px` },
+        });
+      },
+      ShortcutKeys: function DshShimShortcutKeys(props) {
+        const keys = Array.isArray(props && props.keys) ? props.keys : [];
+        return React.createElement(
+          'span',
+          { className: 'dsh-shim-kbd-group' },
+          keys.map((key, index) =>
+            React.createElement('kbd', { key: `${index}-${String(key)}`, className: 'dsh-shim-kbd' }, String(key)),
+          ),
+        );
+      },
+      Input: function DshShimInput(props) {
+        const p = props || {};
+        const attrs = {
+          type: p.type || 'text',
+          className: ['dsh-shim-input', p.className || ''].filter(Boolean).join(' '),
+          placeholder: p.placeholder,
+          disabled: !!p.disabled,
+          readOnly: !!p.readOnly,
+          onChange: p.onChange,
+          onFocus: p.onFocus,
+          onBlur: p.onBlur,
+          onKeyDown: p.onKeyDown,
+          onCompositionStart: p.onCompositionStart,
+          onCompositionEnd: p.onCompositionEnd,
+          'aria-label': p['aria-label'],
+          'aria-invalid': p['aria-invalid'],
+          'aria-describedby': p['aria-describedby'],
+          id: p.id,
+          name: p.name,
+          autoFocus: p.autoFocus,
+          spellCheck: p.spellCheck,
+          style: p.style,
+        };
+        if (p.value !== undefined) attrs.value = p.value === null ? '' : p.value;
+        return React.createElement('input', attrs);
+      },
+      SegmentedTabs: function DshShimSegmentedTabs(props) {
+        const p = props || {};
+        const items = Array.isArray(p.items) ? p.items : [];
+        return React.createElement(
+          'div',
+          {
+            className: ['dsh-shim-segmented', p.className || ''].filter(Boolean).join(' '),
+            role: 'tablist',
+            'aria-label': p.label,
+          },
+          items.map((item) =>
+            React.createElement(
+              'button',
+              {
+                key: String(item.value ?? item.id ?? item.label ?? ''),
+                type: 'button',
+                role: 'tab',
+                id: item.id,
+                'aria-selected': String(item.value === p.value),
+                'aria-controls': item.panelId,
+                className: [
+                  'dsh-shim-segmented-tab',
+                  item.value === p.value ? 'dsh-shim-segmented-tab-active' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+                onClick: () => {
+                  if (typeof p.onChange === 'function') p.onChange(item.value);
+                },
+              },
+              item.label ?? String(item.value ?? ''),
+            ),
+          ),
+        );
+      },
+      TerminalBlock: function DshShimTerminalBlock(props) {
+        const p = props || {};
+        const lines = String(p.output ?? '').split(/\r?\n/);
+        const max = Number(p.maxLines) || 0;
+        const shown = max > 0 && lines.length > max ? lines.slice(-max) : lines;
+        return React.createElement(
+          'pre',
+          {
+            className: ['dsh-shim-terminal', p.className || ''].filter(Boolean).join(' '),
+            'data-running': p.running ? '1' : '0',
+          },
+          p.command ? React.createElement('div', { className: 'dsh-shim-terminal-command' }, `$ ${String(p.command)}`) : null,
+          shown.length > 0 && !(shown.length === 1 && shown[0] === '')
+            ? React.createElement('div', null, shown.join('\n'))
+            : null,
+        );
+      },
+      DetailDocument: function DshShimDetailDocument(props) {
+        const p = props || {};
+        const state = p.state || { status: 'loading' };
+        const labels = p.labels && typeof p.labels === 'object' ? p.labels : {};
+        const label = (key, fallback) => (typeof labels[key] === 'string' && labels[key] !== '' ? labels[key] : fallback);
+        if (state.status === 'loading') {
+          return React.createElement('div', { className: 'dsh-shim-detail dsh-shim-detail-loading' }, label('loading', '加载中…'));
+        }
+        if (state.status === 'error') {
+          return React.createElement(
+            'div',
+            { className: 'dsh-shim-detail dsh-shim-detail-error', role: 'alert' },
+            String(state.message || label('error', '加载失败')),
+            typeof p.onRetry === 'function'
+              ? React.createElement('button', { type: 'button', className: 'dsh-shim-button', onClick: p.onRetry }, label('retry', '重试'))
+              : null,
+          );
+        }
+        const markdown = state.markdown;
+        if (typeof markdown !== 'string' || markdown === '') return null;
+        return React.createElement(
+          'div',
+          { className: 'dsh-shim-detail' },
+          label('title', '') !== '' ? React.createElement('h4', { className: 'dsh-shim-detail-title' }, label('title', '')) : null,
+          React.createElement('pre', { className: 'dsh-shim-detail-markdown' }, markdown),
+        );
+      },
+      ConnectionIndicator: function DshShimConnectionIndicator(props) {
+        const p = props || {};
+        const raw = p.state;
+        const state = typeof raw === 'string' ? raw : raw && typeof raw === 'object' ? String(raw.status || raw.state || '') : '';
+        if (state === '' || state === 'connected' || state === 'online' || state === 'ok') return null;
+        const disconnected = /disconnect|offline|error|restart|fail/i.test(state);
+        const label = disconnected
+          ? p.disconnectedLabel || p.reconnectActionLabel || '连接异常'
+          : p.connectingLabel || '重新连接中';
+        return React.createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-shim-connection',
+            'data-state': state,
+            title: p.reconnectActionLabel || label,
+            onClick: typeof p.onReconnect === 'function' ? p.onReconnect : undefined,
+          },
+          label,
+        );
+      },
+      Toast: function DshShimToast(props) {
+        const p = props || {};
+        React.useEffect(() => {
+          if (typeof p.onDone !== 'function') return undefined;
+          const hold = Number(p.holdMs);
+          const timer = setTimeout(() => p.onDone(), Number.isFinite(hold) && hold > 0 ? hold : 4000);
+          return () => clearTimeout(timer);
+        }, [p.text, p.holdMs, p.onDone]);
+        if (p.text === undefined || p.text === null) return null;
+        return React.createElement(
+          'div',
+          { className: 'dsh-shim-toast', role: 'status' },
+          p.icon || null,
+          React.createElement('span', null, String(p.text)),
+        );
+      },
+      Portal: function DshShimPortal(props) {
+        const p = props || {};
+        return React.createElement(
+          'div',
+          {
+            className: 'dsh-shim-portal',
+            style: { display: 'contents' },
+            onKeyDownCapture: p.onKeyDownCapture,
+            onKeyDown: p.onKeyDown,
+            onClick: p.onClick,
+          },
+          p.children,
+        );
+      },
+      Modal: function DshShimModal(props) {
+        const p = props || {};
+        if (p.open === false) return null;
+        return React.createElement(
+          'div',
+          {
+            className: 'dsh-shim-modal-backdrop',
+            role: 'presentation',
+            onMouseDown: (event) => {
+              if (event.target === event.currentTarget && typeof p.onClose === 'function') p.onClose();
+            },
+          },
+          React.createElement(
+            'div',
+            {
+              className: ['dsh-shim-modal', p.className || ''].filter(Boolean).join(' '),
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': p.title ? String(p.title) : undefined,
+            },
+            p.title || p.closeLabel
+              ? React.createElement(
+                  'div',
+                  { className: 'dsh-shim-modal-head' },
+                  p.title ? React.createElement('h3', { className: 'dsh-shim-modal-title' }, p.title) : null,
+                  p.closeLabel
+                    ? React.createElement(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-shim-modal-close',
+                          'aria-label': String(p.closeLabel),
+                          onClick: p.onClose,
+                        },
+                        '×',
+                      )
+                    : null,
+                )
+              : null,
+            React.createElement(
+              'div',
+              { className: ['dsh-shim-modal-body', p.contentClassName || ''].filter(Boolean).join(' ') },
+              p.children,
+            ),
+            p.footer ? React.createElement('div', { className: 'dsh-shim-modal-foot' }, p.footer) : null,
+          ),
+        );
+      },
+      Menu: function DshShimMenu(props) {
+        const p = props || {};
+        if (!p.open && p.anchor === undefined) return null;
+        return React.createElement(
+          'div',
+          { className: 'dsh-shim-menu-wrap' },
+          p.anchor === undefined ? null : p.anchor,
+          p.open
+            ? React.createElement(
+                'div',
+                {
+                  role: 'menu',
+                  className: ['dsh-shim-menu', p.align === 'end' ? 'dsh-shim-menu-end' : '', p.listClassName || '']
+                    .filter(Boolean)
+                    .join(' '),
+                  onKeyDown: (event) => {
+                    if (event.key === 'Escape' && typeof p.onClose === 'function') p.onClose();
+                  },
+                },
+                p.children,
+              )
+            : null,
+        );
+      },
+      MenuItemButton: function DshShimMenuItemButton(props) {
+        const p = props || {};
+        return React.createElement(
+          'button',
+          {
+            type: 'button',
+            role: 'menuitem',
+            className: ['dsh-shim-menu-item', p.className || ''].filter(Boolean).join(' '),
+            disabled: !!p.disabled,
+            onClick: () => {
+              if (!p.disabled && typeof p.onSelect === 'function') p.onSelect();
+            },
+          },
+          p.icon || null,
+          p.children === undefined ? null : p.children,
+        );
+      },
     };
     return new Proxy(impl, {
       get(target, property) {
@@ -754,9 +1178,36 @@ export async function activate(haCtx) {
       if (listeners.size === 0 && localEventListeners.get(key) === listeners) localEventListeners.delete(key);
     };
   }
+  // Every imported plugin adapter runs in the same page, so DSH events stay
+  // cross-plugin like one Cordis process: publishEvent fans an event out to
+  // this adapter's `ctx.on` and `remote.$on` listeners as well as other
+  // adapters via a window CustomEvent (the source id prevents echo loops).
+  const adapterEventSource = `${pluginInfo.id || DSH_PACKAGE_NAME}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
+  function publishEvent(name, payload) {
+    const key = String(name);
+    emitLocalEvent(key, payload);
+    emitRemoteEvent(key, payload);
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('h-agent:dsh-event', { detail: { source: adapterEventSource, name: key, payload } }));
+      }
+    } catch {
+      // cross-plugin delivery is best-effort
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const onSharedDshEvent = (event) => {
+      const detail = event && event.detail;
+      if (!detail || typeof detail !== 'object' || detail.source === adapterEventSource) return;
+      if (typeof detail.name !== 'string' || detail.name === '') return;
+      emitLocalEvent(detail.name, detail.payload);
+      emitRemoteEvent(detail.name, detail.payload);
+    };
+    window.addEventListener('h-agent:dsh-event', onSharedDshEvent);
+    cleanups.push(() => window.removeEventListener('h-agent:dsh-event', onSharedDshEvent));
+  }
   function announcePluginChange(event) {
-    emitRemoteEvent('plugin-manager/changed', event);
-    emitLocalEvent('plugin-manager/changed', event);
+    publishEvent('plugin-manager/changed', event);
     try {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
         window.dispatchEvent(new Event('h-agent:plugins-changed'));
@@ -807,8 +1258,7 @@ export async function activate(haCtx) {
       if (listeners) listeners.delete(listener);
     },
     $emit(name, payload) {
-      emitLocalEvent(name, payload);
-      emitRemoteEvent(name, payload);
+      publishEvent(name, payload);
     },
     // H-Agent has no DSH Host settings daemon. The one namespace with a
     // browser-visible meaning (`ui-settings.enabled`, the developer-tools
@@ -1038,8 +1488,7 @@ export async function activate(haCtx) {
           if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
             window.dispatchEvent(new Event('h-agent:plugins-changed'));
           }
-          emitLocalEvent('connection/reset', {});
-          emitRemoteEvent('connection/reset', {});
+          publishEvent('connection/reset', {});
           clientSyncStore.set({ syncing: false, failures: [] });
         } catch (error) {
           const message = error && error.message ? error.message : String(error);
@@ -1127,8 +1576,7 @@ export async function activate(haCtx) {
     for (const controller of configControllers.values()) controller.derive();
   }
   function broadcastSettingsChanged() {
-    emitRemoteEvent('settings/document-updated', {});
-    emitLocalEvent('settings/document-updated', {});
+    publishEvent('settings/document-updated', {});
     try {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(
@@ -1662,6 +2110,25 @@ export async function activate(haCtx) {
     return store;
   }
 
+  // DSH's page props expose a document-portal component used by overlay UIs
+  // (plugin-manager registry pickers, modals inside slots). A `display:contents`
+  // wrapper keeps fixed/anchor-positioned children in the page flow while still
+  // forwarding capture-phase key handlers such as Escape.
+  function DocumentPortal(props) {
+    const p = props || {};
+    return React.createElement(
+      'div',
+      {
+        className: 'dsh-shim-portal',
+        style: { display: 'contents' },
+        onKeyDownCapture: p.onKeyDownCapture,
+        onKeyDown: p.onKeyDown,
+        onClick: p.onClick,
+      },
+      p.children,
+    );
+  }
+
   function entryProps(record, ownerProps) {
     const opts = record.options || {};
     const storeInstance = storeInstanceOf(record);
@@ -1693,7 +2160,7 @@ export async function activate(haCtx) {
       useEntryPins: (selector) => safeHook(selector, []),
       useEntryActions: (selector) => safeHook(selector, false),
       useShortcuts: (selector) => safeHook(selector, []),
-      useDocumentPortal: () => null,
+      useDocumentPortal: () => DocumentPortal,
       useDocumentViewport: () => ({}),
       useMediaQuery: () => false,
       useMobile: () => false,

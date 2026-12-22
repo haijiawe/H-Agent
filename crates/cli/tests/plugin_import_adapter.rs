@@ -948,18 +948,54 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
       return jsx.jsx("div", { "data-demo-panel": "1", children: "Sidebar Panel" });
     }
     function Main(props) {
-      return jsx.jsx("div", { "data-demo-main": props.wide ? "wide" : "narrow", children: "Demo Main" });
+      var Portal = props.useDocumentPortal ? props.useDocumentPortal() : null;
+      return React.createElement(
+        "div",
+        { "data-demo-main": props.wide ? "wide" : "narrow" },
+        "Demo Main",
+        Portal ? React.createElement(Portal, null, React.createElement("span", { "data-demo-portal": "1" }, "Portal content")) : null
+      );
     }
     function Badge() {
       return jsx.jsxs(primitives.Tag, { children: ["Plugin ", "Badge"] });
     }
     function SettingRow() {
       var snapshot = store.createSnapshotStore({ value: "Demo setting value" }).getSnapshot();
+      var documentState = primitives.detailDocumentState({ status: "ready", markdown: "doc body" });
       return React.createElement(
         "div",
         { "data-demo-setting": "1" },
         snapshot.value,
-        React.createElement(primitives.Switch, { checked: true, label: "Demo switch", onChange: function () {} })
+        React.createElement(primitives.Switch, { checked: true, label: "Demo switch", onChange: function () {} }),
+        React.createElement(primitives.Input, { type: "search", value: "query", "aria-label": "Demo input", onChange: function () {} }),
+        React.createElement(primitives.SegmentedTabs, {
+          label: "Demo tabs",
+          value: "all",
+          onChange: function () {},
+          items: [{ value: "all", label: "All" }, { value: "active", label: "Active" }]
+        }),
+        React.createElement(primitives.StateDot, { state: "ongoing", size: 14 }),
+        React.createElement(primitives.TerminalBlock, { command: "echo ok", output: "ok", maxLines: 5 }),
+        React.createElement(primitives.DetailDocument, {
+          state: documentState,
+          labels: primitives.useDetailDocumentLabels({ title: "Doc" })
+        }),
+        React.createElement(primitives.Modal, {
+          open: true,
+          onClose: function () {},
+          title: "Demo modal",
+          closeLabel: "Close",
+          footer: React.createElement("span", null, "modal footer")
+        }, React.createElement("p", null, "modal body")),
+        React.createElement(primitives.Menu, {
+          open: true,
+          onClose: function () {},
+          align: "end",
+          anchor: React.createElement("span", null, "anchor")
+        }, React.createElement(primitives.MenuItemButton, { onSelect: function () {} }, "Menu action")),
+        React.createElement(primitives.Portal, { onKeyDownCapture: function () {} }, React.createElement("span", null, "portal child")),
+        React.createElement(primitives.ShortcutKeys, { keys: ["Ctrl", "K"] }),
+        React.createElement(primitives.ConnectionIndicator, { state: "disconnected", disconnectedLabel: "Offline" })
       );
     }
     function apply(ctx) {
@@ -1161,6 +1197,7 @@ const page = bySlot('page').find((item) => item.contribution.id === 'dsh-panel-d
 if (!page) throw new Error('sidebar.panellist was not mapped to page: ' + JSON.stringify(registeredSlots.map((r) => [r.slot, r.contribution.id])));
 const pageHtml = renderToStaticMarkup(React.createElement(page.contribution.render, {}));
 if (!pageHtml.includes('data-demo-main') || !pageHtml.includes('Demo Main')) throw new Error('panel page did not render main: ' + pageHtml);
+if (!pageHtml.includes('data-demo-portal') || !pageHtml.includes('Portal content')) throw new Error('useDocumentPortal did not return a renderable Portal: ' + pageHtml);
 const settings = bySlot('settings.section').find((item) => item.contribution.id === 'dsh-settings');
 if (!settings) throw new Error('settings item did not register settings.section');
 const settingsHtml = renderToStaticMarkup(React.createElement(settings.contribution.render, {}));
@@ -1168,6 +1205,13 @@ if (!settingsHtml.includes('Demo setting value')) throw new Error('settings row 
     if (!settingsHtml.includes('role="switch"') || !settingsHtml.includes('aria-checked="true"')) {
       throw new Error('primitives Switch did not render an interactive switch: ' + settingsHtml);
     }
+for (const marker of [
+  'dsh-shim-input', 'role="tablist"', 'aria-selected="true"', 'dsh-shim-dot',
+  'dsh-shim-terminal', 'doc body', 'role="dialog"', 'modal body', 'modal footer',
+  'role="menu"', 'role="menuitem"', 'Menu action', 'portal child', '<kbd', 'dsh-shim-connection',
+]) {
+  if (!settingsHtml.includes(marker)) throw new Error('primitives shim missing ' + marker + ': ' + settingsHtml);
+}
 const composer = bySlot('composer.left').find((item) => item.contribution.id.includes('demo-composer'));
 if (!composer) throw new Error('conversation.input.left did not map to composer.left');
 const composerHtml = renderToStaticMarkup(React.createElement(composer.contribution.render, {}));
