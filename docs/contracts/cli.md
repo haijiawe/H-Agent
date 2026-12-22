@@ -3031,6 +3031,10 @@ bundles with bare imports keep `partial: true` with warnings; import
 never executes the source package, and only the generated adapter starts it
 after installation.
 
+`<path>` may be a plugin directory or a local `.tar` / `.tar.gz` / `.tgz` archive.
+Archives are unpacked into a temporary directory under the data dir; the import
+record keeps the archive path, so `update` re-reads the same local artifact.
+
 `--dry-run` plans and reports without writing the plugin directory, skills or
 `config.json`. `--as <name>` overrides the derived name for non-native layouts.
 `--force` replaces a directory previously created by `plugin import`, rolling

@@ -1835,3 +1835,120 @@ console.log('ok');
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imports_local_tar_gz_archive_and_reimports_from_recorded_archive() {
+    let root = scratch("archive");
+    let parent = root.join("bundle-parent");
+    let package = parent.join("package");
+    write(
+        &package.join("plugin.json"),
+        r#"{"name":"archive-demo","version":"0.1.0","description":"Archive fixture","runtime":"node","entry":"index.mjs"}"#,
+    );
+    write(&package.join("index.mjs"), "// archive plugin entry\n");
+    let packed = h_agent_market::pack_dir(&parent).expect("pack archive fixture");
+    let archive = root.join("archive-demo.tar.gz");
+    fs::write(&archive, &packed.tarball).expect("write archive fixture");
+    let options = ImportOptions {
+        source: archive.clone(),
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: String::new(),
+        force: false,
+        dry_run: false,
+    };
+    let report = import_plugin(&options).expect("import archive");
+    assert_eq!(report.name, "archive-demo");
+    assert_eq!(report.version, "0.1.0");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    let plugin_dir = PathBuf::from(&report.plugin_dir);
+    assert!(plugin_dir.join("index.mjs").is_file());
+    let marker: Value = serde_json::from_slice(
+        &fs::read(plugin_dir.join(".h-agent-import.json")).expect("read import marker"),
+    )
+    .expect("parse import marker");
+    assert_eq!(
+        PathBuf::from(marker["sourcePath"].as_str().expect("sourcePath")),
+        archive.canonicalize().expect("canonical archive")
+    );
+    let leftovers: Vec<String> = fs::read_dir(root.join("data"))
+        .expect("read data dir")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".import-source-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "archive scratch was not cleaned: {leftovers:?}"
+    );
+
+    write(
+        &package.join("plugin.json"),
+        r#"{"name":"archive-demo","version":"0.2.0","description":"Archive fixture","runtime":"node","entry":"index.mjs"}"#,
+    );
+    let packed = h_agent_market::pack_dir(&parent).expect("repack archive fixture");
+    fs::write(&archive, &packed.tarball).expect("replace archive fixture");
+    let mut again = options;
+    again.source = PathBuf::from(marker["sourcePath"].as_str().expect("sourcePath"));
+    again.force = true;
+    let updated = import_plugin(&again).expect("re-import archive");
+    assert_eq!(updated.version, "0.2.0");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imports_dsh_client_bundle_from_tar_gz_archive() {
+    let root = scratch("archive-dsh-client");
+    let parent = root.join("bundle-parent");
+    let package = parent.join("package");
+    write(
+        &package.join("package.json"),
+        r#"{
+          "name": "@acme/archive-ui",
+          "version": "1.0.0",
+          "description": "Archived DSH client UI",
+          "type": "module",
+          "exports": {".": "./lib/index.js", "./client": "./lib/client.js"},
+          "dsh": {"client": {"platform": "web"}}
+        }"#,
+    );
+    write(
+        &package.join("lib/index.js"),
+        "export function apply() {}\n",
+    );
+    write(
+        &package.join("lib/client.js"),
+        "window.__ModuleLoader__.load({id:\"@acme/archive-ui\",factory:function(require){var module={exports:{}};module.exports={apply:function(){}};return module.exports;},meta:function(){return {stylesheets:{}};}});\n",
+    );
+    let packed = h_agent_market::pack_dir(&parent).expect("pack DSH archive fixture");
+    let archive = root.join("archive-ui.tar.gz");
+    fs::write(&archive, &packed.tarball).expect("write DSH archive fixture");
+    let options = ImportOptions {
+        source: archive,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: String::new(),
+        force: false,
+        dry_run: false,
+    };
+    let report = import_plugin(&options).expect("import archived DSH client");
+    assert_eq!(report.name, "acme-archive-ui");
+    assert!(
+        !report.partial,
+        "archived client bundle should import cleanly: {:?}",
+        report.warnings
+    );
+    let plugin_dir = PathBuf::from(&report.plugin_dir);
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(plugin_dir.join("plugin.json")).expect("read imported manifest"),
+    )
+    .expect("parse imported manifest");
+    assert_eq!(
+        manifest["contributes"]["client"]["entry"],
+        json!("h-agent-dsh-client.js")
+    );
+    assert!(plugin_dir.join("client/h-agent-dsh-bundle.js").is_file());
+    let _ = fs::remove_dir_all(&root);
+}

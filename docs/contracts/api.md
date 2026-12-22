@@ -1655,14 +1655,15 @@ same namespace.
   place.
 - `POST /api/plugins/import` (same Origin guard, JSON body
   `{path, name?, force?, dryRun?}`) runs the same importer as
-  `h-agent plugin import` and answers `PluginImportReply`
+  `h-agent plugin import` (the path may be a plugin directory or a local
+  `.tar` / `.tar.gz` / `.tgz` archive) and answers `PluginImportReply`
   (`{name,version,description,pluginDir,dryRun,partial,skills,experts,mcpServers,warnings,skipped}`).
   `dryRun: true` writes nothing and is used to inspect a package before
   installing it; a real import rescans the pack set and bumps the capability
   epoch. Importing over an existing package without `force` answers `409`; an
   empty path answers `422`.
 - `POST /api/plugins/{name}/update` (same Origin guard) re-imports an imported
-  `process` package with `force: true` from the local source directory recorded
+  `process` package with `force: true` from the local source directory or archive recorded
   in its `.h-agent-import.json`, rescans packs, bumps the capability epoch and
   answers `PluginUpdateReply` (`{name,version,description,partial,warnings}`).
   Packages without an import record — hand-built packages, market bundles and

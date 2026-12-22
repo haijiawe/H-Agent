@@ -1602,7 +1602,7 @@ export async function activate(haCtx) {
               status: 'refused',
               problem: 'unknown',
               reason:
-                'H-Agent imports plugins from a local plugin directory (or `file://` URL); npm, git and tarball registries are not bridged',
+                'H-Agent imports plugins from a local plugin directory, `.tar`/`.tar.gz`/`.tgz` archive, or `file://` URL; npm and git registries are not bridged',
             };
           }
           try {
@@ -1655,7 +1655,7 @@ export async function activate(haCtx) {
             return failed(
               target,
               'unsupported',
-              'H-Agent imports plugins from a local plugin directory (or `file://` URL); npm, git and tarball registries are not bridged',
+              'H-Agent imports plugins from a local plugin directory, `.tar`/`.tar.gz`/`.tgz` archive, or `file://` URL; npm and git registries are not bridged',
             );
           }
           let report;

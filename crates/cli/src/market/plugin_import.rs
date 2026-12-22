@@ -252,15 +252,128 @@ struct Plan {
 }
 
 /// Import `options.source` and return what was planned or installed.
+///
+/// `options.source` may be a plugin directory, or a local `.tar` / `.tar.gz` /
+/// `.tgz` archive. Archives are unpacked into a temporary directory under the
+/// data dir; the import record still points at the archive so `update` re-reads
+/// the same local artifact.
 pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
+    let (source, recorded_source, scratch) = prepare_import_source(options)?;
+    let _scratch = scratch.map(ScratchArchive);
+    import_plugin_from(options, &source, &recorded_source)
+}
+
+struct ScratchArchive(PathBuf);
+
+impl Drop for ScratchArchive {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Whether `path` can be passed to [`import_plugin`] (a directory or a local
+/// `.tar` / `.tar.gz` / `.tgz` archive).
+pub fn is_supported_import_source(path: &Path) -> bool {
+    path.is_dir() || (path.is_file() && is_tar_archive(path))
+}
+
+fn is_tar_archive(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name.ends_with(".tgz") || name.ends_with(".tar.gz") || name.ends_with(".tar")
+}
+
+fn archive_package_root(extracted: &Path) -> Result<PathBuf, String> {
+    if extracted.join("package.json").is_file() || extracted.join("plugin.json").is_file() {
+        return Ok(extracted.to_path_buf());
+    }
+    let mut dirs = Vec::new();
+    let entries = fs::read_dir(extracted)
+        .map_err(|err| format!("read extracted archive {}: {err}", extracted.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name != "__MACOSX" {
+                dirs.push(path);
+            }
+        }
+    }
+    if dirs.len() == 1 {
+        return Ok(dirs.remove(0));
+    }
+    Err(format!(
+        "archive does not contain a single plugin root (found {} top-level directories)",
+        dirs.len()
+    ))
+}
+
+fn prepare_import_source(
+    options: &ImportOptions,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let source = options
         .source
         .canonicalize()
         .map_err(|err| format!("cannot read {}: {err}", options.source.display()))?;
-    if !source.is_dir() {
-        return Err(format!("{} is not a directory", source.display()));
+    if source.is_dir() {
+        return Ok((source.clone(), source, None));
     }
-    let mut plan = plan_import(&source, options)?;
+    if !is_tar_archive(&source) {
+        return Err(format!(
+            "{} is not a directory or a .tar/.tar.gz/.tgz archive",
+            source.display()
+        ));
+    }
+    let metadata =
+        fs::metadata(&source).map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+    if metadata.len() > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "{} is {} bytes, larger than the {} byte plugin import limit",
+            source.display(),
+            metadata.len(),
+            MAX_SOURCE_BYTES
+        ));
+    }
+    let bytes = fs::read(&source)
+        .map_err(|err| format!("cannot read archive {}: {err}", source.display()))?;
+    let stamp = format!("{}-{}", std::process::id(), nanos());
+    let scratch = options.data_dir.join(format!(".import-source-{stamp}.tmp"));
+    if scratch.exists() {
+        let _ = fs::remove_dir_all(&scratch);
+    }
+    h_agent_market::extract_to(&bytes, &scratch).map_err(|err| {
+        let _ = fs::remove_dir_all(&scratch);
+        format!("cannot unpack {}: {err}", source.display())
+    })?;
+    let root = match archive_package_root(&scratch) {
+        Ok(root) => root,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&scratch);
+            return Err(format!("cannot import {}: {err}", source.display()));
+        }
+    };
+    let root = match root.canonicalize() {
+        Ok(root) => root,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&scratch);
+            return Err(format!(
+                "cannot resolve extracted plugin root in {}: {err}",
+                source.display()
+            ));
+        }
+    };
+    Ok((root, source, Some(scratch)))
+}
+
+fn import_plugin_from(
+    options: &ImportOptions,
+    source: &Path,
+    recorded_source: &Path,
+) -> Result<ImportReport, String> {
+    let mut plan = plan_import(source, options)?;
     let target = options.plugin_root.join(&plan.name);
     let existing = read_record(&target);
     let old_mcp = existing
@@ -453,7 +566,7 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
         let _ = fs::remove_dir_all(&plugin_staging);
     }
     let stage_result = (|| -> Result<(), String> {
-        stage_plugin(&source, &plugin_staging, &plan)?;
+        stage_plugin(source, &plugin_staging, &plan)?;
         for skill in &plan.skills {
             let staged = skill_root.join(format!(".import-{}-{stamp}.tmp", skill.install_name));
             if staged.exists() {
@@ -481,7 +594,7 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
     // failure to serialize or write it leaves the old installation untouched.
     let record = ImportRecord {
         source: plan.kind.id().to_string(),
-        source_path: source.to_string_lossy().into_owned(),
+        source_path: recorded_source.to_string_lossy().into_owned(),
         name: plan.name.clone(),
         version: plan.version.clone(),
         description: plan.description.clone(),
