@@ -637,8 +637,33 @@ export async function activate(haCtx) {
       if (listeners.size === 0 && remoteEventListeners.get(key) === listeners) remoteEventListeners.delete(key);
     };
   }
+  const localEventListeners = new Map();
+  function emitLocalEvent(name, payload) {
+    const key = String(name);
+    const listeners = localEventListeners.get(key);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(payload);
+      } catch (error) {
+        diagnostics.errors.push(`local event ${key}: ${error && error.message ? error.message : error}`);
+      }
+    }
+  }
+  function onLocalEvent(name, listener) {
+    if (typeof listener !== 'function') return noop;
+    const key = String(name);
+    if (!localEventListeners.has(key)) localEventListeners.set(key, new Set());
+    const listeners = localEventListeners.get(key);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && localEventListeners.get(key) === listeners) localEventListeners.delete(key);
+    };
+  }
   function announcePluginChange(event) {
     emitRemoteEvent('plugin-manager/changed', event);
+    emitLocalEvent('plugin-manager/changed', event);
     try {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
         window.dispatchEvent(new Event('h-agent:plugins-changed'));
@@ -679,12 +704,30 @@ export async function activate(haCtx) {
         ? haCtx.remote.workspaceFiles
         : inertService('remote.workspaceFiles');
     },
+    get $host() {
+      const base = haCtx.remote && haCtx.remote.$host && typeof haCtx.remote.$host === 'object' ? haCtx.remote.$host : {};
+      return { isLoopback: true, ...base };
+    },
     $on: onRemoteEvent,
     $off(name, listener) {
       const listeners = remoteEventListeners.get(String(name));
       if (listeners) listeners.delete(listener);
     },
-    $emit: emitRemoteEvent,
+    $emit(name, payload) {
+      emitLocalEvent(name, payload);
+      emitRemoteEvent(name, payload);
+    },
+    // DSH's own settings document API is not mapped onto H-Agent preferences:
+    // answer with structured refusals so callers show a failure instead of
+    // crashing on an undefined method.
+    settings: {
+      describe: async () =>
+        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+      mutate: async () =>
+        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+      openSettingsDocument: async () =>
+        remoteFailure('unsupported', 'DSH settings documents are not bridged to H-Agent preferences'),
+    },
     pluginManager: {
       listBundles: () =>
         remoteAnswer(async () => (await hAgentPlugins()).map(dshBundleView).filter((item) => item.name !== '')),
@@ -888,15 +931,19 @@ export async function activate(haCtx) {
   };
 
   const clientSyncStore = createSnapshotStore({ syncing: false, failures: [] });
+  const modulesReleaseStore = createSnapshotStore(null);
   const modulesService = {
     entries: {
       state: clientSyncStore,
+      releaseChange: modulesReleaseStore,
+      dismissRelease: noop,
       async retry() {
         clientSyncStore.set({ syncing: true, failures: [] });
         try {
           if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
             window.dispatchEvent(new Event('h-agent:plugins-changed'));
           }
+          emitLocalEvent('connection/reset', {});
           emitRemoteEvent('connection/reset', {});
           clientSyncStore.set({ syncing: false, failures: [] });
         } catch (error) {
@@ -908,8 +955,18 @@ export async function activate(haCtx) {
     },
   };
   const configFormsStore = createSnapshotStore({ view: { namespaces: [] } });
+  const developerToolsStore = createSnapshotStore(false);
   const configFormsService = {
     describe: () => configFormsStore,
+    // DSH's "show coding view" preference has no H-Agent equivalent; keep the
+    // switch local so a settings page that reads it does not crash.
+    developerTools: {
+      enabled: developerToolsStore,
+      async setEnabled(next) {
+        developerToolsStore.set(!!next);
+        return { ok: true };
+      },
+    },
     get: (id) => {
       const forms = configFormsStore.getSnapshot();
       const namespaces =
@@ -968,7 +1025,7 @@ export async function activate(haCtx) {
         },
       },
     ],
-    ['connection', { state: createSnapshotStore({ status: 'connected' }) }],
+    ['connection', { state: createSnapshotStore({ status: 'connected' }), reconnect: noop }],
     ['theme', { resolveTheme: () => ({}), useTheme: () => ({}) }],
     ['modules', modulesService],
     ['configForms', configFormsService],
@@ -1143,7 +1200,8 @@ export async function activate(haCtx) {
           }
         };
       }
-      if (property === 'on') return () => noop;
+      if (property === 'on') return (name, listener) => onLocalEvent(String(name), listener);
+      if (property === 'emit') return (name, payload) => emitLocalEvent(String(name), payload);
       if (property === 'get') return (name) => getService(String(name));
       if (property === 'provide') {
         return provideService;
@@ -1665,6 +1723,7 @@ export async function activate(haCtx) {
     }
     cleanups.length = 0;
     remoteEventListeners.clear();
+    localEventListeners.clear();
     try {
       const key = pluginInfo.id || DSH_PACKAGE_NAME;
       if (globalThis.__H_AGENT_DSH_CLIENT__) delete globalThis.__H_AGENT_DSH_CLIENT__[key];

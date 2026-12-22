@@ -1400,6 +1400,26 @@ export async function apply(ctx) {
     throw new Error("ctx.modules.entries.state has the wrong shape: " + JSON.stringify(sync));
   }
   await ctx.modules.entries.retry();
+  let resetSeen = 0;
+  const offReset = ctx.on("connection/reset", () => { resetSeen += 1; });
+  if (typeof offReset !== "function") throw new Error("ctx.on should return a disposer");
+  await ctx.modules.entries.retry();
+  if (resetSeen !== 1) throw new Error("ctx.on(connection/reset) did not fire: " + resetSeen);
+  offReset();
+  await ctx.modules.entries.retry();
+  if (resetSeen !== 1) throw new Error("ctx.on disposer did not detach: " + resetSeen);
+  if (ctx.modules.entries.releaseChange.getSnapshot() !== null || typeof ctx.modules.entries.dismissRelease !== "function") {
+    throw new Error("modules.entries release fields missing");
+  }
+  if (!ctx.remote.$host.isLoopback) throw new Error("remote.$host.isLoopback missing");
+  const settingsAnswer = await ctx.remote.settings.describe();
+  if (settingsAnswer.ok || !settingsAnswer.error || settingsAnswer.error.code !== "unsupported") {
+    throw new Error("remote.settings.describe should refuse cleanly: " + JSON.stringify(settingsAnswer));
+  }
+  if (typeof ctx.connection.reconnect !== "function") throw new Error("connection.reconnect missing");
+  if (ctx.configForms.developerTools.enabled.getSnapshot() !== false) throw new Error("developerTools initial state wrong");
+  await ctx.configForms.developerTools.setEnabled(true);
+  if (ctx.configForms.developerTools.enabled.getSnapshot() !== true) throw new Error("developerTools.setEnabled did not update store");
   ctx.configForms.describe();
   ctx.layout.selectPanel("plugins");
   ctx.get("remoteAccess").whenAccess("demo", function* () {
