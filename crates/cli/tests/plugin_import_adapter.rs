@@ -1352,9 +1352,41 @@ export async function apply(ctx) {
   if (!rowToggle.ok || rowToggle.value.application !== "applied") {
     throw new Error("setPluginEnabled bridge failed: " + JSON.stringify(rowToggle));
   }
-  const installAttempt = await remote.pluginManager.installBundle("dsh-ui", {});
-  if (installAttempt.ok || installAttempt.error.code !== "unsupported") {
-    throw new Error("installBundle should fail cleanly: " + JSON.stringify(installAttempt));
+  const inspectedRefused = await remote.pluginManager.inspect("some-npm-package");
+  if (!inspectedRefused.ok || inspectedRefused.value.status !== "refused" || inspectedRefused.value.problem !== "unknown") {
+    throw new Error("inspect should refuse non-path specs: " + JSON.stringify(inspectedRefused));
+  }
+  const inspected = await remote.pluginManager.inspect("C:/src/demo");
+  if (!inspected.ok || inspected.value.status !== "accepted" || inspected.value.name !== "imported-demo" || inspected.value.kind !== "path" || inspected.value.version !== "1.2.3") {
+    throw new Error("inspect local path bridge failed: " + JSON.stringify(inspected));
+  }
+  const installed = await remote.pluginManager.installBundle("C:/src/demo", { enabled: true, requestId: "req-1" });
+  if (!installed.ok || installed.value.application !== "applied" || installed.value.bundle !== "imported-demo" || installed.value.enabled !== true) {
+    throw new Error("installBundle local path bridge failed: " + JSON.stringify(installed));
+  }
+  const registryInstall = await remote.pluginManager.installBundle("demo-pkg", {});
+  if (!registryInstall.ok || registryInstall.value.application !== "failed" || registryInstall.value.stage !== "install") {
+    throw new Error("installBundle should fail visibly for registry specs: " + JSON.stringify(registryInstall));
+  }
+  const updated = await remote.pluginManager.updateBundle("dsh-ui", "1.2.0", { requestId: "req-2" });
+  if (!updated.ok || updated.value.step !== "install" || updated.value.result.application !== "applied" || updated.value.result.version !== "1.2.0") {
+    throw new Error("updateBundle bridge failed: " + JSON.stringify(updated));
+  }
+  const registries = await remote.pluginManager.registries();
+  if (!registries.ok || registries.value.registry !== null || !Array.isArray(registries.value.fallbackRegistries)) {
+    throw new Error("registries bridge failed: " + JSON.stringify(registries));
+  }
+  const versions = await remote.pluginManager.listVersions("dsh-ui", {});
+  if (!versions.ok || versions.value.status !== "refused") {
+    throw new Error("listVersions bridge failed: " + JSON.stringify(versions));
+  }
+  const cancelled = await remote.pluginManager.cancelInstall("req-3");
+  if (!cancelled.ok || cancelled.value.status !== "too-late") {
+    throw new Error("cancelInstall bridge failed: " + JSON.stringify(cancelled));
+  }
+  const waited = await remote.pluginManager.waitForInstall("req-3");
+  if (!waited.ok || waited.value !== null) {
+    throw new Error("waitForInstall bridge failed: " + JSON.stringify(waited));
   }
   const configurations = ctx.configForms.describe().getSnapshot();
   if (!configurations || !configurations.view || !Array.isArray(configurations.view.namespaces)) {
@@ -1442,7 +1474,7 @@ globalThis.sessionStorage = {
 };
 const fetchCalls = [];
 globalThis.fetch = async (url, init) => {
-  fetchCalls.push({ url: String(url), method: (init && init.method) || 'GET', headers: (init && init.headers) || {} });
+  fetchCalls.push({ url: String(url), method: (init && init.method) || 'GET', headers: (init && init.headers) || {}, body: init && init.body ? String(init.body) : '' });
   if (String(url) === '/api/plugins') {
     return {
       ok: true,
@@ -1469,6 +1501,35 @@ globalThis.fetch = async (url, init) => {
   }
   if (String(url) === '/api/plugins/dsh-ui/remove') {
     return { ok: true, status: 200, async json() { return { name: 'dsh-ui', enabled: false, message: 'removed' }; } };
+  }
+  if (String(url) === '/api/plugins/import') {
+    let request = {};
+    try { request = JSON.parse(String((init && init.body) || '{}')); } catch (error) { request = {}; }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          name: 'imported-demo',
+          version: '1.2.3',
+          description: 'demo import',
+          pluginDir: 'C:/plugins/imported-demo',
+          dryRun: request.dryRun === true,
+          partial: false,
+          skills: [],
+          experts: [],
+          mcpServers: [],
+          warnings: [],
+          skipped: [],
+        };
+      },
+    };
+  }
+  if (String(url) === '/api/plugins/imported-demo/enable') {
+    return { ok: true, status: 200, async json() { return { name: 'imported-demo', enabled: true, message: 'enabled' }; } };
+  }
+  if (String(url) === '/api/plugins/dsh-ui/update') {
+    return { ok: true, status: 200, async json() { return { name: 'dsh-ui', version: '1.2.0', description: 'demo', partial: false, warnings: [] }; } };
   }
   return { ok: false, status: 404, async json() { return { error: { code: 'not_found', message: 'missing plugin' } }; } };
 };
@@ -1510,6 +1571,14 @@ const toggleCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/d
 if (!toggleCall || toggleCall.method !== 'POST') throw new Error('enable/disable bridge did not POST: ' + JSON.stringify(fetchCalls));
 const removeCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/remove');
 if (!removeCall || removeCall.method !== 'POST') throw new Error('removeBundle bridge did not POST: ' + JSON.stringify(fetchCalls));
+const importCalls = fetchCalls.filter((call) => call.url === '/api/plugins/import');
+if (importCalls.length !== 2) throw new Error('inspect + installBundle should call /api/plugins/import twice: ' + JSON.stringify(fetchCalls));
+if (importCalls[0].method !== 'POST' || !importCalls[0].body.includes('"dryRun":true') || !importCalls[0].body.includes('C:/src/demo')) throw new Error('inspect did not dry-run the local path: ' + JSON.stringify(importCalls[0]));
+if (!importCalls[1].body.includes('"force":false') || importCalls[1].body.includes('"dryRun":true')) throw new Error('installBundle did not send a real forced-off import: ' + JSON.stringify(importCalls[1]));
+const enableImported = fetchCalls.find((call) => call.url === '/api/plugins/imported-demo/enable');
+if (!enableImported || enableImported.method !== 'POST') throw new Error('installBundle with enabled:true did not enable the imported plugin: ' + JSON.stringify(fetchCalls));
+const updateCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/update');
+if (!updateCall || updateCall.method !== 'POST') throw new Error('updateBundle bridge did not POST: ' + JSON.stringify(fetchCalls));
 if (!navigations.includes('#/p/%40test%2Fesm-ui/dsh-panel-plugins')) throw new Error('layout.selectPanel did not navigate: ' + JSON.stringify(navigations));
 for (const dispose of effects) dispose();
 if (globalThis.__whenAccessDisposed !== 1) throw new Error('remoteAccess.whenAccess disposer was not tracked: ' + globalThis.__whenAccessDisposed);

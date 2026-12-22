@@ -22,11 +22,11 @@ use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
     McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
-    PluginCallReply, PluginCallRequest, PluginRouteReply, PluginRouteRequest, PrPublishReply,
-    PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest,
-    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
+    PluginCallReply, PluginCallRequest, PluginImportReply, PluginImportRequest, PluginRouteReply,
+    PluginRouteRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
+    SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
+    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
+    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
 };
 
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
@@ -88,6 +88,24 @@ fn map_capability_error(message: String) -> Problem {
         || lower.contains("refus")
         || lower.contains("cannot")
         || lower.contains("limited")
+    {
+        Problem::Invalid(message)
+    } else {
+        Problem::Io(message)
+    }
+}
+
+fn map_plugin_import_error(message: String) -> Problem {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("already exists") || lower.contains("already has") {
+        Problem::Conflict(message)
+    } else if lower.contains("cannot read")
+        || lower.contains("not a directory")
+        || lower.contains("invalid")
+        || lower.contains("must")
+        || lower.contains("needs")
+        || lower.contains("unsupported")
+        || lower.contains("no ")
     {
         Problem::Invalid(message)
     } else {
@@ -1022,6 +1040,100 @@ impl Admin for Control {
         })
     }
 
+    fn import_plugin(&self, request: &PluginImportRequest) -> Result<PluginImportReply, Problem> {
+        let source = request.path.trim();
+        if source.is_empty() {
+            return Err(Problem::Invalid(
+                "a plugin directory is required".to_string(),
+            ));
+        }
+        let config_path = self.config_file().map_err(Problem::Io)?;
+        let options = crate::pluginimport::ImportOptions {
+            source: PathBuf::from(source),
+            plugin_root: self.plugin_root.clone(),
+            data_dir: self.data_dir.clone(),
+            config_path,
+            name_override: request.name.trim().to_string(),
+            force: request.force,
+            dry_run: request.dry_run,
+        };
+        let report =
+            crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
+        if !report.dry_run {
+            if let Some(packs) = self.packs.as_ref() {
+                packs.reload();
+            }
+            crate::capabilities_epoch::bump();
+        }
+        Ok(PluginImportReply {
+            name: report.name,
+            version: report.version,
+            description: report.description,
+            plugin_dir: report.plugin_dir,
+            dry_run: report.dry_run,
+            partial: report.partial,
+            skills: report.skills,
+            experts: report.experts,
+            mcp_servers: report.mcp_servers,
+            warnings: report.warnings,
+            skipped: report.skipped,
+        })
+    }
+
+    fn update_plugin(&self, name: &str) -> Result<PluginUpdateReply, Problem> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Problem::Invalid("a plugin name is required".to_string()));
+        }
+        let catalog = self.plugin_catalog();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == name)
+            .ok_or(Problem::NotFound)?;
+        if plugin.source != "process" {
+            return Err(Problem::Invalid(format!(
+                "plugin {name:?} comes from {:?}; only packages installed by `h-agent plugin import` can be updated from their recorded source",
+                plugin.source
+            )));
+        }
+        let dir = PathBuf::from(plugin.path.trim());
+        let source = crate::pluginimport::recorded_source(&dir).ok_or_else(|| {
+            Problem::Invalid(format!(
+                "plugin {name:?} has no import record; rebuild it, reinstall it from the market, or run `h-agent plugin import` again"
+            ))
+        })?;
+        if !source.is_dir() {
+            return Err(Problem::Invalid(format!(
+                "recorded source {} for plugin {name:?} is no longer a directory",
+                source.display()
+            )));
+        }
+        let config_path = self.config_file().map_err(Problem::Io)?;
+        let options = crate::pluginimport::ImportOptions {
+            source,
+            plugin_root: self.plugin_root.clone(),
+            data_dir: self.data_dir.clone(),
+            config_path,
+            name_override: name.to_string(),
+            force: true,
+            dry_run: false,
+        };
+        let report =
+            crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
+        if let Some(packs) = self.packs.as_ref() {
+            packs.reload();
+        }
+        crate::capabilities_epoch::bump();
+        Ok(PluginUpdateReply {
+            name: report.name,
+            version: report.version,
+            description: report.description,
+            partial: report.partial,
+            warnings: report.warnings,
+        })
+    }
+
     fn call_plugin(
         &self,
         name: &str,
@@ -1832,6 +1944,138 @@ mod tests {
         assert!(matches!(
             control.remove_plugin("ghost"),
             Err(Problem::NotFound)
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plugin_import_dry_run_install_and_update_from_recorded_source() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-plugin-import-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let data_dir = root.join("data");
+        fs::create_dir_all(&data_dir).expect("data dir");
+        let source = root.join("src/demo");
+        fs::create_dir_all(&source).expect("source dir");
+        let manifest = |version: &str| {
+            format!(
+                r#"{{
+                  "name": "demo",
+                  "version": "{version}",
+                  "description": "Demo plugin",
+                  "runtime": "node",
+                  "entry": "index.mjs"
+                }}"#
+            )
+        };
+        fs::write(source.join("plugin.json"), manifest("1.0.0")).expect("manifest");
+        fs::write(source.join("index.mjs"), "// demo entry\n").expect("entry");
+
+        let control = Control {
+            data_dir: data_dir.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: None,
+            plugin_root: plugin_root.clone(),
+            config_path: Some(root.join("config.json")),
+            plugin_hosts: Mutex::new(HashMap::new()),
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+        let request = |path: &std::path::Path, force: bool, dry_run: bool| PluginImportRequest {
+            path: path.to_string_lossy().into_owned(),
+            name: String::new(),
+            force,
+            dry_run,
+        };
+
+        // Dry run reports the identity, writes nothing and leaves the epoch alone.
+        let before = crate::capabilities_epoch::current();
+        let preview = control
+            .import_plugin(&request(&source, false, true))
+            .expect("preview");
+        assert_eq!(preview.name, "demo");
+        assert_eq!(preview.version, "1.0.0");
+        assert_eq!(preview.description, "Demo plugin");
+        assert!(preview.dry_run);
+        assert!(!plugin_root.join("demo").exists());
+        assert_eq!(crate::capabilities_epoch::current(), before);
+        assert!(control
+            .plugins()
+            .expect("catalog")
+            .plugins
+            .iter()
+            .all(|plugin| plugin.id != "demo"));
+
+        // A real import installs the package plus its import record, bumps the
+        // epoch and makes the catalog list it as a process plugin.
+        let installed = control
+            .import_plugin(&request(&source, false, false))
+            .expect("install");
+        assert_eq!(installed.name, "demo");
+        assert_eq!(installed.version, "1.0.0");
+        assert!(!installed.dry_run);
+        assert!(plugin_root.join("demo/plugin.json").is_file());
+        assert!(plugin_root.join("demo/.h-agent-import.json").is_file());
+        assert!(crate::capabilities_epoch::current() > before);
+        assert!(control
+            .plugins()
+            .expect("catalog")
+            .plugins
+            .iter()
+            .any(|plugin| plugin.id == "demo" && plugin.source == "process"));
+
+        // Importing over the same package without force is a conflict.
+        assert!(matches!(
+            control.import_plugin(&request(&source, false, true)),
+            Err(Problem::Conflict(_))
+        ));
+
+        // Updating re-imports from the recorded source and picks up the new version.
+        fs::write(source.join("plugin.json"), manifest("2.0.0")).expect("manifest v2");
+        let updated = control.update_plugin("demo").expect("update");
+        assert_eq!(updated.name, "demo");
+        assert_eq!(updated.version, "2.0.0");
+        let listed = control.plugins().expect("catalog");
+        let demo = listed
+            .plugins
+            .iter()
+            .find(|plugin| plugin.id == "demo")
+            .expect("demo listed");
+        assert_eq!(demo.version, "2.0.0");
+
+        // Hand-made packages have no import record; built-ins and unknown names
+        // are refused by the same update entry point.
+        let handmade = plugin_root.join("handmade");
+        fs::create_dir_all(&handmade).expect("handmade dir");
+        fs::write(
+            handmade.join("plugin.json"),
+            r#"{"name":"handmade","version":"0.1.0","description":"Hand made","runtime":"node","entry":"index.js"}"#,
+        )
+        .expect("handmade manifest");
+        fs::write(handmade.join("index.js"), "// handmade\n").expect("handmade entry");
+        assert!(matches!(
+            control.update_plugin("handmade"),
+            Err(Problem::Invalid(_))
+        ));
+        assert!(matches!(
+            control.update_plugin("files"),
+            Err(Problem::Invalid(_))
+        ));
+        assert!(matches!(
+            control.update_plugin("ghost"),
+            Err(Problem::NotFound)
+        ));
+        assert!(matches!(
+            control.import_plugin(&PluginImportRequest {
+                path: "  ".into(),
+                ..PluginImportRequest::default()
+            }),
+            Err(Problem::Invalid(_))
         ));
         let _ = fs::remove_dir_all(&root);
     }

@@ -928,6 +928,16 @@ impl Server {
                 let catalog = admin.reload_plugins().map_err(control_failure)?;
                 Ok(Response::json(200, &catalog))
             }
+            (2, "POST") if segments[1] == "import" => {
+                self.prepare_post(request)?;
+                let body: crate::control_route::PluginImportRequest =
+                    self.parse_json(request)?.ok_or_else(|| {
+                        ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+                    })?;
+                let admin = self.plugin_admin()?;
+                let reply = admin.import_plugin(&body).map_err(control_failure)?;
+                Ok(Response::json(200, &reply))
+            }
             (3, "POST") if segments[2] == "enable" => {
                 self.handle_plugin_toggle(request, segments[1], true)
             }
@@ -936,6 +946,9 @@ impl Server {
             }
             (3, "POST") if segments[2] == "remove" => {
                 self.handle_plugin_remove(request, segments[1])
+            }
+            (3, "POST") if segments[2] == "update" => {
+                self.handle_plugin_update(request, segments[1])
             }
             (3, "POST") if segments[2] == "call" => self.handle_plugin_call(request, segments[1]),
             (1, _) => Err(method_not_allowed("GET")),

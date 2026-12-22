@@ -327,6 +327,17 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
+    pub(in crate::server) fn handle_plugin_update(
+        &self,
+        request: &Request,
+        name: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let admin = self.capability_admin()?;
+        let reply = admin.update_plugin(name).map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     pub(in crate::server) fn handle_mcp_update(
         &self,
         request: &Request,

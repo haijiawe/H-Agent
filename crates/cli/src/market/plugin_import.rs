@@ -4001,6 +4001,13 @@ fn read_record(target: &Path) -> Option<ImportRecord> {
     serde_json::from_slice(&raw).ok()
 }
 
+/// Local directory an import record says `plugin_dir` was installed from.
+/// `None` when the directory was not installed by `h-agent plugin import` or
+/// its record is unreadable.
+pub(crate) fn recorded_source(plugin_dir: &Path) -> Option<PathBuf> {
+    read_record(plugin_dir).map(|record| PathBuf::from(record.source_path))
+}
+
 fn read_json_file(path: &Path) -> Result<Option<Value>, String> {
     match fs::read(path) {
         Ok(bytes) => {

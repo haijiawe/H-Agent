@@ -10,11 +10,11 @@ use h_agent_protocol::{PluginCatalog, PluginInfo};
 use h_agent_server::api::Options;
 use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
-    McpReport, McpTool, McpUpdateRequest, MutationReply, PrPublishReply, PrPublishRequest, Problem,
-    PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
+    McpReport, McpTool, McpUpdateRequest, MutationReply, PluginImportReply, PluginImportRequest,
+    PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest,
+    SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
+    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
+    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
 };
 use h_agent_server::Server;
 use h_agent_subagent::{CatalogEntry, Mode};
@@ -63,6 +63,8 @@ struct FakeAdmin {
     plugin_reloads: Mutex<u32>,
     plugin_toggles: Mutex<Vec<(String, bool)>>,
     plugin_removals: Mutex<Vec<String>>,
+    plugin_imports: Mutex<Vec<PluginImportRequest>>,
+    plugin_updates: Mutex<Vec<String>>,
 }
 
 impl FakeAdmin {
@@ -159,6 +161,51 @@ impl Admin for FakeAdmin {
                     name: name.to_string(),
                     enabled: false,
                     message: "removed".into(),
+                })
+            }
+            "files" => Err(Problem::Invalid(
+                "built-in plugin is composed by a mode".into(),
+            )),
+            _ => Err(Problem::NotFound),
+        }
+    }
+
+    fn import_plugin(&self, request: &PluginImportRequest) -> Result<PluginImportReply, Problem> {
+        if request.path.trim().is_empty() {
+            return Err(Problem::Invalid("a plugin directory is required".into()));
+        }
+        self.plugin_imports
+            .lock()
+            .expect("plugin imports")
+            .push(request.clone());
+        Ok(PluginImportReply {
+            name: "imported-demo".into(),
+            version: "1.2.3".into(),
+            description: "imported from a local directory".into(),
+            plugin_dir: format!("C:/plugins/{}", request.path.trim()),
+            dry_run: request.dry_run,
+            partial: false,
+            skills: vec!["demo-skill".into()],
+            experts: Vec::new(),
+            mcp_servers: Vec::new(),
+            warnings: Vec::new(),
+            skipped: Vec::new(),
+        })
+    }
+
+    fn update_plugin(&self, name: &str) -> Result<PluginUpdateReply, Problem> {
+        match name {
+            "weather" => {
+                self.plugin_updates
+                    .lock()
+                    .expect("plugin updates")
+                    .push(name.to_string());
+                Ok(PluginUpdateReply {
+                    name: name.to_string(),
+                    version: "1.2.0".into(),
+                    description: "forecast".into(),
+                    partial: false,
+                    warnings: Vec::new(),
                 })
             }
             "files" => Err(Problem::Invalid(
@@ -839,6 +886,53 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
     assert_eq!(status, 404);
     let (status, _) = fixture.api("GET", "/api/plugins/weather/remove");
     assert!(status == 404 || status == 405, "unexpected status {status}");
+
+    // Import is a guarded POST with a JSON body: the dry-run flag and path reach
+    // the admin unchanged, and a missing path is refused before it does.
+    let (status, _) = fixture.api_without_origin(
+        "POST",
+        "/api/plugins/import",
+        Some(&json!({"path": "C:/src/demo"})),
+    );
+    assert_eq!(status, 403);
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        "/api/plugins/import",
+        Some(&json!({"path": "C:/src/demo", "dryRun": true})),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["name"], json!("imported-demo"));
+    assert_eq!(value["dryRun"], json!(true));
+    assert_eq!(value["skills"], json!(["demo-skill"]));
+    {
+        let imports = fixture.admin.plugin_imports.lock().expect("plugin imports");
+        assert_eq!(imports.len(), 1);
+        assert_eq!(imports[0].path, "C:/src/demo");
+        assert!(imports[0].dry_run);
+        assert!(!imports[0].force);
+    }
+    let (status, bytes) =
+        fixture.api_body("POST", "/api/plugins/import", Some(&json!({"path": ""})));
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+
+    // Updating re-imports from the recorded local source; unknown plugins 404
+    // and built-ins stay refused.
+    let (status, _) = fixture.api_without_origin("POST", "/api/plugins/weather/update", None);
+    assert_eq!(status, 403);
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/weather/update", None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["name"], json!("weather"));
+    assert_eq!(value["version"], json!("1.2.0"));
+    assert_eq!(
+        *fixture.admin.plugin_updates.lock().expect("plugin updates"),
+        vec!["weather".to_string()]
+    );
+    let (status, bytes) = fixture.api_body("POST", "/api/plugins/files/update", None);
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    let (status, _) = fixture.api_body("POST", "/api/plugins/ghost/update", None);
+    assert_eq!(status, 404);
 }
 
 #[test]

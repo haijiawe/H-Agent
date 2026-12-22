@@ -637,6 +637,42 @@ export async function activate(haCtx) {
       if (listeners.size === 0 && remoteEventListeners.get(key) === listeners) remoteEventListeners.delete(key);
     };
   }
+  function announcePluginChange(event) {
+    emitRemoteEvent('plugin-manager/changed', event);
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+        window.dispatchEvent(new Event('h-agent:plugins-changed'));
+      }
+    } catch {
+      // the event is advisory; the catalog reload also happened server-side
+    }
+  }
+  // A DSH install spec is only bridged when it names a local plugin directory
+  // (plain path or file:// URL). npm/git/tarball specs stay refused with a
+  // visible reason instead of pretending to download anything.
+  function localPluginSource(spec) {
+    const value = String(spec ?? '').trim();
+    if (value === '') return '';
+    if (value.startsWith('file://')) {
+      try {
+        return decodeURIComponent(value.slice('file://'.length));
+      } catch {
+        return value.slice('file://'.length);
+      }
+    }
+    if (/^[A-Za-z]:[\\/]/.test(value)) return value;
+    if (
+      value.startsWith('\\\\') ||
+      value.startsWith('/') ||
+      value.startsWith('./') ||
+      value.startsWith('../') ||
+      value.startsWith('.\\') ||
+      value.startsWith('..\\')
+    ) {
+      return value;
+    }
+    return '';
+  }
   const dshRemoteService = {
     get workspaceFiles() {
       return haCtx.remote && haCtx.remote.workspaceFiles
@@ -662,15 +698,7 @@ export async function activate(haCtx) {
           ),
         );
         if (!answer.ok) return answer;
-        const event = { name: String(name), enabled: !!enabled };
-        emitRemoteEvent('plugin-manager/changed', event);
-        try {
-          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
-            window.dispatchEvent(new Event('h-agent:plugins-changed'));
-          }
-        } catch {
-          // the event is advisory; the catalog reload also happened server-side
-        }
+        announcePluginChange({ name: String(name), enabled: !!enabled });
         return { ok: true, value: { application: 'applied' } };
       },
       async removeBundle(name) {
@@ -679,34 +707,152 @@ export async function activate(haCtx) {
           hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/remove`, { method: 'POST' }),
         );
         if (!answer.ok) return answer;
-        const event = { name: target, enabled: false, removed: true };
-        emitRemoteEvent('plugin-manager/changed', event);
-        try {
-          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
-            window.dispatchEvent(new Event('h-agent:plugins-changed'));
-          }
-        } catch {
-          // the event is advisory; the catalog reload also happened server-side
-        }
+        announcePluginChange({ name: target, enabled: false, removed: true });
         return { ok: true, value: { application: 'applied' } };
       },
       setPluginEnabled(entryId, enabled) {
         return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled);
       },
-      registries: async () =>
-        remoteFailure('unsupported', 'Plugin registries are managed by the H-Agent market instead'),
-      listVersions: async () =>
-        remoteFailure('unsupported', 'Version listings are managed by the H-Agent market instead'),
-      inspect: async () =>
-        remoteFailure('unsupported', 'Install inspection is managed by the H-Agent market instead'),
-      installBundle: async () =>
-        remoteFailure('unsupported', 'Install plugins with the H-Agent market or `h-agent plugin import` instead'),
-      cancelInstall: async () =>
-        remoteFailure('unsupported', 'There is no DSH install transaction to cancel in H-Agent'),
-      waitForInstall: async () =>
-        remoteFailure('unsupported', 'There is no DSH install transaction to wait for in H-Agent'),
-      updateBundle: async () =>
-        remoteFailure('unsupported', 'Update plugins with the H-Agent market or `h-agent plugin import --force` instead'),
+      registries: () =>
+        remoteAnswer(async () => ({ registry: null, resolved: null, fallbackRegistries: [] })),
+      listVersions: () =>
+        remoteAnswer(async () => ({
+          status: 'refused',
+          problem: 'unknown',
+          reason:
+            'H-Agent does not query npm version listings; update re-imports the plugin from the local directory recorded by `h-agent plugin import`',
+          attempts: [],
+        })),
+      inspect: (spec) =>
+        remoteAnswer(async () => {
+          const target = String(spec ?? '').trim();
+          const source = localPluginSource(target);
+          if (source === '') {
+            return {
+              status: 'refused',
+              problem: 'unknown',
+              reason:
+                'H-Agent imports plugins from a local plugin directory (or `file://` URL); npm, git and tarball registries are not bridged',
+            };
+          }
+          try {
+            const report = await hAgentRequest('/api/plugins/import', {
+              method: 'POST',
+              body: JSON.stringify({ path: source, dryRun: true }),
+            });
+            const name = String((report && report.name) || '');
+            if (name === '') {
+              return {
+                status: 'refused',
+                problem: 'not-bundle',
+                reason: 'the H-Agent importer did not report a plugin name for this directory',
+              };
+            }
+            return {
+              status: 'accepted',
+              kind: 'path',
+              bundle: true,
+              name,
+              version: String((report && report.version) || ''),
+              description: String((report && report.description) || ''),
+              spec: target,
+              registry: null,
+            };
+          } catch (error) {
+            const message = error && error.message ? String(error.message) : String(error);
+            return {
+              status: 'refused',
+              problem: /not a directory|cannot read|no such file/i.test(message) ? 'not-package' : 'unknown',
+              reason: message,
+            };
+          }
+        }),
+      installBundle: (spec, options) =>
+        remoteAnswer(async () => {
+          const settings = options && typeof options === 'object' ? options : {};
+          const target = String(spec ?? '').trim();
+          const source = localPluginSource(target);
+          const failed = (bundle, code, message, stage) => ({
+            application: 'failed',
+            bundle,
+            error: { code, diagnostic: message },
+            packageResult: { exitCode: 1, kind: code, output: message },
+            failedAt: 'install',
+            stage: stage || 'install',
+            enabled: false,
+          });
+          if (source === '') {
+            return failed(
+              target,
+              'unsupported',
+              'H-Agent imports plugins from a local plugin directory (or `file://` URL); npm, git and tarball registries are not bridged',
+            );
+          }
+          let report;
+          try {
+            report = await hAgentRequest('/api/plugins/import', {
+              method: 'POST',
+              body: JSON.stringify({ path: source, force: false }),
+            });
+          } catch (error) {
+            return failed(target, 'operation-error', error && error.message ? String(error.message) : String(error));
+          }
+          const bundle = String((report && report.name) || '');
+          const version = String((report && report.version) || '');
+          const enabled = settings.enabled === true;
+          if (enabled && bundle !== '') {
+            try {
+              await hAgentRequest(`/api/plugins/${encodeURIComponent(bundle)}/enable`, { method: 'POST' });
+            } catch (error) {
+              return {
+                application: 'failed',
+                bundle,
+                version,
+                error: {
+                  code: 'operation-error',
+                  diagnostic: error && error.message ? String(error.message) : String(error),
+                },
+                packageResult: { exitCode: 1, kind: 'operation-error', output: '' },
+                failedAt: 'install',
+                stage: 'enable',
+                enabled: false,
+              };
+            }
+          }
+          announcePluginChange({ name: bundle, enabled, installed: true });
+          return { application: 'applied', bundle, version, enabled };
+        }),
+      cancelInstall: () =>
+        remoteAnswer(async () => ({
+          status: 'too-late',
+          reason: 'H-Agent installs a local plugin synchronously; there is no DSH install transaction to cancel',
+        })),
+      waitForInstall: () => remoteAnswer(async () => null),
+      updateBundle: (name) =>
+        remoteAnswer(async () => {
+          const target = String(name ?? '').trim();
+          try {
+            const report = await hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/update`, {
+              method: 'POST',
+            });
+            const bundle = String((report && report.name) || target);
+            const version = String((report && report.version) || '');
+            announcePluginChange({ name: bundle, enabled: undefined, updated: true });
+            return { step: 'install', result: { application: 'applied', bundle, version } };
+          } catch (error) {
+            return {
+              step: 'check',
+              result: {
+                application: 'failed',
+                bundle: target,
+                error: {
+                  code: 'operation-error',
+                  diagnostic: error && error.message ? String(error.message) : String(error),
+                },
+              },
+            };
+          }
+        }),
       readBundleDetail: (name) =>
         remoteAnswer(async () => {
           const wanted = String(name);

@@ -768,8 +768,18 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "POST",
+        path: "/api/plugins/import",
+        purpose: "用与 h-agent plugin import 相同的导入器检查（dryRun）或安装本地插件包；真实导入会重扫包并推进能力纪元",
+    },
+    Route {
+        method: "POST",
         path: "/api/plugins/{name}/remove",
         purpose: "卸载一个进程/市集插件包：删除安装目录并从 plugins.enabled 移除，推进能力纪元",
+    },
+    Route {
+        method: "POST",
+        path: "/api/plugins/{name}/update",
+        purpose: "从 .h-agent-import.json 记录的本地源码目录重新导入插件包（force），推进能力纪元",
     },
     Route {
         method: "POST",

@@ -119,6 +119,55 @@ pub struct PluginCallRequest {
     pub arguments: serde_json::Value,
 }
 
+/// `POST /api/plugins/import`: the same importer as `h-agent plugin import`.
+/// `dryRun: true` inspects a package without writing anything; `force: true`
+/// replaces a directory an earlier import created.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginImportRequest {
+    pub path: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// What `POST /api/plugins/import` planned or installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginImportReply {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub plugin_dir: String,
+    pub dry_run: bool,
+    pub partial: bool,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub experts: Vec<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub skipped: Vec<String>,
+}
+
+/// What `POST /api/plugins/{name}/update` installed from the recorded source.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUpdateReply {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub partial: bool,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
 /// One authenticated request under `/api/plugins/{name}/route/...`, forwarded
 /// to a plugin that claims `httpRoutes` through `http/handle`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -844,6 +893,26 @@ pub trait Admin: Send + Sync {
     fn remove_plugin(&self, _name: &str) -> Result<MutationReply, Problem> {
         Err(Problem::Io(
             "plugin removal is not available in this process".to_string(),
+        ))
+    }
+
+    /// Inspect or install a local plugin package with the same importer as
+    /// `h-agent plugin import`. `dry_run: true` writes nothing and reports the
+    /// planned package identity; `force: true` replaces a package an earlier
+    /// import created. A real import rescans packs and bumps the capability
+    /// epoch so the next turn sees the plugin.
+    fn import_plugin(&self, _request: &PluginImportRequest) -> Result<PluginImportReply, Problem> {
+        Err(Problem::Io(
+            "plugin importing is not available in this process".to_string(),
+        ))
+    }
+
+    /// Re-import an imported plugin package from the local source directory
+    /// recorded in its `.h-agent-import.json`. Packages not installed by the
+    /// importer are refused (`422`).
+    fn update_plugin(&self, _name: &str) -> Result<PluginUpdateReply, Problem> {
+        Err(Problem::Io(
+            "plugin updating is not available in this process".to_string(),
         ))
     }
 
