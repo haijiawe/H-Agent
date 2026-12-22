@@ -35,13 +35,18 @@
 //! `tools.restrict`, `presentAs` and `ask` approvals are enforced; `!!js`
 //! config expressions are evaluated by the runtime when an entry mounts.
 //! Vendor commands get external slash-menu entries in the Web composer.
-//! Features that need in-process host semantics (missing modules, `dsh.client`
-//! UI) remain `partial`.
+//! Imports accept local directories and `.tar/.tar.gz/.tgz` archives, plus
+//! remote specs (`npm:<pkg>[@version]`, `github:owner/repo#ref`, `git+<url>`,
+//! or an archive URL); npm tarballs are checksum-verified before unpacking.
+//! Web DSH client bundles are mounted through the native slot adapter, with
+//! bare ESM imports rewritten to generated shims backed by its module table.
+//! Unknown client modules degrade to inert compatibility proxies and are
+//! recorded in diagnostics; only non-web `dsh.client` platforms stay `partial`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use h_agent_config::MCPServerConfig;
 use serde::{Deserialize, Serialize};
@@ -311,9 +316,711 @@ fn archive_package_root(extracted: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RemoteSource {
+    Npm {
+        name: String,
+        selector: String,
+        registry: Option<String>,
+    },
+    Git {
+        url: String,
+        reference: Option<String>,
+    },
+    Archive {
+        url: String,
+    },
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                output.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn is_http_url(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if let Some(rest) = lower.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        rest
+    } else {
+        return false;
+    };
+    !rest.is_empty() && !rest.starts_with('/')
+}
+
+fn split_git_fragment(value: &str) -> (String, Option<String>) {
+    match value.rsplit_once('#') {
+        Some((url, reference)) if !reference.trim().is_empty() => {
+            (url.trim().to_string(), Some(reference.trim().to_string()))
+        }
+        _ => (value.trim().to_string(), None),
+    }
+}
+
+fn is_archive_url_path(url: &str) -> bool {
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    path.ends_with(".tgz") || path.ends_with(".tar.gz") || path.ends_with(".tar")
+}
+
+fn url_host(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_git_host(host: &str) -> bool {
+    host == "github.com"
+        || host.ends_with(".github.com")
+        || host == "gitlab.com"
+        || host == "bitbucket.org"
+        || host == "codeberg.org"
+        || host == "gitee.com"
+}
+
+fn parse_npm_spec_parts(value: &str) -> Option<(String, String)> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (name, selector) = if let Some(rest) = value.strip_prefix('@') {
+        let (scope, package_and_selector) = rest.split_once('/')?;
+        if scope.is_empty() || package_and_selector.is_empty() {
+            return None;
+        }
+        let (package, selector) = match package_and_selector.rsplit_once('@') {
+            Some((package, selector)) if !package.is_empty() => (package, selector),
+            _ => (package_and_selector, ""),
+        };
+        if package.is_empty() || package.contains('/') {
+            return None;
+        }
+        (format!("@{scope}/{package}"), selector.to_string())
+    } else {
+        match value.rsplit_once('@') {
+            Some((name, selector)) if !name.is_empty() => (name.to_string(), selector.to_string()),
+            _ => (value.to_string(), String::new()),
+        }
+    };
+    let valid_name = !name.is_empty()
+        && (name.starts_with('@') || !name.contains('/'))
+        && (name.starts_with('@') || !name.contains('@'))
+        && !name.contains('\\')
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '@' | '/' | '.' | '_' | '-'));
+    let valid_selector = selector.is_empty()
+        || selector.chars().all(|ch| {
+            ch.is_ascii_alphanumeric()
+                || matches!(
+                    ch,
+                    '.' | '_' | '-' | '+' | '^' | '~' | '>' | '<' | '=' | '*' | '|'
+                )
+        });
+    if !valid_name || !valid_selector {
+        return None;
+    }
+    Some((name, selector))
+}
+
+fn remote_source_from_spec(raw: &str) -> Option<RemoteSource> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix("npm:") {
+        let (package_part, registry) = match rest.rsplit_once("?registry=") {
+            Some((package_part, encoded)) => {
+                let registry = percent_decode(encoded);
+                if !is_http_url(&registry) {
+                    return None;
+                }
+                (package_part, Some(registry))
+            }
+            None => (rest, None),
+        };
+        return parse_npm_spec_parts(package_part).map(|(name, selector)| RemoteSource::Npm {
+            name,
+            selector,
+            registry,
+        });
+    }
+    if let Some(rest) = value.strip_prefix("github:") {
+        let (repo, reference) = split_git_fragment(rest);
+        let repo = repo.trim_end_matches('/');
+        if repo.is_empty() || repo.matches('/').count() != 1 {
+            return None;
+        }
+        let suffix = if repo.ends_with(".git") { "" } else { ".git" };
+        return Some(RemoteSource::Git {
+            url: format!("https://github.com/{repo}{suffix}"),
+            reference,
+        });
+    }
+    if let Some(rest) = value.strip_prefix("git+") {
+        let (url, reference) = split_git_fragment(rest);
+        if url.is_empty() {
+            return None;
+        }
+        return Some(RemoteSource::Git { url, reference });
+    }
+    if value.starts_with("git@") {
+        let (url, reference) = split_git_fragment(value);
+        return Some(RemoteSource::Git { url, reference });
+    }
+    if value.starts_with("http://") || value.starts_with("https://") || value.starts_with("ssh://")
+    {
+        if is_archive_url_path(value) {
+            return Some(RemoteSource::Archive {
+                url: value.to_string(),
+            });
+        }
+        if value.starts_with("ssh://")
+            || value
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(value)
+                .to_ascii_lowercase()
+                .ends_with(".git")
+            || is_git_host(&url_host(value))
+        {
+            let (url, reference) = split_git_fragment(value);
+            return Some(RemoteSource::Git { url, reference });
+        }
+        return Some(RemoteSource::Archive {
+            url: value.to_string(),
+        });
+    }
+    if value.starts_with('.')
+        || value.starts_with('/')
+        || value.starts_with('\\')
+        || value.contains(':')
+        || value.contains('\\')
+    {
+        return None;
+    }
+    parse_npm_spec_parts(value).map(|(name, selector)| RemoteSource::Npm {
+        name,
+        selector,
+        registry: None,
+    })
+}
+
+fn npm_package_candidates(name: &str) -> Vec<String> {
+    let mut candidates = vec![name.to_string()];
+    if !name.starts_with('@') {
+        for (index, _) in name.match_indices('-') {
+            let scope = &name[..index];
+            let package = &name[index + 1..];
+            if !scope.is_empty() && !package.is_empty() {
+                candidates.push(format!("@{scope}/{package}"));
+            }
+        }
+        // H-Agent plugin ids replace `/` in scoped npm names with `-`;
+        // longer scopes such as `@deepseek-ai/...` should be tried before
+        // shorter accidental splits.
+        candidates[1..].sort_by(|left, right| {
+            let left_scope = left.split('/').next().unwrap_or(left).len();
+            let right_scope = right.split('/').next().unwrap_or(right).len();
+            right_scope.cmp(&left_scope).then_with(|| left.cmp(right))
+        });
+    }
+    candidates
+}
+
+fn npm_registries() -> Result<Vec<String>, String> {
+    for key in [
+        "H_AGENT_NPM_REGISTRY",
+        "NPM_CONFIG_REGISTRY",
+        "npm_config_registry",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim().trim_end_matches('/').to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !is_http_url(&trimmed) {
+                return Err(format!(
+                    "{key} is not an absolute http(s) registry URL: {trimmed:?}"
+                ));
+            }
+            return Ok(vec![trimmed]);
+        }
+    }
+    Ok(vec![
+        "https://registry.npmjs.org".to_string(),
+        "https://registry.npmmirror.com".to_string(),
+    ])
+}
+
+fn percent_encode_component(value: &str) -> String {
+    let mut output = String::with_capacity(value.len() + 8);
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'~') {
+            output.push(*byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(output, "%{byte:02X}");
+        }
+    }
+    output
+}
+
+fn parse_npm_manifest(
+    bytes: &[u8],
+    selector: &str,
+) -> Result<(String, String, Option<String>, Option<String>), String> {
+    let document: Value = serde_json::from_slice(bytes)
+        .map_err(|err| format!("invalid npm registry response: {err}"))?;
+    let versions = document
+        .get("versions")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "npm registry response has no versions map".to_string())?;
+    let version = if selector.is_empty() {
+        document
+            .get("dist-tags")
+            .and_then(|tags| tags.get("latest"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "npm package has no latest dist-tag".to_string())?
+            .to_string()
+    } else if let Some(tag) = document
+        .get("dist-tags")
+        .and_then(|tags| tags.get(selector))
+        .and_then(Value::as_str)
+    {
+        tag.to_string()
+    } else if versions.contains_key(selector) {
+        selector.to_string()
+    } else {
+        return Err(format!(
+            "version or dist-tag {selector:?} was not found in the npm registry response"
+        ));
+    };
+    let manifest = versions
+        .get(&version)
+        .ok_or_else(|| format!("npm registry response has no manifest for version {version:?}"))?;
+    let dist = manifest
+        .get("dist")
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("npm manifest for {version:?} has no dist object"))?;
+    let tarball = dist
+        .get("tarball")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("npm manifest for {version:?} has no dist.tarball"))?
+        .to_string();
+    if !is_http_url(&tarball) {
+        return Err(format!(
+            "npm manifest for {version:?} names a non-http tarball URL: {tarball:?}"
+        ));
+    }
+    let shasum = dist
+        .get("shasum")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_ascii_lowercase());
+    let mut sha256 = None;
+    if let Some(integrity) = dist.get("integrity").and_then(Value::as_str) {
+        for part in integrity.split_whitespace() {
+            if let Some(encoded) = part.strip_prefix("sha256-") {
+                if let Some(bytes) = base64_decode(encoded) {
+                    sha256 = Some(h_agent_market::sha256_hex(&bytes));
+                }
+            }
+        }
+    }
+    Ok((version, tarball, shasum, sha256))
+}
+
+fn base64_decode(value: &str) -> Option<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in value.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        } as u32;
+        buffer = (buffer << 6) | digit;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    Some(output)
+}
+
+fn sha1_hex(data: &[u8]) -> String {
+    let mut h0: u32 = 0x6745_2301;
+    let mut h1: u32 = 0xEFCD_AB89;
+    let mut h2: u32 = 0x98BA_DCFE;
+    let mut h3: u32 = 0x1032_5476;
+    let mut h4: u32 = 0xC3D2_E1F0;
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut message = data.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in message.as_chunks::<64>().0 {
+        let mut words = [0u32; 80];
+        for (index, word) in words.iter_mut().take(16).enumerate() {
+            let offset = index * 4;
+            *word = u32::from_be_bytes([
+                chunk[offset],
+                chunk[offset + 1],
+                chunk[offset + 2],
+                chunk[offset + 3],
+            ]);
+        }
+        for index in 16..80 {
+            words[index] =
+                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
+                    .rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        for (index, word) in words.iter().enumerate() {
+            let (function, constant) = match index {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(function)
+                .wrapping_add(e)
+                .wrapping_add(constant)
+                .wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h0 = h0.wrapping_add(a);
+        h1 = h1.wrapping_add(b);
+        h2 = h2.wrapping_add(c);
+        h3 = h3.wrapping_add(d);
+        h4 = h4.wrapping_add(e);
+    }
+    format!("{h0:08x}{h1:08x}{h2:08x}{h3:08x}{h4:08x}")
+}
+
+struct NpmResolved {
+    registry: String,
+    package: String,
+    version: String,
+    tarball: String,
+    shasum: Option<String>,
+    sha256: Option<String>,
+}
+
+fn resolve_npm_package(
+    name: &str,
+    selector: &str,
+    registry_override: Option<&str>,
+) -> Result<NpmResolved, String> {
+    let registries = match registry_override {
+        Some(registry) if !registry.trim().is_empty() => {
+            if !is_http_url(registry.trim()) {
+                return Err(format!(
+                    "npm registry is not an absolute http(s) URL: {registry:?}"
+                ));
+            }
+            vec![registry.trim().trim_end_matches('/').to_string()]
+        }
+        _ => npm_registries()?,
+    };
+    let client = h_agent_net::Client::new(h_agent_net::ClientOptions {
+        timeout: Duration::from_secs(30),
+        max_bytes: 32 << 20,
+        user_agent: concat!("h-agent/", env!("CARGO_PKG_VERSION")).to_string(),
+        ..h_agent_net::ClientOptions::default()
+    })
+    .map_err(|err| format!("create npm registry HTTP client: {err}"))?;
+    let candidates = npm_package_candidates(name);
+    let mut failures = Vec::new();
+    for registry in &registries {
+        for candidate in &candidates {
+            let url = format!(
+                "{}/{}",
+                registry.trim_end_matches('/'),
+                percent_encode_component(candidate)
+            );
+            let response = match client.get(&url) {
+                Ok(response) => response,
+                Err(error) => {
+                    failures.push(format!("{registry}: {error}"));
+                    break;
+                }
+            };
+            if response.status == 404 || response.status == 403 || response.status == 401 {
+                continue;
+            }
+            if !response.is_success() {
+                failures.push(format!(
+                    "{registry} ({candidate}): {}",
+                    response.error_summary()
+                ));
+                continue;
+            }
+            if response.truncated {
+                failures.push(format!(
+                    "{registry} ({candidate}): metadata exceeded the {} byte limit",
+                    32 << 20
+                ));
+                continue;
+            }
+            match parse_npm_manifest(&response.body, selector) {
+                Ok((version, tarball, shasum, sha256)) => {
+                    return Ok(NpmResolved {
+                        registry: registry.clone(),
+                        package: candidate.clone(),
+                        version,
+                        tarball,
+                        shasum,
+                        sha256,
+                    });
+                }
+                Err(error) => failures.push(format!("{registry} ({candidate}): {error}")),
+            }
+        }
+    }
+    let spec = if selector.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}@{selector}")
+    };
+    Err(format!(
+        "could not resolve npm package {spec:?}: {}",
+        if failures.is_empty() {
+            "package was not found in any configured npm registry".to_string()
+        } else {
+            failures.join("; ")
+        }
+    ))
+}
+
+fn download_bounded(url: &str, label: &str) -> Result<Vec<u8>, String> {
+    let client = h_agent_net::Client::new(h_agent_net::ClientOptions {
+        timeout: Duration::from_secs(120),
+        max_bytes: usize::try_from(MAX_SOURCE_BYTES).unwrap_or(usize::MAX),
+        user_agent: concat!("h-agent/", env!("CARGO_PKG_VERSION")).to_string(),
+        ..h_agent_net::ClientOptions::default()
+    })
+    .map_err(|err| format!("create HTTP client for {label}: {err}"))?;
+    let response = client
+        .get(url)
+        .map_err(|err| format!("download {label} from {url}: {err}"))?;
+    if !response.is_success() {
+        return Err(format!(
+            "download {label} from {url}: {}",
+            response.error_summary()
+        ));
+    }
+    if response.truncated || response.body.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "{label} is larger than the {MAX_SOURCE_BYTES} byte plugin import limit"
+        ));
+    }
+    Ok(response.body)
+}
+
+fn extract_archive_bytes_to_root(
+    bytes: &[u8],
+    scratch: &Path,
+    label: &str,
+) -> Result<PathBuf, String> {
+    h_agent_market::extract_to(bytes, scratch)
+        .map_err(|err| format!("cannot unpack {label}: {err}"))?;
+    let root =
+        archive_package_root(scratch).map_err(|err| format!("cannot import {label}: {err}"))?;
+    root.canonicalize()
+        .map_err(|err| format!("cannot resolve {label}: {err}"))
+}
+
+fn tail_text(value: &str, limit: usize) -> String {
+    let trimmed = value.trim();
+    if trimmed.len() <= limit {
+        return trimmed.to_string();
+    }
+    let mut start = trimmed.len() - limit;
+    while !trimmed.is_char_boundary(start) && start < trimmed.len() {
+        start += 1;
+    }
+    format!("…{}", &trimmed[start..])
+}
+
+fn clone_git_source(url: &str, reference: Option<&str>, scratch: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(scratch)
+        .map_err(|err| format!("create git clone workspace {}: {err}", scratch.display()))?;
+    let repo = scratch.join("repo");
+    let mut command = std::process::Command::new("git");
+    command.arg("clone").arg("--depth").arg("1");
+    if let Some(reference) = reference {
+        command.arg("--branch").arg(reference);
+    }
+    command
+        .arg("--")
+        .arg(url)
+        .arg(&repo)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "http:https:ssh:git");
+    let output = command
+        .output()
+        .map_err(|err| format!("run git clone {url}: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(format!(
+            "git clone {url} failed: {}",
+            tail_text(&format!("{stderr}\n{stdout}"), 800)
+        ));
+    }
+    let root = archive_package_root(scratch)
+        .map_err(|err| format!("cannot import git repository {url}: {err}"))?;
+    root.canonicalize()
+        .map_err(|err| format!("cannot resolve cloned repository {url}: {err}"))
+}
+
+fn materialize_remote_source(
+    remote: &RemoteSource,
+    scratch: &Path,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    match remote {
+        RemoteSource::Npm {
+            name,
+            selector,
+            registry,
+        } => {
+            if selector
+                .chars()
+                .any(|ch| matches!(ch, '^' | '~' | '>' | '<' | '=' | '*' | '|'))
+            {
+                return Err(format!(
+                    "npm version range {selector:?} is not supported; specify an exact version or a dist-tag such as `latest`"
+                ));
+            }
+            let resolved = resolve_npm_package(name, selector, registry.as_deref())?;
+            let bytes = download_bounded(
+                &resolved.tarball,
+                &format!("npm package {}@{}", resolved.package, resolved.version),
+            )?;
+            if let Some(expected) = resolved.shasum.as_deref() {
+                let actual = sha1_hex(&bytes);
+                if !actual.eq_ignore_ascii_case(expected) {
+                    return Err(format!(
+                        "npm tarball {}@{} failed SHA-1 verification: expected {expected}, got {actual} (registry {})",
+                        resolved.package, resolved.version, resolved.registry
+                    ));
+                }
+            }
+            if let Some(expected) = resolved.sha256.as_deref() {
+                let actual = h_agent_market::sha256_hex(&bytes);
+                if !actual.eq_ignore_ascii_case(expected) {
+                    return Err(format!(
+                        "npm tarball {}@{} failed SHA-256 integrity verification: expected {expected}, got {actual} (registry {})",
+                        resolved.package, resolved.version, resolved.registry
+                    ));
+                }
+            }
+            extract_archive_bytes_to_root(&bytes, scratch, raw)
+        }
+        RemoteSource::Archive { url } => {
+            let bytes = download_bounded(url, raw)?;
+            extract_archive_bytes_to_root(&bytes, scratch, raw)
+        }
+        RemoteSource::Git { url, reference } => {
+            clone_git_source(url, reference.as_deref(), scratch)
+        }
+    }
+}
+
 fn prepare_import_source(
     options: &ImportOptions,
 ) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
+    let raw_source = options.source.to_string_lossy().trim().to_string();
+    let looks_remote = !options.source.exists()
+        && !raw_source.starts_with("./")
+        && !raw_source.starts_with("../")
+        && !raw_source.starts_with(".\\")
+        && !raw_source.starts_with("..\\")
+        && !raw_source.starts_with('/')
+        && !raw_source.starts_with('\\')
+        && !raw_source
+            .as_bytes()
+            .get(1)
+            .map(|byte| *byte == b':')
+            .unwrap_or(false);
+    if looks_remote {
+        if let Some(remote) = remote_source_from_spec(&raw_source) {
+            let recorded = PathBuf::from(&raw_source);
+            let scratch = options.data_dir.join(format!(
+                ".import-source-{}-{}.tmp",
+                std::process::id(),
+                nanos()
+            ));
+            let prepared = materialize_remote_source(&remote, &scratch, &raw_source);
+            let root = match prepared {
+                Ok(root) => root,
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&scratch);
+                    return Err(err);
+                }
+            };
+            let root = match root.canonicalize() {
+                Ok(root) => root,
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&scratch);
+                    return Err(format!(
+                        "cannot resolve downloaded plugin {}: {err}",
+                        raw_source
+                    ));
+                }
+            };
+            return Ok((root, recorded, Some(scratch)));
+        }
+    }
     let source = options
         .source
         .canonicalize()
@@ -923,6 +1630,9 @@ fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String
     let bundle_path = client_dir.join("h-agent-dsh-bundle.js");
     fs::write(&bundle_path, &bytes)
         .map_err(|err| format!("write {}: {err}", bundle_path.display()))?;
+    if mode == "esm" {
+        rewrite_dsh_esm_assets(&client_dir, &client.package_name)?;
+    }
     let package_literal = serde_json::to_string(&client.package_name)
         .map_err(|err| format!("serialize DSH package name: {err}"))?;
     let mode_literal =
@@ -932,6 +1642,808 @@ fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String
         .replace("__HA_DSH_BUNDLE_MODE__", &mode_literal);
     let adapter = client_dir.join("h-agent-dsh-client.js");
     fs::write(&adapter, script).map_err(|err| format!("write {}: {err}", adapter.display()))
+}
+
+// ---- native ESM client bundles -------------------------------------------
+//
+// DSH's own loader bundles use `window.__ModuleLoader__` and receive a
+// `require` function, so bare package names resolve through the adapter's
+// module table. A plain browser ES module cannot do that: `import ... from
+// "react"` asks the browser to fetch `/react`. For ESM bundles we rewrite every
+// bare static/dynamic import specifier to a generated shim module that reads
+// the same adapter module table at runtime. Relative chunks and assets stay
+// untouched and keep resolving through their original paths.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JsTokenKind {
+    Ident,
+    String,
+    Template,
+    Punct,
+    Regex,
+}
+
+#[derive(Clone, Copy)]
+struct JsToken {
+    kind: JsTokenKind,
+    start: usize,
+    end: usize,
+}
+
+fn js_word_allows_regex(word: &str) -> bool {
+    matches!(
+        word,
+        "return"
+            | "throw"
+            | "case"
+            | "delete"
+            | "void"
+            | "typeof"
+            | "instanceof"
+            | "in"
+            | "of"
+            | "new"
+            | "yield"
+            | "await"
+            | "else"
+            | "do"
+    )
+}
+
+fn js_tokens(source: &str) -> Vec<JsToken> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut tokens = Vec::new();
+    let mut index = 0usize;
+    while index < len {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && index + 1 < len && bytes[index + 1] == b'/' {
+            index += 2;
+            while index < len && bytes[index] != b'\n' && bytes[index] != b'\r' {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && index + 1 < len && bytes[index + 1] == b'*' {
+            index += 2;
+            while index + 1 < len && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(len);
+            continue;
+        }
+        let start = index;
+        if byte == b'\'' || byte == b'"' {
+            index += 1;
+            while index < len {
+                if bytes[index] == b'\\' {
+                    index = (index + 2).min(len);
+                    continue;
+                }
+                if bytes[index] == byte {
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            tokens.push(JsToken {
+                kind: JsTokenKind::String,
+                start,
+                end: index,
+            });
+            continue;
+        }
+        if byte == b'`' {
+            index += 1;
+            while index < len {
+                if bytes[index] == b'\\' {
+                    index = (index + 2).min(len);
+                    continue;
+                }
+                if bytes[index] == b'`' {
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            tokens.push(JsToken {
+                kind: JsTokenKind::Template,
+                start,
+                end: index,
+            });
+            continue;
+        }
+        if byte == b'/' {
+            let regex_allowed = match tokens.last() {
+                None => true,
+                Some(previous) => match previous.kind {
+                    JsTokenKind::Ident => {
+                        js_word_allows_regex(&source[previous.start..previous.end])
+                    }
+                    JsTokenKind::String | JsTokenKind::Template | JsTokenKind::Regex => false,
+                    JsTokenKind::Punct => !matches!(
+                        &source[previous.start..previous.end],
+                        ")" | "]" | "++" | "--" | "."
+                    ),
+                },
+            };
+            if regex_allowed {
+                index += 1;
+                let mut in_class = false;
+                while index < len {
+                    let current = bytes[index];
+                    if current == b'\\' {
+                        index = (index + 2).min(len);
+                        continue;
+                    }
+                    if current == b'[' {
+                        in_class = true;
+                    } else if current == b']' {
+                        in_class = false;
+                    } else if current == b'/' && !in_class {
+                        index += 1;
+                        while index < len
+                            && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+                        {
+                            index += 1;
+                        }
+                        break;
+                    } else if current == b'\n' || current == b'\r' {
+                        break;
+                    }
+                    index += 1;
+                }
+                tokens.push(JsToken {
+                    kind: JsTokenKind::Regex,
+                    start,
+                    end: index,
+                });
+                continue;
+            }
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' || byte >= 0x80 {
+            index += 1;
+            while index < len {
+                let current = bytes[index];
+                if current.is_ascii_alphanumeric()
+                    || current == b'_'
+                    || current == b'$'
+                    || current >= 0x80
+                {
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            tokens.push(JsToken {
+                kind: JsTokenKind::Ident,
+                start,
+                end: index,
+            });
+            continue;
+        }
+        let width = source[index..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        index += width;
+        tokens.push(JsToken {
+            kind: JsTokenKind::Punct,
+            start,
+            end: index,
+        });
+    }
+    tokens
+}
+
+fn js_string_value(source: &str, token: &JsToken) -> Option<String> {
+    if token.kind != JsTokenKind::String || token.end <= token.start + 1 {
+        return None;
+    }
+    let inner = source.get(token.start + 1..token.end - 1)?;
+    Some(
+        inner
+            .replace("\\/", "/")
+            .replace("\\\"", "\"")
+            .replace("\\'", "'"),
+    )
+}
+
+fn is_bare_esm_specifier(specifier: &str) -> bool {
+    let value = specifier.trim();
+    if value.is_empty() || value.starts_with('.') || value.starts_with('/') {
+        return false;
+    }
+    if value.starts_with("data:") || value.starts_with("blob:") || value.contains("://") {
+        return false;
+    }
+    true
+}
+
+fn esm_shim_file_name(specifier: &str) -> String {
+    let mut name = String::from("m-");
+    for byte in specifier.as_bytes() {
+        use std::fmt::Write as _;
+        let _ = write!(name, "{byte:02x}");
+    }
+    name.push_str(".mjs");
+    name
+}
+
+fn esm_shim_relative(from_relative: &str, specifier: &str) -> String {
+    let depth = Path::new(from_relative)
+        .parent()
+        .map(|parent| {
+            parent
+                .components()
+                .filter(|component| matches!(component, Component::Normal(_)))
+                .count()
+        })
+        .unwrap_or(0);
+    let mut path = String::new();
+    if depth == 0 {
+        path.push_str("./");
+    } else {
+        for _ in 0..depth {
+            path.push_str("../");
+        }
+    }
+    path.push_str("h-agent-dsh-shims/");
+    path.push_str(&esm_shim_file_name(specifier));
+    path
+}
+
+fn react_namespace_exports(specifier: &str) -> &'static [&'static str] {
+    match specifier {
+        "react" => &[
+            "Children",
+            "Component",
+            "Fragment",
+            "Profiler",
+            "PureComponent",
+            "StrictMode",
+            "Suspense",
+            "act",
+            "cloneElement",
+            "createContext",
+            "createElement",
+            "createFactory",
+            "createRef",
+            "forwardRef",
+            "isValidElement",
+            "lazy",
+            "memo",
+            "startTransition",
+            "use",
+            "useActionState",
+            "useCallback",
+            "useContext",
+            "useDebugValue",
+            "useDeferredValue",
+            "useEffect",
+            "useId",
+            "useImperativeHandle",
+            "useInsertionEffect",
+            "useLayoutEffect",
+            "useMemo",
+            "useOptimistic",
+            "useReducer",
+            "useRef",
+            "useState",
+            "useSyncExternalStore",
+            "useTransition",
+            "version",
+        ],
+        "react/jsx-runtime" | "react/jsx-dev-runtime" => {
+            &["Fragment", "jsx", "jsxs", "jsxDEV", "createElement"]
+        }
+        "react-dom" => &[
+            "createPortal",
+            "findDOMNode",
+            "flushSync",
+            "render",
+            "unmountComponentAtNode",
+            "unstable_batchedUpdates",
+            "version",
+        ],
+        "react-dom/client" => &["createRoot", "hydrateRoot"],
+        _ => &[],
+    }
+}
+
+type EsmRequests = BTreeMap<String, BTreeSet<String>>;
+
+fn remember_esm_request(requests: &mut EsmRequests, specifier: &str, name: &str) {
+    requests
+        .entry(specifier.to_string())
+        .or_default()
+        .insert(name.to_string());
+}
+
+fn remember_namespace_exports(requests: &mut EsmRequests, specifier: &str) {
+    for name in react_namespace_exports(specifier) {
+        remember_esm_request(requests, specifier, name);
+    }
+}
+
+fn collect_import_clause_names(
+    source: &str,
+    tokens: &[JsToken],
+    start: usize,
+    end: usize,
+    requests: &mut EsmRequests,
+    specifier: &str,
+) {
+    let mut in_braces = false;
+    let mut expect_name = false;
+    let mut seen_alias = false;
+    let mut default_seen = false;
+    let mut namespace = false;
+    let mut namespace_as = false;
+    let mut index = start;
+    while index < end {
+        let token = tokens[index];
+        let text = &source[token.start..token.end];
+        if token.kind == JsTokenKind::Punct && text == "{" {
+            in_braces = true;
+            expect_name = true;
+            seen_alias = false;
+        } else if token.kind == JsTokenKind::Punct && text == "}" {
+            in_braces = false;
+        } else if namespace && !in_braces {
+            // `* as ns`: skip `as` and the namespace binding so it is not
+            // mistaken for a default import.
+            if token.kind == JsTokenKind::Ident && text == "as" {
+                namespace_as = true;
+            } else if namespace_as {
+                namespace_as = false;
+            }
+        } else if in_braces {
+            if token.kind == JsTokenKind::Punct && text == "," {
+                expect_name = true;
+                seen_alias = false;
+            } else if token.kind == JsTokenKind::Ident {
+                if text == "as" {
+                    seen_alias = true;
+                } else if text == "type" && expect_name {
+                    // Type-only import specifier; browsers never see one in a
+                    // built bundle, but skipping it keeps the parser harmless.
+                } else if expect_name && !seen_alias {
+                    remember_esm_request(requests, specifier, text);
+                    expect_name = false;
+                }
+            } else if token.kind == JsTokenKind::String && expect_name {
+                if let Some(name) = js_string_value(source, &token) {
+                    remember_esm_request(requests, specifier, &name);
+                }
+                expect_name = false;
+            }
+        } else if token.kind == JsTokenKind::Punct && text == "*" {
+            namespace = true;
+        } else if token.kind == JsTokenKind::Ident {
+            if text == "from" {
+                break;
+            }
+            if !default_seen && text != "as" {
+                remember_esm_request(requests, specifier, "default");
+                default_seen = true;
+            }
+        }
+        index += 1;
+    }
+    if namespace {
+        remember_namespace_exports(requests, specifier);
+    }
+}
+
+fn collect_export_clause_names(
+    source: &str,
+    tokens: &[JsToken],
+    start: usize,
+    end: usize,
+    requests: &mut EsmRequests,
+    specifier: &str,
+) {
+    let mut expect_name = false;
+    let mut seen_alias = false;
+    let mut index = start;
+    while index < end {
+        let token = tokens[index];
+        let text = &source[token.start..token.end];
+        if token.kind == JsTokenKind::Punct && (text == "{" || text == ",") {
+            expect_name = true;
+            seen_alias = false;
+        } else if token.kind == JsTokenKind::Ident {
+            if text == "as" {
+                seen_alias = true;
+            } else if expect_name && !seen_alias {
+                remember_esm_request(requests, specifier, text);
+                expect_name = false;
+            }
+        } else if token.kind == JsTokenKind::String && expect_name {
+            if let Some(name) = js_string_value(source, &token) {
+                remember_esm_request(requests, specifier, &name);
+            }
+            expect_name = false;
+        }
+        index += 1;
+    }
+}
+
+fn collect_esm_namespace_uses(source: &str, tokens: &[JsToken], requests: &mut EsmRequests) {
+    // `import * as ns from 'pkg'` followed by `ns.Component` needs
+    // `Component` to exist as a named export in the generated ESM shim,
+    // otherwise the browser refuses to link the shim before any code runs.
+    // Record the concrete member names the file actually touches.
+    let mut namespaces: Vec<(String, String)> = Vec::new();
+    let mut index = 0usize;
+    while index + 5 < tokens.len() {
+        let token = tokens[index];
+        if token.kind != JsTokenKind::Ident || &source[token.start..token.end] != "import" {
+            index += 1;
+            continue;
+        }
+        let star = tokens[index + 1];
+        let kw_as = tokens[index + 2];
+        let binding = tokens[index + 3];
+        let from = tokens[index + 4];
+        let spec = tokens[index + 5];
+        if star.kind == JsTokenKind::Punct
+            && &source[star.start..star.end] == "*"
+            && kw_as.kind == JsTokenKind::Ident
+            && &source[kw_as.start..kw_as.end] == "as"
+            && binding.kind == JsTokenKind::Ident
+            && from.kind == JsTokenKind::Ident
+            && &source[from.start..from.end] == "from"
+            && spec.kind == JsTokenKind::String
+        {
+            if let Some(specifier) = js_string_value(source, &spec) {
+                if is_bare_esm_specifier(&specifier) {
+                    namespaces.push((source[binding.start..binding.end].to_string(), specifier));
+                }
+            }
+        }
+        index += 1;
+    }
+    if namespaces.is_empty() {
+        return;
+    }
+    let mut index = 0usize;
+    while index + 2 < tokens.len() {
+        let token = tokens[index];
+        if token.kind != JsTokenKind::Ident {
+            index += 1;
+            continue;
+        }
+        let name = &source[token.start..token.end];
+        let Some((_, specifier)) = namespaces.iter().find(|(binding, _)| binding == name) else {
+            index += 1;
+            continue;
+        };
+        let dot = tokens[index + 1];
+        let property = tokens[index + 2];
+        if dot.kind == JsTokenKind::Punct && &source[dot.start..dot.end] == "." {
+            if property.kind == JsTokenKind::Ident {
+                remember_esm_request(requests, specifier, &source[property.start..property.end]);
+            }
+        } else if dot.kind == JsTokenKind::Punct
+            && &source[dot.start..dot.end] == "["
+            && property.kind == JsTokenKind::String
+        {
+            if let Some(property_name) = js_string_value(source, &property) {
+                remember_esm_request(requests, specifier, &property_name);
+            }
+        }
+        index += 1;
+    }
+}
+
+fn rewrite_esm_source(source: &str, from_relative: &str, requests: &mut EsmRequests) -> String {
+    let tokens = js_tokens(source);
+    collect_esm_namespace_uses(source, &tokens, requests);
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let token = tokens[index];
+        if token.kind != JsTokenKind::Ident {
+            index += 1;
+            continue;
+        }
+        let word = &source[token.start..token.end];
+        if word == "import" {
+            let previous_is_dot = index > 0
+                && tokens[index - 1].kind == JsTokenKind::Punct
+                && &source[tokens[index - 1].start..tokens[index - 1].end] == ".";
+            if previous_is_dot {
+                index += 1;
+                continue;
+            }
+            let Some(next) = tokens.get(index + 1).copied() else {
+                index += 1;
+                continue;
+            };
+            let next_text = &source[next.start..next.end];
+            if next.kind == JsTokenKind::String {
+                if let Some(specifier) = js_string_value(source, &next) {
+                    if is_bare_esm_specifier(&specifier) {
+                        remember_esm_request(requests, &specifier, "default");
+                        replacements.push((
+                            next.start,
+                            next.end,
+                            format!("\"{}\"", esm_shim_relative(from_relative, &specifier)),
+                        ));
+                    }
+                }
+                index += 1;
+                continue;
+            }
+            if next.kind == JsTokenKind::Punct && next_text == "(" {
+                if let Some(spec) = tokens.get(index + 2).copied() {
+                    if spec.kind == JsTokenKind::String {
+                        if let Some(specifier) = js_string_value(source, &spec) {
+                            if is_bare_esm_specifier(&specifier) {
+                                remember_esm_request(requests, &specifier, "default");
+                                replacements.push((
+                                    spec.start,
+                                    spec.end,
+                                    format!("\"{}\"", esm_shim_relative(from_relative, &specifier)),
+                                ));
+                            }
+                        }
+                    }
+                }
+                index += 1;
+                continue;
+            }
+            if next.kind == JsTokenKind::Punct && next_text == "." {
+                index += 1;
+                continue;
+            }
+            // Static import declaration: find `from "<spec>"`.
+            let mut cursor = index + 1;
+            while cursor + 1 < tokens.len() {
+                let candidate = tokens[cursor];
+                let candidate_text = &source[candidate.start..candidate.end];
+                if candidate.kind == JsTokenKind::Punct && candidate_text == ";" {
+                    break;
+                }
+                if candidate.kind == JsTokenKind::Ident && candidate_text == "from" {
+                    let spec_token = tokens[cursor + 1];
+                    if spec_token.kind == JsTokenKind::String {
+                        if let Some(specifier) = js_string_value(source, &spec_token) {
+                            if is_bare_esm_specifier(&specifier) {
+                                collect_import_clause_names(
+                                    source,
+                                    &tokens,
+                                    index + 1,
+                                    cursor,
+                                    requests,
+                                    &specifier,
+                                );
+                                replacements.push((
+                                    spec_token.start,
+                                    spec_token.end,
+                                    format!("\"{}\"", esm_shim_relative(from_relative, &specifier)),
+                                ));
+                            }
+                        }
+                        index = cursor + 1;
+                        break;
+                    }
+                }
+                cursor += 1;
+            }
+            if cursor + 1 >= tokens.len() {
+                index += 1;
+            } else {
+                index = index.max(cursor + 1);
+            }
+            continue;
+        }
+        if word == "export" {
+            let Some(next) = tokens.get(index + 1).copied() else {
+                break;
+            };
+            let next_text = &source[next.start..next.end];
+            if next.kind == JsTokenKind::Punct && next_text == "{" {
+                // `export { a as b } from "spec"`.
+                let mut cursor = index + 2;
+                let mut close = None;
+                while cursor < tokens.len() {
+                    let token = tokens[cursor];
+                    let text = &source[token.start..token.end];
+                    if token.kind == JsTokenKind::Punct && text == "}" {
+                        close = Some(cursor);
+                        break;
+                    }
+                    cursor += 1;
+                }
+                if let Some(close_index) = close {
+                    if close_index + 2 < tokens.len() {
+                        let from_token = tokens[close_index + 1];
+                        let spec_token = tokens[close_index + 2];
+                        if from_token.kind == JsTokenKind::Ident
+                            && &source[from_token.start..from_token.end] == "from"
+                            && spec_token.kind == JsTokenKind::String
+                        {
+                            if let Some(specifier) = js_string_value(source, &spec_token) {
+                                if is_bare_esm_specifier(&specifier) {
+                                    collect_export_clause_names(
+                                        source,
+                                        &tokens,
+                                        index + 1,
+                                        close_index + 1,
+                                        requests,
+                                        &specifier,
+                                    );
+                                    replacements.push((
+                                        spec_token.start,
+                                        spec_token.end,
+                                        format!(
+                                            "\"{}\"",
+                                            esm_shim_relative(from_relative, &specifier)
+                                        ),
+                                    ));
+                                }
+                            }
+                            index = close_index + 2;
+                            continue;
+                        }
+                    }
+                    index = close_index + 1;
+                    continue;
+                }
+            } else if next.kind == JsTokenKind::Punct && next_text == "*" {
+                let mut cursor = index + 2;
+                if cursor < tokens.len()
+                    && tokens[cursor].kind == JsTokenKind::Ident
+                    && &source[tokens[cursor].start..tokens[cursor].end] == "as"
+                {
+                    cursor += 1;
+                    if cursor < tokens.len() {
+                        cursor += 1;
+                    }
+                }
+                if cursor + 1 < tokens.len()
+                    && tokens[cursor].kind == JsTokenKind::Ident
+                    && &source[tokens[cursor].start..tokens[cursor].end] == "from"
+                    && tokens[cursor + 1].kind == JsTokenKind::String
+                {
+                    let spec_token = tokens[cursor + 1];
+                    if let Some(specifier) = js_string_value(source, &spec_token) {
+                        if is_bare_esm_specifier(&specifier) {
+                            remember_namespace_exports(requests, &specifier);
+                            replacements.push((
+                                spec_token.start,
+                                spec_token.end,
+                                format!("\"{}\"", esm_shim_relative(from_relative, &specifier)),
+                            ));
+                        }
+                    }
+                    index = cursor + 1;
+                    continue;
+                }
+            }
+            index += 1;
+            continue;
+        }
+        index += 1;
+    }
+    if replacements.is_empty() {
+        return source.to_string();
+    }
+    replacements.sort_by_key(|(start, _, _)| *start);
+    let mut output = String::with_capacity(source.len() + 64);
+    let mut cursor = 0usize;
+    for (start, end, replacement) in replacements {
+        if start < cursor || end > source.len() {
+            continue;
+        }
+        output.push_str(&source[cursor..start]);
+        output.push_str(&replacement);
+        cursor = end;
+    }
+    output.push_str(&source[cursor..]);
+    output
+}
+
+fn collect_esm_asset_files(directory: &Path) -> Vec<String> {
+    fn walk(root: &Path, current: &Path, files: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(current) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                if entry.file_name().to_string_lossy() == "h-agent-dsh-shims" {
+                    continue;
+                }
+                walk(root, &path, files);
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if extension != "js" && extension != "mjs" {
+                continue;
+            }
+            if let Ok(relative) = path.strip_prefix(root) {
+                files.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(directory, directory, &mut files);
+    files.sort();
+    files
+}
+
+fn rewrite_dsh_esm_assets(client_dir: &Path, package_name: &str) -> Result<(), String> {
+    let mut requests: EsmRequests = BTreeMap::new();
+    for relative in collect_esm_asset_files(client_dir) {
+        let path = client_dir.join(&relative);
+        let bytes = fs::read(&path)
+            .map_err(|err| format!("read DSH client asset {}: {err}", path.display()))?;
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let rewritten = rewrite_esm_source(&text, &relative, &mut requests);
+        if rewritten != text {
+            fs::write(&path, rewritten)
+                .map_err(|err| format!("write {}: {err}", path.display()))?;
+        }
+    }
+    if requests.is_empty() {
+        return Ok(());
+    }
+    let shim_dir = client_dir.join("h-agent-dsh-shims");
+    fs::create_dir_all(&shim_dir).map_err(|err| format!("create {}: {err}", shim_dir.display()))?;
+    let package_literal = serde_json::to_string(package_name)
+        .map_err(|err| format!("serialize DSH package name: {err}"))?;
+    for (specifier, names) in requests {
+        let spec_literal = serde_json::to_string(&specifier)
+            .map_err(|err| format!("serialize module specifier: {err}"))?;
+        let mut script = String::new();
+        script.push_str(
+            "// Generated by h-agent plugin import for a native ESM DSH client bundle.\n",
+        );
+        script.push_str("const __registry = globalThis.__H_AGENT_DSH_ESM_MODULES__;\n");
+        script.push_str("const __resolve = __registry && typeof __registry.get === 'function' ? __registry.get(");
+        script.push_str(&package_literal);
+        script.push_str(") : undefined;\n");
+        script.push_str("const __mod = (typeof __resolve === 'function' ? __resolve(");
+        script.push_str(&spec_literal);
+        script.push_str(") : undefined) || {};\n");
+        let mut counter = 0usize;
+        for name in names {
+            if name == "default" {
+                continue;
+            }
+            let key_literal = serde_json::to_string(&name)
+                .map_err(|err| format!("serialize module export name: {err}"))?;
+            let alias = format!("__ha_export_{counter}");
+            counter += 1;
+            script.push_str(&format!("const {alias} = __mod[{key_literal}];\n"));
+            script.push_str(&format!("export {{ {alias} as {name} }};\n"));
+        }
+        script.push_str("export default __mod.default !== undefined ? __mod.default : __mod;\n");
+        let path = shim_dir.join(esm_shim_file_name(&specifier));
+        fs::write(&path, script).map_err(|err| format!("write {}: {err}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Make the Cordis compatibility packages resolvable without overwriting a
@@ -2781,35 +4293,6 @@ fn exports_subpath_entry(exports: &Value, subpath: &str) -> Option<String> {
     exports_entry(target)
 }
 
-fn dsh_client_has_bare_esm_imports(source: &str) -> bool {
-    // Only used when the file is not a lazy-CJS DSH bundle. Minified ESM is
-    // usually one line, so scan the whole text for static import/export-from
-    // specifiers rather than depending on line layout.
-    let mut rest = source;
-    while let Some(position) = rest.find(" from ") {
-        rest = &rest[position + 6..];
-        let trimmed = rest.trim_start();
-        let Some(quote) = trimmed.chars().next().filter(|c| *c == '\'' || *c == '"') else {
-            continue;
-        };
-        let after = &trimmed[quote.len_utf8()..];
-        let Some(end) = after.find(quote) else {
-            continue;
-        };
-        let specifier = after[..end].trim();
-        if !specifier.is_empty()
-            && !specifier.starts_with('.')
-            && !specifier.starts_with('/')
-            && !specifier.starts_with("node:")
-            && (specifier.contains('/') || specifier.starts_with('@'))
-        {
-            return true;
-        }
-        rest = &after[end + quote.len_utf8()..];
-    }
-    false
-}
-
 fn collect_dsh_client_sidecars(source: &Path, bundle: &Path, plan: &mut Plan) -> Vec<String> {
     const MAX_SIDECARS: usize = 512;
     const MAX_SIDECAR_BYTES: u64 = 32 << 20;
@@ -2986,14 +4469,6 @@ fn resolve_dsh_client_bundle(
                 crate::periphery::ui_plugins::MAX_ASSET_BYTES
             ));
             return Ok(None);
-        }
-    }
-    if let Ok(text) = fs::read_to_string(&canonical) {
-        if !text.contains("__ModuleLoader__") && dsh_client_has_bare_esm_imports(&text) {
-            plan.partial = true;
-            plan.warnings.push(format!(
-                "DSH client bundle {relative:?} is an ES module with bare imports; H-Agent loads DSH bundles in the lazy-CJS window.__ModuleLoader__ format, so the browser build needs to be rebundled by the DSH client preset"
-            ));
         }
     }
     let sidecars = collect_dsh_client_sidecars(source, &canonical, plan);
@@ -4121,6 +5596,13 @@ pub(crate) fn recorded_source(plugin_dir: &Path) -> Option<PathBuf> {
     read_record(plugin_dir).map(|record| PathBuf::from(record.source_path))
 }
 
+/// Whether a recorded source can be passed back to [`import_plugin`]: a
+/// local directory/archive or a remote npm/git/URL plugin spec.
+pub(crate) fn is_supported_recorded_source(source: &Path) -> bool {
+    is_supported_import_source(source)
+        || remote_source_from_spec(&source.to_string_lossy()).is_some()
+}
+
 fn read_json_file(path: &Path) -> Result<Option<Value>, String> {
     match fs::read(path) {
         Ok(bytes) => {
@@ -5151,8 +6633,8 @@ mod tests {
         assert_eq!(entries[0]["disabled"], "!!js ctx.feature");
         let _ = fs::remove_dir_all(&root);
 
-        // ESM client builds that still carry bare imports cannot run in the
-        // browser loader; importing stays possible but must be reported.
+        // ESM client builds with bare imports are rewritten to generated shims
+        // backed by the adapter's module table, so import succeeds fully.
         let root = scratch("dsh-client-esm-bare");
         let source = root.join("source");
         write(
@@ -5165,15 +6647,15 @@ mod tests {
             "import { jsx } from 'react/jsx-runtime';\nexport function apply() {}\n",
         );
         let report = import_plugin(&options(&source, &root)).expect("esm client import");
-        assert!(report.partial, "bare ESM imports should flag partial");
         assert!(
-            report
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("bare imports")),
-            "warnings: {:?}",
+            !report.partial,
+            "bare ESM imports should be bridged: {:?}",
             report.warnings
         );
+        let client_dir = root.join("plugins").join(&report.name).join("client");
+        let bundle = fs::read_to_string(client_dir.join("h-agent-dsh-bundle.js")).expect("bundle");
+        assert!(bundle.contains("./h-agent-dsh-shims/"), "bundle: {bundle}");
+        assert!(client_dir.join("h-agent-dsh-shims").is_dir());
         let _ = fs::remove_dir_all(&root);
 
         // A web client declaration without a resolvable bundle is partial.
@@ -5199,5 +6681,64 @@ mod tests {
             report.warnings
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_specs_and_esm_namespace_rewriter_cover_bridge_boundaries() {
+        match remote_source_from_spec(
+            "npm:@acme/plugin@1.2.3?registry=https%3A%2F%2Fregistry.example.com",
+        ) {
+            Some(RemoteSource::Npm {
+                name,
+                selector,
+                registry,
+            }) => {
+                assert_eq!(name, "@acme/plugin");
+                assert_eq!(selector, "1.2.3");
+                assert_eq!(registry.as_deref(), Some("https://registry.example.com"));
+            }
+            other => panic!("unexpected npm parse: {other:?}"),
+        }
+        match remote_source_from_spec("github:acme/plugin#v2") {
+            Some(RemoteSource::Git { url, reference }) => {
+                assert_eq!(url, "https://github.com/acme/plugin.git");
+                assert_eq!(reference.as_deref(), Some("v2"));
+            }
+            other => panic!("unexpected git parse: {other:?}"),
+        }
+        match remote_source_from_spec("https://example.com/plugin.tgz?download=1") {
+            Some(RemoteSource::Archive { url }) => {
+                assert_eq!(url, "https://example.com/plugin.tgz?download=1");
+            }
+            other => panic!("unexpected archive parse: {other:?}"),
+        }
+        assert!(matches!(
+            remote_source_from_spec("demo-pkg@latest"),
+            Some(RemoteSource::Npm { .. })
+        ));
+        assert!(remote_source_from_spec("./local-plugin").is_none());
+        assert!(remote_source_from_spec("C:/local-plugin").is_none());
+        assert!(is_supported_recorded_source(Path::new("npm:demo-pkg")));
+        assert!(!is_supported_recorded_source(Path::new("relative/local")));
+
+        let mut requests = EsmRequests::new();
+        let rewritten = rewrite_esm_source(
+            "import * as UI from '@acme/ui';\nimport * as React from 'react';\nconst a = UI.Button;\nconst b = React.createElement;\nconst c = UI['Panel'];\n",
+            "chunks/main.js",
+            &mut requests,
+        );
+        assert!(rewritten.contains("../h-agent-dsh-shims/"));
+        let ui_names: Vec<_> = requests
+            .get("@acme/ui")
+            .expect("ui names")
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(ui_names, vec!["Button".to_string(), "Panel".to_string()]);
+        assert!(requests.get("@acme/ui").expect("ui names").len() == 2);
+        assert!(requests
+            .get("react")
+            .expect("react names")
+            .contains("createElement"));
     }
 }

@@ -1383,16 +1383,21 @@ fn imported_dsh_client_esm_bundle_mounts_and_unmounts() {
     write(&source.join("lib/index.js"), "export function apply() {}\n");
     write(
         &source.join("lib/chunk.js"),
-        "export const accent = 'rgb(7,8,9)';\n",
+        "import { jsx } from 'react/jsx-runtime';\nexport const accent = 'rgb(7,8,9)';\nexport const tag = typeof jsx === 'function' ? 'ok' : 'bad';\n",
     );
     write(&source.join("lib/assets/icon.svg"), "<svg></svg>\n");
     write(
         &source.join("lib/client.js"),
-        r#"import { accent } from './chunk.js';
+        r#"import * as ReactNS from 'react';
+import { useState } from 'react';
+import { accent, tag } from './chunk.js';
 export const meta = () => ({
   stylesheets: { "esm.css": { text: () => `.esm-widget{color:${accent}}` } },
 });
 export async function apply(ctx) {
+  if (typeof useState !== 'function' || typeof ReactNS.createElement !== 'function' || tag !== 'ok') {
+    throw new Error(`bare ESM shims did not resolve: useState=${typeof useState} createElement=${typeof ReactNS.createElement} tag=${tag}`);
+  }
   ctx.slots.register({ name: "conversation.input.right", id: "esm-composer" }, () => null);
   ctx.slots.register({ name: "sidebar", id: "shell" }, () => null);
   ctx.slots.register({ name: "sidebar.panel.icon", id: "panel-icon" }, () => null);
@@ -1452,9 +1457,13 @@ export async function apply(ctx) {
   if (!rowToggle.ok || rowToggle.value.application !== "applied") {
     throw new Error("setPluginEnabled bridge failed: " + JSON.stringify(rowToggle));
   }
-  const inspectedRefused = await remote.pluginManager.inspect("some-npm-package");
+  const inspectedRefused = await remote.pluginManager.inspect("");
   if (!inspectedRefused.ok || inspectedRefused.value.status !== "refused" || inspectedRefused.value.problem !== "unknown") {
-    throw new Error("inspect should refuse non-path specs: " + JSON.stringify(inspectedRefused));
+    throw new Error("inspect should refuse empty specs: " + JSON.stringify(inspectedRefused));
+  }
+  const inspectedNpm = await remote.pluginManager.inspect("demo-pkg");
+  if (!inspectedNpm.ok || inspectedNpm.value.status !== "accepted" || inspectedNpm.value.kind !== "registry") {
+    throw new Error("inspect npm spec bridge failed: " + JSON.stringify(inspectedNpm));
   }
   const inspected = await remote.pluginManager.inspect("C:/src/demo");
   if (!inspected.ok || inspected.value.status !== "accepted" || inspected.value.name !== "imported-demo" || inspected.value.kind !== "path" || inspected.value.version !== "1.2.3") {
@@ -1465,19 +1474,30 @@ export async function apply(ctx) {
     throw new Error("installBundle local path bridge failed: " + JSON.stringify(installed));
   }
   const registryInstall = await remote.pluginManager.installBundle("demo-pkg", {});
-  if (!registryInstall.ok || registryInstall.value.application !== "failed" || registryInstall.value.stage !== "install") {
-    throw new Error("installBundle should fail visibly for registry specs: " + JSON.stringify(registryInstall));
+  if (!registryInstall.ok || registryInstall.value.application !== "applied" || registryInstall.value.bundle !== "imported-demo") {
+    throw new Error("installBundle npm spec bridge failed: " + JSON.stringify(registryInstall));
+  }
+  const invalidInstall = await remote.pluginManager.installBundle("", {});
+  if (!invalidInstall.ok || invalidInstall.value.application !== "failed" || invalidInstall.value.stage !== "install") {
+    throw new Error("installBundle should fail visibly for empty specs: " + JSON.stringify(invalidInstall));
   }
   const updated = await remote.pluginManager.updateBundle("dsh-ui", "1.2.0", { requestId: "req-2" });
   if (!updated.ok || updated.value.step !== "install" || updated.value.result.application !== "applied" || updated.value.result.version !== "1.2.0") {
     throw new Error("updateBundle bridge failed: " + JSON.stringify(updated));
   }
+  const importCalls = (globalThis.__probeFetchCalls || []).filter((call) => call.url === "/api/plugins/import").map((call) => ({ method: call.method, body: call.body || "", ...JSON.parse(call.body || "{}") }));
+  if (!importCalls.some((call) => call.path === "demo-pkg")) {
+    throw new Error("npm install did not pass the package spec to H-Agent: " + JSON.stringify(importCalls));
+  }
+  if (!importCalls.some((call) => call.path === "dsh-ui@1.2.0" && call.name === "dsh-ui" && call.force === true)) {
+    throw new Error("pinned update did not import the target version: " + JSON.stringify(importCalls));
+  }
   const registries = await remote.pluginManager.registries();
-  if (!registries.ok || registries.value.registry !== null || !Array.isArray(registries.value.fallbackRegistries)) {
+  if (!registries.ok || typeof registries.value.registry !== "string" || !Array.isArray(registries.value.fallbackRegistries)) {
     throw new Error("registries bridge failed: " + JSON.stringify(registries));
   }
   const versions = await remote.pluginManager.listVersions("dsh-ui", {});
-  if (!versions.ok || versions.value.status !== "refused") {
+  if (!versions.ok || versions.value.status !== "refused" || versions.value.problem !== "not-found") {
     throw new Error("listVersions bridge failed: " + JSON.stringify(versions));
   }
   const cancelled = await remote.pluginManager.cancelInstall("req-3");
@@ -1521,14 +1541,18 @@ export async function apply(ctx) {
   if (!settingsAnswer.ok || !settingsAnswer.value || !Array.isArray(settingsAnswer.value.namespaces)) {
     throw new Error("remote.settings.describe should return a settings document: " + JSON.stringify(settingsAnswer));
   }
-  if (settingsAnswer.value.hasDocument !== false) throw new Error("settings document should report no native document");
+  if (settingsAnswer.value.hasDocument !== true) throw new Error("settings document should bridge the H-Agent settings view");
   if (settingsAnswer.value.writable !== true) throw new Error("settings document should be writable");
+  const settingsOpen = await ctx.remote.settings.openSettingsDocument();
+  if (!settingsOpen.ok || window.location.hash !== '#/settings') {
+    throw new Error("openSettingsDocument should navigate to the H-Agent settings view: " + JSON.stringify(settingsOpen));
+  }
   const describeFace = ctx.configForms.describe();
   if (typeof describeFace.ensure !== "function" || typeof describeFace.subscribe !== "function") {
     throw new Error("configForms.describe should be a describe face with ensure/subscribe");
   }
   await describeFace.ensure();
-  if (describeFace.getSnapshot().view.hasDocument !== false) throw new Error("configForms describe view should report hasDocument false");
+  if (describeFace.getSnapshot().view.hasDocument !== true) throw new Error("configForms describe view should report hasDocument true");
   if (ctx.configForms.developerTools.enabled.getSnapshot() !== true) throw new Error("developerTools should default to enabled");
   const uiSettings = ctx.configForms.get("ui-settings");
   const uiInitial = uiSettings.getSnapshot();
@@ -1662,6 +1686,22 @@ export async function apply(ctx) {
         target.join("client/assets/icon.svg").is_file(),
         "relative client sidecar asset was not copied"
     );
+    let rewritten_bundle =
+        fs::read_to_string(target.join("client/h-agent-dsh-bundle.js")).expect("rewritten bundle");
+    assert!(
+        rewritten_bundle.contains("./h-agent-dsh-shims/"),
+        "bare ESM imports were not rewritten to generated shims"
+    );
+    let rewritten_chunk =
+        fs::read_to_string(target.join("client/chunk.js")).expect("rewritten chunk");
+    assert!(
+        rewritten_chunk.contains("./h-agent-dsh-shims/"),
+        "sidecar bare ESM import was not rewritten"
+    );
+    assert!(
+        target.join("client/h-agent-dsh-shims").is_dir(),
+        "ESM shim directory was not generated"
+    );
 
     let probe = root.join("esm-client-probe.mjs");
     write(
@@ -1693,12 +1733,13 @@ globalThis.document = {
     };
   },
 };
-globalThis.window = { dispatchEvent() { return true; } };
+globalThis.window = { location: { hash: '#/' }, dispatchEvent() { return true; } };
 globalThis.self = globalThis.window;
 globalThis.sessionStorage = {
   getItem(key) { return key === 'h-agent.token' ? 'probe-token' : null; },
 };
 const fetchCalls = [];
+globalThis.__probeFetchCalls = fetchCalls;
 globalThis.fetch = async (url, init) => {
   fetchCalls.push({ url: String(url), method: (init && init.method) || 'GET', headers: (init && init.headers) || {}, body: init && init.body ? String(init.body) : '' });
   if (String(url) === '/api/plugins') {
@@ -1736,8 +1777,8 @@ globalThis.fetch = async (url, init) => {
       status: 200,
       async json() {
         return {
-          name: 'imported-demo',
-          version: '1.2.3',
+          name: request.name || 'imported-demo',
+          version: request.name ? '1.2.0' : '1.2.3',
           description: 'demo import',
           pluginDir: 'C:/plugins/imported-demo',
           dryRun: request.dryRun === true,
@@ -1806,13 +1847,22 @@ if (!toggleCall || toggleCall.method !== 'POST') throw new Error('enable/disable
 const removeCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/remove');
 if (!removeCall || removeCall.method !== 'POST') throw new Error('removeBundle bridge did not POST: ' + JSON.stringify(fetchCalls));
 const importCalls = fetchCalls.filter((call) => call.url === '/api/plugins/import');
-if (importCalls.length !== 2) throw new Error('inspect + installBundle should call /api/plugins/import twice: ' + JSON.stringify(fetchCalls));
-if (importCalls[0].method !== 'POST' || !importCalls[0].body.includes('"dryRun":true') || !importCalls[0].body.includes('C:/src/demo')) throw new Error('inspect did not dry-run the local path: ' + JSON.stringify(importCalls[0]));
-if (!importCalls[1].body.includes('"force":false') || importCalls[1].body.includes('"dryRun":true')) throw new Error('installBundle did not send a real forced-off import: ' + JSON.stringify(importCalls[1]));
+if (importCalls.length !== 5) throw new Error('expected 5 import calls (path inspect/install, npm inspect/install, pinned update): ' + JSON.stringify(fetchCalls));
+const importBodies = importCalls.map((call) => JSON.parse(call.body || '{}'));
+const pathInspect = importBodies.find((body) => body.path === 'C:/src/demo' && body.dryRun === true);
+const pathInstall = importBodies.find((body) => body.path === 'C:/src/demo' && body.dryRun !== true);
+const npmInspect = importBodies.find((body) => body.path === 'demo-pkg' && body.dryRun === true);
+const npmInstall = importBodies.find((body) => body.path === 'demo-pkg' && body.dryRun !== true);
+const pinnedUpdate = importBodies.find((body) => body.path === 'dsh-ui@1.2.0' && body.name === 'dsh-ui' && body.force === true);
+if (!pathInspect || importCalls.some((call) => call.method !== 'POST')) throw new Error('inspect did not dry-run the local path: ' + JSON.stringify(importCalls));
+if (!pathInstall || pathInstall.force !== false) throw new Error('installBundle did not send a real forced-off import: ' + JSON.stringify(importCalls));
+if (!npmInspect) throw new Error('npm inspect did not dry-run the registry package: ' + JSON.stringify(importCalls));
+if (!npmInstall) throw new Error('npm install did not import the registry package: ' + JSON.stringify(importCalls));
+if (!pinnedUpdate) throw new Error('pinned update did not re-import the requested version: ' + JSON.stringify(importCalls));
 const enableImported = fetchCalls.find((call) => call.url === '/api/plugins/imported-demo/enable');
 if (!enableImported || enableImported.method !== 'POST') throw new Error('installBundle with enabled:true did not enable the imported plugin: ' + JSON.stringify(fetchCalls));
-const updateCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/update');
-if (!updateCall || updateCall.method !== 'POST') throw new Error('updateBundle bridge did not POST: ' + JSON.stringify(fetchCalls));
+const legacyUpdateCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/update');
+if (legacyUpdateCall) throw new Error('pinned update should go through import, not the recorded-source update route: ' + JSON.stringify(legacyUpdateCall));
 if (!navigations.includes('#/p/%40test%2Fesm-ui/dsh-panel-plugins')) throw new Error('layout.selectPanel did not navigate: ' + JSON.stringify(navigations));
 for (const dispose of effects) dispose();
 if (globalThis.__whenAccessDisposed !== 1) throw new Error('remoteAccess.whenAccess disposer was not tracked: ' + globalThis.__whenAccessDisposed);

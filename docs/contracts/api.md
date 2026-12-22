@@ -269,8 +269,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 117 | `POST` | `/api/plugins/{name}/disable` | Remove a process/market plugin from `plugins.enabled`; files stay installed | `200` |
 | 118 | `POST` | `/api/plugins/{name}/call` | Call one tool on an installed process plugin for its own UI panel | `200` |
 | 119 | `POST` | `/api/plugins/{name}/remove` | Uninstall a process/market plugin package: delete its directory and drop its switch | `200` |
-| 120 | `POST` | `/api/plugins/import` | Inspect (`dryRun`) or install a local plugin package with the `h-agent plugin import` importer | `200` |
-| 121 | `POST` | `/api/plugins/{name}/update` | Re-import an imported plugin package from its recorded local source directory | `200` |
+| 120 | `POST` | `/api/plugins/import` | Inspect (`dryRun`) or install a local or remote plugin package with the `h-agent plugin import` importer | `200` |
+| 121 | `POST` | `/api/plugins/{name}/update` | Re-import an imported plugin package from its recorded source directory, archive, or remote spec | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -1655,15 +1655,16 @@ same namespace.
   place.
 - `POST /api/plugins/import` (same Origin guard, JSON body
   `{path, name?, force?, dryRun?}`) runs the same importer as
-  `h-agent plugin import` (the path may be a plugin directory or a local
-  `.tar` / `.tar.gz` / `.tgz` archive) and answers `PluginImportReply`
+  `h-agent plugin import` (the path may be a plugin directory, a local
+  `.tar` / `.tar.gz` / `.tgz` archive, or a remote npm/git/tarball URL spec;
+  remote specs are fetched and verified during import) and answers `PluginImportReply`
   (`{name,version,description,pluginDir,dryRun,partial,skills,experts,mcpServers,warnings,skipped}`).
   `dryRun: true` writes nothing and is used to inspect a package before
   installing it; a real import rescans the pack set and bumps the capability
   epoch. Importing over an existing package without `force` answers `409`; an
   empty path answers `422`.
 - `POST /api/plugins/{name}/update` (same Origin guard) re-imports an imported
-  `process` package with `force: true` from the local source directory or archive recorded
+  `process` package with `force: true` from the source directory, archive, or remote spec recorded
   in its `.h-agent-import.json`, rescans packs, bumps the capability epoch and
   answers `PluginUpdateReply` (`{name,version,description,partial,warnings}`).
   Packages without an import record — hand-built packages, market bundles and

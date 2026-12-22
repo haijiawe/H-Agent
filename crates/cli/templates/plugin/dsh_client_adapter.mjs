@@ -1498,20 +1498,22 @@ export async function activate(haCtx) {
       // the event is advisory; the catalog reload also happened server-side
     }
   }
-  // A DSH install spec is only bridged when it names a local plugin directory
-  // (plain path or file:// URL). npm/git/tarball specs stay refused with a
-  // visible reason instead of pretending to download anything.
-  function localPluginSource(spec) {
+  // DSH install specs bridge to H-Agent's importer: local paths/`file://` URLs,
+  // `.tar`/`.tar.gz`/`.tgz` and tarball URLs, npm package specs, and git specs.
+  // The importer downloads and verifies remote artifacts before installing.
+  function pluginSourceSpec(spec) {
     const value = String(spec ?? '').trim();
-    if (value === '') return '';
+    if (value === '') return null;
     if (value.startsWith('file://')) {
+      let source = value.slice('file://'.length);
       try {
-        return decodeURIComponent(value.slice('file://'.length));
+        source = decodeURIComponent(source);
       } catch {
-        return value.slice('file://'.length);
+        // keep the raw path
       }
+      return { source, kind: 'path' };
     }
-    if (/^[A-Za-z]:[\\/]/.test(value)) return value;
+    if (/^[A-Za-z]:[\\/]/.test(value)) return { source: value, kind: 'path' };
     if (
       value.startsWith('\\\\') ||
       value.startsWith('/') ||
@@ -1520,9 +1522,97 @@ export async function activate(haCtx) {
       value.startsWith('.\\') ||
       value.startsWith('..\\')
     ) {
-      return value;
+      return { source: value, kind: 'path' };
     }
-    return '';
+    if (/^npm:/i.test(value)) return { source: value, kind: 'registry' };
+    if (/^git\+/i.test(value) || /^github:/i.test(value) || /^git@/i.test(value)) {
+      return { source: value, kind: 'git' };
+    }
+    if (/^https?:\/\//i.test(value)) {
+      const withoutFragment = value.split(/[?#]/)[0].toLowerCase();
+      if (/\.(tgz|tar\.gz|tar)$/.test(withoutFragment)) return { source: value, kind: 'tarball' };
+      if (
+        /\.git$/.test(withoutFragment) ||
+        /^https?:\/\/([^/]*\.)?(github|gitlab|bitbucket|gitee|codeberg)\./i.test(value)
+      ) {
+        return { source: value, kind: 'git' };
+      }
+      return { source: value, kind: 'tarball' };
+    }
+    if (
+      /^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+(?:@[A-Za-z0-9._+-]+)?$/.test(value) ||
+      /^[A-Za-z0-9._-]+(?:@[A-Za-z0-9._+-]+)?$/.test(value)
+    ) {
+      return { source: value, kind: 'registry' };
+    }
+    return null;
+  }
+  function sourceWithRegistry(source, kind, registry) {
+    if (kind !== 'registry' || typeof registry !== 'string' || registry.trim() === '') return source;
+    const url = registry.trim();
+    if (!/^https?:\/\//i.test(url)) return source;
+    const packageSpec = source.replace(/^npm:/i, '').split('?registry=')[0];
+    return `npm:${packageSpec}?registry=${encodeURIComponent(url)}`;
+  }
+  function npmPackageCandidates(name) {
+    const value = String(name ?? '').trim();
+    const candidates = [value];
+    if (value && !value.startsWith('@')) {
+      const scoped = [];
+      for (let index = value.indexOf('-'); index > 0; index = value.indexOf('-', index + 1)) {
+        const scope = value.slice(0, index);
+        const packageName = value.slice(index + 1);
+        if (scope && packageName) scoped.push(`@${scope}/${packageName}`);
+      }
+      scoped.sort((left, right) => right.indexOf('/') - left.indexOf('/') || left.localeCompare(right));
+      candidates.push(...scoped);
+    }
+    return candidates;
+  }
+  function semverParts(version) {
+    const raw = String(version ?? '').trim().replace(/^v/i, '');
+    const dash = raw.indexOf('-');
+    const core = (dash >= 0 ? raw.slice(0, dash) : raw).split('.').map((part) => Number(part) || 0);
+    const prerelease = dash >= 0 ? raw.slice(dash + 1).split('.') : [];
+    return { core: [core[0] || 0, core[1] || 0, core[2] || 0], prerelease };
+  }
+  function compareSemver(left, right) {
+    const a = semverParts(left);
+    const b = semverParts(right);
+    for (let index = 0; index < 3; index += 1) {
+      if (a.core[index] !== b.core[index]) return a.core[index] - b.core[index];
+    }
+    if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+    if (a.prerelease.length === 0) return 1;
+    if (b.prerelease.length === 0) return -1;
+    for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index += 1) {
+      if (a.prerelease[index] === undefined) return -1;
+      if (b.prerelease[index] === undefined) return 1;
+      const leftPart = a.prerelease[index];
+      const rightPart = b.prerelease[index];
+      const leftNumber = /^\d+$/.test(leftPart) ? Number(leftPart) : NaN;
+      const rightNumber = /^\d+$/.test(rightPart) ? Number(rightPart) : NaN;
+      if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber) && leftNumber !== rightNumber) {
+        return leftNumber - rightNumber;
+      }
+      if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1;
+    }
+    return 0;
+  }
+  async function fetchNpmJson(url, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        const error = new Error(`npm registry answered HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
   }
   const dshRemoteService = {
     get workspaceFiles() {
@@ -1549,11 +1639,27 @@ export async function activate(haCtx) {
     settings: {
       describe: async () => ({ ok: true, value: settingsDescribeView() }),
       mutate: async (namespace, ops, expectedRevision) => mutateSettings(namespace, ops, expectedRevision),
-      openSettingsDocument: async () =>
-        remoteFailure(
-          'unsupported',
-          'H-Agent has no host settings document to open; configure H-Agent in its own settings dialog',
-        ),
+      // H-Agent's settings document is its own `#/settings` view. Mapping the
+      // DSH "open settings document" gesture there keeps the real
+      // settings-general action usable instead of returning unsupported.
+      openSettingsDocument: async () => {
+        if (typeof window === 'undefined' || !window.location) {
+          return remoteFailure('unsupported', 'H-Agent settings can only be opened from a browser window');
+        }
+        try {
+          const already = window.location.hash === '#/settings';
+          window.location.hash = '#/settings';
+          if (already && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+            window.dispatchEvent(new Event('hashchange'));
+          }
+          return { ok: true, value: { opened: true } };
+        } catch (error) {
+          return remoteFailure(
+            'operation-error',
+            `could not open H-Agent settings: ${error && error.message ? error.message : String(error)}`,
+          );
+        }
+      },
     },
     pluginManager: {
       listBundles: () =>
@@ -1584,27 +1690,127 @@ export async function activate(haCtx) {
         return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled);
       },
       registries: () =>
-        remoteAnswer(async () => ({ registry: null, resolved: null, fallbackRegistries: [] })),
-      listVersions: () =>
         remoteAnswer(async () => ({
-          status: 'refused',
-          problem: 'unknown',
-          reason:
-            'H-Agent does not query npm version listings; update re-imports the plugin from the local directory recorded by `h-agent plugin import`',
-          attempts: [],
+          registry: 'https://registry.npmjs.org/',
+          resolved: 'https://registry.npmjs.org/',
+          fallbackRegistries: ['https://registry.npmmirror.com/'],
         })),
-      inspect: (spec) =>
+      listVersions: (packageName) =>
+        remoteAnswer(async () => {
+          if (typeof fetch !== 'function') {
+            return {
+              status: 'refused',
+              problem: 'unknown',
+              reason: 'browser fetch is unavailable, so npm versions cannot be listed',
+              attempts: [],
+            };
+          }
+          const id = String(packageName ?? '').trim();
+          const installedPlugin = (await hAgentPlugins()).find((item) => dshPluginId(item) === id);
+          const installed = installedPlugin && installedPlugin.version ? String(installedPlugin.version) : '';
+          const registries = ['https://registry.npmjs.org', 'https://registry.npmmirror.com'];
+          const candidates = npmPackageCandidates(id);
+          const attempts = [];
+          let lastProblem = 'not-found';
+          let lastReason = `package ${id} was not found in any npm registry`;
+          for (const registry of registries) {
+            let registryProblem = '';
+            let registryReason = '';
+            let found = null;
+            for (const candidate of candidates) {
+              try {
+                const document = await fetchNpmJson(
+                  `${registry}/${encodeURIComponent(candidate)}`,
+                  8000,
+                );
+                if (document && document.versions && typeof document.versions === 'object') {
+                  found = { candidate, document };
+                  break;
+                }
+                registryProblem = 'unknown';
+                registryReason = 'npm registry returned no versions map';
+              } catch (error) {
+                const status = Number(error && error.status);
+                if (status === 404 || status === 403 || status === 401) {
+                  registryProblem = 'not-found';
+                  registryReason = `package ${candidate} was not found`;
+                } else {
+                  registryProblem = 'network';
+                  registryReason = error && error.message ? String(error.message) : String(error);
+                  break;
+                }
+              }
+            }
+            if (!found) {
+              attempts.push({
+                registry,
+                problem: registryProblem || 'not-found',
+                reason: registryReason || `package ${id} was not found`,
+              });
+              lastProblem = registryProblem || 'not-found';
+              lastReason = registryReason || lastReason;
+              continue;
+            }
+            attempts.push({ registry });
+            const { candidate, document } = found;
+            const tags = document['dist-tags'] && typeof document['dist-tags'] === 'object'
+              ? document['dist-tags']
+              : {};
+            const times = document.time && typeof document.time === 'object' ? document.time : {};
+            const versions = [];
+            for (const [version, manifest] of Object.entries(document.versions)) {
+              if (!manifest || typeof manifest !== 'object') continue;
+              if (installed && compareSemver(version, installed) <= 0) continue;
+              if (version === installed) continue;
+              const tagsForVersion = Object.entries(tags)
+                .filter(([, value]) => value === version)
+                .map(([tag]) => tag);
+              const entry = {
+                version,
+                tags: tagsForVersion,
+                bundle: !!(manifest.dsh && typeof manifest.dsh === 'object'),
+                prerelease: version.includes('-'),
+              };
+              if (typeof manifest.deprecated === 'string' && manifest.deprecated !== '') {
+                entry.deprecated = manifest.deprecated;
+              }
+              if (typeof times[version] === 'string') entry.publishedAt = times[version];
+              versions.push(entry);
+            }
+            versions.sort((left, right) => compareSemver(right.version, left.version));
+            return {
+              status: 'listed',
+              installed: installed || (installedPlugin && installedPlugin.version) || '0.0.0',
+              registry,
+              versions,
+              omitted: 0,
+              attempts,
+            };
+          }
+          return {
+            status: 'refused',
+            problem: lastProblem,
+            reason: lastReason,
+            attempts,
+          };
+        }),
+      inspect: (spec, options) =>
         remoteAnswer(async () => {
           const target = String(spec ?? '').trim();
-          const source = localPluginSource(target);
-          if (source === '') {
+          const parsed = pluginSourceSpec(target);
+          if (!parsed) {
             return {
               status: 'refused',
               problem: 'unknown',
               reason:
-                'H-Agent imports plugins from a local plugin directory, `.tar`/`.tar.gz`/`.tgz` archive, or `file://` URL; npm and git registries are not bridged',
+                'enter a plugin directory, .tar/.tar.gz/.tgz path, npm package name, git URL, or tarball URL',
             };
           }
+          const source = sourceWithRegistry(
+            parsed.source,
+            parsed.kind,
+            options && typeof options === 'object' ? options.registry : '',
+          );
           try {
             const report = await hAgentRequest('/api/plugins/import', {
               method: 'POST',
@@ -1615,24 +1821,28 @@ export async function activate(haCtx) {
               return {
                 status: 'refused',
                 problem: 'not-bundle',
-                reason: 'the H-Agent importer did not report a plugin name for this directory',
+                reason: 'the H-Agent importer did not report a plugin name for this package',
               };
             }
             return {
               status: 'accepted',
-              kind: 'path',
+              kind: parsed.kind,
               bundle: true,
               name,
               version: String((report && report.version) || ''),
               description: String((report && report.description) || ''),
               spec: target,
-              registry: null,
+              registry: parsed.kind === 'registry' ? (options && options.registry) || null : null,
             };
           } catch (error) {
             const message = error && error.message ? String(error.message) : String(error);
             return {
               status: 'refused',
-              problem: /not a directory|cannot read|no such file/i.test(message) ? 'not-package' : 'unknown',
+              problem: /not a directory|cannot read|no such file/i.test(message)
+                ? 'not-package'
+                : /network|timed out|failed to|HTTP \d|failed: /i.test(message)
+                  ? 'network'
+                  : 'unknown',
               reason: message,
             };
           }
@@ -1641,7 +1851,7 @@ export async function activate(haCtx) {
         remoteAnswer(async () => {
           const settings = options && typeof options === 'object' ? options : {};
           const target = String(spec ?? '').trim();
-          const source = localPluginSource(target);
+          const parsed = pluginSourceSpec(target);
           const failed = (bundle, code, message, stage) => ({
             application: 'failed',
             bundle,
@@ -1651,13 +1861,14 @@ export async function activate(haCtx) {
             stage: stage || 'install',
             enabled: false,
           });
-          if (source === '') {
+          if (!parsed) {
             return failed(
               target,
               'unsupported',
-              'H-Agent imports plugins from a local plugin directory, `.tar`/`.tar.gz`/`.tgz` archive, or `file://` URL; npm and git registries are not bridged',
+              'enter a plugin directory, .tar/.tar.gz/.tgz path, npm package name, git URL, or tarball URL',
             );
           }
+          const source = sourceWithRegistry(parsed.source, parsed.kind, settings.registry);
           let report;
           try {
             report = await hAgentRequest('/api/plugins/import', {
@@ -1665,7 +1876,12 @@ export async function activate(haCtx) {
               body: JSON.stringify({ path: source, force: false }),
             });
           } catch (error) {
-            return failed(target, 'operation-error', error && error.message ? String(error.message) : String(error));
+            const message = error && error.message ? String(error.message) : String(error);
+            return failed(
+              target,
+              /network|timed out|failed to|HTTP \d|failed: /i.test(message) ? 'network' : 'operation-error',
+              message,
+            );
           }
           const bundle = String((report && report.name) || '');
           const version = String((report && report.version) || '');
@@ -1698,13 +1914,32 @@ export async function activate(haCtx) {
           reason: 'H-Agent installs a local plugin synchronously; there is no DSH install transaction to cancel',
         })),
       waitForInstall: () => remoteAnswer(async () => null),
-      updateBundle: (name) =>
+      updateBundle: (name, to, options) =>
         remoteAnswer(async () => {
           const target = String(name ?? '').trim();
+          const settings = options && typeof options === 'object' ? options : {};
           try {
-            const report = await hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/update`, {
-              method: 'POST',
-            });
+            let report;
+            const pinned =
+              typeof settings.spec === 'string' && settings.spec.trim() !== ''
+                ? settings.spec.trim()
+                : typeof to === 'string' && to.trim() !== ''
+                  ? `${target}@${to.trim()}`
+                  : '';
+            if (pinned !== '') {
+              const parsed = pluginSourceSpec(pinned);
+              const source = parsed
+                ? sourceWithRegistry(parsed.source, parsed.kind, settings.registry)
+                : pinned;
+              report = await hAgentRequest('/api/plugins/import', {
+                method: 'POST',
+                body: JSON.stringify({ path: source, name: target, force: true }),
+              });
+            } else {
+              report = await hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/update`, {
+                method: 'POST',
+              });
+            }
             const bundle = String((report && report.name) || target);
             const version = String((report && report.version) || '');
             announcePluginChange({ name: bundle, enabled: undefined, updated: true });
@@ -1752,8 +1987,25 @@ export async function activate(haCtx) {
       list: async () => ({ ok: true, value: { managementAvailable: true } }),
     },
     pluginRegistryProbe: {
-      fastest: async () =>
-        remoteFailure('unsupported', 'Plugin registry probing is not bridged in H-Agent'),
+      fastest: () =>
+        remoteAnswer(async () => {
+          if (typeof fetch !== 'function') {
+            throw new Error('browser fetch is unavailable');
+          }
+          const registries = ['https://registry.npmjs.org/', 'https://registry.npmmirror.com/'];
+          const probes = registries.map(async (registry) => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 1500);
+            try {
+              const response = await fetch(`${registry}-/ping`, { signal: controller.signal });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return registry;
+            } finally {
+              clearTimeout(timer);
+            }
+          });
+          return await Promise.any(probes);
+        }),
     },
   };
 
@@ -1840,7 +2092,11 @@ export async function activate(haCtx) {
     };
   }
   function settingsDescribeView() {
-    return { namespaces: [uiSettingsNamespaceView()], writable: true, hasDocument: false };
+    return {
+      namespaces: [uiSettingsNamespaceView()],
+      writable: true,
+      hasDocument: typeof window !== 'undefined' && !!window.location,
+    };
   }
   const configFormsStore = createSnapshotStore({
     status: 'ready',
@@ -2970,6 +3226,10 @@ export async function activate(haCtx) {
     try {
       const key = pluginInfo.id || DSH_PACKAGE_NAME;
       if (globalThis.__H_AGENT_DSH_CLIENT__) delete globalThis.__H_AGENT_DSH_CLIENT__[key];
+      const esmModules = globalThis.__H_AGENT_DSH_ESM_MODULES__;
+      if (esmModules && typeof esmModules.get === 'function' && esmModules.get(DSH_PACKAGE_NAME) === resolveModule) {
+        esmModules.delete(DSH_PACKAGE_NAME);
+      }
     } catch {
       // ignore
     }
@@ -2979,6 +3239,15 @@ export async function activate(haCtx) {
     injectStyle('@h-agent/base-theme', BASE_THEME_CSS);
     let loadedModule;
     if (DSH_BUNDLE_MODE === 'esm') {
+      // Generated ESM shims resolve bare specifiers (`react`,
+      // `@deepseek-ai/...`) through this per-package resolver table.
+      try {
+        const esmModules = (globalThis.__H_AGENT_DSH_ESM_MODULES__ =
+          globalThis.__H_AGENT_DSH_ESM_MODULES__ || new Map());
+        esmModules.set(DSH_PACKAGE_NAME, resolveModule);
+      } catch {
+        // non-extensible global; the import below reports the real failure
+      }
       loadedModule = await import(new URL('./h-agent-dsh-bundle.js', import.meta.url).href);
     } else {
       loadedModule = await withModuleLoaderLock(async () => {

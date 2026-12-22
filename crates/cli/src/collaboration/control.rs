@@ -1103,9 +1103,9 @@ impl Admin for Control {
                 "plugin {name:?} has no import record; rebuild it, reinstall it from the market, or run `h-agent plugin import` again"
             ))
         })?;
-        if !crate::pluginimport::is_supported_import_source(&source) {
+        if !crate::pluginimport::is_supported_recorded_source(&source) {
             return Err(Problem::Invalid(format!(
-                "recorded source {} for plugin {name:?} is no longer a directory or .tar/.tar.gz/.tgz archive",
+                "recorded source {} for plugin {name:?} is no longer a directory, archive, npm spec, git URL or tarball URL",
                 source.display()
             )));
         }
