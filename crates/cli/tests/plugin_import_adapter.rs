@@ -1308,11 +1308,50 @@ fn imported_dsh_client_esm_bundle_mounts_and_unmounts() {
 export const meta = () => ({
   stylesheets: { "esm.css": { text: () => `.esm-widget{color:${accent}}` } },
 });
-export function apply(ctx) {
+export async function apply(ctx) {
   ctx.slots.register({ name: "conversation.input.right", id: "esm-composer" }, () => null);
   ctx.slots.register({ name: "sidebar", id: "shell" }, () => null);
   ctx.slots.register({ name: "sidebar.panel.icon", id: "panel-icon" }, () => null);
-  ctx.get("modules");
+  const remote = ctx.remote;
+  const bundles = await remote.pluginManager.listBundles({});
+  if (!bundles.ok || bundles.value.length !== 1 || bundles.value[0].name !== "dsh-ui") {
+    throw new Error("pluginManager.listBundles bridge failed: " + JSON.stringify(bundles));
+  }
+  if (bundles.value[0].rows[0].enabled !== true || bundles.value[0].rows[0].phase !== "active") {
+    throw new Error("bundles rows were not bridged: " + JSON.stringify(bundles.value[0]));
+  }
+  const plugins = await remote.pluginManager.listPlugins();
+  if (!plugins.ok || plugins.value[0].entryId !== "dsh-ui" || plugins.value[0].fiberPhase !== "active") {
+    throw new Error("pluginManager.listPlugins bridge failed: " + JSON.stringify(plugins));
+  }
+  const toggled = await remote.pluginManager.setBundleEnabled("dsh-ui", false);
+  if (!toggled.ok || toggled.value.application !== "applied") {
+    throw new Error("pluginManager.setBundleEnabled bridge failed: " + JSON.stringify(toggled));
+  }
+  const failed = await remote.pluginManager.setBundleEnabled("missing", true);
+  if (failed.ok || failed.error.code === undefined) {
+    throw new Error("pluginManager errors were not bridged: " + JSON.stringify(failed));
+  }
+  const removed = await remote.pluginManager.removeBundle("dsh-ui");
+  if (removed.ok || removed.error.code !== "unsupported") {
+    throw new Error("removeBundle should fail cleanly: " + JSON.stringify(removed));
+  }
+  if (typeof ctx.modules.entries.state.getSnapshot !== "function") {
+    throw new Error("ctx.modules.entries.state is not an observable store");
+  }
+  const sync = ctx.modules.entries.state.getSnapshot();
+  if (sync.syncing !== false || !Array.isArray(sync.failures)) {
+    throw new Error("ctx.modules.entries.state has the wrong shape: " + JSON.stringify(sync));
+  }
+  await ctx.modules.entries.retry();
+  ctx.configForms.describe();
+  ctx.layout.selectPanel("plugins");
+  ctx.get("remoteAccess").whenAccess("demo", function* () {
+    yield () => {
+      globalThis.__whenAccessDisposed = (globalThis.__whenAccessDisposed || 0) + 1;
+    };
+  });
+  ctx.get("mysteryService");
 }
 "#,
     );
@@ -1372,16 +1411,43 @@ globalThis.document = {
     };
   },
 };
-globalThis.window = {};
+globalThis.window = { dispatchEvent() { return true; } };
 globalThis.self = globalThis.window;
+globalThis.sessionStorage = {
+  getItem(key) { return key === 'h-agent.token' ? 'probe-token' : null; },
+};
+const fetchCalls = [];
+globalThis.fetch = async (url, init) => {
+  fetchCalls.push({ url: String(url), method: (init && init.method) || 'GET', headers: (init && init.headers) || {} });
+  if (String(url) === '/api/plugins') {
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          plugins: [
+            { id: 'dsh-ui', name: 'DSH UI', enabled: true, source: 'process', version: '1.0.0', description: 'demo' },
+          ],
+        };
+      },
+    };
+  }
+  if (String(url) === '/api/plugins/dsh-ui/disable') {
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  }
+  return { ok: false, status: 404, async json() { return { error: { code: 'not_found', message: 'missing plugin' } }; } };
+};
 const clientFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.js');
 const moduleFile = path.join(pluginDir, 'client', 'h-agent-dsh-client.probe.mjs');
 fs.copyFileSync(clientFile, moduleFile);
 const registeredSlots = [];
 const effects = [];
+const navigations = [];
 const haCtx = {
   React,
   plugin: { id: '@test/esm-ui', name: 'esm-ui' },
+  remote: { workspaceFiles: { list() { return Promise.resolve({}); } } },
+  navigate(target) { navigations.push(target); },
   effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); },
   registerSlot(slot, contribution) {
     const item = { slot, contribution };
@@ -1400,9 +1466,16 @@ const diagnostics = globalThis.__H_AGENT_DSH_CLIENT__ && globalThis.__H_AGENT_DS
 if (!diagnostics) throw new Error('DSH client diagnostics were not published');
 if (diagnostics.unmappedSlots.includes('sidebar') || diagnostics.unmappedSlots.includes('sidebar.panel.icon')) throw new Error('structural slots leaked into unmappedSlots: ' + JSON.stringify(diagnostics.unmappedSlots));
 if (!diagnostics.structuralSlots.includes('sidebar') || !diagnostics.structuralSlots.includes('sidebar.panel.icon')) throw new Error('structural slots not recorded: ' + JSON.stringify(diagnostics.structuralSlots));
-if (!diagnostics.inertServices.includes('modules')) throw new Error('inert host service not recorded: ' + JSON.stringify(diagnostics.inertServices));
+if (!diagnostics.inertServices.includes('mysteryService')) throw new Error('inert host service not recorded: ' + JSON.stringify(diagnostics.inertServices));
+if (diagnostics.inertServices.includes('modules') || diagnostics.inertServices.includes('configForms')) throw new Error('bridged services were reported inert: ' + JSON.stringify(diagnostics.inertServices));
 if (diagnostics.inertServiceCalls.length !== 0) throw new Error('inert service proxy property read should not be treated as a call');
+const listCall = fetchCalls.find((call) => call.url === '/api/plugins');
+if (!listCall || listCall.headers.Authorization !== 'Bearer probe-token' || listCall.headers['X-H-Agent-Protocol'] !== '1') throw new Error('H-Agent plugin catalog request was not authenticated: ' + JSON.stringify(fetchCalls));
+const toggleCall = fetchCalls.find((call) => call.url === '/api/plugins/dsh-ui/disable');
+if (!toggleCall || toggleCall.method !== 'POST') throw new Error('enable/disable bridge did not POST: ' + JSON.stringify(fetchCalls));
+if (!navigations.includes('#/p/%40test%2Fesm-ui/dsh-panel-plugins')) throw new Error('layout.selectPanel did not navigate: ' + JSON.stringify(navigations));
 for (const dispose of effects) dispose();
+if (globalThis.__whenAccessDisposed !== 1) throw new Error('remoteAccess.whenAccess disposer was not tracked: ' + globalThis.__whenAccessDisposed);
 if (registeredSlots.length !== 0) throw new Error('ESM unload left slot contributions behind');
 console.log('ok');
 "#,

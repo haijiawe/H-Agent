@@ -510,21 +510,277 @@ export async function activate(haCtx) {
     provide: provideService,
     get: (name) => getService(String(name)),
   };
+
+  // ---- H-Agent plugin catalog bridge for DSH host services --------
+  function remoteFailure(code, message) {
+    return { ok: false, error: { code, message } };
+  }
+  async function remoteAnswer(run) {
+    try {
+      return { ok: true, value: await run() };
+    } catch (error) {
+      return remoteFailure(
+        error && error.code ? String(error.code) : 'request-failed',
+        error && error.message ? String(error.message) : String(error),
+      );
+    }
+  }
+  async function hAgentRequest(path, init) {
+    if (typeof fetch !== 'function') throw new Error('fetch is unavailable in this browser');
+    const options = init || {};
+    const headers = {
+      Accept: 'application/json',
+      'X-H-Agent-Protocol': '1',
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers && typeof options.headers === 'object' ? options.headers : {}),
+    };
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const token = sessionStorage.getItem('h-agent.token');
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // sessionStorage can be blocked; the server may still accept local reads
+    }
+    const response = await fetch(path, { ...options, headers });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) {
+      const detail = payload && payload.error;
+      const failure = new Error(
+        detail && detail.message ? String(detail.message) : `H-Agent request failed (${response.status})`,
+      );
+      if (detail && detail.code) failure.code = String(detail.code);
+      throw failure;
+    }
+    return payload;
+  }
+  async function hAgentPlugins() {
+    const catalog = await hAgentRequest('/api/plugins');
+    return catalog && Array.isArray(catalog.plugins) ? catalog.plugins : [];
+  }
+  function dshPluginId(plugin) {
+    return String((plugin && (plugin.id || plugin.name)) || '');
+  }
+  function dshBundleView(plugin) {
+    const id = dshPluginId(plugin);
+    const source = plugin && typeof plugin.source === 'string' ? plugin.source : 'plugin';
+    const builtin = source === 'builtin' || source === 'market';
+    const enabled = !!(plugin && plugin.enabled !== false);
+    const description = plugin && typeof plugin.description === 'string' ? plugin.description : '';
+    return {
+      name: id,
+      official: builtin,
+      availability: 'installed',
+      installed: true,
+      listedByDefault: true,
+      optional: !builtin,
+      removable: source !== 'builtin',
+      enabled,
+      version: plugin && plugin.version ? String(plugin.version) : '0.0.0',
+      source,
+      description,
+      meta: {
+        title: plugin && typeof plugin.name === 'string' && plugin.name !== '' ? plugin.name : id,
+        description,
+      },
+      ...(builtin ? { readOnlyReason: 'builtin' } : {}),
+      rows: [
+        {
+          rowId: id,
+          moduleName: id,
+          entryId: id,
+          enabled,
+          phase: enabled ? 'active' : 'disabled',
+          ...(builtin ? { readOnlyReason: 'builtin' } : {}),
+        },
+      ],
+    };
+  }
+  function dshPluginLiveView(plugin) {
+    const id = dshPluginId(plugin);
+    const source = plugin && typeof plugin.source === 'string' ? plugin.source : 'plugin';
+    const enabled = !!(plugin && plugin.enabled !== false);
+    return {
+      entryId: id,
+      enabled,
+      fiberPhase: enabled ? 'active' : 'disabled',
+      ...(source === 'builtin' ? { readOnlyReason: 'builtin' } : {}),
+    };
+  }
+
+  const remoteEventListeners = new Map();
+  function emitRemoteEvent(name, payload) {
+    const key = String(name);
+    const listeners = remoteEventListeners.get(key);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(payload);
+      } catch (error) {
+        diagnostics.errors.push(`remote event ${key}: ${error && error.message ? error.message : error}`);
+      }
+    }
+  }
+  function onRemoteEvent(name, listener) {
+    if (typeof listener !== 'function') return noop;
+    const key = String(name);
+    if (!remoteEventListeners.has(key)) remoteEventListeners.set(key, new Set());
+    const listeners = remoteEventListeners.get(key);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && remoteEventListeners.get(key) === listeners) remoteEventListeners.delete(key);
+    };
+  }
+  const dshRemoteService = {
+    get workspaceFiles() {
+      return haCtx.remote && haCtx.remote.workspaceFiles
+        ? haCtx.remote.workspaceFiles
+        : inertService('remote.workspaceFiles');
+    },
+    $on: onRemoteEvent,
+    $off(name, listener) {
+      const listeners = remoteEventListeners.get(String(name));
+      if (listeners) listeners.delete(listener);
+    },
+    $emit: emitRemoteEvent,
+    pluginManager: {
+      listBundles: () =>
+        remoteAnswer(async () => (await hAgentPlugins()).map(dshBundleView).filter((item) => item.name !== '')),
+      listPlugins: () =>
+        remoteAnswer(async () => (await hAgentPlugins()).map(dshPluginLiveView).filter((item) => item.entryId !== '')),
+      async setBundleEnabled(name, enabled) {
+        const answer = await remoteAnswer(() =>
+          hAgentRequest(
+            `/api/plugins/${encodeURIComponent(String(name))}/${enabled ? 'enable' : 'disable'}`,
+            { method: 'POST' },
+          ),
+        );
+        if (!answer.ok) return answer;
+        const event = { name: String(name), enabled: !!enabled };
+        emitRemoteEvent('plugin-manager/changed', event);
+        try {
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+            window.dispatchEvent(new Event('h-agent:plugins-changed'));
+          }
+        } catch {
+          // the event is advisory; the catalog reload also happened server-side
+        }
+        return { ok: true, value: { application: 'applied' } };
+      },
+      removeBundle: async () =>
+        remoteFailure(
+          'unsupported',
+          'H-Agent plugins cannot be uninstalled from the DSH plugin manager; remove the installed plugin directory instead',
+        ),
+      readBundleDetail: async () =>
+        remoteFailure(
+          'unsupported',
+          'Plugin detail pages are not bridged from DSH; inspect the plugin page or README instead',
+        ),
+    },
+    pluginInventory: {
+      list: async () => ({ ok: true, value: { managementAvailable: true } }),
+    },
+    pluginRegistryProbe: {
+      fastest: async () =>
+        remoteFailure('unsupported', 'Plugin registry probing is not bridged in H-Agent'),
+    },
+  };
+
+  const clientSyncStore = createSnapshotStore({ syncing: false, failures: [] });
+  const modulesService = {
+    entries: {
+      state: clientSyncStore,
+      async retry() {
+        clientSyncStore.set({ syncing: true, failures: [] });
+        try {
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
+            window.dispatchEvent(new Event('h-agent:plugins-changed'));
+          }
+          emitRemoteEvent('connection/reset', {});
+          clientSyncStore.set({ syncing: false, failures: [] });
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error);
+          clientSyncStore.set({ syncing: false, failures: [{ id: String(pluginInfo.id || DSH_PACKAGE_NAME), message }] });
+          throw error;
+        }
+      },
+    },
+  };
+  const configFormsStore = createSnapshotStore({});
+  const configFormsService = {
+    describe: () => configFormsStore,
+    get: (id) => {
+      const forms = configFormsStore.getSnapshot();
+      return forms && typeof forms === 'object' && Object.prototype.hasOwnProperty.call(forms, id) ? forms[id] : null;
+    },
+  };
+  const layoutService = {
+    toggleSidebar: noop,
+    setWidth: noop,
+    openSidebar: noop,
+    closeSidebar: noop,
+    selectPanel(panelId) {
+      const id = String(panelId ?? '');
+      layoutPanelInfo.set({ ...layoutPanelInfo.getSnapshot(), activePanelId: id });
+      if (id === '' || typeof haCtx.navigate !== 'function') return;
+      try {
+        const owner = String(pluginInfo.id || DSH_PACKAGE_NAME);
+        haCtx.navigate(`#/p/${encodeURIComponent(owner)}/${encodeURIComponent(`dsh-panel-${id}`)}`);
+      } catch (error) {
+        diagnostics.errors.push(`layout.selectPanel: ${error && error.message ? error.message : error}`);
+      }
+    },
+    panelInfo: layoutPanelInfo,
+  };
+
   const services = new Map([
-    ['layout', { toggleSidebar: noop, selectPanel: noop, setWidth: noop, openSidebar: noop, closeSidebar: noop, panelInfo: layoutPanelInfo }],
+    ['layout', layoutService],
     ['reflect', reflectService],
     ['shortcuts', { catalog: shortcutsCatalog, register: () => () => {} }],
     ['productAnalytics', { track: noop }],
     ['uiWorkspace', { startSession: noop, selectWorkspace: noop }],
-    ['remoteAccess', { can: () => true, use: () => true, whenAccess: (_name, callback) => { if (typeof callback === 'function') { try { const result = callback(); if (result && typeof result.next === 'function') { let guard = 0; let step = result.next(); while (!step.done && guard < 200) { step = result.next(); guard += 1; } } } catch (error) { diagnostics.errors.push('remoteAccess.whenAccess: ' + (error && error.message ? error.message : error)); } } return noop; } }],
+    [
+      'remoteAccess',
+      {
+        can: () => true,
+        use: () => true,
+        whenAccess: (_name, callback) => {
+          if (typeof callback !== 'function') return noop;
+          try {
+            const result = callback();
+            const dispose = normalizeDisposer(result);
+            if (dispose) {
+              cleanups.push(dispose);
+              return dispose;
+            }
+          } catch (error) {
+            diagnostics.errors.push('remoteAccess.whenAccess: ' + (error && error.message ? error.message : error));
+          }
+          return noop;
+        },
+      },
+    ],
     ['connection', { state: createSnapshotStore({ status: 'connected' }) }],
     ['theme', { resolveTheme: () => ({}), useTheme: () => ({}) }],
+    ['modules', modulesService],
+    ['configForms', configFormsService],
+    ['inputTriggers', { registerSource: () => noop }],
+    ['uiConversation', { userText: { register: () => noop } }],
   ]);
   function getService(name) {
     if (services.has(name)) return services.get(name);
     if (name === 'slots') return slotsService;
     if (name === 'locale') return localeService;
-    if (name === 'remote') return haCtx.remote || inertService('remote');
+    if (name === 'remote') {
+      return haCtx.remote && haCtx.remote.pluginManager ? haCtx.remote : dshRemoteService;
+    }
     if (name === 'sidebarRight') return haCtx.sidebarRight || inertService('sidebarRight');
     if (name === 'modelDirectories') return haCtx.modelDirectories || inertService('modelDirectories');
     if (name === 'React') return React;
@@ -1207,6 +1463,7 @@ export async function activate(haCtx) {
       }
     }
     cleanups.length = 0;
+    remoteEventListeners.clear();
     try {
       const key = pluginInfo.id || DSH_PACKAGE_NAME;
       if (globalThis.__H_AGENT_DSH_CLIENT__) delete globalThis.__H_AGENT_DSH_CLIENT__[key];
