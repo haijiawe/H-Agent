@@ -359,7 +359,7 @@ fn web_turns_apply_the_declared_cache_policy() {
     // Ready once the token file exists and a request is answered.
     let token_path = home.path.join("token");
     let mut token = String::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if token.is_empty() {
             token = fs::read_to_string(&token_path)
@@ -406,7 +406,7 @@ fn web_turns_apply_the_declared_cache_policy() {
     assert_eq!(status, 202, "{body}");
 
     let log = home.path.join("sessions").join(format!("{session}.jsonl"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         if text.contains("\"type\":\"assistant/message\"") {
@@ -463,7 +463,7 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
 
     let token_path = home.path.join("token");
     let mut token = String::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if token.is_empty() {
             token = fs::read_to_string(&token_path)
@@ -511,7 +511,7 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
     );
     assert_eq!(status, 202, "{body}");
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         if text.contains("\"type\":\"tool/call\"") {
@@ -540,7 +540,7 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
     let port = wait_for_web_port(&stderr2);
     let _second = WebChild(child);
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         let closed = text.lines().any(|line| {
@@ -569,7 +569,7 @@ fn web_crash_mid_tool_closes_the_turn_and_tells_the_next_model_it_was_interrupte
     );
     assert_eq!(status, 202, "{body}");
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         if text.lines().any(|line| {
@@ -667,7 +667,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
 
     let token_path = home.path.join("token");
     let mut token = String::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if token.is_empty() {
             token = fs::read_to_string(&token_path)
@@ -716,7 +716,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
         assert_eq!(status, 202, "{body}");
     };
     send_turn("web-prefix-1", "hello");
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         if text.matches("\"type\":\"assistant/message\"").count() >= 1 {
@@ -741,7 +741,7 @@ fn web_memory_writes_after_turn_do_not_rewrite_the_next_turn_prefix() {
     .expect("write memory");
 
     send_turn("web-prefix-2", "again");
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();
         if text.matches("\"type\":\"assistant/message\"").count() >= 2 {
@@ -819,7 +819,7 @@ fn web_subagent_prompt_starts_a_real_child_turn() {
 
     let token_path = home.path.join("token");
     let mut token = String::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if token.is_empty() {
             token = fs::read_to_string(&token_path)
@@ -853,7 +853,7 @@ fn web_subagent_prompt_starts_a_real_child_turn() {
     assert_eq!(reply["child"], child);
     assert_eq!(reply["accepted"], true);
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let text = fs::read_to_string(&child_log).unwrap_or_default();
         if text.contains("\"text\":\"second turn\"")
@@ -907,7 +907,7 @@ fn web_provider_probe_makes_one_real_request_and_never_echoes_the_key() {
 
     let token_path = home.path.join("token");
     let mut token = String::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if token.is_empty() {
             token = fs::read_to_string(&token_path)

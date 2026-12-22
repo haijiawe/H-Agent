@@ -97,32 +97,16 @@ fn plain_name(name: &str) -> bool {
 }
 
 impl Server {
-    pub(super) fn fold_session(&self, id: &str) -> std::result::Result<SessionState, FoldError> {
-        if !valid_session_id(id) {
-            return Err(FoldError::NotFound);
-        }
-        let path = self.session_path(id);
-        let metadata = fs::metadata(&path).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                FoldError::NotFound
-            } else {
-                FoldError::Read
-            }
-        })?;
-        if !metadata.is_file() {
-            return Err(FoldError::NotFound);
-        }
-        let len = metadata.len();
-        let modified = metadata.modified().ok();
-        if let Some(cached) = lock_states(&self.shared.states).get(id) {
-            if cached.len == len && cached.modified == modified {
-                return Ok(cached.state.clone());
-            }
-        }
-        let read_path = path.clone();
-        let mut state = SessionState::new(id, path);
+    /// Fold one session log from disk. Returns `None` for an empty log (valid
+    /// id, no events); a future-version log is still an error for the caller.
+    fn fold_state_from_disk(
+        &self,
+        id: &str,
+        path: &Path,
+    ) -> std::result::Result<Option<SessionState>, FoldError> {
+        let mut state = SessionState::new(id, path.to_path_buf());
         let mut saw_event = false;
-        visit_values(&read_path, |value| {
+        visit_values(path, |value| {
             // The version gate already ran in `visit_values`. A record whose
             // payload does not fit the v1 envelope is data this reader does not
             // understand, so skip it; a version mismatch has already failed the
@@ -147,7 +131,7 @@ impl Server {
             }
         })?;
         if !saw_event {
-            return Err(FoldError::NotFound);
+            return Ok(None);
         }
         if state.created_at == 0 {
             state.created_at = now_millis();
@@ -155,27 +139,158 @@ impl Server {
         if state.updated_at == 0 {
             state.updated_at = state.created_at;
         }
+        Ok(Some(state))
+    }
+
+    fn insert_cached(
+        &self,
+        id: &str,
+        state: SessionState,
+        len: u64,
+        modified: Option<SystemTime>,
+    ) -> SessionSummary {
+        let summary = state.summary();
+        lock_states(&self.shared.states).insert(
+            id.to_string(),
+            CachedSession {
+                state,
+                summary: summary.clone(),
+                len,
+                modified,
+            },
+        );
+        summary
+    }
+
+    fn fold_session_from_meta(
+        &self,
+        id: &str,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> std::result::Result<SessionState, FoldError> {
+        if !metadata.is_file() {
+            return Err(FoldError::NotFound);
+        }
+        let len = metadata.len();
+        let modified = metadata.modified().ok();
+        if let Some(cached) = lock_states(&self.shared.states).get(id) {
+            if cached.len == len && cached.modified == modified {
+                return Ok(cached.state.clone());
+            }
+        }
+        let Some(state) = self.fold_state_from_disk(id, path)? else {
+            return Err(FoldError::NotFound);
+        };
         // A writer outside this process can append between the metadata read
         // and `visit_values`. Only cache a state that still corresponds to the
         // same length/mtime we measured; otherwise leave the next reader to
         // fold again instead of trusting a half-updated view.
-        if let Ok(after) = fs::metadata(&state.path) {
+        if let Ok(after) = fs::metadata(path) {
+            if after.len() == len && after.modified().ok() == modified {
+                self.insert_cached(id, state.clone(), len, modified);
+            }
+        }
+        Ok(state)
+    }
+
+    pub(super) fn fold_session(&self, id: &str) -> std::result::Result<SessionState, FoldError> {
+        if !valid_session_id(id) {
+            return Err(FoldError::NotFound);
+        }
+        let path = self.session_path(id);
+        let metadata = fs::metadata(&path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                FoldError::NotFound
+            } else {
+                FoldError::Read
+            }
+        })?;
+        self.fold_session_from_meta(id, &path, &metadata)
+    }
+
+    /// Cache-hit list fold: returns only the precomputed summary so a cached
+    /// list row never clones the full session projection.
+    fn fold_summary_from_disk(
+        &self,
+        id: &str,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> std::result::Result<Option<SessionSummary>, FoldError> {
+        if !metadata.is_file() {
+            return Ok(None);
+        }
+        let len = metadata.len();
+        let modified = metadata.modified().ok();
+        if let Some(cached) = lock_states(&self.shared.states).get(id) {
+            if cached.len == len && cached.modified == modified {
+                return Ok(Some(cached.summary.clone()));
+            }
+        }
+        let Some(state) = self.fold_state_from_disk(id, path)? else {
+            return Ok(None);
+        };
+        let summary = state.summary();
+        if let Ok(after) = fs::metadata(path) {
             if after.len() == len && after.modified().ok() == modified {
                 lock_states(&self.shared.states).insert(
                     id.to_string(),
                     CachedSession {
-                        state: state.clone(),
+                        state,
+                        summary: summary.clone(),
                         len,
                         modified,
                     },
                 );
             }
         }
-        Ok(state)
+        Ok(Some(summary))
     }
 
     pub(super) fn session_path(&self, id: &str) -> PathBuf {
         self.shared.log_dir.join(format!("{id}.jsonl"))
+    }
+
+    /// List rows for `GET /api/sessions`. Walks the log directory once, reusing
+    /// `DirEntry` metadata (cheap on Windows) and the cached summary on a hit.
+    pub(super) fn list_session_summaries(
+        &self,
+    ) -> std::result::Result<Vec<SessionSummary>, FoldError> {
+        let entries = match fs::read_dir(&self.shared.log_dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(FoldError::Read),
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".jsonl") else {
+                continue;
+            };
+            if !valid_session_id(id) {
+                continue;
+            }
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(FoldError::Read),
+            };
+            let path = entry.path();
+            match self.fold_summary_from_disk(id, &path, &metadata) {
+                Ok(Some(summary)) => out.push(summary),
+                // A valid id whose log is empty is not a session yet; skip it.
+                Ok(None) => continue,
+                // A future log is an error for the whole list, not a row to
+                // silently omit: the caller would otherwise see a shorter list
+                // and no reason to distrust it.
+                Err(error) => return Err(error),
+            }
+        }
+        out.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
     }
 
     pub(super) fn list_sessions(&self) -> std::result::Result<Vec<SessionState>, FoldError> {

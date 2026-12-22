@@ -766,9 +766,9 @@ impl Server {
             _ => None,
         };
 
-        let mut states = self.list_sessions().map_err(fold_failure)?;
+        let mut states = self.list_session_summaries().map_err(fold_failure)?;
         states.retain(|state| {
-            if !status_filter.is_empty() && state.status() != status_filter {
+            if !status_filter.is_empty() && state.status != status_filter {
                 return false;
             }
             match &cursor {
@@ -781,7 +781,6 @@ impl Server {
         });
         let has_more = states.len() > limit;
         states.truncate(limit);
-        let summaries: Vec<SessionSummary> = states.iter().map(SessionState::summary).collect();
         let next_cursor = if has_more {
             states
                 .last()
@@ -792,7 +791,7 @@ impl Server {
         Ok(Response::json(
             200,
             &SessionList {
-                sessions: summaries,
+                sessions: states,
                 next_cursor,
             },
         ))

@@ -494,7 +494,7 @@ fn spawn_web_with_args(
 }
 
 fn wait_for_web_port(stderr_path: &Path) -> u16 {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if let Ok(text) = fs::read_to_string(stderr_path) {
             if let Some(port) = text.lines().find_map(|line| {

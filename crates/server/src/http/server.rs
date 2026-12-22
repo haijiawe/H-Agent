@@ -463,6 +463,9 @@ struct Shared {
 #[derive(Clone)]
 struct CachedSession {
     state: SessionState,
+    /// Precomputed list row. `GET /api/sessions` only needs this shape, so a
+    /// cached list does not clone the whole projection (and its maps) per row.
+    summary: SessionSummary,
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -764,10 +767,12 @@ impl Server {
                 return;
             }
         };
+        let summary = state.summary();
         lock_states(&self.shared.states).insert(
             session_id.to_string(),
             CachedSession {
                 state,
+                summary,
                 len: offset,
                 modified: metadata.modified().ok(),
             },
