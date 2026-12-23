@@ -1165,18 +1165,22 @@ fn relay_one(mut client: std::net::TcpStream, socket: &str) -> io::Result<()> {
 
 fn set_relay_proxy_env(port: u16) {
     let url = format!("http://127.0.0.1:{port}");
-    for key in [
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-    ] {
-        std::env::set_var(key, &url);
+    // SAFETY: the sandbox helper is single-threaded here: it has not spawned
+    // any threads and is about to exec the target command.
+    unsafe {
+        for key in [
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+        ] {
+            std::env::set_var(key, &url);
+        }
+        std::env::remove_var("no_proxy");
+        std::env::remove_var("NO_PROXY");
     }
-    std::env::remove_var("no_proxy");
-    std::env::remove_var("NO_PROXY");
 }
 
 fn start_relay(socket: &str) -> Result<u16, String> {
@@ -1268,7 +1272,11 @@ fn run_as_helper(landlock_raw: Option<&str>, cgroup_dir: Option<&str>) -> Result
         close(ruleset);
     }
 
-    std::env::remove_var(HELPER_ENV);
+    // SAFETY: the sandbox helper is single-threaded and has not spawned any
+    // threads before replacing itself with the target command.
+    unsafe {
+        std::env::remove_var(HELPER_ENV);
+    }
     exec_target(&args)
 }
 
