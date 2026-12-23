@@ -2497,6 +2497,109 @@ export async function activate(haCtx) {
       clearTimeout(timer);
     }
   }
+  function dshWorkspaceFiles() {
+    return haCtx.remote && haCtx.remote.workspaceFiles && typeof haCtx.remote.workspaceFiles.list === 'function'
+      ? haCtx.remote.workspaceFiles
+      : null;
+  }
+  function dshPathJoin(base, name) {
+    if (base.endsWith('\\') || base.endsWith('/')) return base + name;
+    return base + (base.includes('\\') ? '\\' : '/') + name;
+  }
+  function dshDirectoryListing(root, listing, requested) {
+    const path = (listing && typeof listing.path === 'string' && listing.path) || requested || root;
+    const directories = (Array.isArray(listing && listing.entries) ? listing.entries : [])
+      .filter((entry) => entry && entry.kind === 'dir' && typeof entry.name === 'string')
+      .map((entry) => ({
+        name: entry.name,
+        path: dshPathJoin(path, entry.name),
+        hidden: entry.name.startsWith('.'),
+      }));
+    const normalize = (value) => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const rootNorm = normalize(root);
+    const pathNorm = normalize(path);
+    const lowerRoot = rootNorm.toLowerCase();
+    const lowerPath = pathNorm.toLowerCase();
+    const relative =
+      lowerPath === lowerRoot
+        ? ''
+        : lowerPath.startsWith(lowerRoot + '/')
+          ? pathNorm.slice(rootNorm.length + 1)
+          : '';
+    const crumbs = [{ name: root, path: root, hidden: false }];
+    let current = root;
+    for (const part of relative === '' ? [] : relative.split('/').filter(Boolean)) {
+      current = dshPathJoin(current, part);
+      crumbs.push({ name: part, path: current, hidden: part.startsWith('.') });
+    }
+    return { path, root, crumbs, directories, truncated: false };
+  }
+  const dshEnvironmentOptionRemote = {
+    state: () =>
+      remoteAnswer(async () => {
+        const files = dshWorkspaceFiles();
+        if (!files) throw new Error('H-Agent workspace files are unavailable');
+        const listing = await files.list('');
+        return {
+          hosts: [],
+          selection: null,
+          startDirectory: listing && typeof listing.path === 'string' ? listing.path : '',
+        };
+      }),
+    listDirectories: (handle, path, signal) =>
+      remoteAnswer(async () => {
+        if (String(handle || '') !== 'local') {
+          return Promise.reject(Object.assign(new Error(`unknown host ${JSON.stringify(handle)}`), { code: 'environmentOption/unknown-host' }));
+        }
+        const files = dshWorkspaceFiles();
+        if (!files) throw new Error('H-Agent workspace files are unavailable');
+        const rootListing = await files.list('');
+        const root = rootListing && typeof rootListing.path === 'string' ? rootListing.path : '';
+        const target = path === undefined || path === null || path === '' ? root : String(path);
+        const normalize = (value) => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        const rootNorm = normalize(root);
+        const targetNorm = normalize(target);
+        const lowerRoot = rootNorm.toLowerCase();
+        const lowerTarget = targetNorm.toLowerCase();
+        if (lowerTarget !== lowerRoot && !lowerTarget.startsWith(lowerRoot + '/')) {
+          return Promise.reject(Object.assign(new Error(`${target} is outside the H-Agent workspace`), { code: 'environmentOption/not-a-directory' }));
+        }
+        const relative = lowerTarget === lowerRoot ? '' : targetNorm.slice(rootNorm.length + 1);
+        const listing = relative === '' ? rootListing : await files.list(relative);
+        return dshDirectoryListing(root, listing, target);
+      }),
+    setSelection: async () =>
+      remoteFailure('environmentOption/refused', 'H-Agent runs tool calls in its local workspace only'),
+    clearSelection: async () => ({ ok: true, value: undefined }),
+  };
+  const dshExecHostOptionRemote = {
+    state: async () => ({ ok: true, value: { hosts: [], selection: null } }),
+    listDirectories: (handle, path, signal) =>
+      remoteAnswer(async () => {
+        if (String(handle || '') !== 'local') {
+          return Promise.reject(Object.assign(new Error(`unknown host ${JSON.stringify(handle)}`), { code: 'execHostOption/unknown-host' }));
+        }
+        const files = dshWorkspaceFiles();
+        if (!files) throw new Error('H-Agent workspace files are unavailable');
+        const rootListing = await files.list('');
+        const root = rootListing && typeof rootListing.path === 'string' ? rootListing.path : '';
+        const target = path === undefined || path === null || path === '' ? root : String(path);
+        const normalize = (value) => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        const rootNorm = normalize(root);
+        const targetNorm = normalize(target);
+        const lowerRoot = rootNorm.toLowerCase();
+        const lowerTarget = targetNorm.toLowerCase();
+        if (lowerTarget !== lowerRoot && !lowerTarget.startsWith(lowerRoot + '/')) {
+          return Promise.reject(Object.assign(new Error(`${target} is outside the H-Agent workspace`), { code: 'execHostOption/not-a-directory' }));
+        }
+        const relative = lowerTarget === lowerRoot ? '' : targetNorm.slice(rootNorm.length + 1);
+        const listing = relative === '' ? rootListing : await files.list(relative);
+        return { ...dshDirectoryListing(root, listing, target), home: root };
+      }),
+    setSelection: async () =>
+      remoteFailure('execHostOption/refused', 'H-Agent runs tool calls on its local machine only'),
+    clearSelection: async () => ({ ok: true, value: undefined }),
+  };
   const dshRemoteService = {
     get workspaceFiles() {
       return haCtx.remote && haCtx.remote.workspaceFiles
@@ -3031,6 +3134,8 @@ export async function activate(haCtx) {
     pluginInventory: {
       list: async () => ({ ok: true, value: { managementAvailable: true } }),
     },
+    environmentOption: dshEnvironmentOptionRemote,
+    execHostOption: dshExecHostOptionRemote,
     pluginRegistryProbe: {
       fastest: () =>
         remoteAnswer(async () => {
@@ -3563,7 +3668,33 @@ export async function activate(haCtx) {
         },
       },
     ],
-    ['connection', { state: createSnapshotStore({ status: 'connected' }), isLoopback: true, reconnect: noop }],
+    ['connection', {
+      state: createSnapshotStore({ status: 'connected' }),
+      isLoopback: true,
+      reconnect: noop,
+      api: {
+        skills: {
+          list: async () => {
+            try {
+              const report = haCtx.api && typeof haCtx.api.skills === 'function' ? await haCtx.api.skills() : null;
+              const skills = (report && Array.isArray(report.skills) ? report.skills : [])
+                .filter((skill) => skill && skill.enabled !== false && typeof skill.name === 'string' && skill.name !== '')
+                .map((skill) => ({
+                  name: skill.name,
+                  description: typeof skill.description === 'string' ? skill.description : '',
+                  modelInvocable: true,
+                  userInvocable: true,
+                }));
+              return { result: { ok: true, value: { skills } } };
+            } catch (error) {
+              return {
+                result: remoteFailure('skills/list-failed', error && error.message ? error.message : String(error)),
+              };
+            }
+          },
+        },
+      },
+    }],
     ['theme', defaultThemeService],
     ['modules', modulesService],
     ['configForms', configFormsService],
@@ -5144,19 +5275,48 @@ export async function activate(haCtx) {
     if (DSH_BUNDLE_MODE === 'esm' && loadedModule && typeof loadedModule.meta === 'function') {
       applyMetaStyles(loadedModule.meta());
     }
-    const candidate =
-      loadedModule && typeof loadedModule.apply === 'function'
-        ? loadedModule
-        : loadedModule && loadedModule.default && typeof loadedModule.default.apply === 'function'
-          ? loadedModule.default
-          : loadedModule;
-    const apply = candidate && typeof candidate.apply === 'function' ? candidate.apply : candidate && typeof candidate.default === 'function' ? candidate.default : typeof candidate === 'function' ? candidate : null;
+    let candidate = null;
+    let apply = null;
+    if (typeof loadedModule === 'function') {
+      // Functions/classes inherit Function.prototype.apply; never mistake that
+      // built-in for a plugin's exported `apply` method.
+      candidate = loadedModule;
+      apply = loadedModule;
+    } else if (loadedModule && typeof loadedModule.apply === 'function') {
+      candidate = loadedModule;
+      apply = loadedModule.apply;
+    } else if (loadedModule && loadedModule.default !== undefined) {
+      const fallback = loadedModule.default;
+      if (typeof fallback === 'function') {
+        candidate = fallback;
+        apply = fallback;
+      } else if (fallback && typeof fallback.apply === 'function') {
+        candidate = fallback;
+        apply = fallback.apply;
+      } else if (fallback && typeof fallback.default === 'function') {
+        candidate = fallback.default;
+        apply = fallback.default;
+      }
+    }
     if (typeof apply !== 'function') {
       throw new Error(`DSH client bundle ${DSH_PACKAGE_NAME} exports no apply(ctx) function`);
     }
 
-    const result = apply.call(candidate, dshCtx, {});
-    if (result && typeof result.then === 'function') await result;
+    let className = '';
+    try {
+      className = Function.prototype.toString.call(apply).trimStart();
+    } catch {
+      className = '';
+    }
+    const classPlugin = className.startsWith('class ') || className.startsWith('class{');
+    if (classPlugin) {
+      // Cordis plugins may export a Service subclass directly. Its constructor
+      // registers the service through `ctx.provide`, matching Cordis loading.
+      new apply(dshCtx, {});
+    } else {
+      const result = apply.call(candidate, dshCtx, {});
+      if (result && typeof result.then === 'function') await result;
+    }
 
     try {
       const key = pluginInfo.id || DSH_PACKAGE_NAME;

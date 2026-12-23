@@ -11,6 +11,7 @@ import * as React from 'react';
 import { useSyncExternalStore } from 'react';
 import type { AgentClient } from '../api/core/client';
 import type { PluginInfo } from '../api/core/protocol';
+import type { SkillsReport } from '../api/control/capabilityAdmin';
 import {
   getLocale,
   subscribeLocale,
@@ -239,6 +240,8 @@ export interface PluginContext {
     route(method: string, path: string, init?: PluginRouteInit): Promise<Response>;
     /** Convenience JSON request against the plugin's own HTTP routes. */
     routeJson<T = unknown>(method: string, path: string, body?: unknown): Promise<T>;
+    /** Read the host's skill roster (same data as Settings → Skills). */
+    skills(): Promise<SkillsReport>;
   };
   /** Change the app hash, e.g. `#/p/my-plugin/home` or `/settings`. */
   navigate(target: string): void;
@@ -913,6 +916,7 @@ export class PluginRuntimeStore {
           });
           return (await response.json()) as T;
         },
+        skills: () => api.skills(),
       },
       navigate: (target: string) => {
         window.location.hash = target.startsWith('#')

@@ -2521,6 +2521,18 @@ DSH 客户端模块通过惰性兼容代理降级（带诊断）而不崩溃；�
 `missingModules`/`inertServices`/`inertServiceCalls`。导入过程不执行源包，只有安装后
 启动生成的适配器才会加载它。
 
+宿主半边依赖 DSH 基础设施包时，导入器会在插件的 `node_modules/@deepseek-ai/` 写入内置
+shim：`dsh-error`、`dsh-typert-protocol`、`dsh-fs-env`、`dsh-fs-exec-host`、
+`dsh-environment`、`dsh-environment-ssh-config`、`dsh-tool-environment`、
+`dsh-exec-host`、`dsh-exec-host-ssh-config` 与 `dsh-tool-exec-host`；`dsh.bundle.patch`
+引用的同伴运行时模块会解析到这些 shim，无需安装 npm 包。Cordis 运行时提供仅本地的
+`workingDirectory`、`environments`、`execHosts`、`toolEnvironments` 与 `toolExecHosts`
+服务，使 environment / exec-host 条目可以正常挂载，同时只报告一个本地目标。Web 客户端中，
+`remote.environmentOption` 与 `remote.execHostOption` 的 `state` 不报告远端主机，
+`listDirectories` 通过 `remote.workspaceFiles` 列出当前工作区内目录并拒绝工作区外路径，
+远端选择明确拒绝；`connection.api.skills.list` 经插件上下文的 `api.skills()` 返回宿主技能清单；
+客户端 bundle 既可直接导出 `apply` 函数，也可导出 Cordis `Service` 子类（适配器以 `new` 实例化）。
+
 生成的客户端兼容层还提供页面级跨插件共享服务表（含 `uiSession`、`sidebarRight` 与
 `sidebarRightTabs`，并把这些服务的 descriptor/tab 贡献排到构造完成后的微任务重放，
 避免子类字段尚未初始化就被调用）、`remote.$mount` 贡献挂载、Cordis `Service` 基类、

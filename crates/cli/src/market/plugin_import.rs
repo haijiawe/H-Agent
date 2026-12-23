@@ -64,6 +64,70 @@ const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_
 const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
 const DSH_SHIM_SCHEMASTERY: &str =
     include_str!("../../templates/plugin/dsh_shims/dsh_schemastery.mjs");
+const DSH_SHIM_ERROR: &str = include_str!("../../templates/plugin/dsh_shims/dsh_error.mjs");
+const DSH_SHIM_TYPERT_PROTOCOL: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_typert_protocol.mjs");
+const DSH_SHIM_FS_ENV: &str = include_str!("../../templates/plugin/dsh_shims/dsh_fs_env.mjs");
+const DSH_SHIM_FS_EXEC_HOST: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_fs_exec_host.mjs");
+const DSH_SHIM_ENVIRONMENT: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_environment.mjs");
+const DSH_SHIM_ENVIRONMENT_SSH_CONFIG: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_environment_ssh_config.mjs");
+const DSH_SHIM_TOOL_ENVIRONMENT: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_tool_environment.mjs");
+const DSH_SHIM_EXEC_HOST: &str = include_str!("../../templates/plugin/dsh_shims/dsh_exec_host.mjs");
+const DSH_SHIM_EXEC_HOST_SSH_CONFIG: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_exec_host_ssh_config.mjs");
+const DSH_SHIM_TOOL_EXEC_HOST: &str =
+    include_str!("../../templates/plugin/dsh_shims/dsh_tool_exec_host.mjs");
+
+/// Host-side DSH modules that H-Agent emulates locally when a bundle's Cordis
+/// patch references the companion npm packages without vendoring them. The
+/// entries are written under the imported plugin's `node_modules` by
+/// `write_dsh_shims`, just like the Cordis compatibility packages.
+const DSH_BUILTIN_HOST_MODULES: &[(&str, &str)] = &[
+    (
+        "@deepseek-ai/dsh-error",
+        "node_modules/@deepseek-ai/dsh-error/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-typert-protocol",
+        "node_modules/@deepseek-ai/dsh-typert-protocol/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-fs-env",
+        "node_modules/@deepseek-ai/dsh-fs-env/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-fs-exec-host",
+        "node_modules/@deepseek-ai/dsh-fs-exec-host/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-environment",
+        "node_modules/@deepseek-ai/dsh-environment/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-environment-ssh-config",
+        "node_modules/@deepseek-ai/dsh-environment-ssh-config/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-tool-environment",
+        "node_modules/@deepseek-ai/dsh-tool-environment/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-exec-host",
+        "node_modules/@deepseek-ai/dsh-exec-host/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-exec-host-ssh-config",
+        "node_modules/@deepseek-ai/dsh-exec-host-ssh-config/index.mjs",
+    ),
+    (
+        "@deepseek-ai/dsh-tool-exec-host",
+        "node_modules/@deepseek-ai/dsh-tool-exec-host/index.mjs",
+    ),
+];
 const MARKER: &str = ".h-agent-import.json";
 const MAX_SOURCE_FILES: usize = 5000;
 const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
@@ -2457,10 +2521,38 @@ fn rewrite_dsh_esm_assets(client_dir: &Path, package_name: &str) -> Result<(), S
 /// `node_modules` directories, so the original plugin files stay untouched.
 fn write_dsh_shims(staging: &Path) -> Result<(), String> {
     let root = staging.join("node_modules");
-    let files: [(&str, &str); 10] = [
+    let files: [(&str, &str); 20] = [
         ("@deepseek-ai/dsh-tools/index.mjs", DSH_SHIM_TOOLS),
         ("@deepseek-ai/cordis/index.mjs", DSH_SHIM_CORDIS),
         ("@deepseek-ai/schemastery/index.mjs", DSH_SHIM_SCHEMASTERY),
+        ("@deepseek-ai/dsh-error/index.mjs", DSH_SHIM_ERROR),
+        (
+            "@deepseek-ai/dsh-typert-protocol/index.mjs",
+            DSH_SHIM_TYPERT_PROTOCOL,
+        ),
+        ("@deepseek-ai/dsh-fs-env/index.mjs", DSH_SHIM_FS_ENV),
+        (
+            "@deepseek-ai/dsh-fs-exec-host/index.mjs",
+            DSH_SHIM_FS_EXEC_HOST,
+        ),
+        ("@deepseek-ai/dsh-environment/index.mjs", DSH_SHIM_ENVIRONMENT),
+        (
+            "@deepseek-ai/dsh-environment-ssh-config/index.mjs",
+            DSH_SHIM_ENVIRONMENT_SSH_CONFIG,
+        ),
+        (
+            "@deepseek-ai/dsh-tool-environment/index.mjs",
+            DSH_SHIM_TOOL_ENVIRONMENT,
+        ),
+        ("@deepseek-ai/dsh-exec-host/index.mjs", DSH_SHIM_EXEC_HOST),
+        (
+            "@deepseek-ai/dsh-exec-host-ssh-config/index.mjs",
+            DSH_SHIM_EXEC_HOST_SSH_CONFIG,
+        ),
+        (
+            "@deepseek-ai/dsh-tool-exec-host/index.mjs",
+            DSH_SHIM_TOOL_EXEC_HOST,
+        ),
         (
             "@h-agent/cordis-jsx-runtime/index.mjs",
             r#"// Lightweight automatic JSX runtime for imported .tsx plugins. Uses the
@@ -2531,6 +2623,16 @@ export default { Fragment, jsx, jsxs, createElement };
         "@deepseek-ai/schemastery/package.json",
         "cordis/package.json",
         "schemastery/package.json",
+        "@deepseek-ai/dsh-error/package.json",
+        "@deepseek-ai/dsh-typert-protocol/package.json",
+        "@deepseek-ai/dsh-fs-env/package.json",
+        "@deepseek-ai/dsh-fs-exec-host/package.json",
+        "@deepseek-ai/dsh-environment/package.json",
+        "@deepseek-ai/dsh-environment-ssh-config/package.json",
+        "@deepseek-ai/dsh-tool-environment/package.json",
+        "@deepseek-ai/dsh-exec-host/package.json",
+        "@deepseek-ai/dsh-exec-host-ssh-config/package.json",
+        "@deepseek-ai/dsh-tool-exec-host/package.json",
     ] {
         let path = root.join(relative);
         if path.exists() {
@@ -4527,8 +4629,18 @@ fn resolve_dsh_module(
     // A bundled dependency: resolve from the plugin's own node_modules only.
     let dep_dir = source.join("node_modules").join(spec);
     let dep_package_path = dep_dir.join("package.json");
-    let dep_package = read_json_file(&dep_package_path)?
-        .ok_or_else(|| format!("module {spec:?} is not bundled under node_modules"))?;
+    let dep_package = match read_json_file(&dep_package_path)? {
+        Some(package) => package,
+        None => {
+            if let Some((_, relative)) = DSH_BUILTIN_HOST_MODULES
+                .iter()
+                .find(|(name, _)| *name == spec)
+            {
+                return Ok((*relative).to_string());
+            }
+            return Err(format!("module {spec:?} is not bundled under node_modules"));
+        }
+    };
     let file = package_entry_file(&dep_dir, &dep_package)
         .ok_or_else(|| format!("module {spec:?} has no resolvable entry file"))?;
     let canonical = file

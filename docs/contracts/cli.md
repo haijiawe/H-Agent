@@ -3061,6 +3061,23 @@ recorded in `missingModules`/`inertServices`/`inertServiceCalls`. Import never
 executes the source package, and only the generated adapter starts it after
 installation.
 
+Host halves that import DSH infrastructure packages receive built-in
+`node_modules/@deepseek-ai/` shims for `dsh-error`, `dsh-typert-protocol`,
+`dsh-fs-env`, `dsh-fs-exec-host`, `dsh-environment`,
+`dsh-environment-ssh-config`, `dsh-tool-environment`, `dsh-exec-host`,
+`dsh-exec-host-ssh-config` and `dsh-tool-exec-host`; companion runtime modules
+named by `dsh.bundle.patch` resolve to those shims without installing npm
+packages. The Cordis runtime supplies local-only `workingDirectory`,
+`environments`, `execHosts`, `toolEnvironments` and `toolExecHosts` services,
+so environment/exec-host entries mount cleanly while reporting a single local
+target. On the web client, `remote.environmentOption` and
+`remote.execHostOption` answer `state` with no remote hosts, list directories
+inside the active workspace through `remote.workspaceFiles` (and refuse paths
+outside it), and refuse remote selections; `connection.api.skills.list`
+returns the host skill roster through the plugin context's `api.skills()`, and
+client bundles may export a Cordis `Service` subclass directly (instantiated
+with `new`) as well as an `apply` function.
+
 The generated client compatibility layer also exposes a cross-plugin shared
 service table on the page (including `uiSession`, `sidebarRight` and
 `sidebarRightTabs`, with descriptor/tab contributions queued and replayed

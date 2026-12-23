@@ -2094,6 +2094,428 @@ fn imports_local_tar_gz_archive_and_reimports_from_recorded_archive() {
 }
 
 #[test]
+fn imported_dsh_host_services_and_builtin_shims_load_without_external_packages() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-host-shims");
+    let source = root.join("source");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "@test/host-shims",
+          "version": "1.0.0",
+          "description": "DSH host-half shim probe",
+          "type": "module",
+          "dsh": {"bundle": {"patch": "./dsh.patch.yml"}}
+        }"#,
+    );
+    write(
+        &source.join("dsh.patch.yml"),
+        r#"- insert:
+    - id: environment
+      name: "@deepseek-ai/dsh-environment"
+    - id: tool-environment
+      name: "@deepseek-ai/dsh-tool-environment"
+    - id: host-probe
+      name: "./lib/probe.ts"
+"#,
+    );
+    write(
+        &source.join("lib/probe.ts"),
+        r#"import { HarnessError, errorMessage } from '@deepseek-ai/dsh-error';
+import { EnvironmentFiles } from '@deepseek-ai/dsh-fs-env';
+import { EnvironmentRegistry } from '@deepseek-ai/dsh-environment';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+
+export const inject = [
+  'tools',
+  'workingDirectory',
+  'environments',
+  'execHosts',
+  'toolEnvironments',
+  'toolExecHosts',
+];
+
+export function apply(ctx: any) {
+  const remote = new TypertRemoteService(ctx, 'hostProbe', { namespace: 'host-probe' });
+  if (ctx.get('hostProbe') !== remote) throw new Error('typert service was not provided');
+
+  ctx.tools.register({
+    name: 'host_shim_probe',
+    description: 'Host shim probe',
+    parameters: {},
+    async execute() {
+      const cwd = ctx.get('workingDirectory').get({ cwd: 'C:/probe-work' });
+      const envs = ctx.get('environments').list();
+      const exec = await ctx.get('execHosts').capabilities();
+      const local = ctx.get('environments').handle('local');
+      const target = await ctx.get('toolEnvironments').set({ id: 'session-1' }, { host: 'ssh-a', cwd: '/srv' });
+      const selected = ctx.get('toolEnvironments').selectionOf({ id: 'session-1' });
+      await ctx.get('toolExecHosts').set({ id: 'session-1' }, { host: 'ssh-b', cwd: '/root' });
+      const selectedExec = ctx.get('toolExecHosts').selectionOf({ id: 'session-1' });
+      const registry = new EnvironmentRegistry(ctx);
+      const files = new EnvironmentFiles(envs).files('local');
+      const resolved = await files.resolve('.');
+      const error = new HarnessError('missing', 'FS_NOT_FOUND');
+      return JSON.stringify({
+        cwd,
+        envCount: envs.length,
+        envLocal: !!(local && local.local),
+        execHasHome: typeof exec.home === 'string',
+        targetHost: target && target.host,
+        selectedHost: selected && selected.host,
+        selectedExecHost: selectedExec && selectedExec.host,
+        registryList: registry.list().length,
+        dirExists: typeof resolved.realPath === 'string',
+        errorCode: error.code,
+        message: errorMessage(error),
+      });
+    },
+  });
+}
+"#,
+    );
+    let options = ImportOptions {
+        source: source.clone(),
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "host-shims".to_string(),
+        force: false,
+        dry_run: false,
+    };
+    let report = import_plugin(&options).expect("host shim import");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    assert!(
+        report.warnings.is_empty(),
+        "warnings: {:?}",
+        report.warnings
+    );
+    let plugin_dir = PathBuf::from(&report.plugin_dir);
+    for shim in [
+        "dsh-error",
+        "dsh-typert-protocol",
+        "dsh-fs-env",
+        "dsh-environment",
+        "dsh-tool-environment",
+    ] {
+        let path = plugin_dir
+            .join("node_modules/@deepseek-ai")
+            .join(shim)
+            .join("index.mjs");
+        assert!(
+            path.is_file(),
+            "built-in host shim missing: {}",
+            path.display()
+        );
+    }
+    let marker: Value = serde_json::from_str(
+        &fs::read_to_string(plugin_dir.join(".h-agent-import.json")).expect("marker"),
+    )
+    .expect("marker json");
+    assert_eq!(
+        marker["dshRuntime"].as_array().expect("dshRuntime").len(),
+        3,
+        "marker: {marker}"
+    );
+
+    let adapter = plugin_dir.join("adapter.mjs");
+    let mut client = Adapter::start(&adapter);
+    client.request("initialize", json!({"protocolVersion": 1}));
+    let call = client.request(
+        "tools/call",
+        json!({"name": "host_shim_probe", "arguments": {}}),
+    );
+    assert_eq!(call["isError"], json!(false), "host probe failed: {call}");
+    let payload: Value =
+        serde_json::from_str(call["output"].as_str().expect("probe output")).expect("probe json");
+    assert_eq!(payload["cwd"], json!("C:/probe-work"), "payload: {payload}");
+    assert_eq!(payload["envCount"], json!(1));
+    assert_eq!(payload["envLocal"], json!(true));
+    assert_eq!(payload["execHasHome"], json!(true));
+    assert_eq!(payload["targetHost"], json!("ssh-a"));
+    assert_eq!(payload["selectedHost"], json!("ssh-a"));
+    assert_eq!(payload["selectedExecHost"], json!("ssh-b"));
+    assert_eq!(payload["registryList"], json!(0));
+    assert_eq!(payload["dirExists"], json!(true));
+    assert_eq!(payload["errorCode"], json!("FS_NOT_FOUND"));
+    assert_eq!(payload["message"], json!("missing"));
+    drop(client);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imported_dsh_client_ui_bridges_remote_host_options_and_class_plugins() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("dsh-client-bridge");
+    let bridge_source = root.join("bridge-source");
+    write(
+        &bridge_source.join("package.json"),
+        r#"{
+          "name": "@test/remote-bridge",
+          "version": "1.0.0",
+          "description": "DSH remote bridge probe",
+          "type": "module",
+          "exports": {
+            ".": "./lib/index.js",
+            "./client": "./lib/client.js"
+          },
+          "dsh": {"client": {"platform": "web", "inject": ["slots", "remote", "connection"]}}
+        }"#,
+    );
+    write(
+        &bridge_source.join("lib/index.js"),
+        "export function apply() {}\n",
+    );
+    write(
+        &bridge_source.join("lib/client.js"),
+        r#"window.__ModuleLoader__.load({
+  id: "@test/remote-bridge",
+  factory: function (require) {
+    var module = { exports: {} };
+    async function apply(ctx) {
+      var envState = await ctx.remote.environmentOption.state("s1");
+      if (!envState.ok || envState.value.hosts.length !== 0 || envState.value.selection !== null || envState.value.startDirectory !== "C:/work") {
+        throw new Error("environmentOption.state mismatch: " + JSON.stringify(envState));
+      }
+      var envListing = await ctx.remote.environmentOption.listDirectories("local", "C:/work/sub", undefined);
+      if (!envListing.ok || envListing.value.path !== "C:/work/sub" || envListing.value.root !== "C:/work"
+        || envListing.value.crumbs.length !== 2 || envListing.value.crumbs[1].name !== "sub"
+        || envListing.value.directories.length !== 2
+        || envListing.value.directories[0].path !== "C:/work/sub/child"
+        || envListing.value.directories[1].hidden !== true) {
+        throw new Error("environmentOption.listDirectories mismatch: " + JSON.stringify(envListing));
+      }
+      var outside = await ctx.remote.environmentOption.listDirectories("local", "C:/outside", undefined);
+      if (outside.ok !== false || outside.error.code !== "environmentOption/not-a-directory") {
+        throw new Error("outside workspace was not refused: " + JSON.stringify(outside));
+      }
+      var refused = await ctx.remote.environmentOption.setSelection("s1", "local", "C:/other");
+      if (refused.ok !== false || refused.error.code !== "environmentOption/refused") {
+        throw new Error("setSelection was not refused: " + JSON.stringify(refused));
+      }
+      var cleared = await ctx.remote.environmentOption.clearSelection("s1");
+      if (!cleared.ok) throw new Error("clearSelection failed: " + JSON.stringify(cleared));
+      var execState = await ctx.remote.execHostOption.state("s1");
+      if (!execState.ok || execState.value.hosts.length !== 0 || execState.value.selection !== null) {
+        throw new Error("execHostOption.state mismatch: " + JSON.stringify(execState));
+      }
+      var execListing = await ctx.remote.execHostOption.listDirectories("local", "", undefined);
+      if (!execListing.ok || execListing.value.home !== "C:/work" || execListing.value.directories.length !== 1
+        || execListing.value.directories[0].name !== "sub") {
+        throw new Error("execHostOption.listDirectories mismatch: " + JSON.stringify(execListing));
+      }
+      var execRefused = await ctx.remote.execHostOption.setSelection("s1", "local", "C:/other");
+      if (execRefused.ok !== false || execRefused.error.code !== "execHostOption/refused") {
+        throw new Error("execHostOption.setSelection was not refused: " + JSON.stringify(execRefused));
+      }
+      var answer = await ctx.get("connection").api.skills.list({ sessionId: "s1" });
+      if (!answer.result.ok || answer.result.value.skills.length !== 1
+        || answer.result.value.skills[0].name !== "demo-skill"
+        || answer.result.value.skills[0].modelInvocable !== true) {
+        throw new Error("connection.api.skills mismatch: " + JSON.stringify(answer));
+      }
+    }
+    module.exports = { apply: apply, inject: ["slots", "remote", "connection"] };
+    return module.exports;
+  }
+});
+"#,
+    );
+    let report = import_plugin(&ImportOptions {
+        source: bridge_source,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "remote-bridge".to_string(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("bridge import");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    let bridge_dir = PathBuf::from(&report.plugin_dir);
+
+    let class_source = root.join("class-source");
+    write(
+        &class_source.join("package.json"),
+        r#"{
+          "name": "@test/service-class",
+          "version": "1.0.0",
+          "description": "DSH class plugin probe",
+          "type": "module",
+          "exports": {
+            ".": "./lib/index.js",
+            "./client": "./lib/client.js"
+          },
+          "dsh": {"client": {"platform": "web", "inject": ["slots"]}}
+        }"#,
+    );
+    write(
+        &class_source.join("lib/index.js"),
+        "export function apply() {}\n",
+    );
+    write(
+        &class_source.join("lib/client.js"),
+        r#"window.__ModuleLoader__.load({
+  id: "@test/service-class",
+  factory: function (require) {
+    var module = { exports: {} };
+    var cordis = require("@deepseek-ai/cordis");
+    var ProbeService = class ProbeService extends cordis.Service {
+      constructor(ctx) {
+        super(ctx, "uiProbeService");
+        globalThis.__probeServiceClassLoaded = true;
+        ctx.slots.provideRoot({ keyedHooks: {}, props: { useMobile: function () { return true; } } });
+      }
+    };
+    module.exports = ProbeService;
+    return module.exports;
+  }
+});
+"#,
+    );
+    let report = import_plugin(&ImportOptions {
+        source: class_source,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "service-class".to_string(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("class plugin import");
+    assert!(!report.partial, "warnings: {:?}", report.warnings);
+    let class_dir = PathBuf::from(&report.plugin_dir);
+
+    let probe = root.join("bridge-probe.mjs");
+    write(
+        &probe,
+        r#"import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const [bridgeDir, classDir, repoRoot] = process.argv.slice(2);
+const webRequire = createRequire(path.join(repoRoot, 'web', 'package.json'));
+const React = webRequire('react');
+const headChildren = [];
+globalThis.document = {
+  head: {
+    appendChild(node) {
+      headChildren.push(node);
+      if (node.tagName === 'SCRIPT') {
+        const filePath = fileURLToPath(new URL(node.src));
+        vm.runInThisContext(fs.readFileSync(filePath, 'utf8'), { filename: filePath });
+        if (typeof node.onload === 'function') node.onload();
+      }
+      return node;
+    },
+  },
+  createElement(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      dataset: {},
+      style: {},
+      appendChild() {},
+      remove() {},
+    };
+  },
+};
+globalThis.window = {};
+globalThis.self = globalThis.window;
+
+const calls = [];
+const list = async (relative) => {
+  calls.push(relative);
+  if (relative === '') {
+    return { path: 'C:/work', entries: [{ name: 'sub', kind: 'dir' }, { name: 'readme.md', kind: 'file' }] };
+  }
+  if (relative === 'sub') {
+    return {
+      path: 'C:/work/sub',
+      entries: [
+        { name: 'child', kind: 'dir' },
+        { name: '.hidden', kind: 'dir' },
+        { name: 'note.txt', kind: 'file' },
+      ],
+    };
+  }
+  if (relative === 'sub/child') {
+    return { path: 'C:/work/sub/child', entries: [] };
+  }
+  throw new Error('unexpected workspace path ' + relative);
+};
+const effects = [];
+const haCtx = {
+  React,
+  plugin: { id: '@test/remote-bridge', name: 'remote-bridge' },
+  effect(fn) { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); },
+  registerSlot() { return () => {}; },
+  locale: { register() { return () => {}; }, t(_ns, key) { return key; }, getLocale() { return 'en'; } },
+  remote: { workspaceFiles: { list } },
+  api: {
+    skills: async () => ({
+      roots: [],
+      warnings: [],
+      skipped: [],
+      skills: [
+        { name: 'demo-skill', description: 'Demo skill', root: '', dir: '', path: '', enabled: true },
+        { name: 'disabled-skill', description: 'Disabled', root: '', dir: '', path: '', enabled: false },
+      ],
+    }),
+  },
+};
+
+const moduleFile = path.join(bridgeDir, 'client', 'h-agent-dsh-client.probe.mjs');
+fs.copyFileSync(path.join(bridgeDir, 'client', 'h-agent-dsh-client.js'), moduleFile);
+const mod = await import(pathToFileURL(moduleFile).href);
+await mod.activate(haCtx);
+if (!calls.includes('') || !calls.includes('sub')) {
+  throw new Error('remote bridge did not query the workspace: ' + JSON.stringify(calls));
+}
+if (!globalThis.__H_AGENT_DSH_CLIENT__ || !globalThis.__H_AGENT_DSH_CLIENT__['@test/remote-bridge']) {
+  throw new Error('remote bridge diagnostics entry missing');
+}
+
+const classModule = path.join(classDir, 'client', 'h-agent-dsh-client.probe.mjs');
+fs.copyFileSync(path.join(classDir, 'client', 'h-agent-dsh-client.js'), classModule);
+const classMod = await import(pathToFileURL(classModule).href);
+await classMod.activate({ ...haCtx, plugin: { id: '@test/service-class', name: 'service-class' } });
+if (globalThis.__probeServiceClassLoaded !== true) {
+  throw new Error('class plugin constructor was not invoked with new');
+}
+if (!globalThis.__H_AGENT_DSH_CLIENT__['@test/service-class']) {
+  throw new Error('class plugin diagnostics entry missing');
+}
+for (const dispose of effects) dispose();
+console.log('ok');
+"#,
+    );
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let output = Command::new("node")
+        .arg(&probe)
+        .arg(&bridge_dir)
+        .arg(&class_dir)
+        .arg(&repo)
+        .output()
+        .expect("run bridge probe");
+    if !output.status.success() {
+        panic!(
+            "bridge probe failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn imports_dsh_client_bundle_from_tar_gz_archive() {
     let root = scratch("archive-dsh-client");
     let parent = root.join("bundle-parent");

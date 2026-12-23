@@ -13,6 +13,7 @@ function fakeApi(): AgentClient {
     baseUrl: 'http://127.0.0.1:1',
     callPlugin: vi.fn(async () => ({ output: '{"ok":true}', isError: false })),
     pluginRoute: vi.fn(async () => new Response('{}')),
+    skills: vi.fn(async () => ({ roots: [], skills: [], warnings: [], skipped: [] })),
   } as unknown as AgentClient;
 }
 
@@ -101,6 +102,7 @@ describe('plugin runtime extension points', () => {
     const ctx = captured as unknown as PluginContext;
     expect(ctx.locale.t('ns', 'hello', { name: '线路' })).toBe('你好 线路');
     expect(ctx.codemode.list()).toHaveLength(1);
+    await expect(ctx.api.skills()).resolves.toEqual({ roots: [], skills: [], warnings: [], skipped: [] });
 
     store.setActiveSession('session-1');
     store.notifyPlanMode(true);

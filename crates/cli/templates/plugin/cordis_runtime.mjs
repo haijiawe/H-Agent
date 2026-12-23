@@ -9,9 +9,15 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transformTsx } from './cordis_tsx.mjs';
+
+// H-Agent exposes one local execution target. These maps keep the small
+// selection state for imported DSH host services that ask for it.
+const localToolEnvironmentSelections = new Map();
+const localToolExecHostSelections = new Map();
 
 function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -746,7 +752,82 @@ export async function startCordis({ root, entries, log }) {
           .filter((text) => text.trim() !== '')
           .join('\n\n'),
     };
+    const cwd = process.cwd();
+    const home = homedir();
+    const localEnvironment = { handle: 'local', displayName: 'Local', local: true };
+    const localExecHost = { handle: 'local', displayName: 'Local', local: true };
+    const sessionKey = (session) =>
+      session && typeof session === 'object'
+        ? String(session.id ?? session.sessionId ?? 'local')
+        : String(session ?? 'local');
+    const localEnvironments = {
+      list: () => [{ ...localEnvironment }],
+      handle: (handle) => {
+        const key = String(handle ?? '');
+        return key === 'local' || key === '' ? { ...localEnvironment } : undefined;
+      },
+      register: () => () => {},
+      define: () => async () => {
+        throw new Error('the local environment filesystem is provided by H-Agent');
+      },
+      limits: { maxMessageBytes: 8 * 1024 * 1024 },
+    };
+    const localExecHosts = {
+      list: () => [{ ...localExecHost }],
+      handle: (handle) => {
+        const key = String(handle ?? '');
+        return key === 'local' || key === '' ? { ...localExecHost } : undefined;
+      },
+      capabilities: async () => ({ home, platform: process.platform }),
+      register: () => () => {},
+      define: () => async () => {
+        throw new Error('the local execution host filesystem is provided by H-Agent');
+      },
+      limits: { maxMessageBytes: 8 * 1024 * 1024 },
+    };
+    const localToolEnvironments = {
+      hosts: () => [{ ...localEnvironment }],
+      selectionOf: (session) => localToolEnvironmentSelections.get(sessionKey(session)) ?? null,
+      async set(session, target) {
+        const key = sessionKey(session);
+        if (target === undefined || target === null) {
+          localToolEnvironmentSelections.delete(key);
+          return undefined;
+        }
+        const committed = { host: String(target.host ?? ''), cwd: String(target.cwd ?? '') };
+        localToolEnvironmentSelections.set(key, committed);
+        return committed;
+      },
+    };
+    const localToolExecHosts = {
+      hosts: () => [{ ...localExecHost }],
+      selectionOf: (session) => localToolExecHostSelections.get(sessionKey(session)) ?? null,
+      async set(session, target) {
+        const key = sessionKey(session);
+        if (target === undefined || target === null) {
+          localToolExecHostSelections.delete(key);
+          return undefined;
+        }
+        const committed = { host: String(target.host ?? ''), cwd: String(target.cwd ?? '') };
+        localToolExecHostSelections.set(key, committed);
+        return committed;
+      },
+    };
+    const localWorkingDirectory = {
+      get: (session) => {
+        if (session && typeof session === 'object' && typeof session.cwd === 'string' && session.cwd !== '') {
+          return session.cwd;
+        }
+        return cwd;
+      },
+      set: async () => {},
+    };
     return {
+      workingDirectory: localWorkingDirectory,
+      environments: localEnvironments,
+      execHosts: localExecHosts,
+      toolEnvironments: localToolEnvironments,
+      toolExecHosts: localToolExecHosts,
       tools: {
         register: (definition) => registerTool(entryId, definition, getCtx(), depth),
         get: (name) => {
@@ -1055,6 +1136,11 @@ export async function startCordis({ root, entries, log }) {
         'systemPrompt',
         'prompt',
         'session',
+        'workingDirectory',
+        'environments',
+        'execHosts',
+        'toolEnvironments',
+        'toolExecHosts',
       ]);
       for (const dep of inject) {
         if (typeof dep !== 'string' || supported.has(dep)) continue;
