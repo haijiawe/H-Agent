@@ -119,6 +119,12 @@ cargo run --release -q -p h-agent-bench -- -out "baseline-<os>.json" -baseline "
 
 测试现在重新轮询直到两者一致，用它本来就在用的同一个 20 秒期限兜住，一直不一致就以打印两个值的方式失败。那是一个更弱的瞬时断言，和一个更强的关于契约的陈述：`turn/end` 之后日志是静止的，所以一致是永久的，而不一致仍然算失败。
 
+## 静态扫描与依赖更新
+
+`codeql.yml` 在 push 到 `master`、针对 `master` 的 PR、每周定时任务和手动触发时，用 CodeQL 扫描 `rust`、`javascript-typescript` 与 `actions` 三个语言，结果进入仓库的 **Security → Code scanning alerts**。Rust 与 JS/TS 使用 `build-mode: none`，不额外构建整个工作区，避免把静态扫描变成第二套编译 CI。
+
+`.github/dependabot.yml` 按周检查四处依赖清单：根 Cargo workspace、`apps/desktop`、`web` 和 GitHub Actions；每个生态的 PR 数量有上限。Dependabot 负责依赖漏洞和版本升级，不替代 `ci.yml` 里的测试与 lint。
+
 ## 演练过的，以及它仍然不能证明什么
 
 - **`release.yml` 现在已经真的跑过。** 一次 `workflow_dispatch` 干跑
