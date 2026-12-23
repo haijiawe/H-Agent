@@ -1,7 +1,7 @@
 # glib 0.18.5 (vendored, locally patched)
 
 This is the crates.io `glib` 0.18.5 source, vendored only for `apps/desktop`
-because Tauri 2.12's GTK 0.18 stack requires `glib ^0.18` while the fix for
+because Tauri's GTK 0.18 stack (verified through Tauri 3 alpha) requires `glib ^0.18` while the fix for
 GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429 (`VariantStrIter::impl_get` undefined
 behavior) was released in `glib` 0.20.0.
 

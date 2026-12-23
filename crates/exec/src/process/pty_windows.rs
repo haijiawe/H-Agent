@@ -39,6 +39,11 @@ pub struct PtySession {
     closed: bool,
 }
 
+// Win32 handles are process-wide kernel object references and may be used or
+// closed from any thread; this session only accesses them through `&mut self`
+// (or inside a Mutex), so moving it across threads is sound.
+unsafe impl Send for PtySession {}
+
 impl PtySession {
     pub fn start(options: PtyOptions) -> CoreResult<Self> {
         if options.command.trim().is_empty() {
@@ -53,13 +58,13 @@ impl PtySession {
             ));
         }
 
-        let mut input_read: HANDLE = 0;
-        let mut input_write: HANDLE = 0;
+        let mut input_read: HANDLE = null_mut();
+        let mut input_write: HANDLE = null_mut();
         if unsafe { CreatePipe(&mut input_read, &mut input_write, null(), 0) } == 0 {
             return Err(last_error("CreatePipe(input)"));
         }
-        let mut output_read: HANDLE = 0;
-        let mut output_write: HANDLE = 0;
+        let mut output_read: HANDLE = null_mut();
+        let mut output_write: HANDLE = null_mut();
         if unsafe { CreatePipe(&mut output_read, &mut output_write, null(), 0) } == 0 {
             close(input_read);
             close(input_write);
@@ -104,9 +109,9 @@ impl PtySession {
         // it prevents the child from silently inheriting this process's
         // console, and the pseudoconsole fills the console handles instead.
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        startup.StartupInfo.hStdInput = 0;
-        startup.StartupInfo.hStdOutput = 0;
-        startup.StartupInfo.hStdError = 0;
+        startup.StartupInfo.hStdInput = null_mut();
+        startup.StartupInfo.hStdOutput = null_mut();
+        startup.StartupInfo.hStdError = null_mut();
         startup.lpAttributeList = attributes.as_mut_ptr();
 
         let mut command_line = command_line(&options.command, &options.args);
@@ -144,9 +149,13 @@ impl PtySession {
         close(process_info.hThread);
 
         let observer = options.observe.clone();
+        // Raw HANDLE pointers are not Send; pass its address and rebuild the
+        // handle inside the reader thread (the value stays owned by this
+        // session until close_console).
+        let output_read_addr = output_read as usize;
         let reader = thread::Builder::new()
             .name(format!("agent-pty-{}", process_info.dwProcessId))
-            .spawn(move || read_loop(output_read, observer))
+            .spawn(move || read_loop(output_read_addr, observer))
             .map_err(|error| {
                 unsafe { TerminateProcess(process_info.hProcess, 1) };
                 close(process_info.hProcess);
@@ -296,9 +305,9 @@ impl PtySession {
         close(self.input);
         close(self.output);
         close(self.process);
-        self.input = 0;
-        self.output = 0;
-        self.process = 0;
+        self.input = null_mut();
+        self.output = null_mut();
+        self.process = null_mut();
     }
 }
 
@@ -371,7 +380,8 @@ impl AttributeList {
     }
 }
 
-fn read_loop(output: HANDLE, observer: Option<Observer>) {
+fn read_loop(output_addr: usize, observer: Option<Observer>) {
+    let output = output_addr as HANDLE;
     let mut buffer = [0u8; 8192];
     loop {
         let mut read = 0u32;
@@ -451,7 +461,7 @@ fn last_error(what: &str) -> Error {
 }
 
 fn close(handle: HANDLE) {
-    if handle != 0 {
+    if !handle.is_null() {
         unsafe { CloseHandle(handle) };
     }
 }

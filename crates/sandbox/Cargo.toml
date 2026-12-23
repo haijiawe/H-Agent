@@ -13,3 +13,6 @@ h-agent-core = { path = "../core" }
 # that survives execve without a second binary.
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

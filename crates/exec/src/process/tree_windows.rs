@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use std::ptr;
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> *mut c_void;
     fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
     fn TerminateJobObject(job: *mut c_void, exit_code: u32) -> i32;

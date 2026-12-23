@@ -21,3 +21,6 @@ name = "mcp-fake-server"
 path = "tests/support/fake_server.rs"
 test = false
 bench = false
+
+[lints]
+workspace = true

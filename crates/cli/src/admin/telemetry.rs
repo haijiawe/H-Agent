@@ -321,6 +321,7 @@ fn price(env: &str, tokens: i64) -> f64 {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
     use h_agent_core::EventType;
@@ -417,7 +418,8 @@ mod tests {
         });
 
         let endpoint = format!("http://{addr}/v1/traces");
-        std::env::set_var("H_AGENT_OTLP_ENDPOINT", &endpoint);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("H_AGENT_OTLP_ENDPOINT", &endpoint) };
         let dispatch = dispatch("s_otlp", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         dispatch.emit(&EventView::new(
@@ -432,7 +434,8 @@ mod tests {
             1,
             Some(&json!({"reason": "completed", "steps": 1})),
         ));
-        std::env::remove_var("H_AGENT_OTLP_ENDPOINT");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("H_AGENT_OTLP_ENDPOINT") };
 
         let request = collector.join().expect("collector");
         let text = String::from_utf8_lossy(&request);
@@ -452,10 +455,12 @@ mod tests {
     #[test]
     fn price_is_per_million_and_never_negative() {
         let _env = env_guard();
-        std::env::set_var("H_AGENT_TEST_PRICE", "10");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("H_AGENT_TEST_PRICE", "10") };
         assert!((price("H_AGENT_TEST_PRICE", 500_000) - 5.0).abs() < 1e-9);
         assert_eq!(price("H_AGENT_TEST_PRICE", 0), 0.0);
-        std::env::remove_var("H_AGENT_TEST_PRICE");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("H_AGENT_TEST_PRICE") };
     }
 
     #[test]
@@ -470,8 +475,10 @@ mod tests {
                 .unwrap_or(0)
         ));
         let _ = std::fs::remove_file(&path);
-        std::env::set_var("H_AGENT_OTEL_FILE", &path);
-        std::env::set_var("H_AGENT_PRICE_INPUT_PER_M", "1");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("H_AGENT_OTEL_FILE", &path) };
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("H_AGENT_PRICE_INPUT_PER_M", "1") };
         let dispatch = dispatch("s_test", "fake-model", "openai");
         assert_eq!(dispatch.len(), 1);
         let usage = json!({
@@ -494,8 +501,10 @@ mod tests {
         assert_eq!(span["attributes"]["gen_ai.usage.input_tokens"], 1_000_000);
         assert_eq!(span["attributes"]["h-agent.cost.priced"], true);
         assert!((span["attributes"]["h-agent.cost.usd"].as_f64().unwrap() - 1.0).abs() < 1e-9);
-        std::env::remove_var("H_AGENT_OTEL_FILE");
-        std::env::remove_var("H_AGENT_PRICE_INPUT_PER_M");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("H_AGENT_OTEL_FILE") };
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("H_AGENT_PRICE_INPUT_PER_M") };
         let _ = std::fs::remove_file(&path);
     }
 }

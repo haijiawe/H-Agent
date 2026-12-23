@@ -36,8 +36,8 @@ h-agent-market = { path = "../market" }
 h-agent-context = { path = "../context" }
 h-agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
-ctrlc = "3.4"
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+ctrlc = "3.5"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 serde.workspace = true
 serde_json.workspace = true
 rustls.workspace = true
@@ -46,3 +46,6 @@ webpki-roots.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+[lints]
+workspace = true

@@ -17,3 +17,6 @@ windows-sys.workspace = true
 [target.'cfg(unix)'.dependencies]
 # POSIX pseudoterminals: openpty/fork/execvp, TIOCSWINSZ, process-group signals.
 libc = "0.2"
+
+[lints]
+workspace = true

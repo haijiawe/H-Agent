@@ -7,7 +7,7 @@
 
 | 目录 | 是什么 | 说明书 |
 | --- | --- | --- |
-| [`desktop/`](desktop/README.md) | Tauri 2 桌面壳：起 `h-agent web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
+| [`desktop/`](desktop/README.md) | Tauri 3 alpha 桌面壳：起 `h-agent web --no-browser` 子进程，等它打印 URL，再开窗 | [desktop/README.md](desktop/README.md) |
 
 ## 三条设计约束
 

@@ -139,7 +139,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "26.14.0"
+          node-version: "26.15.1"
 
       - name: Parse the browser gate
         run: node --check tests/browser/check.mjs
@@ -214,10 +214,10 @@ jobs:
         with:
           toolchain: "1.100.1"
 
-      - name: install Node 26.14.0
+      - name: install Node 26.15.1
         uses: actions/setup-node@v4
         with:
-          node-version: "26.14.0"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -317,10 +317,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: install Node 26.14.0
+      - name: install Node 26.15.1
         uses: actions/setup-node@v4
         with:
-          node-version: "26.14.0"
+          node-version: "26.15.1"
           cache: npm
           cache-dependency-path: web/package-lock.json
 

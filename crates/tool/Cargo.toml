@@ -24,9 +24,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # would be a second language for the model to learn. QuickJS is small, has no
 # async runtime, and ships an interrupt handler, which is what makes the wall
 # clock limit enforceable.
-rquickjs = { version = "0.14", default-features = false, features = ["std"] }
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 # OOXML packages (DOCX/XLSX/PPTX) are zip archives. The same version is already
 # in Cargo.lock for `h-agent-cli`; moving the native Office layer into the tool
 # crate gives runtime, SDK and every host one implementation and one registry
 # entry. It uses the existing flate2 backend above, adding no new zip library.
-zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true

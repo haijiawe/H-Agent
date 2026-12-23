@@ -746,7 +746,8 @@ mod tests {
     fn wrap_command_does_not_inherit_harness_environment() {
         let secret = "H_AGENT_WRAP_LEAK_SENTINEL";
         let allowed = "H_AGENT_WRAP_ALLOWED_TEST";
-        std::env::set_var(secret, "must-not-leak");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var(secret, "must-not-leak") };
 
         let mut command = std::process::Command::new("unused");
         command.env_clear();
@@ -773,7 +774,8 @@ mod tests {
         wrap_command(&mut command, &program, &prefix).expect("wrap command");
         let output = command.output().expect("spawn wrapped command");
         let text = String::from_utf8_lossy(&output.stdout);
-        std::env::remove_var(secret);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var(secret) };
 
         assert!(
             text.contains(allowed),

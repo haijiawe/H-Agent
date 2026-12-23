@@ -354,7 +354,7 @@ mod imp {
     }
 
     #[link(name = "user32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetDC(hwnd: Hwnd) -> Hdc;
         fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
         fn GetSystemMetrics(index: i32) -> i32;
@@ -382,7 +382,7 @@ mod imp {
     }
 
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetCurrentThreadId() -> u32;
         fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut c_void;
         fn QueryFullProcessImageNameW(
@@ -395,7 +395,7 @@ mod imp {
     }
 
     #[link(name = "gdi32")]
-    extern "system" {
+    unsafe extern "system" {
         fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
         fn CreateCompatibleBitmap(hdc: Hdc, width: i32, height: i32) -> Hbitmap;
         fn SelectObject(hdc: Hdc, object: Hgdiobj) -> Hgdiobj;

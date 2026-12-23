@@ -829,7 +829,7 @@ mod tests {
     }
 
     macro_rules! rejected {
-        ($text:expr, $needle:expr) => {{
+        ($text:expr_2021, $needle:expr_2021) => {{
             let error = Rule::parse($text).expect_err($text);
             assert!(
                 error.message().contains($needle),

@@ -304,7 +304,14 @@ impl TlsStream {
     ) -> Result<Self> {
         let name = ServerName::try_from(host.to_string())
             .map_err(|_| transport("invalid TLS server name"))?;
-        let config = rustls::ClientConfig::builder()
+        // See crates/llm/src/providers/openai.rs: *ring* is deprecated for
+        // lacking post-quantum key exchange, but it remains the project's
+        // explicit crypto provider.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| transport(&format!("TLS setup: {e}")))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         let tls = rustls::ClientConnection::new(Arc::new(config), name)

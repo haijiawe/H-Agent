@@ -416,7 +416,7 @@ pub fn blocks(log: &Path) -> CoreResult<Vec<Block>> {
 /// A log that cannot be read hides nothing. That direction is deliberate:
 /// hiding is losing information, so the failure mode has to be showing more,
 /// which is exactly what a session without blocks does.
-pub fn hidden_hook(log: &Path) -> impl Fn(u64) -> bool + Send + Sync + 'static {
+pub fn hidden_hook(log: &Path) -> impl Fn(u64) -> bool + Send + Sync + 'static + use<> {
     let ranges: Vec<(u64, u64)> = blocks(log)
         .unwrap_or_default()
         .iter()

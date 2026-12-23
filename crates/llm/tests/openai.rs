@@ -1103,8 +1103,10 @@ fn invalid_request_fails_before_connecting() {
 #[test]
 fn new_defaults_precedence_and_bad_urls() {
     let _guard = env_lock();
-    std::env::remove_var("H_AGENT_BASE_URL");
-    std::env::remove_var("H_AGENT_API_KEY");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var("H_AGENT_BASE_URL") };
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var("H_AGENT_API_KEY") };
     let client = Client::new(Options::default()).unwrap();
     assert_eq!(client.base_url(), "https://api.openai.com/v1");
 
@@ -1121,8 +1123,10 @@ fn new_defaults_precedence_and_bad_urls() {
 
     // Environment fallback: observe both values through a local server.
     let server = scripted(&[]);
-    std::env::set_var("H_AGENT_BASE_URL", format!("{}/", server.url()));
-    std::env::set_var("H_AGENT_API_KEY", "env-key");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_BASE_URL", format!("{}/", server.url())) };
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_API_KEY", "env-key") };
     let client = Client::new(Options::default()).unwrap();
     assert_eq!(client.base_url(), server.url());
     let mut stream = client.stream(&request("gpt-4o")).unwrap();
@@ -1152,8 +1156,10 @@ fn new_defaults_precedence_and_bad_urls() {
     server.finish();
     server2.finish();
 
-    std::env::remove_var("H_AGENT_BASE_URL");
-    std::env::remove_var("H_AGENT_API_KEY");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var("H_AGENT_BASE_URL") };
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var("H_AGENT_API_KEY") };
 }
 
 #[test]

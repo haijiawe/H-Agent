@@ -14,3 +14,6 @@ license.workspace = true
 h-agent-mcp = { path = "../mcp" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

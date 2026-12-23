@@ -765,7 +765,15 @@ impl TlsStream {
     ) -> Result<Self> {
         let name = ServerName::try_from(host.to_string())
             .map_err(|_| transport_error("invalid TLS server name"))?;
-        let config = rustls::ClientConfig::builder()
+        // rustls 0.23.48+ marks the *ring* provider deprecated for lacking
+        // post-quantum key exchange, but this project deliberately stays on
+        // *ring* (no C/asm build dependency). Keep the explicit provider until
+        // switching providers is a deliberate dependency decision.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| transport_error(&format!("TLS setup: {e}")))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         let tls = rustls::ClientConnection::new(Arc::new(config), name)

@@ -2,7 +2,7 @@
 name = "h-agent-ws"
 description = "Language-neutral golden WebSocket transcript runner for the Rust port"
 version.workspace = true
-edition = "2021"
+edition = "2024"
 rust-version = "1.100.1"
 license.workspace = true
 publish = false
@@ -18,3 +18,6 @@ publish = false
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 h-agent-core = { path = "../../crates/core" }
 h-agent-server = { path = "../../crates/server" }
+
+[lints]
+workspace = true

@@ -265,7 +265,7 @@ struct ProcessInformation {
 // of the surface lives in `kernel32`, which `std` already links.
 #[link(name = "userenv")]
 #[link(name = "advapi32")]
-extern "system" {
+unsafe extern "system" {
     fn CreateAppContainerProfile(
         name: *const u16,
         display_name: *const u16,
@@ -1369,7 +1369,8 @@ pub(crate) fn helper_code() -> Option<i32> {
     };
     // Not inherited by the tool: an `h-agent` spawned inside the sandbox must not
     // think it is a wrapper too.
-    std::env::remove_var(HELPER_ENV);
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var(HELPER_ENV) };
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {

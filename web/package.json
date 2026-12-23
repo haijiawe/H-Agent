@@ -4,7 +4,7 @@
   "version": "1.0.1",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "description": "H local Web UI (M3): session list, transcript, tool cards, approvals. No UI kit, no CSS framework; own transcript virtualizer, @tanstack/react-virtual for turn navigation.",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -19,27 +19,27 @@
     "budget": "node scripts/bundle-budget.cjs"
   },
   "dependencies": {
-    "@fontsource-variable/manrope": "^5.2.8",
-    "@fontsource-variable/newsreader": "^5.2.8",
-    "@fontsource-variable/noto-serif-sc": "^5.3.1",
-    "@fontsource/jetbrains-mono": "^5.3.0",
-    "@tanstack/react-virtual": "^3.14.28",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0",
-    "monaco-editor": "^0.54.0",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@fontsource-variable/noto-serif-sc": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@tanstack/react-virtual": "^3.15.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.58.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.0",
-    "jsdom": "31.0.1",
-    "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "@vitejs/plugin-react": "6.4.0",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
   },
   "overrides": {
-    "dompurify": "^3.5.1"
+    "dompurify": "^3.5.2"
   }
 }
