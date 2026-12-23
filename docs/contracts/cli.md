@@ -2999,6 +2999,31 @@ models per agent or enforce per-role tool isolation). Other events and
 non-command hook entries are reported in `skipped`. The source tree is copied
 with a bound of 5000 files / 128 MiB and symbolic links are refused.
 
+Recent DSH client packages also rely on runtime assets and small helper
+modules: `require.asset("plugins/@scope/pkg/assets/...")` resolves to the
+imported plugin's copied `client/assets/` URL (a cross-package path maps to the
+sibling plugin directory), `@deepseek-ai/dsh-client-schema-form` provides
+`rehydrateSchema`, `validateDraft`, `nodeAtPath`, `getPath`, `hasPath`,
+`setPath` and `deletePath` over serialized schema nodes, and
+`@deepseek-ai/dsh-api-gateway/client` provides `RemoteStreamCarrierError`,
+`apply` and `inject`; `remote.$stream` opens its carrier lazily on first
+iteration, reports non-iterable or failing carriers through `carrierFailed`
+and aborts/closes on `dispose`; session snapshots include empty
+`jobsBySession` and `subagentsByParent` maps, `indexSubagentDescendants`
+returns a `Map`, slot owner props always carry an `entries` array, and known
+host-only services (`slash`, `accountUi`, `frameForwarding`,
+`dynamicCordisRunner`, `remote.connectorAccounts`, `remote.imConnector`,
+`remote.officePreview`, `remote.readAloud`, `remote.dynamicCordisRunner`)
+return explicit empty or unsupported answers instead of inert proxies. DSH
+shell decoration slots such as `conversation.chat.*`,
+`conversation.input.overlay`/`model`/`plan`, `conversation.hero.*`,
+`sidebar.workspaces.directoryFlow`, `sidebar.panellist.actions`,
+`contextMenu.icon`, `plugins.bundle.config` and `connectors.custom`/`actions`
+are classified as `structuralSlots`, while `sidebar.right.pane.tab.title` maps
+to H-Agent `sidebar.right.pane.title` and
+`sidebar.right.tab.document.office.native` maps to
+`sidebar.right.tab.document`.
+
 DSH runtime compatibility is a deliberate subset, not the full Cordis service
 graph: unknown Cordis services and unknown DSH client modules degrade through
 lazy compatibility proxies (with diagnostics) instead of crashing; unmapped DSH

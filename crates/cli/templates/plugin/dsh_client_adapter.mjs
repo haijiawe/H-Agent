@@ -43,6 +43,8 @@ const DIRECT_DSH_SLOTS = {
   'plugins.detail.actions': 'plugins.item',
   'plugins.detail.badge': 'plugins.item',
   'plugins.detail.section': 'plugins.item',
+  'sidebar.right.pane.tab.title': 'sidebar.right.pane.title',
+  'sidebar.right.tab.document.office.native': 'sidebar.right.tab.document',
 };
 
 // DSH shell/owner slots: registered by DSH's own chrome (sidebar, panel frames,
@@ -76,6 +78,32 @@ const STRUCTURAL_DSH_SLOTS = new Set([
   'conversation.approval.detail',
   'conversation.input.dock',
   'details',
+  // Conversation/sidebar internals owned by the DSH shell. They stay in the
+  // local registry for nested renderSlot calls; H-Agent renders its own chat
+  // chrome and has no matching native slot for these decoration hooks.
+  'conversation.chat.commandview',
+  'conversation.chat.turnTail',
+  'conversation.chat.assistant-actions',
+  'conversation.chat.user-actions',
+  'conversation.session.header.actions.subagent.footer',
+  'conversation.session.header.utilities',
+  'conversation.session.panel.environment.row',
+  'conversation.hero.agentPreset',
+  'conversation.hero.brand.mark',
+  'conversation.hero.options',
+  'conversation.hero.workspace.directoryFlow',
+  'conversation.input.overlay',
+  'conversation.input.model',
+  'conversation.input.plan',
+  'sidebar.workspaces.directoryFlow',
+  'sidebar.panellist.actions',
+  'sidebar.right.tab.guide.actions',
+  'sidebar.right.tab.document.office.native.action',
+  'contextMenu.icon',
+  'settings.launcher.notifications',
+  'plugins.bundle.config',
+  'connectors.custom',
+  'connectors.actions',
 ]);
 
 const BASE_THEME_CSS = `
@@ -956,8 +984,23 @@ export async function activate(haCtx) {
   function scopeOf(ctx) {
     return ctx && typeof ctx === 'object' ? ctx.__dshScope : undefined;
   }
-  function indexSubagentDescendants() {
-    return [];
+  function indexSubagentDescendants(sessionsById) {
+    const index = new Map();
+    if (!sessionsById || typeof sessionsById !== 'object') return index;
+    try {
+      for (const summary of Object.values(sessionsById)) {
+        const parent = summary && (summary.parentSessionId || summary.parentId);
+        if (!parent) continue;
+        const current = index.get(parent) || { count: 0, runningCount: 0, descendants: [] };
+        current.count += 1;
+        if (summary.status === 'running' || summary.running === true) current.runningCount += 1;
+        current.descendants.push(summary);
+        index.set(parent, current);
+      }
+    } catch {
+      // an unexpected summary shape leaves the index empty
+    }
+    return index;
   }
 
   const runtimeClientModule = {
@@ -2482,6 +2525,143 @@ export async function activate(haCtx) {
       }
       return async () => {};
     },
+    $stream(spec) {
+      const controller = new AbortController();
+      let disposed = false;
+      let iterator = null;
+      let openPromise = null;
+      const reportCarrierFailure = (error) => {
+        if (!spec || typeof spec.carrierFailed !== 'function') return;
+        try {
+          spec.carrierFailed(error);
+        } catch {
+          // carrier callbacks are best-effort
+        }
+      };
+      const ensureOpen = () => {
+        if (!openPromise) {
+          openPromise = (async () => {
+            try {
+              if (!spec || typeof spec.open !== 'function') {
+                reportCarrierFailure(new Error('stream spec has no open function'));
+                return;
+              }
+              const carrier = await spec.open(controller.signal);
+              if (carrier && typeof carrier[Symbol.asyncIterator] === 'function') {
+                iterator = carrier[Symbol.asyncIterator]();
+              } else if (carrier && typeof carrier.next === 'function') {
+                iterator = carrier;
+              } else {
+                reportCarrierFailure(new Error('stream carrier is not iterable'));
+              }
+            } catch (error) {
+              reportCarrierFailure(error);
+            }
+          })();
+        }
+        return openPromise;
+      };
+      return {
+        [Symbol.asyncIterator]() {
+          return {
+            async next() {
+              await ensureOpen();
+              if (disposed || !iterator) return { done: true, value: undefined };
+              try {
+                return await iterator.next();
+              } catch (error) {
+                reportCarrierFailure(error);
+                return { done: true, value: undefined };
+              }
+            },
+            async return() {
+              if (iterator && typeof iterator.return === 'function') {
+                try {
+                  await iterator.return();
+                } catch {
+                  // ignore iterator close failures
+                }
+              }
+              return { done: true, value: undefined };
+            },
+          };
+        },
+        async dispose() {
+          if (disposed) return;
+          disposed = true;
+          try {
+            controller.abort();
+          } catch {
+            // AbortController.abort is synchronous and should never throw
+          }
+          if (iterator && typeof iterator.return === 'function') {
+            try {
+              await iterator.return();
+            } catch {
+              // ignore iterator close failures
+            }
+          }
+        },
+      };
+    },
+    connectorAccounts: {
+      watch(_signal) {
+        return {
+          [Symbol.asyncIterator]() {
+            return { next: async () => ({ done: true, value: undefined }) };
+          },
+          dispose: async () => {},
+        };
+      },
+      start: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH connector account service'),
+      cancel: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH connector account service'),
+    },
+    get imConnector() {
+      return new Proxy({}, {
+        get(_target, property) {
+          if (property === 'then' || typeof property !== 'string') return undefined;
+          return async () => remoteFailure('unsupported', 'H-Agent does not host the DSH IM connector service');
+        },
+      });
+    },
+    get readAloud() {
+      const unsupported = () => remoteFailure('unsupported', 'H-Agent does not host the DSH read-aloud service');
+      return {
+        follow() {
+          return {
+            [Symbol.asyncIterator]() {
+              return { next: async () => ({ done: true, value: undefined }) };
+            },
+          };
+        },
+        plan: unsupported,
+        synthesize: unsupported,
+        sample: unsupported,
+        configure: unsupported,
+      };
+    },
+    get officePreview() {
+      const unsupported = () => remoteFailure('unsupported', 'H-Agent does not host the DSH Office preview service');
+      return {
+        availability: async () => ({ ok: true, value: { local: false } }),
+        events() {
+          return {
+            [Symbol.asyncIterator]() {
+              return { next: async () => ({ done: true, value: undefined }) };
+            },
+          };
+        },
+        retain: unsupported,
+        release: unsupported,
+      };
+    },
+    get dynamicCordisRunner() {
+      return {
+        inventory: async () => ({ ok: true, value: [] }),
+        stopFromPanel: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH dynamic Cordis runner'),
+        undefineFromPanel: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH dynamic Cordis runner'),
+      };
+    },
     get pluginRecommendations() {
       return {
         describe: async () => ({
@@ -3215,8 +3395,9 @@ export async function activate(haCtx) {
     panelInfo: layoutPanelInfo,
   };
 
-  const sessionsListStore = createSnapshotStore({ ids: [], byId: {}, current: undefined, sessions: [] });
-  const emptySessionsSnapshot = { ids: [], byId: {}, current: undefined, sessions: [] };
+  const emptySessionsFields = { jobsBySession: {}, subagentsByParent: {} };
+  const sessionsListStore = createSnapshotStore({ ids: [], byId: {}, current: undefined, sessions: [], ...emptySessionsFields });
+  const emptySessionsSnapshot = { ids: [], byId: {}, current: undefined, sessions: [], ...emptySessionsFields };
   const emptyWorkspacesSnapshot = { items: [], archivedSessionIds: [], currentId: '' };
   const sessionPendingInteractionsStore = createSnapshotStore(new Map());
   const emptyChatSnapshot = {
@@ -3387,8 +3568,65 @@ export async function activate(haCtx) {
     ['modules', modulesService],
     ['configForms', configFormsService],
     ['inputTriggers', { registerSource: () => noop }],
+    ['slash', (() => {
+      const sources = new Set();
+      return {
+        registerSource(source) {
+          if (source && typeof source === 'object') sources.add(source);
+          return () => sources.delete(source);
+        },
+        list: async () => [...sources],
+        sources: () => [...sources],
+      };
+    })()],
+    ['accountUi', (() => {
+      const snapshot = { status: 'disconnected', account: undefined, notices: [] };
+      const store = createSnapshotStore(snapshot);
+      return {
+        getSnapshot: () => store.getSnapshot(),
+        subscribe: (listener) => store.subscribe(listener),
+        view: () => store.getSnapshot(),
+        status: { kind: 'unavailable', connected: false },
+        clientMetadata: (locale) => ({
+          locale: typeof locale === 'string' ? locale : (locale && (locale.lang || locale.code)) || 'zh',
+          platform: 'web',
+        }),
+        open: noop,
+      };
+    })()],
     ['sessions', sessionsService],
     ['workspaces', workspacesService],
+    ['frameForwarding', {
+      get: () => undefined,
+      retain: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH Office frame-forwarding service'),
+      release: async () => remoteFailure('unsupported', 'H-Agent does not host the DSH Office frame-forwarding service'),
+      dispose: noop,
+    }],
+    ['dynamicCordisRunner', (() => {
+      const emptyList = createSnapshotStore([]);
+      const errorStore = createSnapshotStore(undefined);
+      const failureStore = createSnapshotStore([]);
+      const snapshotStore = createSnapshotStore({
+        state: 'idle',
+        status: 'idle',
+        runs: [],
+        activeRuns: [],
+        approvals: [],
+        loaded: false,
+      });
+      const unsupported = async () => remoteFailure('unsupported', 'H-Agent does not host the DSH dynamic Cordis runner');
+      return {
+        activeRuns: emptyList,
+        lastRunError: errorStore,
+        renderFailures: failureStore,
+        getSnapshot: () => snapshotStore.getSnapshot(),
+        subscribe: (listener) => snapshotStore.subscribe(listener),
+        reconcileApprovals: noop,
+        approve: unsupported,
+        decline: unsupported,
+        startUserRun: unsupported,
+      };
+    })()],
     ['conversationEvents', conversationEventRegistry],
     ['conversationViews', conversationViewRegistry],
     ['conversation', conversationFacade],
@@ -3640,6 +3878,166 @@ export async function activate(haCtx) {
     });
     return proxy;
   }
+  // ---- settings schema-form and API gateway client shims ----------------
+  // Real DSH settings editors import `@deepseek-ai/dsh-client-schema-form`
+  // (a pure path/draft helper library over serialized schemastery nodes) and
+  // `@deepseek-ai/dsh-api-gateway/client`. H-Agent bundles equivalent helpers
+  // locally so those editors can inspect and draft real config payloads
+  // without shipping the DSH schemastery runtime.
+  const schemaFormModule = (() => {
+    const normalizeSchemaNode = (value) => {
+      if (!value || typeof value !== 'object') return { type: 'any' };
+      const node = { ...value };
+      if (value.dict && typeof value.dict === 'object' && !Array.isArray(value.dict)) {
+        node.dict = {};
+        for (const [key, child] of Object.entries(value.dict)) node.dict[key] = normalizeSchemaNode(child);
+      }
+      if (value.inner !== undefined) node.inner = normalizeSchemaNode(value.inner);
+      if (Array.isArray(value.list)) node.list = value.list.map(normalizeSchemaNode);
+      if (typeof value.toJSON !== 'function') {
+        Object.defineProperty(node, 'toJSON', {
+          enumerable: false,
+          value() {
+            return node;
+          },
+        });
+      }
+      return node;
+    };
+    const rehydrateSchema = (serialized) => normalizeSchemaNode(serialized);
+    const nodeAtPath = (root, path) => {
+      let node = root;
+      for (const key of Array.isArray(path) ? path : []) {
+        if (node === undefined || node === null) return undefined;
+        if (node.type === 'object') node = node.dict ? node.dict[key] : undefined;
+        else if (node.type === 'dict' || node.type === 'array') node = node.inner;
+        else return undefined;
+      }
+      return node;
+    };
+    const getPath = (value, path) => {
+      let current = value;
+      for (const key of Array.isArray(path) ? path : []) {
+        if (Array.isArray(current)) {
+          current = current[Number(key)];
+          continue;
+        }
+        if (typeof current !== 'object' || current === null) return undefined;
+        current = current[key];
+      }
+      return current;
+    };
+    const hasPath = (value, path) => {
+      const keys = Array.isArray(path) ? path : [];
+      if (keys.length === 0) return value !== undefined;
+      const parent = getPath(value, keys.slice(0, -1));
+      const key = keys[keys.length - 1];
+      if (Array.isArray(parent)) return Number(key) < parent.length;
+      if (typeof parent !== 'object' || parent === null) return false;
+      return key in parent;
+    };
+    const cloneContainer = (container, key) => {
+      if (Array.isArray(container)) return [...container];
+      if (typeof container === 'object' && container !== null) return { ...container };
+      return /^\d+$/.test(String(key)) ? [] : {};
+    };
+    const cloneSpine = (root, path) => {
+      const result = root && typeof root === 'object' ? cloneContainer(root, path[0]) : {};
+      let target = result;
+      for (let i = 0; i < path.length - 1; i += 1) {
+        const key = path[i];
+        const child = cloneContainer(Array.isArray(target) ? target[Number(key)] : target[key], path[i + 1]);
+        if (Array.isArray(target)) target[Number(key)] = child;
+        else target[key] = child;
+        target = child;
+      }
+      return { result, parent: target, leaf: path[path.length - 1] };
+    };
+    const setPath = (root, path, value) => {
+      const keys = Array.isArray(path) ? path : [];
+      if (keys.length === 0) throw new Error('schema-form: setPath needs a non-empty path');
+      const { result, parent, leaf } = cloneSpine(root, keys);
+      if (Array.isArray(parent)) parent[Number(leaf)] = value;
+      else parent[leaf] = value;
+      return result;
+    };
+    const deletePath = (root, path) => {
+      const keys = Array.isArray(path) ? path : [];
+      if (keys.length === 0) throw new Error('schema-form: deletePath needs a non-empty path');
+      if (!hasPath(root, keys)) return root;
+      const { result, parent, leaf } = cloneSpine(root, keys);
+      if (Array.isArray(parent)) parent.splice(Number(leaf), 1);
+      else Reflect.deleteProperty(parent, leaf);
+      return result;
+    };
+    const validateNode = (node, value, path) => {
+      if (!node || typeof node !== 'object' || node.type === undefined || node.type === 'any') return undefined;
+      const where = path || 'value';
+      if (value === undefined) return undefined;
+      switch (node.type) {
+        case 'string':
+          if (typeof value !== 'string') return `${where} must be a string`;
+          break;
+        case 'number':
+          if (typeof value !== 'number' || Number.isNaN(value)) return `${where} must be a number`;
+          break;
+        case 'boolean':
+          if (typeof value !== 'boolean') return `${where} must be a boolean`;
+          break;
+        case 'object': {
+          if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${where} must be an object`;
+          for (const [key, child] of Object.entries(node.dict || {})) {
+            if (value[key] === undefined) continue;
+            const error = validateNode(child, value[key], path ? `${path}.${key}` : key);
+            if (error) return error;
+          }
+          break;
+        }
+        case 'dict': {
+          if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${where} must be an object`;
+          if (node.inner) {
+            for (const [key, item] of Object.entries(value)) {
+              const error = validateNode(node.inner, item, path ? `${path}.${key}` : key);
+              if (error) return error;
+            }
+          }
+          break;
+        }
+        case 'array':
+          if (!Array.isArray(value)) return `${where} must be an array`;
+          if (node.inner) {
+            for (let index = 0; index < value.length; index += 1) {
+              const error = validateNode(node.inner, value[index], `${where}[${index}]`);
+              if (error) return error;
+            }
+          }
+          break;
+        case 'union': {
+          const candidates = Array.isArray(node.list) ? node.list : [];
+          if (candidates.length > 0 && !candidates.some((candidate) => validateNode(candidate, value, path) === undefined)) {
+            return `${where} does not match any union variant`;
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      return undefined;
+    };
+    const validateDraft = (schema, draft) => validateNode(schema, draft, '');
+    return { rehydrateSchema, validateDraft, nodeAtPath, getPath, hasPath, setPath, deletePath };
+  })();
+  const apiGatewayClientModule = {
+    RemoteStreamCarrierError: class RemoteStreamCarrierError extends Error {
+      constructor(message) {
+        super(message || 'DSH remote stream carrier closed');
+        this.name = 'RemoteStreamCarrierError';
+      }
+    },
+    apply: noop,
+    inject: [],
+  };
+
   function resolveModule(id) {
     if (moduleCache.has(id)) return moduleCache.get(id);
     let mod;
@@ -3654,6 +4052,8 @@ export async function activate(haCtx) {
       else if (id === '@deepseek-ai/dsh-client-runtime' || id === '@deepseek-ai/dsh-client-runtime/client' || id.startsWith('@deepseek-ai/dsh-client-runtime/')) mod = runtimeClientProxy;
       else if (id === '@deepseek-ai/dsh-client-store' || id.startsWith('@deepseek-ai/dsh-client-store/')) mod = storeModule;
       else if (id === '@deepseek-ai/dsh-client-ui-dockkit' || id.startsWith('@deepseek-ai/dsh-client-ui-dockkit/')) mod = dockkitModule;
+      else if (id === '@deepseek-ai/dsh-client-schema-form' || id.startsWith('@deepseek-ai/dsh-client-schema-form/')) mod = schemaFormModule;
+      else if (id === '@deepseek-ai/dsh-api-gateway/client' || id.startsWith('@deepseek-ai/dsh-api-gateway/client/')) mod = apiGatewayClientModule;
       else if (id === 'zod') mod = zodNamespace;
       else if (id === '@deepseek-ai/cordis') mod = cordisModule;
       else {
@@ -3671,6 +4071,28 @@ export async function activate(haCtx) {
     moduleCache.set(id, mod);
     return mod;
   }
+  // DSH bundles call `require.asset("plugins/@scope/pkg/assets/icon.svg")` to
+  // obtain a runtime URL for a file imported with their package. The H-Agent
+  // importer copies client assets beside the adapter script, so translate the
+  // DSH package-relative path into a URL relative to this adapter module.
+  resolveModule.asset = function resolveAsset(id) {
+    const raw = String(id ?? '');
+    if (/^(?:[a-z]+:)?\/\//i.test(raw) || /^(?:data|blob):/i.test(raw)) return raw;
+    let rel = raw.replace(/^\/+/, '').replace(/^plugins\//, '');
+    const selfSlug = String(DSH_PACKAGE_NAME || '').replace(/^@/, '').replace(/\//g, '-');
+    const scoped = /^@([^/]+)\/([^/]+)\/(.*)$/.exec(rel);
+    if (scoped) {
+      const slug = `${scoped[1]}-${scoped[2]}`;
+      rel = slug === selfSlug ? scoped[3] : `../../${slug}/client/${scoped[3]}`;
+    } else if (selfSlug && rel.startsWith(`${selfSlug}/`)) {
+      rel = rel.slice(selfSlug.length + 1);
+    }
+    try {
+      return new URL(rel, import.meta.url).href;
+    } catch {
+      return rel;
+    }
+  };
 
   // ---- slot registry ---------------------------------------------
   const registry = new Map();
@@ -4021,6 +4443,7 @@ export async function activate(haCtx) {
       collapsed: false,
     };
     const props = { ...standard, ...(ownerProps || {}), ...(typeof injected === 'object' && injected ? injected : {}) };
+    if (!Array.isArray(props.entries)) props.entries = [];
     for (const [name, source] of rootSlotHooks) {
       if (name.startsWith('prop:')) {
         props[name.slice(5)] = source;

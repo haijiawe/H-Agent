@@ -933,6 +933,7 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
         }"#,
     );
     write(&source.join("lib/index.js"), "export function apply() {}\n");
+    write(&source.join("lib/assets/icon.svg"), "<svg></svg>\n");
     write(
         &source.join("lib/client.js"),
         r#"window.__ModuleLoader__.load({
@@ -944,6 +945,10 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
     var slots = require("@deepseek-ai/dsh-client-ui-slots/client");
     var primitives = require("@deepseek-ai/dsh-client-ui-primitives/client");
     var store = require("@deepseek-ai/dsh-client-store");
+    var demoAsset = require.asset("plugins/@test/ui-kit/assets/icon.svg");
+    if (!/\/client\/assets\/icon\.svg$/.test(demoAsset)) {
+      throw new Error("require.asset did not resolve the bundled client asset: " + demoAsset);
+    }
     function Panel(props) {
       return jsx.jsx("div", { "data-demo-panel": "1", children: "Sidebar Panel" });
     }
@@ -1398,6 +1403,8 @@ import { notifySubscribers, shallowEqual } from '@deepseek-ai/dsh-client-store';
 import { bindSettingsScope, createSettingsScopeController } from '@deepseek-ai/dsh-client-runtime';
 import * as dockkitNS from '@deepseek-ai/dsh-client-ui-dockkit';
 import { z } from 'zod';
+import { deletePath, getPath, hasPath, nodeAtPath, rehydrateSchema, setPath, validateDraft } from '@deepseek-ai/dsh-client-schema-form';
+import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client';
 export const meta = () => ({
   stylesheets: { "esm.css": { text: () => `.esm-widget{color:${accent}}` } },
 });
@@ -1681,6 +1688,91 @@ export async function apply(ctx) {
   const parsedSchema = z.object({ enabled: z.boolean().optional() }).safeParse({ enabled: true });
   if (!parsedSchema.success || parsedSchema.data.enabled !== true) {
     throw new Error("zod schema shim did not parse");
+  }
+  const schemaForm = rehydrateSchema({
+    type: "object",
+    dict: { name: { type: "string" }, tags: { type: "array", inner: { type: "string" } } },
+  });
+  if (!nodeAtPath(schemaForm, ["name"]) || nodeAtPath(schemaForm, ["name"]).type !== "string") {
+    throw new Error("schema-form rehydrateSchema/nodeAtPath shim is incorrect");
+  }
+  if (nodeAtPath(schemaForm, ["missing"]) !== undefined) {
+    throw new Error("schema-form nodeAtPath should return undefined for an unknown key");
+  }
+  let schemaDraft = setPath({}, ["name"], "demo");
+  schemaDraft = setPath(schemaDraft, ["tags"], ["a"]);
+  if (getPath(schemaDraft, ["tags", "0"]) !== "a" || !hasPath(schemaDraft, ["name"])) {
+    throw new Error("schema-form setPath/getPath/hasPath shim is incorrect: " + JSON.stringify(schemaDraft));
+  }
+  if (validateDraft(schemaForm, schemaDraft) !== undefined || validateDraft(schemaForm, { name: 42 }) === undefined) {
+    throw new Error("schema-form validateDraft shim did not validate the draft");
+  }
+  schemaDraft = deletePath(schemaDraft, ["name"]);
+  if (hasPath(schemaDraft, ["name"])) {
+    throw new Error("schema-form deletePath shim did not remove the key");
+  }
+  if (!(new RemoteStreamCarrierError("closed") instanceof Error)) {
+    throw new Error("api-gateway client shim did not export RemoteStreamCarrierError");
+  }
+  let streamOpened = 0;
+  const compatibleStream = ctx.remote.$stream({
+    name: "probe-stream",
+    async open() {
+      streamOpened += 1;
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { value: { ok: true }, accept() {} };
+        },
+      };
+    },
+    carrierFailed() {},
+  });
+  const streamItems = [];
+  for await (const item of compatibleStream) streamItems.push(item);
+  await compatibleStream.dispose();
+  if (streamOpened !== 1 || streamItems.length !== 1 || streamItems[0].value.ok !== true) {
+    throw new Error("remote.$stream did not iterate the carrier: " + JSON.stringify({ streamOpened, streamItems }));
+  }
+  let carrierFailures = 0;
+  const brokenStream = ctx.remote.$stream({
+    name: "broken-stream",
+    async open() {
+      return { notIterable: true };
+    },
+    carrierFailed() {
+      carrierFailures += 1;
+    },
+  });
+  for await (const _item of brokenStream) {
+    throw new Error("non-iterable stream carrier must not yield items");
+  }
+  await brokenStream.dispose();
+  if (carrierFailures !== 1) {
+    throw new Error("remote.$stream did not report a non-iterable carrier: " + carrierFailures);
+  }
+  if ((await ctx.remote.connectorAccounts.start("k", "op")).ok !== false) {
+    throw new Error("remote.connectorAccounts.start should refuse cleanly");
+  }
+  if ((await ctx.remote.imConnector.anything()).ok !== false) {
+    throw new Error("remote.imConnector should refuse cleanly");
+  }
+  const previewAvailability = await ctx.remote.officePreview.availability();
+  if (!previewAvailability.ok || previewAvailability.value.local !== false) {
+    throw new Error("remote.officePreview.availability should report local=false: " + JSON.stringify(previewAvailability));
+  }
+  if ((await ctx.remote.readAloud.configure({})).ok !== false || (await ctx.remote.dynamicCordisRunner.inventory()).value.length !== 0) {
+    throw new Error("readAloud/dynamicCordisRunner compatibility bridges answered unexpectedly");
+  }
+  if (!Array.isArray(ctx.get("dynamicCordisRunner").getSnapshot().runs)) {
+    throw new Error("dynamicCordisRunner compatibility service is incomplete");
+  }
+  const slash = ctx.get("slash");
+  const offSlash = slash.registerSource({ id: "probe-source" });
+  if ((await slash.list()).length !== 1) throw new Error("slash.registerSource did not record the source");
+  offSlash();
+  if ((await slash.list()).length !== 0) throw new Error("slash.registerSource disposer did not remove the source");
+  if (ctx.accountUi.clientMetadata("ja").locale !== "ja") {
+    throw new Error("accountUi.clientMetadata did not pass the locale through");
   }
   if (!dockkitNS || typeof dockkitNS !== "object") {
     throw new Error("namespace-only bare ESM import did not resolve a shim");
