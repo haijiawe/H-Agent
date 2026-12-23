@@ -3657,3 +3657,62 @@ parameters:
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imports_unknown_agent_package_from_generic_conventions() {
+    let root = scratch("generic-agent");
+    let source = root.join("unknown-agent");
+    write(
+        &source.join("AGENTS.md"),
+        "# Generic agent\n\nAlways inspect tests before changing code.\n",
+    );
+    write(
+        &source.join(".trae/rules/style.md"),
+        "---\ndescription: Style rule\n---\n\nPrefer small focused diffs.\n",
+    );
+    write(
+        &source.join(".agents/skills/generic-skill/SKILL.md"),
+        "---\nname: generic-skill\ndescription: Generic skill\n---\n\nApply the generic skill.\n",
+    );
+    write(
+        &source.join("prompts/triage.md"),
+        "---\ndescription: Triage issue\n---\n\nTriage $ARGUMENTS.\n",
+    );
+    write(
+        &source.join(".agents/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Generic reviewer\n---\n\nReview every change.\n",
+    );
+    write(
+        &source.join(".agents/mcp.json"),
+        r#"{"mcpServers":{"generic":{"command":"npx","args":["-y","generic-mcp"]}}}"#,
+    );
+    write(
+        &source.join("hooks.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"write","hooks":[{"type":"command","command":"echo before"}]}]}}"#,
+    );
+
+    let report = import_report(&source, &root);
+    assert_eq!(report.source, "generic-agent");
+    assert_eq!(report.name, "unknown-agent");
+    assert_eq!(report.mcp_servers.len(), 1);
+    assert_eq!(report.hooks.len(), 1);
+    assert_eq!(report.experts.len(), 1);
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("generic-skill")));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-triage")));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("agent-reviewer")));
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("generic context");
+    assert!(context.contains("Always inspect tests before changing code."));
+    assert!(context.contains("Prefer small focused diffs."));
+
+    let _ = fs::remove_dir_all(&root);
+}

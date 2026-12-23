@@ -2810,8 +2810,8 @@ commands:
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
                        DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
                        Cline, Copilot, Qwen Code, Kimi Code, Kiro, Goose,
-                       OpenHands, VS Code extension/.vsix, JetBrains,
-                       Dify/Coze)
+                       OpenHands, generic AGENTS.md/SKILL.md/MCP/hooks packages,
+                       VS Code extension/.vsix, JetBrains, Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2988,6 +2988,7 @@ adapters, `remote.$host.isLoopback` reports the local connection, `modules.entri
 | Kiro custom agent (`.kiro/agents/*.json`, `.kiro/steering`, `.kiro/skills`, `.kiro/hooks`, `.kiro/settings/mcp.json`) | agent JSON becomes native experts and skills (keeping description, resources, welcomeMessage and MCP names); steering merges into rule context; skills, hooks and MCP import; `partial: true`, Kiro host UI/permission semantics are not migrated |
 | Goose recipe (`recipe.yaml`/`.yaml`/`.json` or a `.goose/recipes` directory) | recipe title, description, instructions, prompt, activities, parameters and sub-recipes become an H-Agent skill; stdio/HTTP extensions become MCP servers while builtin extensions are skipped with a warning; `.goosehints` joins context |
 | OpenHands (`.openhands/microagents`, `.openhands/skills`, `.openhands/agents`, `.openhands/{mcp,hooks}.json`, `AGENTS.md`) | microagents become skills (keeping trigger notes), and standard skills/agents/MCP/hooks/context import; `setup.sh` is not executed automatically and emits a warning |
+| Generic agent package fallback (when no vendor manifest matches) | automatically scans `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`/`QWEN.md`, `SKILL.md`, and skills, prompts/commands, agents, rules, MCP and hooks under common folders such as `skills/`, `.agents/`, `.agent/`, `.claude/`, `.qwen/`, `.kimi/`, `.trae/`, `.qoder/` and `.codebuddy/`; a new agent using these conventions imports without adding a vendor branch |
 
 `plugin import <path>` also accepts a single `.yml`/`.yaml`/`.json` file (Dify/Coze exports, Goose recipes or Kiro agent JSON), staging it in a temporary directory before applying the formats above.
 

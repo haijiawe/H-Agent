@@ -41,8 +41,8 @@ commands:
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
                        DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
                        Cline, Copilot, Qwen Code, Kimi Code, Kiro, Goose,
-                       OpenHands, VS Code extension/.vsix, JetBrains,
-                       Dify/Coze)
+                       OpenHands, generic AGENTS.md/SKILL.md/MCP/hooks packages,
+                       VS Code extension/.vsix, JetBrains, Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process

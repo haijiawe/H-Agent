@@ -2354,8 +2354,8 @@ commands:
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
                        DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
                        Cline, Copilot, Qwen Code, Kimi Code, Kiro, Goose,
-                       OpenHands, VS Code extension/.vsix, JetBrains,
-                       Dify/Coze)
+                       OpenHands, generic AGENTS.md/SKILL.md/MCP/hooks packages,
+                       VS Code extension/.vsix, JetBrains, Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -2507,6 +2507,7 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | Kiro 自定义 Agent（`.kiro/agents/*.json`、`.kiro/steering`、`.kiro/skills`、`.kiro/hooks`、`.kiro/settings/mcp.json`） | Agent JSON 转成原生专家与技能（保留 description、resources、welcomeMessage、MCP 名称）；steering 合并为规则上下文；skills、hooks、MCP 导入；`partial: true`，Kiro 宿主 UI/权限模型不迁移 |
 | Goose recipe（`recipe.yaml`/`.yaml`/`.json` 或 `.goose/recipes` 目录） | recipe 标题、说明、instructions、prompt、activities、parameters、sub-recipes 生成 H-Agent 技能；stdio/HTTP 扩展转成 MCP 服务器，builtin 扩展跳过并 warning；`.goosehints` 进入上下文 |
 | OpenHands（`.openhands/microagents`、`.openhands/skills`、`.openhands/agents`、`.openhands/{mcp,hooks}.json`、`AGENTS.md`） | microagents 转技能（保留 triggers 提示），标准 skills/agents/MCP/hooks/上下文导入；`setup.sh` 不自动执行并 warning |
+| 通用 Agent 包兜底（无专属 manifest 时） | 自动扫描 `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`/`QWEN.md`、`SKILL.md`、`skills/`、`.agents/`、`.agent/`、`.claude/`、`.qwen/`、`.kimi/`、`.trae/`、`.qoder/`、`.codebuddy/` 等常见目录里的 skills、prompts/commands、agents、rules、MCP 与 hooks；未命中专属格式的新 Agent 也能直接导入并显示为外部插件 |
 
 `plugin import <path>` 也接受单个 `.yml`/`.yaml`/`.json` 文件（Dify/Coze 导出、Goose recipe 或 Kiro agent JSON 常见形态），会自动放进临时目录再按上述格式识别。
 

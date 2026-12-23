@@ -334,6 +334,7 @@ enum SourceKind {
     Kiro,
     Goose,
     OpenHands,
+    GenericAgent,
     Vscode,
     JetBrains,
     Dify,
@@ -361,6 +362,7 @@ impl SourceKind {
             SourceKind::Kiro => "kiro",
             SourceKind::Goose => "goose",
             SourceKind::OpenHands => "openhands",
+            SourceKind::GenericAgent => "generic-agent",
             SourceKind::Vscode => "vscode",
             SourceKind::JetBrains => "jetbrains",
             SourceKind::Dify => "dify",
@@ -3185,6 +3187,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     let kiro_owned = kiro_source_manifest(source);
     let goose_owned = goose_source_manifest(source, goose_document.as_ref());
     let openhands_owned = openhands_source_manifest(source);
+    let generic_owned = generic_agent_source_manifest(source);
     let package_json = read_json_file(&source.join("package.json"))?;
     let opencode_config = read_jsonc_file(&source.join("opencode.json"))?
         .or(read_jsonc_file(&source.join("opencode.jsonc"))?)
@@ -3294,6 +3297,8 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         (SourceKind::Dify, Some(map))
     } else if let Some(map) = coze_owned.as_ref() {
         (SourceKind::Coze, Some(map))
+    } else if let Some(map) = generic_owned.as_ref() {
+        (SourceKind::GenericAgent, Some(map))
     } else {
         return Err(format!(
             "{} is not a recognized plugin package (looked for native plugin.json, \
@@ -4462,8 +4467,6 @@ fn openhands_source_manifest(source: &Path) -> Option<Map<String, Value>> {
     let relevant = [
         ".openhands",
         ".microagents",
-        ".agents/skills",
-        ".agents/agents",
         ".openhands/mcp.json",
         ".openhands/hooks.json",
     ];
@@ -4487,6 +4490,76 @@ fn openhands_source_manifest(source: &Path) -> Option<Map<String, Value>> {
             break;
         }
     }
+    Some(manifest)
+}
+
+fn generic_agent_source_manifest(source: &Path) -> Option<Map<String, Value>> {
+    let context_files = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "QWEN.md"];
+    let has_context = any_exists(source, &context_files);
+    let has_skill = source.join("SKILL.md").is_file()
+        || [
+            "skills",
+            ".agents/skills",
+            ".agent/skills",
+            ".claude/skills",
+            ".cursor/skills",
+            ".github/skills",
+            ".qwen/skills",
+            ".kimi/skills",
+            ".kiro/skills",
+            ".openhands/skills",
+            ".trae/skills",
+            ".qoder/skills",
+            ".codebuddy/skills",
+        ]
+        .iter()
+        .any(|path| source.join(path).is_dir());
+    let has_components = any_exists(
+        source,
+        &[
+            "commands",
+            "prompts",
+            "agents",
+            "subagents",
+            ".agents/commands",
+            ".agents/agents",
+            ".agents/mcp.json",
+            ".claude/commands",
+            ".claude/agents",
+            ".agent/commands",
+            ".agent/agents",
+            ".agent/rules",
+            ".agent/workflows",
+            ".trae/rules",
+            ".qoder/rules",
+            ".codebuddy/rules",
+            ".cursor/commands",
+            ".qwen/commands",
+            ".kimi/commands",
+            ".openhands/agents",
+            ".windsurf/workflows",
+            ".continue/prompts",
+            "mcp.json",
+            ".mcp.json",
+            "mcp_servers.json",
+            "hooks.json",
+            "hooks/hooks.json",
+        ],
+    );
+    if !(has_context || has_skill || has_components) {
+        return None;
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("agent-package");
+    let mut manifest = Map::new();
+    manifest.insert("name".into(), Value::String(name.to_string()));
+    manifest.insert("version".into(), Value::String("0.0.0".into()));
+    manifest.insert(
+        "description".into(),
+        Value::String("Agent package imported from generic agent conventions".into()),
+    );
     Some(manifest)
 }
 
@@ -5396,7 +5469,9 @@ fn collect_skills(
         if default.exists() {
             roots.push(default);
         }
-        if kind == SourceKind::KimiCode && source.join("SKILL.md").is_file() {
+        if matches!(kind, SourceKind::KimiCode | SourceKind::GenericAgent)
+            && source.join("SKILL.md").is_file()
+        {
             roots.push(source.to_path_buf());
         }
         let extra: &[&str] = match kind {
@@ -5411,6 +5486,21 @@ fn collect_skills(
             SourceKind::Goose => &[".goose/skills"],
             SourceKind::QwenCode => &[".qwen/skills"],
             SourceKind::KimiCode => &[".kimi/skills"],
+            SourceKind::GenericAgent => &[
+                ".agents/skills",
+                ".agent/skills",
+                ".claude/skills",
+                ".cursor/skills",
+                ".github/skills",
+                ".qwen/skills",
+                ".kimi/skills",
+                ".kiro/skills",
+                ".openhands/skills",
+                ".goose/skills",
+                ".trae/skills",
+                ".qoder/skills",
+                ".codebuddy/skills",
+            ],
             _ => &[],
         };
         for relative in extra {
@@ -5544,6 +5634,17 @@ fn collect_commands(
         SourceKind::Copilot => &[".github/prompts", "com.github.copilot/commands"],
         SourceKind::QwenCode => &[".qwen/commands"],
         SourceKind::KimiCode => &[".kimi/commands"],
+        SourceKind::GenericAgent => &[
+            "prompts",
+            ".agents/commands",
+            ".agent/commands",
+            ".claude/commands",
+            ".cursor/commands",
+            ".qwen/commands",
+            ".kimi/commands",
+            ".windsurf/workflows",
+            ".continue/prompts",
+        ],
         _ => &[],
     };
     let defaults: Vec<&str> = std::iter::once("commands")
@@ -5696,6 +5797,16 @@ fn collect_agents(
         SourceKind::OpenHands => &[".openhands/agents", ".agents/agents"],
         SourceKind::QwenCode => &[".qwen/agents"],
         SourceKind::KimiCode => &[".kimi/agents"],
+        SourceKind::GenericAgent => &[
+            ".agents/agents",
+            ".agent/agents",
+            ".claude/agents",
+            ".cursor/agents",
+            ".continue/agents",
+            ".qwen/agents",
+            ".kimi/agents",
+            ".openhands/agents",
+        ],
         _ => &[],
     };
     let defaults: Vec<&str> = ["agents", "subagents"]
@@ -6731,6 +6842,14 @@ fn collect_context(
             }
         }
         names
+    } else if kind == SourceKind::GenericAgent {
+        let mut names = Vec::new();
+        for candidate in ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "QWEN.md"] {
+            if source.join(candidate).is_file() {
+                names.push(candidate.to_string());
+            }
+        }
+        names
     } else if kind == SourceKind::KimiCode {
         let mut names = Vec::new();
         if let Some(path) = manifest
@@ -6792,6 +6911,20 @@ fn collect_context(
             SourceKind::Copilot => &[".github/instructions", "com.github.copilot/instructions"],
             SourceKind::Kiro => &[".kiro/steering"],
             SourceKind::Goose => &[".goosehints"],
+            SourceKind::GenericAgent => &[
+                "rules",
+                "AGENTS.md",
+                "CLAUDE.md",
+                "GEMINI.md",
+                "QWEN.md",
+                ".agent/rules",
+                ".agent/workflows",
+                ".agents/rules",
+                ".claude/rules",
+                ".trae/rules",
+                ".qoder/rules",
+                ".codebuddy/rules",
+            ],
             _ => &[],
         };
         for relative in defaults {
@@ -6889,6 +7022,9 @@ fn collect_context(
                 .unwrap_or(&file)
                 .to_string_lossy()
                 .replace('\\', "/");
+            if explicit.as_deref() == Some(label.as_str()) {
+                continue;
+            }
             rules.push((label, body.to_string()));
         }
     }
@@ -7007,6 +7143,11 @@ fn collect_mcp(
         }
         SourceKind::KimiCode => {
             filenames.push(".kimi/mcp.json");
+        }
+        SourceKind::GenericAgent => {
+            filenames.push(".agents/mcp.json");
+            filenames.push(".agent/mcp.json");
+            filenames.push(".cursor/mcp.json");
         }
         _ => {}
     }
@@ -8617,6 +8758,11 @@ fn collect_hooks(
     }
     if kind == SourceKind::OpenHands {
         hook_files.push(".openhands/hooks.json");
+    }
+    if kind == SourceKind::GenericAgent {
+        hook_files.push("hooks.json");
+        hook_files.push(".agents/hooks.json");
+        hook_files.push(".agent/hooks.json");
     }
     for relative in hook_files {
         let path = source.join(relative);
