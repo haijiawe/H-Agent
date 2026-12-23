@@ -15,6 +15,19 @@
 //!   `dsh.client`): declarative assets plus an out-of-process Cordis runtime
 //!   subset (bundle patch YAML, `apply(ctx)` / Service, `ctx.tools.register`,
 //!   `tools/pre-execute`, `tools/post-execute`, `agent/pre-step`).
+//! - Cursor plugins (`.cursor-plugin/plugin.json`, `rules/*.mdc`,
+//!   `commands/`, `agents/`, `skills/`, `hooks/hooks.json`, `mcp.json`);
+//! - OpenCode (`opencode.json(c)`, inline `command`/`agent`/`mcp`, `.opencode/`
+//!   components and TypeScript/JavaScript plugin entries);
+//! - Windsurf / Devin (`.windsurf/{workflows,rules,skills}`,
+//!   `.devin/{workflows,rules,skills}`, `.windsurfrules`);
+//! - Continue (`.continue/{config.json,config.yaml,prompts,rules,skills,
+//!   mcpServers}`);
+//! - Roo Code (`.roo/`, `.roomodes`, `.roorules`);
+//! - Cline (`package.json` `cline.plugins`, `.cline/plugins/*.ts|js`,
+//!   `.clinerules`, `.cline/` components and an AgentPlugin runtime subset);
+//! - GitHub Copilot / VS Code customizations (`.github/plugin/plugin.json`,
+//!   `.github/{prompts,agents,instructions,skills}`, `com.github.copilot/`).
 //!
 //! Everything that H-Agent already models natively stays native: skills go
 //! under `<dataDir>/skills/`, MCP servers are merged into `config.json`'s
@@ -22,8 +35,9 @@
 //! `commands`/`agents` (commands as tools with argument expansion and
 //! allowed-tools restrictions, agents as role skills), the three hook phases
 //! (`UserPromptSubmit -> before_turn` can block a turn or append context),
-//! Gemini `excludeTools` / MCP tool filters, and DSH Cordis runtime entries.
-//! Nothing in the source package is executed during import.
+//! Gemini `excludeTools` / MCP tool filters, DSH Cordis runtime entries, and
+//! Cline/OpenCode runtime entries. Nothing in the source package is executed
+//! during import.
 //!
 //! DSH runtime is a compatibility subset, not the full service graph. Unbuilt
 //! `.ts/.mts/.cts/.tsx` are handled by Node 22.15+ directly, and Node 22.13–22.14
@@ -60,6 +74,7 @@ const DSH_TSX_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_tsx.m
 const DSH_TS_LOADER_TEMPLATE: &str = include_str!("../../templates/plugin/cordis_ts_loader.mjs");
 const DSH_SUCRASE_TEMPLATE: &str = include_str!("../../templates/plugin/sucrase.bundle.cjs");
 const DSH_CLIENT_TEMPLATE: &str = include_str!("../../templates/plugin/dsh_client_adapter.mjs");
+const VENDOR_RUNTIME_TEMPLATE: &str = include_str!("../../templates/plugin/vendor_runtime.mjs");
 const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_tools.mjs");
 const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
 const DSH_SHIM_SCHEMASTERY: &str =
@@ -253,6 +268,8 @@ struct ImportRecord {
     commands: Vec<ImportedCommand>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dsh_runtime: Vec<DshRuntimeEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vendor_runtime: Option<VendorRuntimePlan>,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +292,18 @@ struct ExpertPlan {
     markdown: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct VendorRuntimePlan {
+    /// `cline` or `opencode`; selects which compatibility runtime loads the
+    /// entry modules after import.
+    kind: String,
+    /// Paths relative to the imported plugin root.
+    entries: Vec<String>,
+    /// Per-entry plugin options (currently OpenCode `[spec, options]` rows).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    options: BTreeMap<String, Value>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceKind {
     Native,
@@ -283,6 +312,13 @@ enum SourceKind {
     ClaudeCode,
     GeminiCli,
     Dsh,
+    Cursor,
+    OpenCode,
+    Windsurf,
+    Continue,
+    RooCode,
+    Cline,
+    Copilot,
 }
 
 impl SourceKind {
@@ -294,6 +330,13 @@ impl SourceKind {
             SourceKind::ClaudeCode => "claude-code",
             SourceKind::GeminiCli => "gemini-cli",
             SourceKind::Dsh => "dsh",
+            SourceKind::Cursor => "cursor",
+            SourceKind::OpenCode => "opencode",
+            SourceKind::Windsurf => "windsurf",
+            SourceKind::Continue => "continue",
+            SourceKind::RooCode => "roo-code",
+            SourceKind::Cline => "cline",
+            SourceKind::Copilot => "copilot",
         }
     }
 }
@@ -310,11 +353,15 @@ struct Plan {
     mcp: Vec<MCPServerConfig>,
     hooks: Vec<HookRecord>,
     context: Option<String>,
+    /// Synthetic context assembled from vendor rule files; written to
+    /// `context` in the staged plugin before commit.
+    generated_context: Option<String>,
     excluded_tools: Vec<String>,
     mcp_tool_filters: Vec<McpToolFilter>,
     commands: Vec<ImportedCommand>,
     dsh_runtime: Vec<DshRuntimeEntry>,
     dsh_client: Option<DshClientPlan>,
+    vendor_runtime: Option<VendorRuntimePlan>,
     skipped: Vec<String>,
     warnings: Vec<String>,
     partial: bool,
@@ -1380,6 +1427,7 @@ fn import_plugin_from(
         mcp_tool_filters: plan.mcp_tool_filters.clone(),
         commands: plan.commands.clone(),
         dsh_runtime: plan.dsh_runtime.clone(),
+        vendor_runtime: plan.vendor_runtime.clone(),
     };
     let marker_path = plugin_staging.join(MARKER);
     let marker_bytes = serde_json::to_vec_pretty(&record)
@@ -1647,6 +1695,17 @@ fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String
             if let Some(client) = &plan.dsh_client {
                 write_dsh_client(staging, client)?;
             }
+            if let Some(context) = &plan.generated_context {
+                fs::write(staging.join("h-agent-context.md"), context)
+                    .map_err(|err| format!("write generated context: {err}"))?;
+            }
+            if let Some(runtime) = &plan.vendor_runtime {
+                fs::write(staging.join("vendor_runtime.mjs"), VENDOR_RUNTIME_TEMPLATE)
+                    .map_err(|err| format!("write vendor runtime: {err}"))?;
+                fs::write(staging.join("sucrase.bundle.cjs"), DSH_SUCRASE_TEMPLATE)
+                    .map_err(|err| format!("write sucrase bundle: {err}"))?;
+                write_vendor_shims(staging, runtime)?;
+            }
         }
     }
     Ok(())
@@ -1706,6 +1765,65 @@ fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String
         .replace("__HA_DSH_BUNDLE_MODE__", &mode_literal);
     let adapter = client_dir.join("h-agent-dsh-client.js");
     fs::write(&adapter, script).map_err(|err| format!("write {}: {err}", adapter.display()))
+}
+
+fn write_vendor_shims(staging: &Path, runtime: &VendorRuntimePlan) -> Result<(), String> {
+    let shims: Vec<(&str, &str)> = match runtime.kind.as_str() {
+        "cline" => vec![(
+            "@cline/sdk",
+            r#"export function createTool(definition) {
+  const tool = definition && typeof definition === "object" ? definition : {};
+  if (!tool.inputSchema && tool.parameters) tool.inputSchema = tool.parameters;
+  if (!tool.parameters && tool.inputSchema) tool.parameters = tool.inputSchema;
+  return tool;
+}
+export function defineTool(definition) { return createTool(definition); }
+export const types = {};
+export default { createTool, defineTool, types };
+"#,
+        )],
+        "opencode" => vec![
+            (
+                "@opencode/plugin",
+                r#"export const Plugin = {
+  define(definition) { return { ...(definition || {}), __opencodeDefine: true }; },
+};
+export function define(definition) { return Plugin.define(definition); }
+export default { Plugin, define };
+"#,
+            ),
+            (
+                "@opencode-ai/plugin",
+                r#"export const Plugin = {
+  define(definition) { return { ...(definition || {}), __opencodeDefine: true }; },
+};
+export function define(definition) { return Plugin.define(definition); }
+export default { Plugin, define };
+"#,
+            ),
+        ],
+        _ => return Ok(()),
+    };
+    for (package, source) in shims {
+        let dir = staging.join("node_modules").join(package);
+        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        let package_json = serde_json::json!({
+            "name": package,
+            "version": "0.0.0-h-agent",
+            "type": "module",
+            "main": "index.mjs",
+            "exports": { ".": "./index.mjs" }
+        });
+        fs::write(
+            dir.join("package.json"),
+            serde_json::to_vec_pretty(&package_json)
+                .map_err(|err| format!("serialize {package} shim: {err}"))?,
+        )
+        .map_err(|err| format!("write {package} shim package.json: {err}"))?;
+        fs::write(dir.join("index.mjs"), source)
+            .map_err(|err| format!("write {package} shim: {err}"))?;
+    }
+    Ok(())
 }
 
 // ---- native ESM client bundles -------------------------------------------
@@ -2836,11 +2954,13 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             mcp: Vec::new(),
             hooks: Vec::new(),
             context: None,
+            generated_context: None,
             excluded_tools: Vec::new(),
             mcp_tool_filters: Vec::new(),
             commands: Vec::new(),
             dsh_runtime: Vec::new(),
             dsh_client: None,
+            vendor_runtime: None,
             skipped: Vec::new(),
             warnings: Vec::new(),
             // Native plugins bring their own runtime and need no adapter.
@@ -2851,7 +2971,18 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     let gemini = read_json_file(&source.join("gemini-extension.json"))?;
     let claude_manifest = read_json_file(&source.join(".claude-plugin").join("plugin.json"))?;
     let codex_manifest = read_json_file(&source.join(".codex-plugin").join("plugin.json"))?;
+    let cursor_manifest = read_json_file(&source.join(".cursor-plugin").join("plugin.json"))?;
+    let copilot_manifest =
+        read_json_file(&source.join(".github").join("plugin").join("plugin.json"))?;
     let package_json = read_json_file(&source.join("package.json"))?;
+    let opencode_config = read_jsonc_file(&source.join("opencode.json"))?
+        .or(read_jsonc_file(&source.join("opencode.jsonc"))?)
+        .or(read_json_file(
+            &source.join(".opencode").join("opencode.json"),
+        )?)
+        .or(read_json_file(
+            &source.join(".opencode").join("opencode.jsonc"),
+        )?);
     let dsh_bundle = package_json
         .as_ref()
         .and_then(Value::as_object)
@@ -2861,12 +2992,32 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
                 || dsh.get("client").is_some()
                 || dsh.get("server").is_some()
         });
+    let cline_package = package_json
+        .as_ref()
+        .and_then(Value::as_object)
+        .is_some_and(|package| package.get("cline").is_some())
+        || source.join(".cline").exists()
+        || source.join(".clinerules").exists();
+    let package_map = package_json.as_ref().and_then(Value::as_object);
+    let opencode_manifest = opencode_config
+        .as_ref()
+        .and_then(Value::as_object)
+        .map(|map| {
+            let mut merged = package_map.cloned().unwrap_or_default();
+            for (key, value) in map {
+                merged.insert(key.clone(), value.clone());
+            }
+            merged
+        });
+    let auto_map: Option<Map<String, Value>> = package_map.cloned();
 
     let (kind, manifest): (SourceKind, Option<&Map<String, Value>>) =
         if let Some(map) = gemini.as_ref().and_then(Value::as_object) {
             (SourceKind::GeminiCli, Some(map))
         } else if let Some(map) = claude_manifest.as_ref().and_then(Value::as_object) {
             (SourceKind::ClaudeCode, Some(map))
+        } else if let Some(map) = cursor_manifest.as_ref().and_then(Value::as_object) {
+            (SourceKind::Cursor, Some(map))
         } else if dsh_bundle {
             (
                 SourceKind::Dsh,
@@ -2876,13 +3027,31 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             (SourceKind::AgentPlugins, Some(map))
         } else if let Some(map) = codex_manifest.as_ref().and_then(Value::as_object) {
             (SourceKind::Codex, Some(map))
+        } else if let Some(map) = copilot_manifest.as_ref().and_then(Value::as_object) {
+            (SourceKind::Copilot, Some(map))
+        } else if let Some(map) = opencode_manifest.as_ref() {
+            (SourceKind::OpenCode, Some(map))
+        } else if cline_package {
+            (SourceKind::Cline, package_map)
+        } else if looks_like_windsurf_autodiscovery(source) {
+            (SourceKind::Windsurf, auto_map.as_ref())
+        } else if looks_like_continue_autodiscovery(source) {
+            (SourceKind::Continue, auto_map.as_ref())
+        } else if looks_like_roo_autodiscovery(source) {
+            (SourceKind::RooCode, auto_map.as_ref())
+        } else if looks_like_copilot_autodiscovery(source) {
+            (SourceKind::Copilot, auto_map.as_ref())
+        } else if looks_like_opencode_autodiscovery(source) {
+            (SourceKind::OpenCode, auto_map.as_ref())
         } else if looks_like_claude_autodiscovery(source) {
-            (SourceKind::ClaudeCode, None)
+            (SourceKind::ClaudeCode, package_map)
         } else {
             return Err(format!(
                 "{} is not a recognized plugin package (looked for native plugin.json, \
              gemini-extension.json, .claude-plugin/plugin.json, .codex-plugin/plugin.json, \
-             root plugin.json, package.json with dsh.bundle, and Claude Code component folders)",
+             .cursor-plugin/plugin.json, .github/plugin/plugin.json, root plugin.json, \
+             opencode.json, package.json with dsh.bundle or cline.plugins, and Cursor, \
+             OpenCode, Windsurf, Continue, Roo Code, Copilot or Claude component folders)",
                 source.display()
             ));
         };
@@ -2945,27 +3114,42 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         mcp: Vec::new(),
         hooks: Vec::new(),
         context: None,
+        generated_context: None,
         excluded_tools: Vec::new(),
         mcp_tool_filters: Vec::new(),
         commands: Vec::new(),
         dsh_runtime: Vec::new(),
         dsh_client: None,
+        vendor_runtime: None,
         skipped: Vec::new(),
         warnings: Vec::new(),
         partial: false,
     };
 
-    collect_skills(source, manifest, &name, &mut plan)?;
-    collect_commands(source, manifest, &name, &installed_root, &mut plan)?;
-    collect_agents(source, manifest, &name, &installed_root, &mut plan)?;
+    collect_skills(source, kind, manifest, &name, &mut plan)?;
+    collect_commands(source, kind, manifest, &name, &installed_root, &mut plan)?;
+    collect_agents(source, kind, manifest, &name, &installed_root, &mut plan)?;
     collect_context(source, kind, manifest, &mut plan);
-    collect_mcp(source, manifest, &installed_root, &mut plan)?;
-    collect_hooks(source, manifest, &installed_root, &mut plan)?;
+    collect_mcp(source, kind, manifest, &installed_root, &mut plan)?;
+    collect_hooks(source, kind, manifest, &installed_root, &mut plan)?;
     if kind == SourceKind::GeminiCli {
         collect_gemini_filters(manifest, &mut plan);
     }
     if kind == SourceKind::Dsh {
         collect_dsh_runtime(source, package_json.as_ref(), &mut plan)?;
+    }
+    if kind == SourceKind::OpenCode {
+        collect_opencode_config(manifest, &installed_root, &mut plan)?;
+        collect_opencode_runtime(source, manifest, &mut plan)?;
+    }
+    if kind == SourceKind::Cline {
+        collect_cline_runtime(source, package_json.as_ref(), &mut plan)?;
+    }
+    if kind == SourceKind::RooCode {
+        collect_roomodes(source, &mut plan)?;
+    }
+    if kind == SourceKind::Continue {
+        collect_continue_config(source, &installed_root, &mut plan)?;
     }
     if manifest.and_then(|map| map.get("apps")).is_some() {
         plan.warnings
@@ -2980,6 +3164,8 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         && plan.commands.is_empty()
         && plan.dsh_runtime.is_empty()
         && plan.dsh_client.is_none()
+        && plan.vendor_runtime.is_none()
+        && plan.generated_context.is_none()
     {
         return Err(format!(
             "{} declares the {} layout but has no importable skills, commands, agents, context, hooks, MCP servers or runtime modules",
@@ -2990,21 +3176,93 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     Ok(plan)
 }
 
+fn any_exists(source: &Path, relatives: &[&str]) -> bool {
+    relatives
+        .iter()
+        .any(|relative| source.join(relative).exists())
+}
+
 fn looks_like_claude_autodiscovery(source: &Path) -> bool {
-    [
-        "commands",
-        "agents",
-        "skills",
-        "hooks/hooks.json",
-        ".mcp.json",
-        "mcp.json",
-    ]
-    .iter()
-    .any(|relative| source.join(relative).exists())
+    any_exists(
+        source,
+        &[
+            "commands",
+            "agents",
+            "skills",
+            "hooks/hooks.json",
+            ".mcp.json",
+            "mcp.json",
+        ],
+    )
+}
+
+fn looks_like_windsurf_autodiscovery(source: &Path) -> bool {
+    any_exists(
+        source,
+        &[
+            ".windsurf",
+            ".devin",
+            ".windsurfrules",
+            ".devin/workflows",
+            ".devin/skills",
+        ],
+    )
+}
+
+fn looks_like_continue_autodiscovery(source: &Path) -> bool {
+    let root = source.join(".continue");
+    root.is_dir()
+        && any_exists(
+            &root,
+            &[
+                "config.yaml",
+                "config.yml",
+                "config.json",
+                "rules",
+                "prompts",
+                "skills",
+                "mcpServers",
+            ],
+        )
+}
+
+fn looks_like_roo_autodiscovery(source: &Path) -> bool {
+    any_exists(source, &[".roo", ".roomodes", ".roorules", ".roo/rules"])
+}
+
+fn looks_like_copilot_autodiscovery(source: &Path) -> bool {
+    any_exists(
+        source,
+        &[
+            ".github/prompts",
+            ".github/agents",
+            ".github/instructions",
+            ".github/skills",
+            ".github/copilot-instructions.md",
+            "com.github.copilot",
+            "copilot-instructions.md",
+        ],
+    )
+}
+
+fn looks_like_opencode_autodiscovery(source: &Path) -> bool {
+    any_exists(
+        source,
+        &[
+            ".opencode/commands",
+            ".opencode/command",
+            ".opencode/agents",
+            ".opencode/agent",
+            ".opencode/skills",
+            ".opencode/plugins",
+            ".opencode/plugin",
+        ],
+    )
 }
 
 fn collect_skills(
     source: &Path,
+    kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     plugin: &str,
     plan: &mut Plan,
@@ -3029,6 +3287,21 @@ fn collect_skills(
         let default = source.join("skills");
         if default.exists() {
             roots.push(default);
+        }
+        let extra: &[&str] = match kind {
+            SourceKind::OpenCode => &[".opencode/skills"],
+            SourceKind::Windsurf => &[".windsurf/skills", ".devin/skills"],
+            SourceKind::Continue => &[".continue/skills"],
+            SourceKind::RooCode => &[".roo/skills"],
+            SourceKind::Cline => &[".cline/skills", ".claude/skills"],
+            SourceKind::Copilot => &[".github/skills", "com.github.copilot/skills"],
+            _ => &[],
+        };
+        for relative in extra {
+            let path = source.join(relative);
+            if path.exists() {
+                roots.push(path);
+            }
         }
     }
 
@@ -3140,12 +3413,25 @@ fn collect_manifest_paths(
 
 fn collect_commands(
     source: &Path,
+    kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     plugin: &str,
     installed_root: &Path,
     plan: &mut Plan,
 ) -> Result<(), String> {
-    let roots = collect_manifest_paths(source, manifest, "commands", &["commands"], plan);
+    let extra_defaults: &[&str] = match kind {
+        SourceKind::OpenCode => &[".opencode/commands", ".opencode/command"],
+        SourceKind::Windsurf => &[".windsurf/workflows", ".devin/workflows"],
+        SourceKind::Continue => &[".continue/prompts"],
+        SourceKind::RooCode => &[".roo/commands"],
+        SourceKind::Cline => &[".cline/workflows", ".claude/commands"],
+        SourceKind::Copilot => &[".github/prompts", "com.github.copilot/commands"],
+        _ => &[],
+    };
+    let defaults: Vec<&str> = std::iter::once("commands")
+        .chain(extra_defaults.iter().copied())
+        .collect();
+    let roots = collect_manifest_paths(source, manifest, "commands", &defaults, plan);
     let mut names: BTreeSet<String> = plan.skills.iter().map(|s| s.install_name.clone()).collect();
     let mut seen_files: BTreeSet<PathBuf> = BTreeSet::new();
     for root in roots {
@@ -3183,48 +3469,49 @@ fn collect_commands(
                 continue;
             }
             let slug = sanitize_slug(&command_name.join("-"));
-            let (description, raw_body, extra) = if ext == "md" {
-                let text = fs::read_to_string(&file)
-                    .map_err(|err| format!("read {}: {err}", file.display()))?;
-                let (fields, body) = split_frontmatter(&text);
-                let description = fields.get("description").cloned().unwrap_or_else(|| {
-                    first_line_summary(&body, "Command imported from another agent")
-                });
-                let extra = CommandMeta {
-                    argument_hint: fields
-                        .get("argument-hint")
-                        .or_else(|| fields.get("argumentHint"))
-                        .cloned()
-                        .filter(|value| !value.trim().is_empty()),
-                    allowed_tools: frontmatter_tool_list(
-                        &text,
-                        fields.get("allowed-tools").map(String::as_str),
-                        fields.get("allowedTools").map(String::as_str),
-                    ),
-                    model: fields
-                        .get("model")
-                        .cloned()
-                        .filter(|value| !value.trim().is_empty()),
-                };
-                (description, body, extra)
-            } else if ext == "toml" {
-                let text = fs::read_to_string(&file)
-                    .map_err(|err| format!("read {}: {err}", file.display()))?;
-                let fields = parse_simple_toml(&text);
-                let Some(prompt) = fields.get("prompt").cloned() else {
-                    plan.skipped.push(format!(
-                        "command {} has no `prompt` field; skipped",
-                        relative.display()
-                    ));
+            let (description, raw_body, extra) =
+                if matches!(ext.as_str(), "md" | "mdc" | "markdown" | "txt") {
+                    let text = fs::read_to_string(&file)
+                        .map_err(|err| format!("read {}: {err}", file.display()))?;
+                    let (fields, body) = split_frontmatter(&text);
+                    let description = fields.get("description").cloned().unwrap_or_else(|| {
+                        first_line_summary(&body, "Command imported from another agent")
+                    });
+                    let extra = CommandMeta {
+                        argument_hint: fields
+                            .get("argument-hint")
+                            .or_else(|| fields.get("argumentHint"))
+                            .cloned()
+                            .filter(|value| !value.trim().is_empty()),
+                        allowed_tools: frontmatter_tool_list(
+                            &text,
+                            fields.get("allowed-tools").map(String::as_str),
+                            fields.get("allowedTools").map(String::as_str),
+                        ),
+                        model: fields
+                            .get("model")
+                            .cloned()
+                            .filter(|value| !value.trim().is_empty()),
+                    };
+                    (description, body, extra)
+                } else if ext == "toml" {
+                    let text = fs::read_to_string(&file)
+                        .map_err(|err| format!("read {}: {err}", file.display()))?;
+                    let fields = parse_simple_toml(&text);
+                    let Some(prompt) = fields.get("prompt").cloned() else {
+                        plan.skipped.push(format!(
+                            "command {} has no `prompt` field; skipped",
+                            relative.display()
+                        ));
+                        continue;
+                    };
+                    let description = fields.get("description").cloned().unwrap_or_else(|| {
+                        first_line_summary(&prompt, "Command imported from another agent")
+                    });
+                    (description, prompt, CommandMeta::default())
+                } else {
                     continue;
                 };
-                let description = fields.get("description").cloned().unwrap_or_else(|| {
-                    first_line_summary(&prompt, "Command imported from another agent")
-                });
-                (description, prompt, CommandMeta::default())
-            } else {
-                continue;
-            };
             let body = resolve_value(&raw_body, installed_root).value;
             if body.trim().is_empty() {
                 plan.skipped.push(format!(
@@ -3276,12 +3563,25 @@ fn collect_commands(
 
 fn collect_agents(
     source: &Path,
+    kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     plugin: &str,
     installed_root: &Path,
     plan: &mut Plan,
 ) -> Result<(), String> {
-    let roots = collect_manifest_paths(source, manifest, "agents", &["agents", "subagents"], plan);
+    let extra_defaults: &[&str] = match kind {
+        SourceKind::OpenCode => &[".opencode/agents", ".opencode/agent"],
+        SourceKind::Continue => &[".continue/agents"],
+        SourceKind::RooCode => &[".roo/agents"],
+        SourceKind::Cline => &[".cline/agents", ".claude/agents"],
+        SourceKind::Copilot => &[".github/agents", "com.github.copilot/agents"],
+        _ => &[],
+    };
+    let defaults: Vec<&str> = ["agents", "subagents"]
+        .into_iter()
+        .chain(extra_defaults.iter().copied())
+        .collect();
+    let roots = collect_manifest_paths(source, manifest, "agents", &defaults, plan);
     let mut names: BTreeSet<String> = plan.skills.iter().map(|s| s.install_name.clone()).collect();
     let mut expert_names: BTreeSet<String> = plan
         .experts
@@ -3302,7 +3602,7 @@ fn collect_agents(
             if file
                 .extension()
                 .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("md"))
+                .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "mdc" | "markdown"))
                 != Some(true)
             {
                 continue;
@@ -3553,12 +3853,733 @@ fn json_inline_list(items: &[String]) -> String {
     format!("[{}]", values.join(", "))
 }
 
+fn push_generated_expert(
+    plan: &mut Plan,
+    raw: &str,
+    description: &str,
+    body: &str,
+    allowed_tools: &[String],
+    model: Option<&str>,
+) {
+    let mut expert_names: BTreeSet<String> = plan
+        .experts
+        .iter()
+        .map(|e| e.install_name.clone())
+        .collect();
+    let expert_suffix = sanitize_expert_slug(raw);
+    let expert_slug = unique_skill_name(
+        &sanitize_expert_slug(&plan.name),
+        &format!("agent-{expert_suffix}"),
+        &mut expert_names,
+    );
+    let (mapped_tools, mapping_notes) = map_imported_agent_tools(allowed_tools, raw);
+    for note in mapping_notes {
+        plan.warnings.push(format!("agent {raw:?}: {note}"));
+    }
+    let mut front = String::new();
+    front.push_str("---\n");
+    front.push_str(&format!("name: {}\n", yaml_scalar(raw)));
+    front.push_str(&format!("slug: {expert_slug}\n"));
+    front.push_str(&format!("description: {}\n", yaml_scalar(description)));
+    front.push_str("enabled: true\n");
+    if let Some(tools) = &mapped_tools {
+        front.push_str(&format!("tools: {}\n", json_inline_list(tools)));
+    }
+    if let Some(model) = model.filter(|value| !value.trim().is_empty()) {
+        front.push_str(&format!("model: {}\n", yaml_scalar(model.trim())));
+    }
+    front.push_str("---\n\n");
+    front.push_str(body.trim());
+    front.push('\n');
+    plan.experts.push(ExpertPlan {
+        install_name: expert_slug,
+        markdown: front,
+    });
+}
+
+fn push_generated_command(
+    plan: &mut Plan,
+    raw_name: &str,
+    description: String,
+    body: String,
+    argument_hint: Option<String>,
+    allowed_tools: Vec<String>,
+    model: Option<String>,
+) {
+    let slug = sanitize_slug(raw_name);
+    if slug.is_empty() || body.trim().is_empty() {
+        return;
+    }
+    let mut names: BTreeSet<String> = plan.skills.iter().map(|s| s.install_name.clone()).collect();
+    let install_name = unique_skill_name(&plan.name, &format!("cmd-{slug}"), &mut names);
+    let tool_name = command_tool_name(&slug);
+    let hint = argument_hint
+        .as_deref()
+        .map(|hint| format!("Argument hint: `{hint}`.\n\n"))
+        .unwrap_or_default();
+    let model_note = model
+        .as_deref()
+        .map(|model| format!("Requested model: `{model}` (the active session model is kept).\n\n"))
+        .unwrap_or_default();
+    let skill_body = format!(
+        "Imported command `/{slug}` from another agent.\n\n{hint}{model_note}To run it, call the plugin tool \
+         `{}.{tool_name}` and pass the user's raw arguments in its `arguments` field \
+         (use an empty string when the command takes no arguments). Follow the prompt returned \
+         by that tool as the command instructions; argument placeholders and inline shell \
+         pre-expansions are evaluated there.",
+        plan.name
+    );
+    plan.commands.push(ImportedCommand {
+        name: slug,
+        description: description.clone(),
+        body,
+        argument_hint,
+        allowed_tools,
+        model,
+    });
+    plan.skills.push(SkillPlan {
+        install_name,
+        payload: SkillPayload::Generated {
+            description,
+            body: skill_body,
+        },
+    });
+}
+
+fn collect_opencode_config(
+    manifest: Option<&Map<String, Value>>,
+    installed_root: &Path,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let Some(map) = manifest else {
+        return Ok(());
+    };
+    if let Some(Value::Object(commands)) = map.get("command") {
+        for (name, value) in commands {
+            let Some(object) = value.as_object() else {
+                plan.warnings.push(format!(
+                    "OpenCode command {name:?} is not an object; ignored"
+                ));
+                continue;
+            };
+            let Some(body) = object.get("template").and_then(Value::as_str) else {
+                plan.skipped.push(format!(
+                    "OpenCode command {name:?} has no `template`; skipped"
+                ));
+                continue;
+            };
+            if body.trim().is_empty() {
+                continue;
+            }
+            let description = object
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| first_line_summary(body, "Command imported from OpenCode"));
+            let model = object
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            push_generated_command(
+                plan,
+                name,
+                description,
+                resolve_value(body, installed_root).value,
+                None,
+                Vec::new(),
+                model,
+            );
+        }
+    }
+    if let Some(Value::Object(agents)) = map.get("agent") {
+        for (name, value) in agents {
+            let Some(object) = value.as_object() else {
+                plan.warnings
+                    .push(format!("OpenCode agent {name:?} is not an object; ignored"));
+                continue;
+            };
+            let description = object
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("OpenCode agent {name}"));
+            let body = object
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    object
+                        .get("instructions")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| description.clone());
+            let model = object
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let tools: Vec<String> = match object.get("tools") {
+                Some(Value::Object(tools)) => tools
+                    .iter()
+                    .filter(|(_, enabled)| enabled.as_bool().unwrap_or(true))
+                    .map(|(tool, _)| tool.clone())
+                    .collect(),
+                Some(Value::Array(tools)) => tools
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            push_generated_expert(plan, name, &description, &body, &tools, model.as_deref());
+        }
+    }
+    if let Some(Value::Object(servers)) = map.get("mcp") {
+        let mut normalized = Map::new();
+        for (name, spec) in servers {
+            let Some(object) = spec.as_object() else {
+                plan.skipped.push(format!(
+                    "OpenCode MCP server {name:?} is not an object; skipped"
+                ));
+                continue;
+            };
+            if object.get("enabled").and_then(Value::as_bool) == Some(false) {
+                plan.skipped
+                    .push(format!("OpenCode MCP server {name:?} is disabled; skipped"));
+                continue;
+            }
+            let kind = object
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let mut entry = Map::new();
+            if kind == "remote" || object.get("url").is_some() {
+                if let Some(url) = object.get("url").and_then(Value::as_str) {
+                    entry.insert("url".to_string(), Value::String(url.to_string()));
+                }
+                if let Some(headers) = object.get("headers") {
+                    entry.insert("headers".to_string(), headers.clone());
+                }
+            } else {
+                match object.get("command") {
+                    Some(Value::Array(parts)) => {
+                        if let Some(command) = parts.first().and_then(Value::as_str) {
+                            entry.insert("command".to_string(), Value::String(command.to_string()));
+                            let args: Vec<Value> = parts.iter().skip(1).cloned().collect();
+                            if !args.is_empty() {
+                                entry.insert("args".to_string(), Value::Array(args));
+                            }
+                        }
+                    }
+                    Some(Value::String(command)) => {
+                        entry.insert("command".to_string(), Value::String(command.clone()));
+                        if let Some(args) = object.get("args") {
+                            entry.insert("args".to_string(), args.clone());
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(env) = object.get("environment").or_else(|| object.get("env")) {
+                    entry.insert("env".to_string(), env.clone());
+                }
+            }
+            if let Some(timeout) = object.get("timeout") {
+                entry.insert("timeout".to_string(), timeout.clone());
+            }
+            normalized.insert(name.clone(), Value::Object(entry));
+        }
+        if !normalized.is_empty() {
+            let mut document = Map::new();
+            document.insert("mcpServers".to_string(), Value::Object(normalized));
+            // Reuse the MCP collector by invoking it through a temporary
+            // wrapper run: normalize each server directly instead.
+            for (raw_name, spec) in extract_mcp_servers(&Value::Object(document)) {
+                let Some(object) = spec.as_object() else {
+                    continue;
+                };
+                match normalize_mcp_server(&raw_name, object, installed_root, installed_root) {
+                    Ok(mut server) => {
+                        let base = format!("{}-{}", plan.name, sanitize_slug(&raw_name));
+                        let mut final_name = truncate_name(&base, 64);
+                        let mut suffix = 2;
+                        while plan.mcp.iter().any(|existing| existing.name == final_name) {
+                            final_name = truncate_name(&format!("{base}-{suffix}"), 64);
+                            suffix += 1;
+                        }
+                        server.name = final_name;
+                        plan.mcp.push(server);
+                    }
+                    Err(reason) => plan
+                        .skipped
+                        .push(format!("OpenCode MCP server {raw_name:?}: {reason}")),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn collect_opencode_runtime(
+    source: &Path,
+    manifest: Option<&Map<String, Value>>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut options: BTreeMap<String, Value> = BTreeMap::new();
+    let mut push_entry = |candidate: &Path, option: Option<Value>, plan: &mut Plan| {
+        let Ok(relative) = confined_relative(source, candidate) else {
+            plan.skipped.push(format!(
+                "OpenCode plugin path {} escapes the plugin directory; skipped",
+                candidate.display()
+            ));
+            return;
+        };
+        let full = source.join(&relative);
+        if !full.exists() {
+            plan.skipped.push(format!(
+                "OpenCode plugin path {} does not exist; skipped",
+                candidate.display()
+            ));
+            return;
+        }
+        let rel = relative.to_string_lossy().replace('\\', "/");
+        if !entries.contains(&rel) {
+            entries.push(rel.clone());
+        }
+        if let Some(option) = option {
+            options.insert(rel, option);
+        }
+    };
+    if let Some(map) = manifest {
+        if let Some(Value::Array(items)) = map.get("plugin").or_else(|| map.get("plugins")) {
+            for item in items {
+                match item {
+                    Value::String(spec) => {
+                        let trimmed = spec.trim();
+                        if trimmed.starts_with('.')
+                            || trimmed.starts_with('/')
+                            || trimmed.starts_with("file:")
+                        {
+                            let path = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+                            push_entry(&source.join(path), None, plan);
+                        } else {
+                            plan.warnings.push(format!(
+                                "OpenCode external plugin {trimmed:?} is installed by OpenCode's npm resolution; import that package separately"
+                            ));
+                        }
+                    }
+                    Value::Array(pair) => {
+                        if let Some(spec) = pair.first().and_then(Value::as_str) {
+                            let trimmed = spec.trim();
+                            if trimmed.starts_with('.')
+                                || trimmed.starts_with('/')
+                                || trimmed.starts_with("file:")
+                            {
+                                let path = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+                                push_entry(&source.join(path), pair.get(1).cloned(), plan);
+                            } else {
+                                plan.warnings.push(format!(
+                                    "OpenCode external plugin {trimmed:?} is installed by OpenCode's npm resolution; import that package separately"
+                                ));
+                            }
+                        }
+                    }
+                    Value::Object(object) => {
+                        if let Some(spec) = object.get("package").and_then(Value::as_str) {
+                            plan.warnings.push(format!(
+                                "OpenCode external plugin {spec:?} is installed by OpenCode's npm resolution; import that package separately"
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if map.get("plugin").is_none() && map.get("plugins").is_some() {
+            plan.warnings
+                .push("OpenCode config uses `plugins`; OpenCode 1.x expects `plugin`, treated as a compatibility alias".to_string());
+        }
+    }
+    for dir in [".opencode/plugin", ".opencode/plugins"] {
+        let root = source.join(dir);
+        if !root.is_dir() {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let ext = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if matches!(ext.as_str(), "ts" | "js" | "mjs" | "tsx") {
+                        candidates.push(path);
+                    }
+                } else if path.is_dir() {
+                    for index in ["index.ts", "index.js", "index.mjs", "index.tsx"] {
+                        let candidate = path.join(index);
+                        if candidate.is_file() {
+                            candidates.push(candidate);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        candidates.sort();
+        for candidate in candidates {
+            push_entry(&candidate, None, plan);
+        }
+    }
+    if !entries.is_empty() {
+        let existing = plan
+            .vendor_runtime
+            .take()
+            .filter(|runtime| runtime.kind == "opencode");
+        let mut merged_entries = existing.map(|runtime| runtime.entries).unwrap_or_default();
+        for entry in entries {
+            if !merged_entries.contains(&entry) {
+                merged_entries.push(entry);
+            }
+        }
+        plan.vendor_runtime = Some(VendorRuntimePlan {
+            kind: "opencode".to_string(),
+            entries: merged_entries,
+            options,
+        });
+    }
+    Ok(())
+}
+
+fn collect_cline_runtime(
+    source: &Path,
+    package_json: Option<&Value>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut push_entry = |candidate: &Path, plan: &mut Plan| {
+        let Ok(relative) = confined_relative(source, candidate) else {
+            plan.skipped.push(format!(
+                "Cline plugin path {} escapes the plugin directory; skipped",
+                candidate.display()
+            ));
+            return;
+        };
+        let full = source.join(&relative);
+        let resolved = if full.is_dir() {
+            [
+                "index.ts",
+                "index.mts",
+                "index.js",
+                "index.mjs",
+                "server.ts",
+                "plugin.ts",
+            ]
+            .iter()
+            .map(|name| full.join(name))
+            .find(|path| path.is_file())
+        } else if full.is_file() {
+            Some(full)
+        } else {
+            None
+        };
+        let Some(resolved) = resolved else {
+            plan.skipped.push(format!(
+                "Cline plugin entry {} does not exist; skipped",
+                candidate.display()
+            ));
+            return;
+        };
+        let rel = resolved
+            .strip_prefix(source)
+            .unwrap_or(&resolved)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !entries.contains(&rel) {
+            entries.push(rel);
+        }
+    };
+    if let Some(package) = package_json.and_then(Value::as_object) {
+        if let Some(cline) = package.get("cline") {
+            let plugins = cline
+                .as_object()
+                .and_then(|object| object.get("plugins").or_else(|| object.get("plugin")))
+                .or(Some(cline));
+            match plugins {
+                Some(Value::Array(items)) => {
+                    for item in items {
+                        if let Some(path) = item.as_str() {
+                            push_entry(&source.join(path), plan);
+                        } else if let Some(path) = item
+                            .as_object()
+                            .and_then(|object| object.get("path"))
+                            .and_then(Value::as_str)
+                        {
+                            push_entry(&source.join(path), plan);
+                        }
+                    }
+                }
+                Some(Value::String(path)) => push_entry(&source.join(path), plan),
+                Some(Value::Object(object)) => {
+                    if let Some(path) = object.get("path").and_then(Value::as_str) {
+                        push_entry(&source.join(path), plan);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let cline_dir = source.join(".cline").join("plugins");
+    if cline_dir.is_dir() {
+        if let Ok(read) = fs::read_dir(&cline_dir) {
+            let mut paths: Vec<PathBuf> = read.flatten().map(|entry| entry.path()).collect();
+            paths.sort();
+            for path in paths {
+                let extension = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if path.is_dir()
+                    || (path.is_file() && matches!(extension.as_str(), "ts" | "mts" | "js" | "mjs"))
+                {
+                    push_entry(&path, plan);
+                }
+            }
+        }
+    }
+    if entries.is_empty() {
+        if package_json
+            .and_then(|package| package.get("cline"))
+            .is_some()
+        {
+            plan.warnings.push(
+                "Cline package declares no loadable plugin entry (expected cline.plugins paths or .cline/plugins); only declarative assets were imported"
+                    .to_string(),
+            );
+        }
+        return Ok(());
+    }
+    let existing = plan
+        .vendor_runtime
+        .take()
+        .filter(|runtime| runtime.kind == "cline");
+    let mut merged_entries = existing.map(|runtime| runtime.entries).unwrap_or_default();
+    for entry in entries {
+        if !merged_entries.contains(&entry) {
+            merged_entries.push(entry);
+        }
+    }
+    plan.vendor_runtime = Some(VendorRuntimePlan {
+        kind: "cline".to_string(),
+        entries: merged_entries,
+        options: BTreeMap::new(),
+    });
+    Ok(())
+}
+
+fn collect_roomodes(source: &Path, plan: &mut Plan) -> Result<(), String> {
+    let path = source.join(".roomodes");
+    let Some(document) = read_jsonc_file(&path)? else {
+        return Ok(());
+    };
+    let Some(modes) = document
+        .as_object()
+        .and_then(|object| object.get("customModes"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    for mode in modes {
+        let Some(object) = mode.as_object() else {
+            continue;
+        };
+        let raw = object
+            .get("slug")
+            .or_else(|| object.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("mode");
+        let name = object.get("name").and_then(Value::as_str).unwrap_or(raw);
+        let description = object
+            .get("whenToUse")
+            .or_else(|| object.get("description"))
+            .and_then(Value::as_str)
+            .unwrap_or("Roo Code custom mode");
+        let mut body = object
+            .get("roleDefinition")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if let Some(when) = object.get("whenToUse").and_then(Value::as_str) {
+            if !when.trim().is_empty() {
+                body.push_str(&format!("\n\nWhen to use: {}", when.trim()));
+            }
+        }
+        if body.trim().is_empty() {
+            body = description.to_string();
+        }
+        let tools: Vec<String> = match object.get("groups") {
+            Some(Value::Array(groups)) => groups
+                .iter()
+                .filter_map(|group| match group {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Array(parts) => {
+                        parts.first().and_then(Value::as_str).map(str::to_string)
+                    }
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        push_generated_expert(plan, name, description, &body, &tools, model.as_deref());
+    }
+    Ok(())
+}
+
+fn continue_config_documents(source: &Path) -> Vec<(String, Value)> {
+    let root = source.join(".continue");
+    let mut documents = Vec::new();
+    let name = "config.json";
+    let path = root.join(name);
+    if path.is_file() {
+        if let Ok(Some(value)) = read_json_file(&path) {
+            documents.push((format!(".continue/{name}"), value));
+        }
+    }
+    for name in ["config.yaml", "config.yml"] {
+        let path = root.join(name);
+        if path.is_file() {
+            if let Ok(text) = fs::read_to_string(&path) {
+                match parse_yaml_subset(&text) {
+                    Ok(value) => documents.push((format!(".continue/{name}"), value)),
+                    Err(reason) => documents.push((
+                        format!(".continue/{name}"),
+                        Value::Object({
+                            let mut map = Map::new();
+                            map.insert("_parse_error".to_string(), Value::String(reason));
+                            map
+                        }),
+                    )),
+                }
+            }
+        }
+    }
+    documents
+}
+
+fn collect_continue_config(
+    source: &Path,
+    installed_root: &Path,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    for (label, document) in continue_config_documents(source) {
+        let Some(map) = document.as_object() else {
+            continue;
+        };
+        if let Some(error) = map.get("_parse_error").and_then(Value::as_str) {
+            plan.warnings.push(format!(
+                "Continue config {label} could not be parsed ({error}); only component directories were imported"
+            ));
+            continue;
+        }
+        if let Some(Value::Array(prompts)) = map.get("prompts") {
+            for prompt in prompts {
+                let Some(object) = prompt.as_object() else {
+                    continue;
+                };
+                let name = object.get("name").and_then(Value::as_str).unwrap_or("");
+                let body = object.get("prompt").and_then(Value::as_str).unwrap_or("");
+                if name.trim().is_empty() || body.trim().is_empty() {
+                    continue;
+                }
+                let description = object
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| first_line_summary(body, "Command imported from Continue"));
+                let model = object
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let allowed = string_list(object.get("allowedTools"));
+                push_generated_command(
+                    plan,
+                    name,
+                    description,
+                    resolve_value(body, installed_root).value,
+                    object
+                        .get("argumentHint")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    allowed,
+                    model,
+                );
+            }
+        }
+        if let Some(Value::Array(rules)) = map.get("rules") {
+            let mut extra = Vec::new();
+            for rule in rules {
+                if let Some(text) = rule.as_str() {
+                    if !text.trim().is_empty() {
+                        extra.push(format!("## Inline rule\n\n{}\n", text.trim()));
+                    }
+                }
+            }
+            if !extra.is_empty() {
+                let joined = format!("# Imported rules\n\n{}", extra.join("\n"));
+                match &mut plan.generated_context {
+                    Some(existing) => {
+                        existing.push_str(&joined);
+                    }
+                    None => plan.generated_context = Some(joined),
+                }
+                plan.context = Some("h-agent-context.md".to_string());
+            }
+        }
+        if let Some(Value::Array(agents)) = map.get("agents") {
+            for agent in agents {
+                let Some(object) = agent.as_object() else {
+                    continue;
+                };
+                let name = object
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("agent");
+                let description = object
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Continue agent");
+                let body = object
+                    .get("prompt")
+                    .or_else(|| object.get("systemPrompt"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(description);
+                let allowed =
+                    string_list(object.get("tools").or_else(|| object.get("allowedTools")));
+                let model = object.get("model").and_then(Value::as_str);
+                push_generated_expert(plan, name, description, body, &allowed, model);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn collect_context(
     source: &Path,
     kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     plan: &mut Plan,
 ) {
+    let mut explicit: Option<String> = None;
     let candidates: Vec<String> = if kind == SourceKind::GeminiCli {
         let mut names = Vec::new();
         if let Some(name) = manifest
@@ -3583,8 +4604,8 @@ fn collect_context(
         match confined_relative(source, &path) {
             Ok(relative) => {
                 if path.is_file() && fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
-                    plan.context = Some(relative.to_string_lossy().replace('\\', "/"));
-                    return;
+                    explicit = Some(relative.to_string_lossy().replace('\\', "/"));
+                    break;
                 }
                 plan.warnings.push(format!(
                     "declared context file {} is missing or empty; not imported",
@@ -3597,46 +4618,285 @@ fn collect_context(
             )),
         }
     }
+
+    let mut rule_roots: Vec<PathBuf> = Vec::new();
+    if let Some(field) = manifest.and_then(|map| map.get("rules")) {
+        match field {
+            Value::String(text) => rule_roots.push(source.join(text)),
+            Value::Array(items) => {
+                for item in items {
+                    if let Some(text) = item.as_str() {
+                        rule_roots.push(source.join(text));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if rule_roots.is_empty() {
+        let defaults: &[&str] = match kind {
+            SourceKind::Cursor => &["rules"],
+            SourceKind::Windsurf => &[".windsurf/rules", ".devin/rules"],
+            SourceKind::Continue => &[".continue/rules"],
+            SourceKind::RooCode => &[".roo/rules"],
+            SourceKind::Cline => &[".clinerules", ".cline/rules"],
+            SourceKind::Copilot => &[".github/instructions", "com.github.copilot/instructions"],
+            _ => &[],
+        };
+        for relative in defaults {
+            let path = source.join(relative);
+            if path.exists() {
+                rule_roots.push(path);
+            }
+        }
+    }
+    if matches!(
+        kind,
+        SourceKind::Cursor
+            | SourceKind::Windsurf
+            | SourceKind::Continue
+            | SourceKind::RooCode
+            | SourceKind::Cline
+            | SourceKind::Copilot
+    ) {
+        let extra_files: &[&str] = match kind {
+            SourceKind::Windsurf => &[".windsurfrules"],
+            SourceKind::RooCode => &[".roorules"],
+            SourceKind::Copilot => &[".github/copilot-instructions.md", "copilot-instructions.md"],
+            _ => &[],
+        };
+        for relative in extra_files {
+            let path = source.join(relative);
+            if path.is_file() {
+                rule_roots.push(path);
+            }
+        }
+        let dirs = source.join(".roo");
+        if kind == SourceKind::RooCode && dirs.is_dir() {
+            if let Ok(entries) = fs::read_dir(&dirs) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir()
+                        && path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.starts_with("rules-"))
+                    {
+                        rule_roots.push(path);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rules: Vec<(String, String)> = Vec::new();
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    for root in rule_roots {
+        let Ok(relative_root) = confined_relative(source, &root) else {
+            plan.skipped.push(format!(
+                "rules path {} escapes the plugin directory; skipped",
+                root.display()
+            ));
+            continue;
+        };
+        let root = source.join(relative_root);
+        let mut files = Vec::new();
+        if root.is_file() {
+            files.push(root.clone());
+        } else if root.is_dir() && walk_files(&root, 0, &mut files).is_err() {
+            continue;
+        }
+        files.sort();
+        for file in files {
+            let extension = file
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_clinerule =
+                file.file_name().and_then(|name| name.to_str()) == Some(".clinerules");
+            if !is_clinerule && !matches!(extension.as_str(), "md" | "mdc" | "markdown") {
+                continue;
+            }
+            let canonical = file.canonicalize().unwrap_or_else(|_| file.clone());
+            if !seen.insert(canonical) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let (_, body) = split_frontmatter(&text);
+            let body = body.trim();
+            if body.is_empty() {
+                continue;
+            }
+            let label = file
+                .strip_prefix(source)
+                .unwrap_or(&file)
+                .to_string_lossy()
+                .replace('\\', "/");
+            rules.push((label, body.to_string()));
+        }
+    }
+
+    if rules.is_empty() {
+        plan.context = explicit;
+        return;
+    }
+    let mut combined = String::new();
+    if let Some(relative) = &explicit {
+        if let Ok(text) = fs::read_to_string(source.join(relative)) {
+            combined.push_str(text.trim_end());
+            combined.push_str("\n\n");
+        }
+    }
+    combined.push_str("# Imported rules\n");
+    for (label, body) in rules {
+        combined.push_str(&format!("\n## {label}\n\n{body}\n"));
+    }
+    plan.generated_context = Some(combined);
+    plan.context = Some("h-agent-context.md".to_string());
 }
 
 fn collect_mcp(
     source: &Path,
+    kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     installed_root: &Path,
     plan: &mut Plan,
 ) -> Result<(), String> {
     let mut documents: Vec<(String, Value)> = Vec::new();
     if let Some(field) = manifest.and_then(|map| map.get("mcpServers")) {
+        let mut specs: Vec<Value> = Vec::new();
         match field {
-            Value::String(path) => {
-                let resolved = source.join(path);
-                if let Ok(relative) = confined_relative(source, &resolved) {
-                    let full = source.join(relative);
-                    match read_json_file(&full)? {
-                        Some(value) => documents.push((path.clone(), value)),
-                        None => plan.skipped.push(format!(
-                            "manifest mcpServers path {path} does not exist; skipped"
-                        )),
+            Value::Array(items) => specs.extend(items.iter().cloned()),
+            other => specs.push(other.clone()),
+        }
+        for spec in specs {
+            match spec {
+                Value::String(path) => {
+                    let resolved = source.join(&path);
+                    if let Ok(relative) = confined_relative(source, &resolved) {
+                        let full = source.join(relative);
+                        match read_json_file(&full)? {
+                            Some(value) => documents.push((path.clone(), value)),
+                            None => plan.skipped.push(format!(
+                                "manifest mcpServers path {path} does not exist; skipped"
+                            )),
+                        }
+                    } else {
+                        plan.skipped.push(format!(
+                            "manifest mcpServers path {path} escapes the plugin directory; skipped"
+                        ));
                     }
-                } else {
-                    plan.skipped.push(format!(
-                        "manifest mcpServers path {path} escapes the plugin directory; skipped"
-                    ));
                 }
+                Value::Object(_) => documents.push(("plugin.json mcpServers".to_string(), spec)),
+                _ => plan.warnings.push(
+                    "manifest `mcpServers` entry is neither a path nor an object; ignored"
+                        .to_string(),
+                ),
             }
-            Value::Object(_) => {
-                documents.push(("plugin.json mcpServers".to_string(), field.clone()))
-            }
-            _ => plan
-                .warnings
-                .push("manifest `mcpServers` is neither a path nor an object; ignored".to_string()),
         }
     }
-    for filename in ["mcp.json", ".mcp.json", "mcp_servers.json"] {
+    let mut filenames: Vec<&str> = vec!["mcp.json", ".mcp.json", "mcp_servers.json"];
+    match kind {
+        SourceKind::Windsurf | SourceKind::Cursor => {
+            filenames.push("mcp_config.json");
+            filenames.push(".cursor/mcp.json");
+        }
+        SourceKind::Copilot => {
+            filenames.push(".github/mcp.json");
+            filenames.push("com.github.copilot/mcp.json");
+        }
+        SourceKind::Cline => {
+            filenames.push(".cline/mcp.json");
+        }
+        _ => {}
+    }
+    for filename in filenames {
         let path = source.join(filename);
         if path.is_file() {
             if let Some(value) = read_json_file(&path)? {
                 documents.push((filename.to_string(), value));
+            }
+        }
+    }
+    if kind == SourceKind::Continue {
+        for (label, document) in continue_config_documents(source) {
+            let Some(map) = document.as_object() else {
+                continue;
+            };
+            if let Some(Value::Array(servers)) = map.get("mcpServers") {
+                let mut converted = Map::new();
+                for (index, server) in servers.iter().enumerate() {
+                    let Some(object) = server.as_object() else {
+                        continue;
+                    };
+                    let name = object
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("server-{}", index + 1));
+                    converted.insert(name, server.clone());
+                }
+                if !converted.is_empty() {
+                    let mut wrapper = Map::new();
+                    wrapper.insert("mcpServers".to_string(), Value::Object(converted));
+                    documents.push((label, Value::Object(wrapper)));
+                }
+            }
+        }
+        let dir = source.join(".continue").join("mcpServers");
+        if dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+                files.sort();
+                for file in files {
+                    let extension = file
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !matches!(extension.as_str(), "yaml" | "yml" | "json") {
+                        continue;
+                    }
+                    let label = file
+                        .strip_prefix(source)
+                        .unwrap_or(&file)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let value = if extension == "json" {
+                        read_json_file(&file)?
+                    } else {
+                        fs::read_to_string(&file).ok().and_then(|text| {
+                            parse_yaml_subset(&text).ok().map(|parsed| {
+                                let direct = parsed.as_object().is_some_and(|map| {
+                                    map.contains_key("command")
+                                        || map.contains_key("url")
+                                        || map.contains_key("type")
+                                });
+                                if direct {
+                                    let name = file
+                                        .file_stem()
+                                        .and_then(|stem| stem.to_str())
+                                        .unwrap_or("server")
+                                        .to_string();
+                                    let mut servers = Map::new();
+                                    servers.insert(name, parsed);
+                                    let mut wrapper = Map::new();
+                                    wrapper
+                                        .insert("mcpServers".to_string(), Value::Object(servers));
+                                    Value::Object(wrapper)
+                                } else {
+                                    parsed
+                                }
+                            })
+                        })
+                    };
+                    if let Some(value) = value {
+                        documents.push((label, value));
+                    }
+                }
             }
         }
     }
@@ -5120,6 +6380,7 @@ fn split_flow_parts(text: &str) -> Vec<&str> {
 
 fn collect_hooks(
     source: &Path,
+    kind: SourceKind,
     manifest: Option<&Map<String, Value>>,
     installed_root: &Path,
     plan: &mut Plan,
@@ -5149,10 +6410,20 @@ fn collect_hooks(
                 .push("manifest `hooks` is neither a path nor an object; ignored".to_string()),
         }
     }
-    let default = source.join("hooks").join("hooks.json");
-    if default.is_file() {
-        if let Some(value) = read_json_file(&default)? {
-            documents.push(("hooks/hooks.json".to_string(), value));
+    let mut hook_files: Vec<&str> = vec!["hooks/hooks.json"];
+    if kind == SourceKind::Copilot {
+        hook_files.push(".github/hooks/hooks.json");
+        hook_files.push("com.github.copilot/hooks/hooks.json");
+    }
+    if kind == SourceKind::Cursor {
+        hook_files.push(".cursor/hooks.json");
+    }
+    for relative in hook_files {
+        let path = source.join(relative);
+        if path.is_file() {
+            if let Some(value) = read_json_file(&path)? {
+                documents.push((relative.to_string(), value));
+            }
         }
     }
     if documents.is_empty() {
@@ -5178,12 +6449,15 @@ fn collect_hooks(
             continue;
         };
         for (event, entries) in events {
-            let phase = match event.as_str() {
-                "PreToolUse" => "before_tool",
-                "PostToolUse" => "after_tool",
-                "UserPromptSubmit" => "before_turn",
-                other => {
-                    unsupported_events.insert(other.to_string());
+            let normalized_event = event.to_ascii_lowercase().replace(['_', '-', '.', ':'], "");
+            let phase = match normalized_event.as_str() {
+                "pretooluse" | "beforetool" | "toolcallbefore" => "before_tool",
+                "posttooluse" | "aftertool" | "toolcallafter" => "after_tool",
+                "userpromptsubmit" | "beforesubmitprompt" | "beforeturn" | "promptsubmit" => {
+                    "before_turn"
+                }
+                _ => {
+                    unsupported_events.insert(event.clone());
                     continue;
                 }
             };
@@ -5734,6 +7008,109 @@ fn read_json_file(path: &Path) -> Result<Option<Value>, String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("read {}: {err}", path.display())),
     }
+}
+
+fn read_jsonc_file(path: &Path) -> Result<Option<Value>, String> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+                return Ok(None);
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let stripped = strip_jsonc(&text);
+            serde_json::from_str(&stripped)
+                .map(Some)
+                .map_err(|err| format!("{} is not valid JSON/JSONC: {err}", path.display()))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("read {}: {err}", path.display())),
+    }
+}
+
+/// Remove JSONC comments and trailing commas outside of string literals.
+fn strip_jsonc(input: &str) -> String {
+    let mut without_comments = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut in_string = false;
+    let mut escaped = false;
+    while let Some(ch) = chars.next() {
+        if in_string {
+            without_comments.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            without_comments.push(ch);
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'/') {
+            for next in chars.by_ref() {
+                if next == '\n' {
+                    without_comments.push('\n');
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            let mut previous = '\0';
+            for next in chars.by_ref() {
+                if previous == '*' && next == '/' {
+                    break;
+                }
+                previous = next;
+            }
+            continue;
+        }
+        without_comments.push(ch);
+    }
+    let mut output = String::with_capacity(without_comments.len());
+    let mut chars = without_comments.chars().peekable();
+    let mut in_string = false;
+    let mut escaped = false;
+    while let Some(ch) = chars.next() {
+        if in_string {
+            output.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            output.push(ch);
+            continue;
+        }
+        if ch == ',' {
+            let lookahead = chars.clone();
+            let mut trailing = false;
+            for next in lookahead {
+                if next.is_whitespace() {
+                    continue;
+                }
+                trailing = next == '}' || next == ']';
+                break;
+            }
+            if !trailing {
+                output.push(ch);
+            }
+            continue;
+        }
+        output.push(ch);
+    }
+    output
 }
 
 fn confined_relative(root: &Path, path: &Path) -> Result<PathBuf, ()> {

@@ -80,6 +80,8 @@ const mcpToolFilters = Array.isArray(record.mcpToolFilters)
 const dshEntries = Array.isArray(record.dshRuntime)
   ? record.dshRuntime.filter((entry) => entry && typeof entry.path === 'string' && entry.path !== '')
   : [];
+const vendorRuntimeSpec =
+  record.vendorRuntime && typeof record.vendorRuntime === 'object' ? record.vendorRuntime : null;
 
 const contextRel = typeof record.context === 'string' && record.context !== '' ? record.context : null;
 let contextText = null;
@@ -110,6 +112,33 @@ if (dshEntries.length > 0) {
   }
 }
 
+let vendorRuntime = null;
+if (
+  vendorRuntimeSpec &&
+  typeof vendorRuntimeSpec.kind === 'string' &&
+  Array.isArray(vendorRuntimeSpec.entries) &&
+  vendorRuntimeSpec.entries.length > 0
+) {
+  try {
+    const module = await import(new URL('./vendor_runtime.mjs', import.meta.url).href);
+    vendorRuntime = await module.startVendorRuntime({
+      root: ROOT,
+      kind: vendorRuntimeSpec.kind,
+      entries: vendorRuntimeSpec.entries,
+      options: vendorRuntimeSpec.options || {},
+      log: (message) => process.stderr.write(`${name}: ${message}\n`),
+    });
+    process.stderr.write(
+      `${name}: loaded ${vendorRuntimeSpec.entries.length} ${vendorRuntimeSpec.kind} runtime entry(ies)\n`,
+    );
+  } catch (error) {
+    process.stderr.write(
+      `${name}: ${vendorRuntimeSpec.kind} runtime adapter failed to start: ${error && error.message ? error.message : error}\n`,
+    );
+    vendorRuntime = null;
+  }
+}
+
 const policyNeedsBeforeTool =
   excludedTools.length > 0 ||
   mcpToolFilters.length > 0 ||
@@ -117,7 +146,7 @@ const policyNeedsBeforeTool =
 const declarationPhases = [
   ...new Set([
     ...vendorPhases,
-    ...(dshRuntime ? ['before_turn', 'before_tool', 'after_tool'] : []),
+    ...(dshRuntime || vendorRuntime ? ['before_turn', 'before_tool', 'after_tool'] : []),
     ...(policyNeedsBeforeTool ? ['before_tool'] : []),
   ]),
 ];
@@ -704,6 +733,73 @@ async function runPhase(phase, payload) {
       changed = true;
     }
   }
+  if (phase === 'before_turn' && vendorRuntime) {
+    const decision = await vendorRuntime.beforeTurn(current);
+    if (decision) {
+      if (decision.block) {
+        return {
+          ...current,
+          block: true,
+          reason: decision.reason || 'blocked by imported vendor beforeRun hook',
+        };
+      }
+      if (typeof decision.context === 'string' && decision.context.trim() !== '') {
+        const existing = typeof current.context === 'string' ? current.context : '';
+        current.context = appendPromptContext(existing, decision.context.trim());
+        changed = true;
+      }
+    }
+  }
+  if (phase === 'before_tool' && vendorRuntime && !current.deny) {
+    const decision = await vendorRuntime.beforeTool(current);
+    if (decision && decision.deny) {
+      current.deny = true;
+      current.reason = decision.reason || `blocked by imported vendor hook for ${current.tool}`;
+      changed = true;
+    } else if (decision && decision.ask) {
+      current.ask = true;
+      current.reason = decision.reason || `imported vendor hook requires approval for ${current.tool}`;
+      changed = true;
+    } else if (decision) {
+      if (isObject(decision.args)) {
+        current.args = decision.args;
+        changed = true;
+      }
+      if (typeof decision.context === 'string' && decision.context.trim() !== '') {
+        const existing = typeof current.context === 'string' ? current.context : '';
+        current.context = appendPromptContext(existing, decision.context.trim());
+        changed = true;
+      }
+    }
+  }
+  if (phase === 'after_tool' && vendorRuntime) {
+    const decision = await vendorRuntime.afterTool(current);
+    if (decision) {
+      if (isObject(decision.result)) {
+        current.result = {
+          ...(isObject(current.result) ? current.result : {}),
+          ...decision.result,
+        };
+        changed = true;
+      }
+      if (typeof decision.context === 'string' && decision.context.trim() !== '') {
+        if (decision.deny === false && !isObject(decision.result)) {
+          current.context = appendPromptContext(
+            typeof current.context === 'string' ? current.context : '',
+            decision.context.trim(),
+          );
+        } else {
+          const result = isObject(current.result) ? { ...current.result } : {};
+          result.output = appendContext(
+            typeof result.output === 'string' ? result.output : '',
+            decision.context.trim(),
+          );
+          current.result = result;
+        }
+        changed = true;
+      }
+    }
+  }
   return changed ? current : payload;
 }
 
@@ -723,6 +819,17 @@ function listTools() {
           row.presentation = tool.presentation;
         }
         tools.push(row);
+      }
+    }
+  }
+  if (vendorRuntime) {
+    for (const tool of vendorRuntime.tools()) {
+      if (!tools.some((existing) => existing.name === tool.name)) {
+        tools.push({
+          name: tool.name,
+          description: tool.description,
+          schema: tool.inputSchema || tool.schema || { type: 'object', properties: {} },
+        });
       }
     }
   }
@@ -751,6 +858,15 @@ async function callTool(toolName, args) {
     const match = dshTools.find((tool) => tool.name === toolName || tool.name === short);
     if (match) {
       return await dshRuntime.invoke(match.name, isObject(args) ? args : {});
+    }
+  }
+  if (vendorRuntime) {
+    const short = String(toolName).split(/[.:]/).pop() || String(toolName);
+    const match = vendorRuntime
+      .tools()
+      .find((tool) => tool.name === toolName || tool.name === short || tool.name.split(/[.:]/).pop() === short);
+    if (match) {
+      return await vendorRuntime.invoke(match.name, isObject(args) ? args : {});
     }
   }
   return {
@@ -828,6 +944,13 @@ async function handle(message) {
     if (dshRuntime) {
       try {
         dshRuntime.dispose();
+      } catch (error) {
+        // ignore teardown failure during shutdown
+      }
+    }
+    if (vendorRuntime) {
+      try {
+        await vendorRuntime.dispose();
       } catch (error) {
         // ignore teardown failure during shutdown
       }

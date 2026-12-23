@@ -128,6 +128,12 @@ const RETIRED = [
   { token: 'crates/core/src/pairing.rs', qualifier: /修复后已删除|已删除/ },
   { token: 'web/src/api/desktop.ts', qualifier: /修复后已删除|已删除/ },
   { token: 'web/src/api/rename.ts', qualifier: /修复后已删除|已删除/ },
+  // 外部厂商（GitHub Copilot）插件包的清单路径，不是本仓库的文件；
+  // 只允许出现在说明 Copilot/VS Code 插件导入格式的行上。
+  {
+    token: '.github/plugin/plugin.json',
+    qualifier: /GitHub Copilot|VS Code|Copilot/,
+  },
 ];
 
 // 能当文件读的后缀。一条反引号路径要么带这些后缀之一，要么以 `/` 结尾表示目录，

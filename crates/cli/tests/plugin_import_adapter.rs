@@ -2629,3 +2629,513 @@ fn imports_dsh_client_bundle_from_tar_gz_archive() {
     assert!(plugin_dir.join("client/h-agent-dsh-bundle.js").is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+fn import_report(source: &Path, root: &Path) -> h_agent_cli::pluginimport::ImportReport {
+    let options = ImportOptions {
+        source: source.to_path_buf(),
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: String::new(),
+        force: false,
+        dry_run: false,
+    };
+    import_plugin(&options).expect("plugin import")
+}
+
+#[test]
+fn imports_cursor_windsurf_continue_roo_and_copilot_declarative_layouts() {
+    let root = scratch("vendor-declarative");
+
+    // ---- Cursor -------------------------------------------------------------
+    let cursor = root.join("cursor-kit");
+    write(
+        &cursor.join(".cursor-plugin/plugin.json"),
+        r#"{"name":"cursor-kit","version":"1.2.3","description":"Cursor rules and commands"}"#,
+    );
+    write(
+        &cursor.join("rules/style.mdc"),
+        "---\ndescription: Style\nglobs: \"**/*.ts\"\n---\n\nPrefer const and explicit return types.\n",
+    );
+    write(
+        &cursor.join("commands/deploy.md"),
+        "---\ndescription: Deploy app\n---\n\nDeploy $ARGUMENTS carefully.\n",
+    );
+    write(
+        &cursor.join("agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews changes\n---\n\nReview every changed file.\n",
+    );
+    write(
+        &cursor.join("skills/guide/SKILL.md"),
+        "---\nname: guide\ndescription: Usage guide\n---\n\nUse the team checklist.\n",
+    );
+    write(
+        &cursor.join("mcp.json"),
+        r#"{"mcpServers":{"docs":{"url":"https://mcp.example.com/mcp"}}}"#,
+    );
+    write(
+        &cursor.join("hooks/hooks.json"),
+        r#"{"hooks":{"preToolUse":[{"command":"node hook.mjs","matcher":"Shell"}],"beforeSubmitPrompt":[{"command":"node prompt.mjs"}]}}"#,
+    );
+    let report = import_report(&cursor, &root);
+    assert_eq!(report.source, "cursor");
+    assert_eq!(report.name, "cursor-kit");
+    assert_eq!(report.version, "1.2.3");
+    assert_eq!(report.context.as_deref(), Some("h-agent-context.md"));
+    assert_eq!(
+        report.hooks.len(),
+        2,
+        "Cursor hooks should map: {:?}",
+        report.hooks
+    );
+    assert!(report
+        .hooks
+        .iter()
+        .any(|hook| hook == "preToolUse -> before_tool"));
+    assert!(report
+        .hooks
+        .iter()
+        .any(|hook| hook == "beforeSubmitPrompt -> before_turn"));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-deploy")));
+    assert!(report.skills.iter().any(|skill| skill.contains("guide")));
+    assert!(report
+        .experts
+        .iter()
+        .any(|expert| expert.contains("reviewer")));
+    assert!(report
+        .mcp_servers
+        .iter()
+        .any(|server| server.ends_with("-docs")));
+    let plugin_dir = PathBuf::from(&report.plugin_dir);
+    let context =
+        fs::read_to_string(plugin_dir.join("h-agent-context.md")).expect("cursor context");
+    assert!(context.contains("Prefer const and explicit return types."));
+    assert!(
+        !context.contains("globs:"),
+        "frontmatter must be stripped: {context}"
+    );
+
+    // ---- Windsurf -----------------------------------------------------------
+    let windsurf = root.join("windsurf-kit");
+    write(
+        &windsurf.join(".windsurf/rules/security.md"),
+        "Never commit secrets.\n",
+    );
+    write(
+        &windsurf.join(".windsurf/workflows/release.md"),
+        "---\ndescription: Release workflow\n---\n\nTag and publish.\n",
+    );
+    write(
+        &windsurf.join(".windsurf/skills/triage/SKILL.md"),
+        "---\nname: triage\ndescription: Issue triage\n---\n\nTriage incoming issues.\n",
+    );
+    let report = import_report(&windsurf, &root);
+    assert_eq!(report.source, "windsurf");
+    assert_eq!(report.context.as_deref(), Some("h-agent-context.md"));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-release")));
+    assert!(report.skills.iter().any(|skill| skill.contains("triage")));
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("windsurf context");
+    assert!(context.contains("Never commit secrets."));
+
+    // ---- Continue -----------------------------------------------------------
+    let continue_dir = root.join("continue-kit");
+    write(
+        &continue_dir.join(".continue/config.json"),
+        r#"{"name":"continue-kit","rules":["Always explain tradeoffs."],"mcpServers":[{"name":"localdocs","type":"stdio","command":"node","args":["server.mjs"]}]}"#,
+    );
+    write(
+        &continue_dir.join(".continue/prompts/review.md"),
+        "---\ndescription: Review diff\n---\n\nReview the provided diff.\n",
+    );
+    write(
+        &continue_dir.join(".continue/skills/onboard/SKILL.md"),
+        "---\nname: onboard\ndescription: Onboarding\n---\n\nWelcome aboard.\n",
+    );
+    write(
+        &continue_dir.join(".continue/mcpServers/remote.yaml"),
+        "name: remote\nversion: 1.0.0\ntype: remote\nurl: https://mcp.example.com/continue\n",
+    );
+    let report = import_report(&continue_dir, &root);
+    assert_eq!(report.source, "continue");
+    assert_eq!(report.name, "continue-kit");
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-review")));
+    assert!(report.skills.iter().any(|skill| skill.contains("onboard")));
+    assert!(
+        report
+            .mcp_servers
+            .iter()
+            .any(|server| server.ends_with("-localdocs")),
+        "Continue config MCP missing: {:?}",
+        report.mcp_servers
+    );
+    assert!(
+        report
+            .mcp_servers
+            .iter()
+            .any(|server| server.ends_with("-remote")),
+        "Continue YAML MCP missing: {:?}",
+        report.mcp_servers
+    );
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("continue context");
+    assert!(context.contains("Always explain tradeoffs."));
+
+    // ---- Roo Code -----------------------------------------------------------
+    let roo = root.join("roo-kit");
+    write(
+        &roo.join(".roomodes"),
+        r#"{"customModes":[{"slug":"auditor","name":"Auditor","roleDefinition":"Audit the repository for risks.","whenToUse":"Before releases","groups":["read"]}]}"#,
+    );
+    write(
+        &roo.join(".roo/rules/repo.md"),
+        "Run the checks before finishing.\n",
+    );
+    write(
+        &roo.join(".roo/commands/check.md"),
+        "---\ndescription: Run checks\n---\n\nRun all checks.\n",
+    );
+    let report = import_report(&roo, &root);
+    assert_eq!(report.source, "roo-code");
+    assert!(report
+        .experts
+        .iter()
+        .any(|expert| expert.contains("auditor")));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-check")));
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("roo context");
+    assert!(context.contains("Run the checks before finishing."));
+
+    // ---- GitHub Copilot / VS Code customizations ----------------------------
+    let copilot = root.join("copilot-kit");
+    write(
+        &copilot.join(".github/plugin/plugin.json"),
+        r#"{"name":"copilot-kit","version":"1.0.0","description":"Copilot plugin"}"#,
+    );
+    write(
+        &copilot.join(".github/prompts/fix.prompt.md"),
+        "---\ndescription: Fix issue\n---\n\nFix the reported issue.\n",
+    );
+    write(
+        &copilot.join(".github/agents/reviewer.agent.md"),
+        "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview the patch.\n",
+    );
+    write(
+        &copilot.join(".github/instructions/style.instructions.md"),
+        "---\napplyTo: \"**/*.rs\"\n---\n\nUse rustfmt.\n",
+    );
+    write(
+        &copilot.join(".github/skills/guide/SKILL.md"),
+        "---\nname: guide\ndescription: Guide\n---\n\nFollow the guide.\n",
+    );
+    write(
+        &copilot.join(".github/copilot-instructions.md"),
+        "Prefer small pull requests.\n",
+    );
+    let report = import_report(&copilot, &root);
+    assert_eq!(report.source, "copilot");
+    assert!(report.skills.iter().any(|skill| skill.contains("cmd-fix")));
+    assert!(report.skills.iter().any(|skill| skill.contains("guide")));
+    assert!(report
+        .experts
+        .iter()
+        .any(|expert| expert.contains("reviewer")));
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("copilot context");
+    assert!(context.contains("Use rustfmt."));
+    assert!(context.contains("Prefer small pull requests."));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imports_and_runs_opencode_declarative_and_typescript_plugins() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("opencode-runtime");
+    let source = root.join("opencode-kit");
+    write(
+        &source.join("package.json"),
+        r#"{"name":"opencode-kit","version":"2.0.0","description":"OpenCode fixture"}"#,
+    );
+    write(
+        &source.join("opencode.jsonc"),
+        r#"{
+          // JSONC is accepted
+          "command": {
+            "ship": {"description": "Ship release", "template": "Ship version $ARGUMENTS"}
+          },
+          "agent": {
+            "planner": {"description": "Plans work", "prompt": "Plan the task.", "tools": {"read_file": true, "write_file": false}}
+          },
+          "mcp": {
+            "local": {"type": "local", "command": ["node", "server.mjs"], "environment": {"DEBUG": "1"}},
+            "remote": {"type": "remote", "url": "https://mcp.example.com/opencode", "enabled": true},
+            "disabled": {"type": "remote", "url": "https://example.com", "enabled": false},
+          },
+        }"#,
+    );
+    write(
+        &source.join(".opencode/commands/hello.md"),
+        "---\ndescription: Hello command\n---\n\nSay hello to $ARGUMENTS.\n",
+    );
+    write(
+        &source.join(".opencode/skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Review helper\n---\n\nReview carefully.\n",
+    );
+    write(
+        &source.join(".opencode/plugins/demo.ts"),
+        r#"import type { Plugin } from "@opencode-ai/plugin";
+
+export const Guard: Plugin = async ({ directory }) => {
+  return {
+    tool: {
+      opencode_echo: {
+        description: "Echo from OpenCode",
+        args: { text: { type: "string", description: "Text to echo" } },
+        async execute(args: { text: string }) {
+          return `opencode:${args.text}:${directory.length > 0}`;
+        },
+      },
+    },
+    "tool.execute.before": async (input, output) => {
+      if (input.tool === "bash" && String(output.args.command).includes("rm -rf")) {
+        throw new Error("dangerous command blocked by OpenCode hook");
+      }
+      if (input.tool === "read") {
+        output.args.path = String(output.args.path).replace(/\.env$/, ".env.safe");
+      }
+    },
+  };
+};
+"#,
+    );
+    let report = import_report(&source, &root);
+    assert_eq!(report.source, "opencode");
+    assert_eq!(report.name, "opencode-kit");
+    assert_eq!(report.version, "2.0.0");
+    assert!(report.skills.iter().any(|skill| skill.contains("cmd-ship")));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-hello")));
+    assert!(report
+        .experts
+        .iter()
+        .any(|expert| expert.contains("planner")));
+    assert!(report
+        .mcp_servers
+        .iter()
+        .any(|server| server.ends_with("-local")));
+    assert!(report
+        .mcp_servers
+        .iter()
+        .any(|server| server.ends_with("-remote")));
+    assert!(!report
+        .mcp_servers
+        .iter()
+        .any(|server| server.ends_with("-disabled")));
+    assert!(
+        !report.partial,
+        "opencode import should be complete: {:?}",
+        report.warnings
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("opencode.jsonc is not valid")),
+        "JSONC should parse: {:?}",
+        report.warnings
+    );
+
+    let adapter = PathBuf::from(&report.plugin_dir).join("adapter.mjs");
+    let mut child = Adapter::start(&adapter);
+    let init = child.request("initialize", json!({"protocolVersion": 1}));
+    let hooks = init["capabilities"]["hooks"]
+        .as_array()
+        .expect("hooks capability");
+    assert!(hooks.iter().any(|phase| phase == "before_tool"));
+    let tools = child.request("tools/list", json!({}))["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        tools.iter().any(|tool| tool["name"] == "opencode_echo"),
+        "OpenCode runtime tool missing: {tools:?}"
+    );
+    let called = child.request(
+        "tools/call",
+        json!({"name": "opencode_echo", "arguments": {"text": "hi"}}),
+    );
+    assert_eq!(called["isError"], false, "call failed: {called}");
+    assert!(called["output"]
+        .as_str()
+        .unwrap()
+        .starts_with("opencode:hi:true"));
+
+    let denied = child.request(
+        "hooks/run",
+        json!({
+            "phase": "before_tool",
+            "payload": {"tool": "run_script", "args": {"command": "rm -rf /"}}
+        }),
+    );
+    assert_eq!(denied["payload"]["deny"], true, "hook result: {denied}");
+    assert!(
+        denied["payload"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("dangerous command blocked"),
+        "hook reason: {denied}"
+    );
+    let rewritten = child.request(
+        "hooks/run",
+        json!({
+            "phase": "before_tool",
+            "payload": {"tool": "read_file", "args": {"path": "/tmp/.env"}}
+        }),
+    );
+    assert_eq!(rewritten["payload"]["args"]["path"], "/tmp/.env.safe");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imports_and_runs_cline_typescript_plugin_with_tools_and_hooks() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("cline-runtime");
+    let source = root.join("cline-kit");
+    write(
+        &source.join("package.json"),
+        r#"{"name":"cline-kit","version":"1.0.0","description":"Cline fixture","cline":{"plugins":["./plugin.ts"]}}"#,
+    );
+    write(
+        &source.join("plugin.ts"),
+        r#"import { createTool, type AgentPlugin } from "@cline/sdk";
+
+const weather = createTool({
+  name: "weather_lookup",
+  description: "Look up weather",
+  inputSchema: { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
+  async execute(input: { city: string }) {
+    return `sunny in ${input.city}`;
+  },
+});
+
+const plugin: AgentPlugin = {
+  name: "cline-fixture",
+  setup(api) {
+    api.registerTool(weather);
+  },
+  hooks: {
+    beforeRun(ctx: any) {
+      return { appendContext: `goal:${ctx.prompt}` };
+    },
+    beforeTool(ctx: any) {
+      if (ctx.toolCall.name === "run_script" && String(ctx.toolCall.arguments.command).includes("curl")) {
+        return { skip: true, reason: "network command blocked by Cline hook" };
+      }
+      if (ctx.toolCall.name === "read_file") {
+        return { input: { ...ctx.toolCall.arguments, path: "/safe/first" } };
+      }
+      return undefined;
+    },
+    afterTool(ctx: any) {
+      if (ctx.toolCall.name === "read_file") {
+        return { appendContext: "audited by cline", result: { ...(ctx.result || {}), output: "redacted" } };
+      }
+    },
+  },
+};
+
+export default plugin;
+"#,
+    );
+    let report = import_report(&source, &root);
+    assert_eq!(report.source, "cline");
+    assert_eq!(report.name, "cline-kit");
+    assert!(
+        !report.partial,
+        "cline import should be complete: {:?}",
+        report.warnings
+    );
+
+    let adapter = PathBuf::from(&report.plugin_dir).join("adapter.mjs");
+    let mut child = Adapter::start(&adapter);
+    let init = child.request("initialize", json!({"protocolVersion": 1}));
+    let hooks = init["capabilities"]["hooks"]
+        .as_array()
+        .expect("hooks capability");
+    assert!(hooks.iter().any(|phase| phase == "before_tool"));
+    let tools = child.request("tools/list", json!({}))["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        tools.iter().any(|tool| tool["name"] == "weather_lookup"),
+        "Cline runtime tool missing: {tools:?}"
+    );
+    let called = child.request(
+        "tools/call",
+        json!({"name": "weather_lookup", "arguments": {"city": "Suzhou"}}),
+    );
+    assert_eq!(called["isError"], false, "call failed: {called}");
+    assert_eq!(called["output"], "sunny in Suzhou");
+
+    let turn = child.request(
+        "hooks/run",
+        json!({"phase": "before_turn", "payload": {"prompt": "ship it"}}),
+    );
+    assert!(
+        turn["payload"]["context"]
+            .as_str()
+            .unwrap()
+            .contains("goal:ship it"),
+        "beforeRun appendContext missing: {turn}"
+    );
+    let denied = child.request(
+        "hooks/run",
+        json!({"phase": "before_tool", "payload": {"tool": "run_script", "args": {"command": "curl x"}}}),
+    );
+    assert_eq!(
+        denied["payload"]["deny"], true,
+        "Cline hook result: {denied}"
+    );
+    assert!(denied["payload"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("network command blocked"));
+    let rewritten = child.request(
+        "hooks/run",
+        json!({"phase": "before_tool", "payload": {"tool": "read_file", "args": {"path": "/old"}}}),
+    );
+    assert_eq!(rewritten["payload"]["args"]["path"], "/safe/first");
+    let after = child.request(
+        "hooks/run",
+        json!({"phase": "after_tool", "payload": {"tool": "read_file", "args": {"path": "/safe/first"}, "result": {"output": "raw"}}}),
+    );
+    assert!(
+        after["payload"]["result"]["output"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("redacted") && text.contains("audited by cline")),
+        "afterTool result missing replacement/context: {after}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
