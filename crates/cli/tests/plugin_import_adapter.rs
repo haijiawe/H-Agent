@@ -3139,3 +3139,242 @@ export default plugin;
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imports_and_runs_vscode_extension_language_model_tools() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("vscode-runtime");
+    let source = root.join("vscode-weather");
+    write(
+        &source.join("package.json"),
+        r#"{
+          "name": "vscode-weather",
+          "publisher": "fixture",
+          "displayName": "Weather Tools",
+          "version": "1.2.3",
+          "engines": {"vscode": "^1.100.0"},
+          "main": "./extension.js",
+          "contributes": {
+            "commands": [{"command": "weather.ping", "title": "Ping", "description": "Ping the service"}],
+            "languageModelTools": [{
+              "name": "vscode_weather",
+              "displayName": "Weather",
+              "modelDescription": "Look up weather for a city",
+              "inputSchema": {
+                "type": "object",
+                "properties": {"city": {"type": "string", "description": "City name"}},
+                "required": ["city"]
+              }
+            }]
+          }
+        }"#,
+    );
+    write(
+        &source.join("extension.js"),
+        r#"const vscode = require('vscode');
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.lm.registerTool('vscode_weather', {
+    async invoke(options) {
+      return new vscode.LanguageModelToolResult([
+        new vscode.LanguageModelTextPart('sunny in ' + options.input.city),
+      ]);
+    },
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand('weather.ping', () => 'pong'));
+};
+exports.deactivate = function () {};
+"#,
+    );
+    let report = import_report(&source, &root);
+    assert_eq!(report.source, "vscode");
+    assert_eq!(report.name, "vscode-weather");
+    assert!(
+        report.partial,
+        "VS Code compatibility import should be marked partial"
+    );
+    let plugin_dir = PathBuf::from(&report.plugin_dir);
+    let context = fs::read_to_string(plugin_dir.join("h-agent-context.md")).unwrap_or_default();
+    assert!(context.contains("vscode_weather"), "context: {context}");
+    assert!(context.contains("weather.ping"), "context: {context}");
+
+    let adapter = plugin_dir.join("adapter.mjs");
+    let mut child = Adapter::start(&adapter);
+    let _ = child.request("initialize", json!({"protocolVersion": 1}));
+    let tools = child.request("tools/list", json!({}))["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        tools.iter().any(|tool| tool["name"] == "vscode_weather"),
+        "VS Code tool missing: {tools:?}"
+    );
+    let called = child.request(
+        "tools/call",
+        json!({"name": "vscode_weather", "arguments": {"city": "Suzhou"}}),
+    );
+    assert_eq!(called["isError"], false, "call failed: {called}");
+    assert_eq!(called["output"], "sunny in Suzhou");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn imports_jetbrains_dify_and_coze_declarative_exports() {
+    let root = scratch("declarative-vendors");
+
+    let jetbrains = root.join("jetbrains-helper");
+    write(
+        &jetbrains.join("META-INF/plugin.xml"),
+        r#"<idea-plugin>
+  <id>com.acme.review-helper</id>
+  <name>Acme Helper</name>
+  <version>2.1.0</version>
+  <vendor url="https://acme.example">Acme</vendor>
+  <description><![CDATA[Helps with <b>reviewing</b> code.]]></description>
+  <actions>
+    <action id="Acme.Review" class="com.acme.ReviewAction" text="Review File" description="Run review"/>
+  </actions>
+</idea-plugin>"#,
+    );
+    let report = h_agent_cli::pluginimport::import_plugin(&ImportOptions {
+        source: jetbrains,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: "acme-jetbrains".to_string(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("JetBrains import");
+    assert_eq!(report.source, "jetbrains");
+    assert!(report.partial);
+    let context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+        .expect("JetBrains context");
+    assert!(
+        context.contains("com.acme.review-helper"),
+        "context: {context}"
+    );
+    assert!(context.contains("Review File"), "context: {context}");
+    assert!(
+        context.contains("Helps with reviewing code."),
+        "context: {context}"
+    );
+    assert!(report
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("JVM bytecode")));
+
+    let dify_file = root.join("doc-translator.yml");
+    write(
+        &dify_file,
+        r#"app:
+  description: Translate technical docs
+  mode: advanced-chat
+  name: Doc Translator
+kind: app
+version: 0.6.0
+workflow:
+  graph:
+    nodes:
+      - id: start
+        data:
+          type: start
+          title: Start
+      - id: llm
+        data:
+          type: llm
+          title: Translate
+          prompt_template:
+            - role: system
+              text: Translate into English using a glossary.
+            - role: user
+              text: "{{#sys.query#}}"
+      - id: answer
+        data:
+          type: answer
+          title: Answer
+    edges: []
+"#,
+    );
+    let report = h_agent_cli::pluginimport::import_plugin(&ImportOptions {
+        source: dify_file,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: String::new(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("Dify import");
+    assert_eq!(report.source, "dify");
+    assert_eq!(report.name, "doc-translator");
+    assert!(report.partial);
+    assert!(!report.skills.is_empty(), "Dify skill missing: {report:?}");
+    let dify_skill = fs::read_to_string(
+        root.join("data/skills")
+            .join(&report.skills[0])
+            .join("SKILL.md"),
+    )
+    .expect("Dify skill");
+    assert!(
+        dify_skill.contains("Translate into English using a glossary."),
+        "skill: {dify_skill}"
+    );
+    assert!(
+        dify_skill.contains("llm — Translate"),
+        "skill: {dify_skill}"
+    );
+
+    let coze_file = root.join("trip-planner.json");
+    write(
+        &coze_file,
+        r#"{
+          "bot_id": "7440000000000000000",
+          "name": "Trip Planner",
+          "description": "Plans careful trips",
+          "prompt_info": {"prompt": "You are a careful trip planner. Always ask for budget."},
+          "nodes": [
+            {"id": "1", "type": "LLM", "data": {
+              "title": "Draft plan",
+              "nodeType": "LLM",
+              "inputs": {"llmParam": [{"key": "prompt", "value": "Plan a 3 day trip for {{city}}."}]}
+            }}
+          ]
+        }"#,
+    );
+    let report = h_agent_cli::pluginimport::import_plugin(&ImportOptions {
+        source: coze_file,
+        plugin_root: root.join("plugins"),
+        data_dir: root.join("data"),
+        config_path: root.join("config.json"),
+        name_override: String::new(),
+        force: false,
+        dry_run: false,
+    })
+    .expect("Coze import");
+    assert_eq!(report.source, "coze");
+    assert_eq!(report.name, "trip-planner");
+    assert!(report.partial);
+    assert!(!report.skills.is_empty(), "Coze skill missing: {report:?}");
+    let coze_skill = fs::read_to_string(
+        root.join("data/skills")
+            .join(&report.skills[0])
+            .join("SKILL.md"),
+    )
+    .expect("Coze skill");
+    assert!(
+        coze_skill.contains("You are a careful trip planner. Always ask for budget."),
+        "skill: {coze_skill}"
+    );
+    assert!(
+        coze_skill.contains("Plan a 3 day trip for {{city}}."),
+        "skill: {coze_skill}"
+    );
+    assert!(
+        coze_skill.contains("LLM — Draft plan"),
+        "skill: {coze_skill}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

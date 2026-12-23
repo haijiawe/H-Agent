@@ -27,7 +27,14 @@
 //! - Cline (`package.json` `cline.plugins`, `.cline/plugins/*.ts|js`,
 //!   `.clinerules`, `.cline/` components and an AgentPlugin runtime subset);
 //! - GitHub Copilot / VS Code customizations (`.github/plugin/plugin.json`,
-//!   `.github/{prompts,agents,instructions,skills}`, `com.github.copilot/`).
+//!   `.github/{prompts,agents,instructions,skills}`, `com.github.copilot/`);
+//! - VS Code native extensions (`package.json` `engines.vscode` plus
+//!   `contributes.languageModelTools` / `chatParticipants`) through a Node
+//!   compatibility shim for `vscode.lm` tools;
+//! - JetBrains plugins (`META-INF/plugin.xml` metadata and actions, imported as
+//!   reference context because JVM bytecode cannot run in the Node adapter);
+//! - Dify app/workflow YAML and Coze bot/workflow JSON exports, converted into
+//!   a generated skill carrying their prompts and workflow outline.
 //!
 //! Everything that H-Agent already models natively stays native: skills go
 //! under `<dataDir>/skills/`, MCP servers are merged into `config.json`'s
@@ -75,6 +82,8 @@ const DSH_TS_LOADER_TEMPLATE: &str = include_str!("../../templates/plugin/cordis
 const DSH_SUCRASE_TEMPLATE: &str = include_str!("../../templates/plugin/sucrase.bundle.cjs");
 const DSH_CLIENT_TEMPLATE: &str = include_str!("../../templates/plugin/dsh_client_adapter.mjs");
 const VENDOR_RUNTIME_TEMPLATE: &str = include_str!("../../templates/plugin/vendor_runtime.mjs");
+const VSCODE_SHIM_CJS: &str = include_str!("../../templates/plugin/vscode_shim.cjs");
+const VSCODE_SHIM_ESM: &str = include_str!("../../templates/plugin/vscode_shim.mjs");
 const DSH_SHIM_TOOLS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_tools.mjs");
 const DSH_SHIM_CORDIS: &str = include_str!("../../templates/plugin/dsh_shims/dsh_cordis.mjs");
 const DSH_SHIM_SCHEMASTERY: &str =
@@ -319,6 +328,10 @@ enum SourceKind {
     RooCode,
     Cline,
     Copilot,
+    Vscode,
+    JetBrains,
+    Dify,
+    Coze,
 }
 
 impl SourceKind {
@@ -337,6 +350,10 @@ impl SourceKind {
             SourceKind::RooCode => "roo-code",
             SourceKind::Cline => "cline",
             SourceKind::Copilot => "copilot",
+            SourceKind::Vscode => "vscode",
+            SourceKind::JetBrains => "jetbrains",
+            SourceKind::Dify => "dify",
+            SourceKind::Coze => "coze",
         }
     }
 }
@@ -390,7 +407,17 @@ impl Drop for ScratchArchive {
 /// Whether `path` can be passed to [`import_plugin`] (a directory or a local
 /// `.tar` / `.tar.gz` / `.tgz` archive).
 pub fn is_supported_import_source(path: &Path) -> bool {
-    path.is_dir() || (path.is_file() && is_tar_archive(path))
+    path.is_dir() || (path.is_file() && (is_tar_archive(path) || is_single_document_file(path)))
+}
+
+fn is_single_document_file(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .as_deref(),
+        Some("yml" | "yaml" | "json")
+    )
 }
 
 fn is_tar_archive(path: &Path) -> bool {
@@ -1139,6 +1166,31 @@ fn prepare_import_source(
     if source.is_dir() {
         return Ok((source.clone(), source, None));
     }
+    if is_single_document_file(&source) {
+        let metadata = fs::metadata(&source)
+            .map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+        if metadata.len() > MAX_SOURCE_BYTES {
+            return Err(format!(
+                "{} is {} bytes, larger than the {} byte plugin import limit",
+                source.display(),
+                metadata.len(),
+                MAX_SOURCE_BYTES
+            ));
+        }
+        let stamp = format!("{}-{}", std::process::id(), nanos());
+        let scratch = options.data_dir.join(format!(".import-source-{stamp}.tmp"));
+        fs::create_dir_all(&scratch)
+            .map_err(|err| format!("create {}: {err}", scratch.display()))?;
+        let file_name = source
+            .file_name()
+            .ok_or_else(|| format!("{} has no file name", source.display()))?;
+        let copy = scratch.join(file_name);
+        if let Err(err) = fs::copy(&source, &copy) {
+            let _ = fs::remove_dir_all(&scratch);
+            return Err(format!("copy {}: {err}", source.display()));
+        }
+        return Ok((scratch.clone(), source, Some(scratch)));
+    }
     if !is_tar_archive(&source) {
         return Err(format!(
             "{} is not a directory or a .tar/.tar.gz/.tgz archive",
@@ -1768,6 +1820,33 @@ fn write_dsh_client(staging: &Path, client: &DshClientPlan) -> Result<(), String
 }
 
 fn write_vendor_shims(staging: &Path, runtime: &VendorRuntimePlan) -> Result<(), String> {
+    if runtime.kind == "vscode" {
+        let dir = staging.join("node_modules").join("vscode");
+        fs::create_dir_all(&dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        let package_json = serde_json::json!({
+            "name": "vscode",
+            "version": "0.0.0-h-agent",
+            "main": "index.cjs",
+            "exports": {
+                ".": {
+                    "import": "./index.mjs",
+                    "require": "./index.cjs",
+                    "default": "./index.cjs"
+                }
+            }
+        });
+        fs::write(
+            dir.join("package.json"),
+            serde_json::to_vec_pretty(&package_json)
+                .map_err(|err| format!("serialize vscode shim: {err}"))?,
+        )
+        .map_err(|err| format!("write vscode shim package.json: {err}"))?;
+        fs::write(dir.join("index.cjs"), VSCODE_SHIM_CJS)
+            .map_err(|err| format!("write vscode shim: {err}"))?;
+        fs::write(dir.join("index.mjs"), VSCODE_SHIM_ESM)
+            .map_err(|err| format!("write vscode shim ESM facade: {err}"))?;
+        return Ok(());
+    }
     let shims: Vec<(&str, &str)> = match runtime.kind.as_str() {
         "cline" => vec![(
             "@cline/sdk",
@@ -3010,6 +3089,19 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             merged
         });
     let auto_map: Option<Map<String, Value>> = package_map.cloned();
+    let vscode_manifest = package_map.filter(|map| is_vscode_ai_extension(map));
+    let jetbrains_xml = find_jetbrains_plugin_xml(source);
+    let jetbrains_owned = jetbrains_xml
+        .as_ref()
+        .map(|(_, xml)| jetbrains_plugin_manifest(xml));
+    let dify_document = find_dify_document(source);
+    let dify_owned = dify_document
+        .as_ref()
+        .map(|(_, document)| dify_app_manifest(document));
+    let coze_document = find_coze_document(source);
+    let coze_owned = coze_document
+        .as_ref()
+        .map(|(_, document)| coze_app_manifest(document));
 
     let (kind, manifest): (SourceKind, Option<&Map<String, Value>>) =
         if let Some(map) = gemini.as_ref().and_then(Value::as_object) {
@@ -3033,6 +3125,8 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             (SourceKind::OpenCode, Some(map))
         } else if cline_package {
             (SourceKind::Cline, package_map)
+        } else if let Some(map) = vscode_manifest {
+            (SourceKind::Vscode, Some(map))
         } else if looks_like_windsurf_autodiscovery(source) {
             (SourceKind::Windsurf, auto_map.as_ref())
         } else if looks_like_continue_autodiscovery(source) {
@@ -3045,13 +3139,21 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             (SourceKind::OpenCode, auto_map.as_ref())
         } else if looks_like_claude_autodiscovery(source) {
             (SourceKind::ClaudeCode, package_map)
+        } else if let Some(map) = jetbrains_owned.as_ref() {
+            (SourceKind::JetBrains, Some(map))
+        } else if let Some(map) = dify_owned.as_ref() {
+            (SourceKind::Dify, Some(map))
+        } else if let Some(map) = coze_owned.as_ref() {
+            (SourceKind::Coze, Some(map))
         } else {
             return Err(format!(
                 "{} is not a recognized plugin package (looked for native plugin.json, \
              gemini-extension.json, .claude-plugin/plugin.json, .codex-plugin/plugin.json, \
              .cursor-plugin/plugin.json, .github/plugin/plugin.json, root plugin.json, \
-             opencode.json, package.json with dsh.bundle or cline.plugins, and Cursor, \
-             OpenCode, Windsurf, Continue, Roo Code, Copilot or Claude component folders)",
+             opencode.json, VS Code extension package.json, package.json with dsh.bundle \
+             or cline.plugins, META-INF/plugin.xml, Dify app/workflow YAML, Coze bot/workflow \
+             JSON, and Cursor, OpenCode, Windsurf, Continue, Roo Code, Copilot or Claude \
+             component folders)",
                 source.display()
             ));
         };
@@ -3151,6 +3253,21 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     if kind == SourceKind::Continue {
         collect_continue_config(source, &installed_root, &mut plan)?;
     }
+    match kind {
+        SourceKind::Vscode => collect_vscode_extension(source, manifest, &mut plan)?,
+        SourceKind::JetBrains => collect_jetbrains_plugin(&jetbrains_xml, &mut plan),
+        SourceKind::Dify => {
+            if let Some((_, document)) = dify_document.as_ref() {
+                collect_dify_app(document, &mut plan);
+            }
+        }
+        SourceKind::Coze => {
+            if let Some((_, document)) = coze_document.as_ref() {
+                collect_coze_app(document, &mut plan);
+            }
+        }
+        _ => {}
+    }
     if manifest.and_then(|map| map.get("apps")).is_some() {
         plan.warnings
             .push("plugin `apps` references already-registered external MCP apps; those are not copied automatically".to_string());
@@ -3174,6 +3291,999 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         ));
     }
     Ok(plan)
+}
+
+fn append_generated_context(plan: &mut Plan, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    match &mut plan.generated_context {
+        Some(existing) => {
+            if !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push('\n');
+            existing.push_str(text.trim());
+            existing.push('\n');
+        }
+        None => plan.generated_context = Some(format!("{}\n", text.trim())),
+    }
+    plan.context = Some("h-agent-context.md".to_string());
+}
+
+fn push_generated_skill(plan: &mut Plan, slug: &str, description: String, body: String) {
+    let raw_slug = sanitize_slug(slug);
+    if raw_slug.is_empty() || body.trim().is_empty() {
+        return;
+    }
+    let mut names: BTreeSet<String> = plan.skills.iter().map(|s| s.install_name.clone()).collect();
+    let install_name = unique_skill_name(&plan.name, &format!("skill-{raw_slug}"), &mut names);
+    plan.skills.push(SkillPlan {
+        install_name,
+        payload: SkillPayload::Generated {
+            description,
+            body: body.trim().to_string(),
+        },
+    });
+}
+
+fn safe_relative_entry(root: &Path, raw: &str) -> Option<String> {
+    let path = Path::new(raw.trim());
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return None;
+    }
+    if path.components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return None;
+    }
+    if !root.join(path).is_file() {
+        return None;
+    }
+    Some(path.to_string_lossy().replace('\\', "/"))
+}
+
+fn first_nonempty<'a>(values: impl IntoIterator<Item = &'a str>) -> &'a str {
+    for value in values {
+        if !value.trim().is_empty() {
+            return value.trim();
+        }
+    }
+    ""
+}
+
+fn is_vscode_ai_extension(map: &Map<String, Value>) -> bool {
+    let Some(contributes) = map.get("contributes").and_then(Value::as_object) else {
+        return false;
+    };
+    let has_tools = contributes
+        .get("languageModelTools")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    let has_participants = contributes
+        .get("chatParticipants")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    let has_skills = contributes.get("chatSkills").is_some();
+    has_tools || has_participants || has_skills
+}
+
+fn collect_vscode_extension(
+    source: &Path,
+    manifest: Option<&Map<String, Value>>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let Some(map) = manifest else {
+        return Ok(());
+    };
+    let contributes = map.get("contributes").and_then(Value::as_object);
+    let mut declared_tools: Vec<Value> = Vec::new();
+    let mut context = String::from("# Imported VS Code extension\n\n");
+    let display = map
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&plan.name);
+    context.push_str(&format!(
+        "- Extension: {display} (`{}` {})\n",
+        plan.name, plan.version
+    ));
+    if !plan.description.trim().is_empty() {
+        context.push_str(&format!("- Description: {}\n", plan.description.trim()));
+    }
+
+    if let Some(Value::Array(tools)) = contributes.and_then(|c| c.get("languageModelTools")) {
+        let mut lines = Vec::new();
+        for item in tools {
+            let Some(object) = item.as_object() else {
+                continue;
+            };
+            let name = first_nonempty([
+                object.get("name").and_then(Value::as_str).unwrap_or(""),
+                object
+                    .get("toolReferenceName")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            ]);
+            if name.is_empty() {
+                continue;
+            }
+            let description = first_nonempty([
+                object
+                    .get("modelDescription")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                object
+                    .get("userDescription")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                object
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+                object
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            ]);
+            let description = if description.is_empty() {
+                format!("VS Code language model tool {name}")
+            } else {
+                description.to_string()
+            };
+            let input_schema = object
+                .get("inputSchema")
+                .filter(|schema| schema.is_object())
+                .cloned()
+                .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+            declared_tools.push(json!({
+                "name": name,
+                "description": description,
+                "inputSchema": input_schema,
+            }));
+            lines.push(format!("- `{name}`: {description}"));
+        }
+        if !lines.is_empty() {
+            context.push_str("\n## Language model tools\n\n");
+            context.push_str(&lines.join("\n"));
+            context.push('\n');
+        }
+    }
+
+    if let Some(Value::Array(participants)) = contributes.and_then(|c| c.get("chatParticipants")) {
+        let mut lines = Vec::new();
+        for item in participants {
+            let Some(object) = item.as_object() else {
+                continue;
+            };
+            let id = object.get("id").and_then(Value::as_str).unwrap_or("");
+            let name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| object.get("fullName").and_then(Value::as_str))
+                .unwrap_or(id);
+            let description = object
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !name.trim().is_empty() {
+                lines.push(format!("- `{name}` ({id}): {description}"));
+            }
+        }
+        if !lines.is_empty() {
+            context.push_str("\n## Chat participants\n\n");
+            context.push_str(&lines.join("\n"));
+            context.push('\n');
+        }
+    }
+
+    if let Some(Value::Array(commands)) = contributes.and_then(|c| c.get("commands")) {
+        let mut lines = Vec::new();
+        for item in commands {
+            let Some(object) = item.as_object() else {
+                continue;
+            };
+            let command = object.get("command").and_then(Value::as_str).unwrap_or("");
+            if command.is_empty() {
+                continue;
+            }
+            let title = object.get("title").and_then(Value::as_str).unwrap_or("");
+            let category = object.get("category").and_then(Value::as_str).unwrap_or("");
+            let description = object
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let title = if category.is_empty() {
+                title.to_string()
+            } else {
+                format!("{category}: {title}")
+            };
+            lines.push(format!("- `{command}` — {title}; {description}"));
+        }
+        if !lines.is_empty() {
+            context.push_str("\n## Contributed commands\n\n");
+            context.push_str(&lines.join("\n"));
+            context.push('\n');
+        }
+    }
+    if let Some(Value::Array(skills)) = contributes.and_then(|c| c.get("chatSkills")) {
+        let mut lines = Vec::new();
+        for item in skills {
+            match item {
+                Value::String(path) => lines.push(format!("- `{path}`")),
+                Value::Object(object) => {
+                    let path = object
+                        .get("path")
+                        .or_else(|| object.get("root"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let name = object.get("name").and_then(Value::as_str).unwrap_or("");
+                    if !path.is_empty() || !name.is_empty() {
+                        lines.push(format!("- {name} `{path}`"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !lines.is_empty() {
+            context.push_str("\n## Declared chat skills\n\n");
+            context.push_str(&lines.join("\n"));
+            context.push('\n');
+        }
+    }
+    append_generated_context(plan, &context);
+
+    let raw_entry = map
+        .get("main")
+        .and_then(Value::as_str)
+        .or_else(|| map.get("browser").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let entry = raw_entry.and_then(|raw| safe_relative_entry(source, raw));
+    if let Some(entry) = entry {
+        let mut options = BTreeMap::new();
+        if !declared_tools.is_empty() {
+            options.insert("declaredTools".to_string(), Value::Array(declared_tools));
+        }
+        plan.vendor_runtime = Some(VendorRuntimePlan {
+            kind: "vscode".to_string(),
+            entries: vec![entry],
+            options,
+        });
+        plan.warnings.push(
+            "VS Code extension runs in the Node host compatibility shim: `vscode.lm` tools, \
+             commands and basic workspace/chat stubs are available, while the VS Code UI, \
+             editors, webviews and other host APIs are not emulated"
+                .to_string(),
+        );
+    } else if raw_entry.is_some() {
+        plan.warnings.push(format!(
+            "VS Code extension entry {:?} was not found inside the package; only declarative metadata was imported",
+            raw_entry.unwrap_or_default()
+        ));
+    } else if !declared_tools.is_empty() {
+        plan.warnings.push(
+            "VS Code extension declares language model tools but has no `main`/`browser` entry; \
+             the tool list is reference-only and cannot be invoked"
+                .to_string(),
+        );
+    }
+    plan.partial = true;
+    Ok(())
+}
+
+fn find_jetbrains_plugin_xml(source: &Path) -> Option<(PathBuf, String)> {
+    for relative in [
+        "META-INF/plugin.xml",
+        "plugin.xml",
+        "src/main/resources/META-INF/plugin.xml",
+        "resources/META-INF/plugin.xml",
+    ] {
+        let path = source.join(relative);
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.len() > 4 * 1024 * 1024 {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            if text.contains("<idea-plugin")
+                || text.contains("<idea-version")
+                || text.contains("<id>")
+            {
+                return Some((path, text));
+            }
+        }
+    }
+    None
+}
+
+fn xml_tag_text(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}");
+    let start = xml.find(&open)?;
+    let after = &xml[start + open.len()..];
+    let tag_end = after.find('>')?;
+    let body_start = start + open.len() + tag_end + 1;
+    let close = format!("</{tag}>");
+    let body_end = xml[body_start..].find(&close)? + body_start;
+    let raw = xml[body_start..body_end].trim();
+    let raw = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|value| value.strip_suffix("]]>"))
+        .unwrap_or(raw);
+    Some(raw.trim().to_string())
+}
+
+fn xml_attr(tag_markup: &str, attr: &str) -> Option<String> {
+    let double = format!("{attr}=\"");
+    let single = format!("{attr}='");
+    if let Some(start) = tag_markup.find(&double) {
+        let rest = &tag_markup[start + double.len()..];
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    if let Some(start) = tag_markup.find(&single) {
+        let rest = &tag_markup[start + single.len()..];
+        let end = rest.find('\'')?;
+        return Some(rest[..end].to_string());
+    }
+    None
+}
+
+fn jetbrains_plugin_manifest(xml: &str) -> Map<String, Value> {
+    let mut map = Map::new();
+    let id = xml_tag_text(xml, "id").unwrap_or_default();
+    let name = xml_tag_text(xml, "name")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| id.clone());
+    let version = xml_tag_text(xml, "version").unwrap_or_default();
+    let description = xml_tag_text(xml, "description")
+        .map(|value| strip_xml_tags(&value))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "JetBrains plugin".to_string());
+    let homepage = xml
+        .find("<vendor")
+        .map(|start| {
+            let tail = &xml[start..];
+            let end = tail.find('>').unwrap_or(tail.len());
+            xml_attr(&tail[..end], "url").unwrap_or_default()
+        })
+        .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+        .unwrap_or_default();
+    map.insert(
+        "name".to_string(),
+        Value::String(if name.trim().is_empty() {
+            "jetbrains-plugin".to_string()
+        } else {
+            name
+        }),
+    );
+    map.insert("version".to_string(), Value::String(version));
+    map.insert("description".to_string(), Value::String(description));
+    map.insert("homepage".to_string(), Value::String(homepage));
+    map
+}
+
+fn strip_xml_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn collect_jetbrains_plugin(jetbrains_xml: &Option<(PathBuf, String)>, plan: &mut Plan) {
+    let Some((_, xml)) = jetbrains_xml else {
+        return;
+    };
+    let id = xml_tag_text(xml, "id").unwrap_or_default();
+    let version = xml_tag_text(xml, "version").unwrap_or_default();
+    let description = xml_tag_text(xml, "description")
+        .map(|value| strip_xml_tags(&value))
+        .unwrap_or_default();
+    let vendor = {
+        let text = xml_tag_text(xml, "vendor").unwrap_or_default();
+        let url = xml
+            .find("<vendor")
+            .map(|start| {
+                let tail = &xml[start..];
+                let end = tail.find('>').unwrap_or(tail.len());
+                xml_attr(&tail[..end], "url").unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if url.is_empty() {
+            text
+        } else {
+            format!("{} ({url})", text.trim())
+        }
+    };
+    let mut actions: Vec<(String, String, String)> = Vec::new();
+    let mut search = xml.as_str();
+    while let Some(pos) = search.find("<action") {
+        let tail = &search[pos..];
+        let after_name = &tail["<action".len()..];
+        let first = after_name.chars().next();
+        if first.is_some_and(|ch| !ch.is_whitespace() && ch != '>' && ch != '/') {
+            search = after_name;
+            continue;
+        }
+        let end = tail.find('>').unwrap_or(tail.len());
+        let markup = &tail[..end];
+        let action_id = xml_attr(markup, "id").unwrap_or_default();
+        let text = xml_attr(markup, "text").unwrap_or_default();
+        let desc = xml_attr(markup, "description").unwrap_or_default();
+        if !action_id.is_empty() || !text.is_empty() {
+            actions.push((action_id, text, desc));
+        }
+        search = &tail[end.min(tail.len())..];
+        if end >= tail.len() {
+            break;
+        }
+    }
+    let mut context = format!("# Imported JetBrains plugin: {}\n\n", plan.name);
+    if !id.is_empty() {
+        context.push_str(&format!("- Plugin ID: `{id}`\n"));
+    }
+    if !version.is_empty() {
+        context.push_str(&format!("- Version: `{version}`\n"));
+    }
+    if !vendor.trim().is_empty() {
+        context.push_str(&format!("- Vendor: {}\n", vendor.trim()));
+    }
+    if !description.is_empty() {
+        context.push_str(&format!("\n{description}\n"));
+    }
+    if !actions.is_empty() {
+        context.push_str("\n## Actions (reference only)\n\n");
+        for (action_id, text, desc) in actions.iter().take(200) {
+            let label = if text.is_empty() { action_id } else { text };
+            context.push_str(&format!("- **{label}**"));
+            if !action_id.is_empty() {
+                context.push_str(&format!(" (`{action_id}`)"));
+            }
+            if !desc.is_empty() {
+                context.push_str(&format!(": {desc}"));
+            }
+            context.push('\n');
+        }
+    }
+    context.push_str(
+        "\n> JetBrains plugins are JVM bytecode inside the IntelliJ platform. H-Agent imports \
+         this plugin's metadata and action index as reference context; its actions are not \
+         executable outside the IDE.\n",
+    );
+    append_generated_context(plan, &context);
+    plan.partial = true;
+    plan.warnings.push(
+        "JetBrains JVM bytecode and IDE actions cannot run in the Node adapter; imported plugin \
+         metadata and action index as reference context"
+            .to_string(),
+    );
+}
+
+fn value_scalar_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn collect_document_candidates(source: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut push_dir = |dir: &Path| {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                files.push(path);
+            }
+        }
+    };
+    push_dir(source);
+    for sub in ["dsl", "workflows", "workflow", "export"] {
+        let dir = source.join(sub);
+        if dir.is_dir() {
+            push_dir(&dir);
+        }
+    }
+    files.sort();
+    files
+}
+
+fn read_text_limited(path: &Path, limit: u64) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if metadata.len() > limit {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn is_dify_document(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    if map.get("kind").and_then(Value::as_str) == Some("app") {
+        return true;
+    }
+    map.get("app").and_then(Value::as_object).is_some()
+        && map.get("workflow").and_then(Value::as_object).is_some()
+}
+
+fn find_dify_document(source: &Path) -> Option<(PathBuf, Value)> {
+    for path in collect_document_candidates(source) {
+        let ext = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext != "yml" && ext != "yaml" {
+            continue;
+        }
+        let Some(text) = read_text_limited(&path, 8 * 1024 * 1024) else {
+            continue;
+        };
+        if let Ok(value) = parse_yaml_subset(&text) {
+            if is_dify_document(&value) {
+                return Some((path, value));
+            }
+        }
+    }
+    None
+}
+
+fn dify_app_manifest(document: &Value) -> Map<String, Value> {
+    let app = document.get("app").and_then(Value::as_object);
+    let name = app
+        .and_then(|map| map.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("dify-app");
+    let mode = app
+        .and_then(|map| map.get("mode"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("app");
+    let description = app
+        .and_then(|map| map.get("description"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Dify {mode} app"));
+    let version = document
+        .get("version")
+        .map(value_scalar_text)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "0.0.0".to_string());
+    let mut map = Map::new();
+    map.insert("name".to_string(), Value::String(name.to_string()));
+    map.insert("version".to_string(), Value::String(version));
+    map.insert("description".to_string(), Value::String(description));
+    map.insert("homepage".to_string(), Value::String(String::new()));
+    map
+}
+
+fn is_coze_document(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    if map.contains_key("bot_id") || map.contains_key("prompt_info") {
+        return true;
+    }
+    if let Some(nodes) = map.get("nodes").and_then(Value::as_array) {
+        if nodes.iter().any(|node| {
+            node.as_object().is_some_and(|object| {
+                object.contains_key("nodeType")
+                    || object.contains_key("type")
+                    || object.contains_key("data")
+            })
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_coze_document(source: &Path) -> Option<(PathBuf, Value)> {
+    for path in collect_document_candidates(source) {
+        let ext = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext != "json" {
+            continue;
+        }
+        let Some(text) = read_text_limited(&path, 8 * 1024 * 1024) else {
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+            if is_coze_document(&value) {
+                return Some((path, value));
+            }
+        }
+    }
+    None
+}
+
+fn coze_app_manifest(document: &Value) -> Map<String, Value> {
+    let root = document
+        .get("bot")
+        .and_then(Value::as_object)
+        .or_else(|| document.as_object());
+    let name = root
+        .and_then(|map| map.get("name").or_else(|| map.get("bot_name")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("coze-app");
+    let description = root
+        .and_then(|map| map.get("description"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "Coze bot or workflow export".to_string());
+    let version = root
+        .and_then(|map| map.get("version"))
+        .map(value_scalar_text)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "0.0.0".to_string());
+    let mut map = Map::new();
+    map.insert("name".to_string(), Value::String(name.to_string()));
+    map.insert("version".to_string(), Value::String(version));
+    map.insert("description".to_string(), Value::String(description));
+    map.insert("homepage".to_string(), Value::String(String::new()));
+    map
+}
+
+fn prompt_key_matches(key: &str) -> bool {
+    let normalized: String = key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    matches!(
+        normalized.as_str(),
+        "prompt"
+            | "prompttemplate"
+            | "systemprompt"
+            | "preprompt"
+            | "instruction"
+            | "instructions"
+            | "openingstatement"
+            | "persona"
+            | "roleprompt"
+    )
+}
+
+fn prompt_value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(prompt_value_text)
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        Value::Object(map) => {
+            if let Some(text) = map.get("text").and_then(Value::as_str) {
+                if let Some(role) = map.get("role").and_then(Value::as_str) {
+                    if !role.trim().is_empty() {
+                        return format!("[{}]\n{}", role.trim(), text.trim());
+                    }
+                }
+                return text.trim().to_string();
+            }
+            for key in ["prompt", "value", "content", "instruction"] {
+                if let Some(text) = map.get(key).and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        return text.trim().to_string();
+                    }
+                }
+            }
+            map.values()
+                .filter_map(|value| match value {
+                    Value::String(text) => Some(text.trim().to_string()),
+                    _ => None,
+                })
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+fn truncate_at_char_boundary(text: &str, limit: usize) -> (&str, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
+fn collect_declarative_prompts(
+    value: &Value,
+    prompts: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+    budget: &mut usize,
+    truncated: &mut bool,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(key) = map.get("key").and_then(Value::as_str) {
+                if prompt_key_matches(key) {
+                    if let Some(prompt_value) = map.get("value") {
+                        let text = prompt_value_text(prompt_value);
+                        push_collected_prompt(&text, prompts, seen, budget, truncated);
+                        return;
+                    }
+                }
+            }
+            for (key, child) in map {
+                if prompt_key_matches(key) {
+                    let text = prompt_value_text(child);
+                    push_collected_prompt(&text, prompts, seen, budget, truncated);
+                } else {
+                    collect_declarative_prompts(child, prompts, seen, budget, truncated);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_declarative_prompts(item, prompts, seen, budget, truncated);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_collected_prompt(
+    raw: &str,
+    prompts: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+    budget: &mut usize,
+    truncated: &mut bool,
+) {
+    let clean = raw.trim();
+    if clean.is_empty() || !seen.insert(clean.to_string()) {
+        return;
+    }
+    if *budget == 0 {
+        *truncated = true;
+        return;
+    }
+    let (piece, cut) = truncate_at_char_boundary(clean, *budget);
+    if cut {
+        *truncated = true;
+    }
+    let piece = piece.trim();
+    if !piece.is_empty() {
+        *budget -= piece.len();
+        prompts.push(piece.to_string());
+    }
+}
+
+fn document_node_outline(document: &Value) -> Vec<String> {
+    let nodes = document
+        .pointer("/workflow/graph/nodes")
+        .and_then(Value::as_array)
+        .or_else(|| {
+            document
+                .get("graph")
+                .and_then(|graph| graph.get("nodes"))
+                .and_then(Value::as_array)
+        })
+        .or_else(|| {
+            document
+                .get("workflow")
+                .and_then(|workflow| workflow.get("nodes"))
+                .and_then(Value::as_array)
+        })
+        .or_else(|| document.get("nodes").and_then(Value::as_array));
+    let Some(nodes) = nodes else {
+        return Vec::new();
+    };
+    let mut outline = Vec::new();
+    for node in nodes {
+        let Some(object) = node.as_object() else {
+            continue;
+        };
+        let data = object
+            .get("data")
+            .and_then(Value::as_object)
+            .unwrap_or(object);
+        let node_type = first_nonempty([
+            data.get("nodeType").and_then(Value::as_str).unwrap_or(""),
+            data.get("type").and_then(Value::as_str).unwrap_or(""),
+            object.get("type").and_then(Value::as_str).unwrap_or(""),
+            object.get("nodeType").and_then(Value::as_str).unwrap_or(""),
+        ]);
+        let title = first_nonempty([
+            data.get("title").and_then(Value::as_str).unwrap_or(""),
+            data.get("name").and_then(Value::as_str).unwrap_or(""),
+            data.get("desc").and_then(Value::as_str).unwrap_or(""),
+            object.get("title").and_then(Value::as_str).unwrap_or(""),
+            object.get("name").and_then(Value::as_str).unwrap_or(""),
+        ]);
+        if node_type.is_empty() && title.is_empty() {
+            continue;
+        }
+        let label = if node_type.is_empty() {
+            title.to_string()
+        } else if title.is_empty() {
+            node_type.to_string()
+        } else {
+            format!("{node_type} — {title}")
+        };
+        if !outline.contains(&label) {
+            outline.push(label);
+        }
+    }
+    outline
+}
+
+fn app_skill_body(
+    vendor: &str,
+    name: &str,
+    description: &str,
+    mode: Option<&str>,
+    outline: &[String],
+    prompts: &[String],
+    truncated: bool,
+) -> String {
+    let mut body = format!("# Imported {vendor} app: {name}\n\n");
+    if let Some(mode) = mode.filter(|value| !value.trim().is_empty()) {
+        body.push_str(&format!("- Mode: `{}`\n", mode.trim()));
+    }
+    body.push_str(&format!("\n{description}\n\n"));
+    body.push_str(&format!(
+        "> Declarative import from {vendor}: the app's prompts and workflow outline are \
+         preserved, but its hosted runtime, tools/plugins, knowledge bases, model references \
+         and API credentials are not migrated. Follow the prompts below as the app's \
+         instructions.\n"
+    ));
+    if !outline.is_empty() {
+        body.push_str("\n## Workflow outline\n\n");
+        for item in outline {
+            body.push_str(&format!("- {item}\n"));
+        }
+    }
+    if !prompts.is_empty() {
+        body.push_str("\n## Prompts\n\n");
+        for (index, prompt) in prompts.iter().enumerate() {
+            body.push_str(&format!("### Prompt {}\n\n{prompt}\n\n", index + 1));
+        }
+    }
+    if truncated {
+        body.push_str(
+            "\n_Some workflow prompts were truncated to keep the imported skill bounded._\n",
+        );
+    }
+    body
+}
+
+fn collect_dify_app(document: &Value, plan: &mut Plan) {
+    let app = document.get("app").and_then(Value::as_object);
+    let name = app
+        .and_then(|map| map.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or(&plan.name);
+    let description = app
+        .and_then(|map| map.get("description"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("Dify app");
+    let mode = app.and_then(|map| map.get("mode")).and_then(Value::as_str);
+    let outline = document_node_outline(document);
+    let mut prompts = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut budget = 80_000usize;
+    let mut truncated = false;
+    collect_declarative_prompts(
+        document,
+        &mut prompts,
+        &mut seen,
+        &mut budget,
+        &mut truncated,
+    );
+    let body = app_skill_body(
+        "Dify",
+        name,
+        description,
+        mode,
+        &outline,
+        &prompts,
+        truncated,
+    );
+    let skill_description = format!("Dify app {name}: {}", description.trim());
+    push_generated_skill(plan, "app", skill_description, body);
+    plan.partial = true;
+    plan.warnings.push(
+        "Dify runtime, knowledge bases, tools and API credentials are not migrated; imported \
+         app prompts and workflow outline as a generated skill"
+            .to_string(),
+    );
+    if truncated {
+        plan.warnings
+            .push("Dify workflow prompts were truncated at the import size bound".to_string());
+    }
+}
+
+fn collect_coze_app(document: &Value, plan: &mut Plan) {
+    let root = document
+        .get("bot")
+        .and_then(Value::as_object)
+        .or_else(|| document.as_object());
+    let name = root
+        .and_then(|map| map.get("name").or_else(|| map.get("bot_name")))
+        .and_then(Value::as_str)
+        .unwrap_or(&plan.name);
+    let description = root
+        .and_then(|map| map.get("description"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("Coze bot or workflow export");
+    let root_type = root.and_then(|map| map.get("nodeType").and_then(Value::as_str));
+    let outline = document_node_outline(document);
+    let mut prompts = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut budget = 80_000usize;
+    let mut truncated = false;
+    collect_declarative_prompts(
+        document,
+        &mut prompts,
+        &mut seen,
+        &mut budget,
+        &mut truncated,
+    );
+    let body = app_skill_body(
+        "Coze",
+        name,
+        description,
+        root_type,
+        &outline,
+        &prompts,
+        truncated,
+    );
+    let skill_description = format!("Coze app {name}: {}", description.trim());
+    push_generated_skill(plan, "app", skill_description, body);
+    plan.partial = true;
+    plan.warnings.push(
+        "Coze runtime, plugins, workflows-as-services and API credentials are not migrated; \
+         imported bot/workflow prompts and node outline as a generated skill"
+            .to_string(),
+    );
+    if truncated {
+        plan.warnings
+            .push("Coze workflow prompts were truncated at the import size bound".to_string());
+    }
 }
 
 fn any_exists(source: &Path, relatives: &[&str]) -> bool {

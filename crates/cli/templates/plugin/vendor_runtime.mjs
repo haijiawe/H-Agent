@@ -141,6 +141,7 @@ function stringifyResult(value) {
       .map((part) => {
         if (typeof part === 'string') return part;
         if (isObject(part) && typeof part.text === 'string') return part.text;
+        if (isObject(part) && typeof part.value === 'string') return part.value;
         return '';
       })
       .filter(Boolean)
@@ -747,6 +748,219 @@ async function startOpenCode({ root, entries, options, warn }) {
   };
 }
 
+// ---- VS Code extension -----------------------------------------------------
+
+async function startVscode({ root, entries, options, warn }) {
+  const registry = (globalThis.__H_AGENT_VSCODE__ ||= {
+    tools: new Map(),
+    commands: new Map(),
+    participants: new Map(),
+    messages: [],
+  });
+  registry.tools = new Map();
+  registry.commands = new Map();
+  registry.participants = new Map();
+  registry.messages = [];
+
+  const makeUri = (target) => ({
+    scheme: 'file',
+    fsPath: target,
+    path: String(target).replace(/\\/g, '/'),
+    toString() {
+      return `file://${this.path}`;
+    },
+  });
+  const memento = (bag) => ({
+    get(key, defaultValue) {
+      return Object.prototype.hasOwnProperty.call(bag, key) ? bag[key] : defaultValue;
+    },
+    async update(key, value) {
+      if (value === undefined) delete bag[key];
+      else bag[key] = value;
+    },
+    keys() {
+      return Object.keys(bag);
+    },
+    setKeysForSync() {},
+  });
+  const globalBag = {};
+  const workspaceBag = {};
+  const context = {
+    subscriptions: [],
+    extensionUri: makeUri(root),
+    extensionPath: root,
+    globalState: memento(globalBag),
+    workspaceState: memento(workspaceBag),
+    secrets: {
+      async get() {
+        return undefined;
+      },
+      async store() {},
+      async delete() {},
+      onDidChange() {
+        return { dispose() {} };
+      },
+    },
+    storagePath: join(root, '.h-agent-vscode-storage'),
+    globalStoragePath: join(root, '.h-agent-vscode-storage'),
+    logPath: join(root, '.h-agent-vscode.log'),
+    extensionMode: 3,
+    asAbsolutePath(relative) {
+      return join(root, relative);
+    },
+  };
+
+  let deactivate = null;
+  for (const relative of entries) {
+    const path = join(root, relative);
+    try {
+      const mod = await import(`${pathToFileURL(path).href}?h_agent=${Date.now()}`);
+      const candidate =
+        mod && mod.default && (typeof mod.default === 'object' || typeof mod.default === 'function')
+          ? mod.default
+          : mod;
+      const activate =
+        candidate && typeof candidate.activate === 'function'
+          ? candidate.activate
+          : mod && typeof mod.activate === 'function'
+            ? mod.activate
+            : null;
+      if (candidate && typeof candidate.deactivate === 'function') deactivate = candidate.deactivate;
+      else if (mod && typeof mod.deactivate === 'function') deactivate = mod.deactivate;
+      if (!activate) {
+        warn(`${relative}: no VS Code activate() export found; declarative tools remain available as metadata only`);
+        continue;
+      }
+      try {
+        await activate(context);
+      } catch (error) {
+        warn(`${relative}: activate() failed: ${errorMessage(error)}`);
+      }
+    } catch (error) {
+      warn(`${relative}: failed to load VS Code extension entry: ${errorMessage(error)}`);
+    }
+  }
+
+  const declared = Array.isArray(options && options.declaredTools) ? options.declaredTools : [];
+  const metadata = new Map();
+  const remember = (name, description, inputSchema) => {
+    if (typeof name !== 'string' || name.trim() === '') return;
+    const key = name.trim();
+    if (!metadata.has(key)) {
+      metadata.set(key, {
+        name: key,
+        description: firstString(description, `VS Code language model tool ${key}`),
+        inputSchema: isObject(inputSchema) ? inputSchema : normalizeToolSchema({}),
+      });
+    }
+  };
+  for (const item of declared) {
+    if (!isObject(item)) continue;
+    remember(
+      firstString(item.name, item.toolReferenceName),
+      firstString(item.description, item.modelDescription, item.userDescription, item.displayName),
+      item.inputSchema,
+    );
+  }
+  for (const [name, tool] of registry.tools) {
+    remember(
+      name,
+      isObject(tool) ? firstString(tool.description, tool.userDescription, tool.displayName) : '',
+      isObject(tool) ? tool.inputSchema : undefined,
+    );
+  }
+
+  const findRegistration = (name) => {
+    if (registry.tools.has(name)) return registry.tools.get(name);
+    const short = String(name).split(/[.:/]/).pop() || String(name);
+    if (registry.tools.has(short)) return registry.tools.get(short);
+    for (const [key, value] of registry.tools) {
+      if (key === name || key.endsWith(`.${name}`) || key.endsWith(`_${name}`) || name.endsWith(`.${key}`)) {
+        return value;
+      }
+    }
+    return undefined;
+  };
+
+  return {
+    tools() {
+      return [...metadata.values()].map((def) => ({
+        name: def.name,
+        description: def.description,
+        inputSchema: def.inputSchema,
+        async execute(args) {
+          const registration = findRegistration(def.name);
+          if (!registration) {
+            throw new Error(
+              `VS Code tool ${def.name} was not registered through vscode.lm.registerTool (the extension may depend on the VS Code UI or host APIs)`,
+            );
+          }
+          const token = {
+            isCancellationRequested: false,
+            onCancellationRequested() {
+              return { dispose() {} };
+            },
+          };
+          const callOptions = {
+            input: isObject(args) ? args : {},
+            toolInvocationToken: { sessionId: 'h-agent', requestId: 'h-agent' },
+          };
+          let result;
+          if (typeof registration === 'function') {
+            result = await registration(callOptions, token);
+          } else if (typeof registration.invoke === 'function') {
+            result = await registration.invoke(callOptions, token);
+          } else if (typeof registration.handler === 'function') {
+            result = await registration.handler(callOptions.input, token);
+          } else {
+            throw new Error(`VS Code tool ${def.name} registration has no invoke() handler`);
+          }
+          const isError = isObject(result) && result.isError === true;
+          const text = stringifyResult(result);
+          return { output: text, isError };
+        },
+      }));
+    },
+    async invoke(toolName, args) {
+      const short = String(toolName).split(/[.:/]/).pop() || String(toolName);
+      const def = [...metadata.values()].find((entry) => entry.name === toolName || entry.name === short);
+      if (!def) return { output: `no VS Code tool named ${toolName}`, isError: true };
+      const runtimeTool = this.tools().find((entry) => entry.name === def.name);
+      try {
+        const result = await runtimeTool.execute(isObject(args) ? args : {});
+        return { output: result.output, isError: result.isError === true };
+      } catch (error) {
+        return { output: errorMessage(error), isError: true };
+      }
+    },
+    async beforeTurn() {
+      return null;
+    },
+    async beforeTool() {
+      return null;
+    },
+    async afterTool() {
+      return null;
+    },
+    async dispose() {
+      if (typeof deactivate === 'function') {
+        try {
+          await deactivate();
+        } catch (error) {
+          warn(`VS Code deactivate() failed: ${errorMessage(error)}`);
+        }
+      }
+      for (const item of context.subscriptions) {
+        try {
+          if (item && typeof item.dispose === 'function') item.dispose();
+        } catch (error) {
+          // disposal errors are ignored
+        }
+      }
+    },
+  };
+}
+
 export async function startVendorRuntime({ root, kind, entries, options, log }) {
   const warn = (message) => {
     if (typeof log === 'function') log(message);
@@ -760,6 +974,9 @@ export async function startVendorRuntime({ root, kind, entries, options, log }) 
   }
   if (kind === 'opencode') {
     return startOpenCode({ root, entries: list, options: options || {}, warn });
+  }
+  if (kind === 'vscode') {
+    return startVscode({ root, entries: list, options: options || {}, warn });
   }
   warn(`unknown vendor runtime kind ${JSON.stringify(kind)}; no plugin entries loaded`);
   return {

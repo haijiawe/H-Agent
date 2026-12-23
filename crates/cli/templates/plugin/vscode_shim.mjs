@@ -1,0 +1,33 @@
+// ESM facade over the CommonJS `vscode` compatibility shim.
+import mod from './index.cjs';
+
+export const Disposable = mod.Disposable;
+export const EventEmitter = mod.EventEmitter;
+export const CancellationTokenSource = mod.CancellationTokenSource;
+export const Uri = mod.Uri;
+export const lm = mod.lm;
+export const commands = mod.commands;
+export const chat = mod.chat;
+export const window = mod.window;
+export const workspace = mod.workspace;
+export const authentication = mod.authentication;
+export const env = mod.env;
+export const extensions = mod.extensions;
+export const languages = mod.languages;
+export const l10n = mod.l10n;
+export const version = mod.version;
+export const LanguageModelTextPart = mod.LanguageModelTextPart;
+export const LanguageModelDataPart = mod.LanguageModelDataPart;
+export const LanguageModelPromptTsxPart = mod.LanguageModelPromptTsxPart;
+export const LanguageModelToolCallPart = mod.LanguageModelToolCallPart;
+export const LanguageModelToolResultPart = mod.LanguageModelToolResultPart;
+export const LanguageModelToolResult = mod.LanguageModelToolResult;
+export const LanguageModelError = mod.LanguageModelError;
+export const ProgressLocation = mod.ProgressLocation;
+export const StatusBarAlignment = mod.StatusBarAlignment;
+export const FileType = mod.FileType;
+export const ConfigurationTarget = mod.ConfigurationTarget;
+export const ExtensionMode = mod.ExtensionMode;
+export const UIKind = mod.UIKind;
+export const LogLevel = mod.LogLevel;
+export default mod;
