@@ -88,6 +88,16 @@ const STRUCTURAL_DSH_SLOTS = new Set([
   'conversation.session.header.actions.subagent.footer',
   'conversation.session.header.utilities',
   'conversation.session.panel.environment.row',
+  'conversation.session.panel.fold',
+  'conversation.session.panel.details',
+  'conversation.session.panel.section',
+  'conversation.chat.aside',
+  'conversation.input.model.label',
+  'sidechat.conversation',
+  'settings.remoteConnection.content',
+  'settings.remoteConnection.extensions',
+  'sidebar.right.tab.guide.entry',
+  'devtools.bottom.tab',
   'conversation.hero.agentPreset',
   'conversation.hero.brand.mark',
   'conversation.hero.options',
@@ -1076,7 +1086,91 @@ export async function activate(haCtx) {
     return `use${value.charAt(0).toUpperCase()}${value.slice(1)}`;
   }
 
-  class SlotCore {}
+  // Minimal SlotCore compatible with @deepseek-ai/dsh-client-runtime's
+  // SlotsService: H-Agent's real slot registry lives in `slotsService`, but the
+  // runtime package constructs its own SlotCore at boot and expects mutation and
+  // declaration subscriptions to exist. Keep an inert bookkeeping surface so
+  // importing the runtime package cannot throw before its own slots are used.
+  class SlotCore {
+    constructor() {
+      this.declarations = new Map();
+      this.entriesBySlot = new Map();
+      this.listeners = new Map();
+      this.declarationListeners = new Map();
+      this.mutateListeners = new Set();
+      this.version = 0;
+      this.epochs = new Map();
+    }
+    onMutate(listener) {
+      if (typeof listener !== 'function') return () => {};
+      this.mutateListeners.add(listener);
+      return () => {
+        this.mutateListeners.delete(listener);
+      };
+    }
+    getVersion() {
+      return this.version;
+    }
+    isLive() {
+      return true;
+    }
+    spec(key) {
+      return this.declarations.get(String(key));
+    }
+    specDynamic(key) {
+      return this.declarations.get(String(key));
+    }
+    declarationEpoch(key) {
+      return this.epochs.get(String(key)) || 0;
+    }
+    subscribeDeclaration(key, listener) {
+      const name = String(key);
+      if (!this.declarationListeners.has(name)) this.declarationListeners.set(name, new Set());
+      this.declarationListeners.get(name).add(listener);
+      return () => {
+        const set = this.declarationListeners.get(name);
+        if (set) set.delete(listener);
+      };
+    }
+    subscribe(key, listener) {
+      const name = String(key);
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name).add(listener);
+      return () => {
+        const set = this.listeners.get(name);
+        if (set) set.delete(listener);
+      };
+    }
+    entries(key) {
+      return this.entriesBySlot.get(String(key)) || [];
+    }
+    register(spec) {
+      const key = String((spec && (spec.name || spec.key)) || '');
+      if (!key) return () => {};
+      this.declarations.set(key, spec);
+      this.epochs.set(key, (this.epochs.get(key) || 0) + 1);
+      this.version += 1;
+      this.emit(key);
+      return () => {
+        if (this.declarations.get(key) === spec) this.declarations.delete(key);
+        this.version += 1;
+        this.emit(key);
+      };
+    }
+    emit(key) {
+      const set = this.listeners.get(String(key));
+      if (set) for (const listener of [...set]) listener();
+      const decl = this.declarationListeners.get(String(key));
+      if (decl) for (const listener of [...decl]) listener();
+      for (const listener of [...this.mutateListeners]) {
+        try {
+          listener(key);
+        } catch {
+          // ignore diagnostic observers
+        }
+      }
+    }
+  }
 
   const slotsModule = {
     resolveSlotLabel,
@@ -1765,6 +1859,7 @@ export async function activate(haCtx) {
           .replace(/[*_~]{1,3}/g, '')
           .trim();
       },
+      modalSelector: '[role="dialog"], [aria-modal="true"]',
     };
     return new Proxy(impl, {
       get(target, property) {
@@ -1848,6 +1943,21 @@ export async function activate(haCtx) {
     },
     has(key) {
       return entriesOf(key).length > 0;
+    },
+    install(renderer) {
+      slotsService.renderer = renderer;
+      return () => {
+        if (slotsService.renderer === renderer) slotsService.renderer = undefined;
+      };
+    },
+    installLocale(face) {
+      slotsService.localeFace = face;
+      return () => {
+        if (slotsService.localeFace === face) slotsService.localeFace = undefined;
+      };
+    },
+    snapshot() {
+      return [...registry.keys()].map((name) => ({ name, type: 'slot', children: [] }));
     },
   };
 
@@ -2153,8 +2263,131 @@ export async function activate(haCtx) {
     state: createSnapshotStore({ shown: false, expanded: false, mode: 'docked', activeTabId: '', tabs: [] }),
     subscribe: () => noop,
   };
+  const sidebarCloseHandlers = new Map();
+  const sidebarRightCompatCache = new WeakMap();
+  function ensureSidebarRightCompat(base) {
+    const target = base && typeof base === 'object' ? base : sidebarRightFallback;
+    if (sidebarRightCompatCache.has(target)) return sidebarRightCompatCache.get(target);
+    const wrapped = new Proxy(target, {
+      get(source, property, receiver) {
+        if (property === 'registerCloseHandler') {
+          return (kind, handler) => {
+            const key = String(kind || '');
+            if (!sidebarCloseHandlers.has(key)) sidebarCloseHandlers.set(key, new Set());
+            if (typeof handler === 'function') sidebarCloseHandlers.get(key).add(handler);
+            return () => {
+              const set = sidebarCloseHandlers.get(key);
+              if (set) set.delete(handler);
+            };
+          };
+        }
+        if (property === 'runCloseHandlers') {
+          return (kind, sessionId, tab) => {
+            const set = sidebarCloseHandlers.get(String(kind || ''));
+            if (!set) return;
+            for (const handler of [...set]) {
+              try {
+                handler(sessionId, tab);
+              } catch {
+                // close handlers are best-effort
+              }
+            }
+          };
+        }
+        const value = Reflect.get(source, property, receiver);
+        return typeof value === 'function' ? value.bind(source) : value;
+      },
+    });
+    sidebarRightCompatCache.set(target, wrapped);
+    return wrapped;
+  }
+  const sidebarRightTabsCompatCache = new WeakMap();
+  function ensureSidebarRightTabsCompat(base) {
+    const target = base && typeof base === 'object' ? base : sidebarRightTabsFallback;
+    if (sidebarRightTabsCompatCache.has(target)) return sidebarRightTabsCompatCache.get(target);
+    const wrapped = new Proxy(target, {
+      get(source, property, receiver) {
+        if (property === 'register') {
+          return (definition) => {
+            try {
+              return source.register.call(source, definition);
+            } catch (error) {
+              const message = error && error.message ? error.message : String(error);
+              // DSH ships overlapping tab-type packages (for example both
+              // sidebar-documentpreview and sidebar-textpreview claim the
+              // `text` fallback kind). A real shell enables one of them; when
+              // importing every package, keep the first registration and let
+              // the duplicate package's other slots continue to activate.
+              if (/tab (type id|kind) .* is already registered|is already registered/.test(message)) {
+                warn(`sidebarRightTabs: ignored duplicate tab type registration (${message})`);
+                return noop;
+              }
+              throw error;
+            }
+          };
+        }
+        const value = Reflect.get(source, property, receiver);
+        return typeof value === 'function' ? value.bind(source) : value;
+      },
+    });
+    sidebarRightTabsCompatCache.set(target, wrapped);
+    return wrapped;
+  }
+  const sidebarRightCompat = ensureSidebarRightCompat(haCtx.sidebarRight || sidebarRightFallback);
+  // Compatibility surface for DSH's web-terminals plugin. H-Agent does not
+  // host a remote PTY service, so the model exposes an empty idle terminal
+  // store; shells/recovery resolve cleanly and tabs stay in a loading state
+  // instead of throwing during plugin activation or render.
+  const webTerminalsService = (() => {
+    const closeFailures = createSnapshotStore([]);
+    const views = new Map();
+    const stateFor = (key) => {
+      const name = String(key || 'terminal');
+      if (!views.has(name)) views.set(name, createSnapshotStore({ phase: 'idle', error: undefined, info: undefined, issue: undefined }));
+      return views.get(name);
+    };
+    return {
+      closeFailures,
+      retryClose: noop,
+      close: noop,
+      selectShell: noop,
+      launchShells: async () => [],
+      recover: async () => [],
+      view(_sessionId, key) {
+        const state = stateFor(key);
+        return {
+          state,
+          mount: () => noop,
+          dispose: noop,
+          send: () => false,
+          resize: noop,
+          reconnect: noop,
+        };
+      },
+    };
+  })();
+  const loaderService = {
+    entries: () => [],
+    get: () => undefined,
+    find: () => undefined,
+    refresh: async () => {},
+  };
+  const scriptRealmsService = {
+    register: () => noop,
+    get: () => undefined,
+    create: async () => {
+      throw new Error('H-Agent does not host DSH script realms');
+    },
+  };
   function provideService(name, value) {
     const key = String(name);
+    // Host-owned compatibility services cannot be replaced by imported DSH
+    // shell packages. In particular client-connection would otherwise install
+    // its raw wire client and client-runtime would start DSH's /api websocket
+    // loop against H-Agent's unrelated HTTP API.
+    if (key === 'connection' || key === 'slots' || key === 'locale' || key === 'remote' || key === 'remoteAccess') {
+      return noop;
+    }
     if (key === 'uiSession' && value && typeof value.provide === 'function') {
       const flush = () => {
         if (sharedServices.get(key) !== value) return;
@@ -2773,6 +3006,59 @@ export async function activate(haCtx) {
         }),
       };
     },
+    get sessionStatus() {
+      const unsupported = async () => remoteFailure('unsupported', 'H-Agent does not host the DSH session status stream');
+      return {
+        follow(signal) {
+          return (async function* emptySessionStatusStream() {
+            await new Promise((resolve) => {
+              if (!signal || signal.aborted) return resolve();
+              signal.addEventListener('abort', resolve, { once: true });
+            });
+          })();
+        },
+        read: unsupported,
+        acknowledge: unsupported,
+      };
+    },
+    get credentials() {
+      const unsupported = async () => remoteFailure('unsupported', 'H-Agent credentials are managed by H-Agent, not the DSH credential store');
+      return {
+        async describe(refs) {
+          const keys = Array.isArray(refs) ? refs.map((ref) => String(ref)) : [];
+          return {
+            ok: true,
+            value: Object.fromEntries(keys.map((ref) => [ref, { configured: false, writable: false }])),
+          };
+        },
+        set: unsupported,
+        remove: unsupported,
+        delete: unsupported,
+      };
+    },
+    get remoteConnection() {
+      const unsupported = async () => remoteFailure('unsupported', 'H-Agent does not host DSH remote connection pairing');
+      return new Proxy(
+        {
+          status: unsupported,
+          create: unsupported,
+          cancel: unsupported,
+          loginUrl: unsupported,
+          requestLoginLink: unsupported,
+          decidePairing: unsupported,
+          listPairingRequests: async () => ({ ok: true, value: { requests: [] } }),
+          loginUrlAllowed: false,
+          url: '',
+        },
+        {
+          get(target, property) {
+            if (property in target) return target[property];
+            if (property === '__esModule' || property === 'then' || typeof property !== 'string') return undefined;
+            return unsupported;
+          },
+        },
+      );
+    },
     $off(name, listener) {
       const listeners = remoteEventListeners.get(String(name));
       if (listeners) listeners.delete(listener);
@@ -3182,6 +3468,13 @@ export async function activate(haCtx) {
       },
     },
   };
+  // DSH's client-modules package expects the shell kernel to have installed a
+  // module system on the global before plugin boot. H-Agent already provides
+  // the equivalent service locally; publish it under DSH's global name so the
+  // kernel package can enroll instead of throwing during import.
+  if (typeof globalThis !== 'undefined' && globalThis.__DSH_MODULES__ === undefined) {
+    globalThis.__DSH_MODULES__ = modulesService;
+  }
   // ---- DSH settings bridge (ui-settings) ---------------------------
   // H-Agent has no DSH Host settings daemon. DSH's settings contract expects
   // a describe document `{ namespaces, writable, hasDocument }` and revisioned
@@ -3672,6 +3965,12 @@ export async function activate(haCtx) {
       state: createSnapshotStore({ status: 'connected' }),
       isLoopback: true,
       reconnect: noop,
+      // DSH's client-runtime starts a wire stream loop through this method.
+      // H-Agent already owns the browser transport, so the loop is a no-op;
+      // runtime features can bind to the adapter's API face without opening
+      // DSH's /api/events.mux WebSocket or polling /api/host.describe.
+      start: () => ({ stop: noop }),
+      stop: noop,
       api: {
         skills: {
           list: async () => {
@@ -3762,8 +4061,25 @@ export async function activate(haCtx) {
     ['conversationViews', conversationViewRegistry],
     ['conversation', conversationFacade],
     ['settingsScope', { bind: (spec) => createSettingsScopeController(spec) }],
-    ['sidebarRight', haCtx.sidebarRight || sidebarRightFallback],
+    ['sidebarRight', sidebarRightCompat],
     ['sidebarRightTabs', sidebarRightTabsFallback],
+    ['webTerminals', webTerminalsService],
+    ['loader', loaderService],
+    ['scriptRealms', scriptRealmsService],
+    ['resources', { register: () => noop, get: () => undefined, dispose: noop }],
+    [
+      'typert',
+      {
+        contexts: {
+          registerClient: () => noop,
+          register: () => noop,
+          get: () => undefined,
+          list: () => [],
+        },
+        registerClient: () => noop,
+        register: () => noop,
+      },
+    ],
     [
       'conversation.attachments',
       {
@@ -3828,6 +4144,7 @@ export async function activate(haCtx) {
       },
     ],
   ]);
+  const hostConnectionService = services.get('connection');
   const mergedRemoteService = new Proxy(dshRemoteService, {
     get(target, property) {
       if (property in target) return target[property];
@@ -3846,14 +4163,23 @@ export async function activate(haCtx) {
   });
 
   function getService(name) {
+    if (name === 'connection') return hostConnectionService;
+    if (name === 'sidebarRightTabs') {
+      return ensureSidebarRightTabsCompat(
+        sharedServices.get(name) || services.get(name) || sidebarRightTabsFallback,
+      );
+    }
+    if (name === 'sidebarRight') {
+      return ensureSidebarRightCompat(
+        sharedServices.get(name) || services.get(name) || haCtx.sidebarRight || sidebarRightFallback,
+      );
+    }
     if (sharedServices.has(name)) return sharedServices.get(name);
     if (services.has(name)) return services.get(name);
     if (name === 'slots') return slotsService;
     if (name === 'locale') return localeService;
     if (name === 'uiSession') return uiSessionFallback;
     if (name === 'remote') return mergedRemoteService;
-    if (name === 'sidebarRight') return haCtx.sidebarRight || sidebarRightFallback;
-    if (name === 'sidebarRightTabs') return sidebarRightTabsFallback;
     if (name === 'modelDirectories') return haCtx.modelDirectories || inertService('modelDirectories');
     if (name === 'React') return React;
     if (name === 'plugin') return pluginInfo;
@@ -4165,6 +4491,74 @@ export async function activate(haCtx) {
         this.name = 'RemoteStreamCarrierError';
       }
     },
+    RemoteSnapshotStream: class RemoteSnapshotStream {
+      constructor(stream, handlers) {
+        this.stream = stream;
+        this.handlers = handlers && typeof handlers === 'object' ? handlers : {};
+        this.disposed = false;
+        this.iterator = null;
+      }
+      start() {
+        if (this.disposed || this.iterator) return;
+        try {
+          if (this.stream && typeof this.stream[Symbol.asyncIterator] === 'function') {
+            this.iterator = this.stream[Symbol.asyncIterator]();
+          } else if (this.stream && typeof this.stream.next === 'function') {
+            this.iterator = this.stream;
+          }
+        } catch (error) {
+          if (typeof this.handlers.failed === 'function') this.handlers.failed(error);
+          return;
+        }
+        if (!this.iterator) return;
+        this.run();
+      }
+      async run() {
+        try {
+          while (!this.disposed) {
+            const step = await this.iterator.next();
+            if (step.done) break;
+            const frame = step.value;
+            if (this.disposed || frame === undefined) continue;
+            try {
+              if (typeof this.handlers.isSnapshot === 'function' && this.handlers.isSnapshot(frame)) {
+                if (typeof this.handlers.replace === 'function') this.handlers.replace(frame);
+              } else if (typeof this.handlers.update === 'function') {
+                this.handlers.update(frame);
+              }
+            } catch (error) {
+              if (typeof this.handlers.failed === 'function') this.handlers.failed(error);
+            }
+          }
+        } catch (error) {
+          if (!this.disposed && typeof this.handlers.failed === 'function') this.handlers.failed(error);
+        }
+      }
+      async dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        try {
+          if (this.iterator && typeof this.iterator.return === 'function') await this.iterator.return();
+        } catch {
+          // ignore iterator close failures
+        }
+      }
+    },
+    apply: noop,
+    inject: [],
+  };
+  const scriptRealmClientModule = {
+    ScriptRealmError: class ScriptRealmError extends Error {
+      constructor(options) {
+        const info = options && typeof options === 'object' ? options : { message: String(options || '') };
+        super(info.message || 'DSH script realm error');
+        this.name = 'ScriptRealmError';
+        if (info.stage !== undefined) this.stage = info.stage;
+        if (info.realmId !== undefined) this.realmId = info.realmId;
+        if (info.url !== undefined) this.url = info.url;
+        if (info.cause !== undefined) this.cause = info.cause;
+      }
+    },
     apply: noop,
     inject: [],
   };
@@ -4185,6 +4579,7 @@ export async function activate(haCtx) {
       else if (id === '@deepseek-ai/dsh-client-ui-dockkit' || id.startsWith('@deepseek-ai/dsh-client-ui-dockkit/')) mod = dockkitModule;
       else if (id === '@deepseek-ai/dsh-client-schema-form' || id.startsWith('@deepseek-ai/dsh-client-schema-form/')) mod = schemaFormModule;
       else if (id === '@deepseek-ai/dsh-api-gateway/client' || id.startsWith('@deepseek-ai/dsh-api-gateway/client/')) mod = apiGatewayClientModule;
+      else if (id === '@deepseek-ai/dsh-client-script-realm/client' || id.startsWith('@deepseek-ai/dsh-client-script-realm/client/')) mod = scriptRealmClientModule;
       else if (id === 'zod') mod = zodNamespace;
       else if (id === '@deepseek-ai/cordis') mod = cordisModule;
       else {
@@ -5309,7 +5704,13 @@ export async function activate(haCtx) {
       className = '';
     }
     const classPlugin = className.startsWith('class ') || className.startsWith('class{');
-    if (classPlugin) {
+    // H-Agent's plugin runtime already watches plugin assets directly. DSH's
+    // client-hmr driver instead subscribes to /plugins/events (text/event-stream),
+    // an endpoint H-Agent does not host; skip its stream loop so importing the
+    // shell package does not log repeated SSE MIME failures.
+    if (DSH_PACKAGE_NAME === '@deepseek-ai/dsh-client-hmr') {
+      // host-substituted shell package: nothing to start
+    } else if (classPlugin) {
       // Cordis plugins may export a Service subclass directly. Its constructor
       // registers the service through `ctx.provide`, matching Cordis loading.
       new apply(dshCtx, {});

@@ -2320,6 +2320,60 @@ fn imported_dsh_client_ui_bridges_remote_host_options_and_class_plugins() {
         || answer.result.value.skills[0].modelInvocable !== true) {
         throw new Error("connection.api.skills mismatch: " + JSON.stringify(answer));
       }
+      var loop = ctx.get("connection").start({});
+      if (!loop || typeof loop.stop !== "function") throw new Error("connection.start must return a stoppable loop");
+      loop.stop();
+      var primitives = require("@deepseek-ai/dsh-client-ui-primitives/client");
+      if (typeof primitives.modalSelector !== "string" || primitives.modalSelector.indexOf("dialog") < 0) {
+        throw new Error("primitives.modalSelector must be a CSS selector string: " + typeof primitives.modalSelector);
+      }
+      var slotsNs = require("@deepseek-ai/dsh-client-ui-slots/client");
+      var core = new slotsNs.SlotCore();
+      var mutations = 0;
+      var stopMutations = core.onMutate(function () { mutations += 1; });
+      core.register({ name: "probe/slot" });
+      if (mutations !== 1 || core.entries("probe/slot").length !== 0) {
+        throw new Error("SlotCore mutation hook or bookkeeping mismatch");
+      }
+      stopMutations();
+      ctx.slots.installLocale({});
+      ctx.slots.install({});
+      if (!Array.isArray(ctx.slots.snapshot())) throw new Error("slots.snapshot must return an array");
+      if (typeof ctx.get("typert").contexts.registerClient !== "function") {
+        throw new Error("typert service bridge missing");
+      }
+      if (!Array.isArray(await ctx.webTerminals.recover("s1"))) {
+        throw new Error("webTerminals.recover must resolve an array");
+      }
+      if (!ctx.webTerminals.view("s1", "tab").state || typeof ctx.sidebarRight.registerCloseHandler !== "function") {
+        throw new Error("terminal/sidebarRight bridge missing");
+      }
+      var credentials = await ctx.remote.credentials.describe(["PROBE_KEY"]);
+      if (!credentials.ok || credentials.value.PROBE_KEY.writable !== false) {
+        throw new Error("credentials bridge mismatch: " + JSON.stringify(credentials));
+      }
+      var remoteConnection = await ctx.remote.remoteConnection.status();
+      if (remoteConnection.ok !== false || !remoteConnection.error) {
+        throw new Error("remoteConnection bridge should answer with unsupported failure");
+      }
+      var gateway = require("@deepseek-ai/dsh-api-gateway/client");
+      var abort = new AbortController();
+      var snapshotStream = new gateway.RemoteSnapshotStream(ctx.remote.sessionStatus.follow(abort.signal), {
+        isSnapshot: function () { return false; },
+        update: function () {},
+        failed: function () {},
+      });
+      snapshotStream.start();
+      abort.abort();
+      await snapshotStream.dispose();
+      var scriptRealm = require("@deepseek-ai/dsh-client-script-realm/client");
+      var realmError = new scriptRealm.ScriptRealmError({ stage: "execute", realmId: "r1", message: "probe" });
+      if (realmError.stage !== "execute" || realmError.realmId !== "r1" || !(realmError instanceof Error)) {
+        throw new Error("ScriptRealmError bridge mismatch");
+      }
+      if (!globalThis.__DSH_MODULES__ || typeof globalThis.__DSH_MODULES__.entries !== "object") {
+        throw new Error("__DSH_MODULES__ compatibility global missing");
+      }
     }
     module.exports = { apply: apply, inject: ["slots", "remote", "connection"] };
     return module.exports;
@@ -2481,6 +2535,11 @@ if (!calls.includes('') || !calls.includes('sub')) {
 }
 if (!globalThis.__H_AGENT_DSH_CLIENT__ || !globalThis.__H_AGENT_DSH_CLIENT__['@test/remote-bridge']) {
   throw new Error('remote bridge diagnostics entry missing');
+}
+const bridgeDiag = globalThis.__H_AGENT_DSH_CLIENT__['@test/remote-bridge'];
+if (bridgeDiag.errors.length > 0 || bridgeDiag.missingModules.length > 0 || bridgeDiag.inertServices.length > 0
+  || bridgeDiag.unmappedSlots.length > 0) {
+  throw new Error('remote bridge reported diagnostics: ' + JSON.stringify(bridgeDiag));
 }
 
 const classModule = path.join(classDir, 'client', 'h-agent-dsh-client.probe.mjs');

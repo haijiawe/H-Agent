@@ -2545,6 +2545,8 @@ store 的 `shallowEqual`/`notifySubscribers` 辅助函数、运行时设置作�
 `structuralSlots` 而不进入 `unmappedSlots`。仅命名空间的裸 ESM 导入（`import * as ns`）
 即使未扫描到成员访问，也总会生成 shim 文件，不会留下悬空的 `h-agent-dsh-shims/...` 引用。
 
+覆盖完整 DSH 客户端包集合时还会用到一批运行时桥接：`primitives.modalSelector` 是可用于 `querySelectorAll` 的弹层 CSS 选择器；`SlotCore` 实现 `onMutate`/`getVersion`/`isLive`/`subscribe`/`entries`/`register` 等最小变更通知面；`slots` 提供 `install`/`installLocale`/`snapshot`，`modules` 以 `globalThis.__DSH_MODULES__` 暴露条目表；`@deepseek-ai/dsh-api-gateway/client` 新增 `RemoteSnapshotStream`（按快照选择 `replace` 或 `update`，失败回调 `failed`，`dispose` 结束迭代），`@deepseek-ai/dsh-client-script-realm/client` 提供 `ScriptRealmError`；`sidebarRight` 兼容 `registerCloseHandler`/`runCloseHandlers`，并忽略重复注册同一 band 的 fallback tab kind（返回 noop 并记录 warning）；`webTerminals` 提供空闲终端存储与可挂载的 `view`，`loader`/`scriptRealms`/`resources`/`typert` 返回安全的空实现；`remote.sessionStatus.follow` 挂起直到中止，`remote.credentials.describe` 报告未配置且只读，`remote.remoteConnection` 对状态查询与操作返回 unsupported；`connection` 始终由宿主持有，`start()` 返回可停止的空循环，导入的 DSH 外壳包不能替换它；`@deepseek-ai/dsh-client-hmr` 跳过自己的 `/plugins/events` SSE（改造由 H-Agent 的插件资产刷新负责）。
+
 `<path>` 可以是插件目录、本地 `.tar` / `.tar.gz` / `.tgz` 归档，或远程规格：`npm:<pkg>[@version|tag]`
 （可加 `?registry=<百分号编码的 URL>`）、`github:owner/repo#ref`、`git+<url>#ref`、`<url>.tgz`/`.tar.gz`/`.tar`
 以及裸 npm 包名。npm 先查 `H_AGENT_NPM_REGISTRY`/`NPM_CONFIG_REGISTRY`/`npm_config_registry`，
