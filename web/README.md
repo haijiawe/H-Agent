@@ -34,8 +34,8 @@ http://127.0.0.1:5173/?token=<token>
 
 ## 构建、测试、检查
 
-工具链是 Node 26.14.0 LTS（根 `.nvmrc` 与 CI 同版本；`web/package.json` 的 `engines`
-最低要求 `>=22.12.0`）。npm 是唯一包管理器，`package-lock.json` 是唯一提交的锁文件；
+工具链是 Node 26.15.1 LTS（根 `.nvmrc` 与 CI 同版本；`web/package.json` 的 `engines`
+最低要求 `^22.22.2 || ^24.15.0 || >=26.0.0`）。npm 是唯一包管理器，`package-lock.json` 是唯一提交的锁文件；
 本地运行 pnpm 产生的 `pnpm-lock.yaml` 已在 `.gitignore` 中忽略。
 
 ```powershell

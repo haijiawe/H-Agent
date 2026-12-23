@@ -109,7 +109,7 @@ pwsh -File check.ps1 -Browser         # 全量门禁后再跑界面门禁（Edge
 
 CI（`.github/workflows/`）：
 
-- `ci.yml`：每次推送都跑；Windows 与 Ubuntu 上跑 1.100.1 这个下限，lint 跑当前 stable，web 跑 Node 26.14.0。
+- `ci.yml`：每次推送都跑；Windows 与 Ubuntu 上跑 1.100.1 这个下限，lint 跑当前 stable，web 跑 Node 26.15.1。
 - `bench.yml`：手动触发。
 - `release.yml`：打 tag 时跑，或 dry run；2026-11-20 演练过，产出三个平台的原生产物。
 

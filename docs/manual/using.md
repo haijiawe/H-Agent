@@ -594,5 +594,5 @@ h-agent cache probe --model <name> --wait 25m,30m,35m --yes
 | 设置 | `SettingsPage`、`CapabilityPanel` | 外观与本进程被配置成了什么 |
 | 状态栏 | `StatusBar` | 连接状态、重新同步、统计 |
 
-桌面壳在 `apps/desktop`：Tauri 2，自己的 cargo workspace，启动时拉起本机服务再装窗口。
+桌面壳在 `apps/desktop`：Tauri 3 alpha（显式 `tauri-runtime-wry`），自己的 cargo workspace，启动时拉起本机服务再装窗口。
 它**谁都不许 import**，也**不进 `check.ps1`**（否则 Linux CI 要装 webkit2gtk）。

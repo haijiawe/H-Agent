@@ -957,7 +957,7 @@ pub(crate) fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
 #[allow(unsafe_code)]
 pub(crate) fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
     use windows_sys::Win32::Foundation::{
-        GetHandleInformation, SetHandleInformation, HANDLE_FLAG_INHERIT,
+        GetHandleInformation, SetHandleInformation, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::System::Console::{
         GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
@@ -977,7 +977,7 @@ pub(crate) fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
             GetStdHandle(STD_ERROR_HANDLE),
         ];
         for handle in handles {
-            if handle == 0 || handle == -1 {
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
                 continue;
             }
             let mut flags = 0u32;

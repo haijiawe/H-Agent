@@ -14,3 +14,6 @@ h-agent-llm = { path = "../llm" }
 h-agent-runtime = { path = "../runtime" }
 h-agent-session = { path = "../session" }
 h-agent-tool = { path = "../tool" }
+
+[lints]
+workspace = true

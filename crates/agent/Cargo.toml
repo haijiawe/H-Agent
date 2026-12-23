@@ -13,3 +13,6 @@ h-agent-llm = { path = "../llm" }
 h-agent-context = { path = "../context" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

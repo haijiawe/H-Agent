@@ -21,14 +21,14 @@ loopback 的 HTTP/WebSocket 服务，以及一层可选的图形外壳。工具�
 
 | 层 | 选型 | 说明 |
 | --- | --- | --- |
-| 核心语言 | Rust 2021，MSRV 1.100.1，MSVC，离线构建 | 同步阻塞模型；不引入 async runtime |
+| 核心语言 | Rust 2024，MSRV 1.100.1，MSVC，离线构建 | 同步阻塞模型；不引入 async runtime |
 | 服务端 | 内置 HTTP/1.1 + WebSocket 服务 | 只监听 loopback；每连接一个线程 |
 | 数据层 | 只追加 JSONL 事件日志；可重建 SQLite 索引（FTS5） | 日志是唯一真相；索引删除后可重建 |
 | 模型接入 | OpenAI-compatible、Anthropic Messages、Gemini、Responses；SSE 流式 | provider 契约集中在 `h-agent-llm` |
-| Web 前端 | React 19.3.1、TypeScript 7.0.2、Vite 8.3.8、Vitest 5.1.0 | 不使用 UI/CSS 框架；转录虚拟列表自研，回合导航用 `@tanstack/react-virtual`；Monaco 按需加载 |
-| 桌面壳 | Tauri 2 | 独立 Cargo workspace；不进入 `check.ps1` |
+| Web 前端 | React 19.3.1、TypeScript 7.1.2、Vite 8.4.5、Vitest 5.1.2 | 不使用 UI/CSS 框架；转录虚拟列表自研，回合导航用 `@tanstack/react-virtual`；Monaco 按需加载 |
+| 桌面壳 | Tauri 3 alpha（`tauri-runtime-wry`） | 独立 Cargo workspace；不进入 `check.ps1` |
 | 沙箱 | Windows Job Object + `WRITE_RESTRICTED` 受限令牌 + Low 完整性标签；Linux bubblewrap 优先、Landlock 回退；macOS `sandbox-exec` | 约束不足时 fail closed |
-| 构建与 CI | Cargo/MSVC/offline；Node 26.14.0（`.nvmrc`；`web/package.json` engines `>=22.12.0`）；GitHub Actions | Rust 1.100.1 为最低工具链 |
+| 构建与 CI | Cargo/MSVC/offline；Node 26.15.1（`.nvmrc`；`web/package.json` engines `^22.22.2 || ^24.15.0 || >=26.0.0`）；GitHub Actions | Rust 1.100.1 为最低工具链 |
 
 选型遵循三条约束：单机运行、可离线构建、可审计。事件日志是唯一真相，SQLite 只做可重建索引；服务端保持同步阻塞模型，不引入 async runtime；前端不引入 UI/CSS 框架，构建产物在编译期嵌入二进制。
 
@@ -318,8 +318,9 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   （`rusqlite 0.43` 要 1.89、`libsqlite3-sys 0.40` 要 1.88）；这次是把整个工作区主动统一到当前
   stable 1.100.1，不再把依赖的旧下限当成项目下限。整套测试在 1.100.1 上通过
   （`cargo test --workspace --offline`）。
-- **Web 构建用 Node 26.14.0 LTS**，写在根目录 `.nvmrc` 和 `ci.yml` / `release.yml` 的
-  Node 版本里；`web/package.json` 的 `engines` 保留 22.12.0+ 作为兼容下限。浏览器工具的
+- **Web 构建用 Node 26.15.1 LTS**，写在根目录 `.nvmrc` 和 `ci.yml` / `release.yml` 的
+  Node 版本里；`web/package.json` 的 `engines` 对齐前端依赖的真实下限
+  `^22.22.2 || ^24.15.0 || >=26.0.0`。浏览器工具的
   运行时下限仍是 Node 22：`browser_helper.mjs` 只需要 Node 22 的全局 `WebSocket`，不需要 26。
 - **target 目录必须是全 ASCII 路径，而且它由环境决定，不写在树里。** 当 target 落在
   `D:\魔改版Agent框架\...` 这类路径里时，每个要编 C 的 crate 都会死在 `cl.exe` 的

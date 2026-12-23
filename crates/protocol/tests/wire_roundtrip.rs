@@ -25,7 +25,7 @@ where
 }
 
 macro_rules! check {
-    ($checked:ident, $ty:ty, $value:expr) => {{
+    ($checked:ident, $ty:ty, $value:expr_2021) => {{
         round_trip::<$ty>(stringify!($ty), $value);
         $checked += 1;
     }};

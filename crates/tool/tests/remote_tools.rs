@@ -172,13 +172,14 @@ impl Runner for BrowserRunner {
         let joined = command.args.join(" ");
         let stdout = if joined.contains("node ") {
             serde_json::to_vec(&self.report).expect("report json")
-        } else if let Some(marker) = Regex::new(r"__H_FS_[0-9]+_[0-9]+__")
-            .expect("marker regex")
-            .find(&joined)
-        {
-            format!("{}\n", marker.as_str()).into_bytes()
         } else {
-            Vec::new()
+            match Regex::new(r"__H_FS_[0-9]+_[0-9]+__")
+                .expect("marker regex")
+                .find(&joined)
+            {
+                Some(marker) => format!("{}\n", marker.as_str()).into_bytes(),
+                _ => Vec::new(),
+            }
         };
         Ok(ExecResult {
             exit_code: 0,

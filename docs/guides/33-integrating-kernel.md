@@ -93,7 +93,7 @@ h-agent-runtime = { path = "../H-Agent/crates/runtime" }  # 沙箱桥接等运�
 # h-agent-store = { path = "../H-Agent/crates/store" }    # 跨会话 SQLite 索引
 ```
 
-如果两个项目不在同一棵树，把 `path` 换成 `git = "https://github.com/haijiawe/H-Agent.git"`。要求 Rust 2021、MSRV `1.100.1`；内核没有异步运行时，`Provider`、`Agent::run`、`Host::run` 都是同步阻塞调用，宿主自己决定放到哪个线程。
+如果两个项目不在同一棵树，把 `path` 换成 `git = "https://github.com/haijiawe/H-Agent.git"`。要求 Rust 2024、MSRV `1.100.1`；内核没有异步运行时，`Provider`、`Agent::run`、`Host::run` 都是同步阻塞调用，宿主自己决定放到哪个线程。
 
 ### 3.2 最小路径：只跑通一个回合
 

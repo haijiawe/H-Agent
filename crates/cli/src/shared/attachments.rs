@@ -35,7 +35,7 @@ use h_agent_tool::builtin::remote_fs::RemoteFs;
 pub fn parts_hook(
     data_dir: &Path,
     workspace: Option<PathBuf>,
-) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync {
+) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync + use<> {
     let blobs = h_agent_session::Blobs::new(data_dir.join(BLOBS_DIR));
     move |message: &Message| {
         let mut parts = parts_from(&blobs, message);
@@ -54,7 +54,7 @@ pub fn parts_hook(
 pub fn remote_parts_hook(
     data_dir: &Path,
     remote: RemoteFs,
-) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync {
+) -> impl Fn(&Message) -> Vec<ContentPart> + Send + Sync + use<> {
     let blobs = h_agent_session::Blobs::new(data_dir.join(BLOBS_DIR));
     move |message: &Message| {
         let mut parts = parts_from(&blobs, message);

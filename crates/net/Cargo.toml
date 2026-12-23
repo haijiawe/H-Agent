@@ -10,3 +10,6 @@ license.workspace = true
 h-agent-core = { path = "../core" }
 rustls.workspace = true
 webpki-roots.workspace = true
+
+[lints]
+workspace = true

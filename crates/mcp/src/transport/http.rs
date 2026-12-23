@@ -428,7 +428,12 @@ pub(crate) fn dial_http(server: &Server, logger: &Arc<dyn Logger>) -> Result<Arc
         for anchor in webpki_roots::TLS_SERVER_ROOTS.iter() {
             roots.roots.push(anchor.clone());
         }
-        let config = ClientConfig::builder()
+        // Same intentional *ring* provider as crates/net/src/transport/tls.rs.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| Error::Config(format!("TLS setup: {e}")))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         Some(Arc::new(config))
@@ -1053,7 +1058,11 @@ mod tests {
             roots.roots.push(anchor.clone());
         }
         assert!(!roots.roots.is_empty());
-        let config = ClientConfig::builder()
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("ring provider supports the default TLS versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
         let name = ServerName::try_from("localhost".to_string()).expect("valid server name");

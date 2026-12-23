@@ -6,7 +6,7 @@
 ## 1. 项目名片
 
 - 项目：`H-Agent`，用途：Rust 写的本地优先 Agent 宿主（会话日志、模型、工具、沙箱、审批、Web 控制台、团队/子代理）。
-- 技术栈：Rust 2021 workspace（27 个产品 crate，L0–L3，MSVC + `--offline`）；React 19 + TypeScript + Vite（`web/`）；Tauri 2（`apps/desktop/`，独立 workspace）；Node 门禁脚本（`scripts/checks/`）。
+- 技术栈：Rust 2024 workspace（27 个产品 crate，L0–L3，MSVC + `--offline`）；React 19 + TypeScript + Vite（`web/`）；Tauri 3 alpha（`apps/desktop/`，独立 workspace，显式 `tauri-runtime-wry`）；Node 门禁脚本（`scripts/checks/`）。
 - 入口：CLI `crates/cli/src/main.rs` → `crates/cli/src/lib.rs::run`；HTTP `crates/server/src/http/routes.rs` + `crates/server/src/http/server.rs::handle_api`；工具装配 `crates/runtime/src/wiring/mod.rs`；Web `web/src/main.tsx`。
 - 常用命令（本机已跑过；仓库路径含中文，直接跑 cargo 前先设 ASCII `CARGO_TARGET_DIR`，如 `D:\Dev\cargo-target-cur`；`check.ps1` 自动设置）：
   - 依赖：离线使用已有 cargo 缓存与 `web/node_modules`；缓存被清或换机时先联网跑一次 `cargo fetch`（或 `make deps`），Windows 上 `cargo fetch --offline` 会尝试所有 target 而因 Unix-only 的 `nix` 报错，离线自检用 `cargo fetch --offline --target x86_64-pc-windows-msvc`。
@@ -26,7 +26,7 @@ crates/             L0–L3 产品 crate（权威：architecture.yaml；总览�
   session/ llm/ tool/ protocol/ agent/ store/ subagent/ goal/ schedule/ market/ plugin/ team/ run/ context/  L2 领域与运行时
   server/ runtime/ kernel/ cli/  L3 HTTP+WebSocket / 装配 / 门面 / h-agent 二进制
 web/                React 界面；wire 类型也在 web/src/api/core/protocol.ts
-apps/desktop/       Tauri 2 独立 workspace，不得被 import，不进 check.ps1
+apps/desktop/       Tauri 3 alpha 独立 workspace，不得被 import，不进 check.ps1
 tests/              语言中立判据；tests/conformance/cases/** 是只读契约语料
 docs/               contracts/ 冻结契约、decisions/ 设计取舍、manual/、guides/、records/、planning/ 等；入口 docs/README.md
 scripts/checks/     Node 门禁；scripts/sync.cjs 推送；check.ps1 / Makefile 总门禁

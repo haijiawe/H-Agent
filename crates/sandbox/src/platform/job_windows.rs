@@ -111,7 +111,7 @@ impl Limits {
 }
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> *mut c_void;
     fn SetInformationJobObject(
         job: *mut c_void,
@@ -139,7 +139,7 @@ extern "system" {
 }
 
 #[link(name = "ntdll")]
-extern "system" {
+unsafe extern "system" {
     fn NtResumeProcess(process: *mut c_void) -> i32;
 }
 

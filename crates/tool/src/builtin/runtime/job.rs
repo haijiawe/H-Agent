@@ -1092,16 +1092,19 @@ impl JobManager {
             rerun_of: rerun_of.map(str::to_string),
         };
         let mut persist_warning = None;
-        if let Ok(mut jobs) = self.jobs.lock() {
-            jobs.insert(id.clone(), record);
-            if let Some(job) = jobs.get(&id) {
-                persist_warning = JobManager::persist(job);
+        match self.jobs.lock() {
+            Ok(mut jobs) => {
+                jobs.insert(id.clone(), record);
+                if let Some(job) = jobs.get(&id) {
+                    persist_warning = JobManager::persist(job);
+                }
             }
-        } else {
-            return ToolResult::error(
-                "job_table_poisoned",
-                "job: the job table became unavailable; nothing was started",
-            );
+            _ => {
+                return ToolResult::error(
+                    "job_table_poisoned",
+                    "job: the job table became unavailable; nothing was started",
+                );
+            }
         }
 
         let manager = Arc::clone(self);

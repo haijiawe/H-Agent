@@ -73,7 +73,8 @@ impl AgentHome {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let old = std::env::var_os("H_AGENT_HOME");
-        std::env::set_var("H_AGENT_HOME", &dir.path);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("H_AGENT_HOME", &dir.path) };
         AgentHome { old, _lock: lock }
     }
 }
@@ -81,8 +82,10 @@ impl AgentHome {
 impl Drop for AgentHome {
     fn drop(&mut self) {
         match &self.old {
-            Some(value) => std::env::set_var("H_AGENT_HOME", value),
-            None => std::env::remove_var("H_AGENT_HOME"),
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            Some(value) => unsafe { std::env::set_var("H_AGENT_HOME", value) },
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            None => unsafe { std::env::remove_var("H_AGENT_HOME") },
         }
     }
 }
@@ -103,8 +106,10 @@ impl EnvVars {
             .collect();
         for (name, value) in pairs {
             match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                None => unsafe { std::env::remove_var(name) },
             }
         }
         EnvVars { saved, _lock: lock }
@@ -115,8 +120,10 @@ impl Drop for EnvVars {
     fn drop(&mut self) {
         for (name, value) in &self.saved {
             match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                None => unsafe { std::env::remove_var(name) },
             }
         }
     }

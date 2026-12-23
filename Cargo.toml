@@ -4,14 +4,20 @@
 # compile time. The layer map in architecture.yaml is a human promise; a crate
 # graph is a compiler-checked one. See docs/decisions/08-rust-port.md §2.
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/*", "tools/archcheck", "tools/bench", "tests/e2e", "tests/ws"]
 
 [workspace.package]
 version = "1.0.1"
-edition = "2021"
+edition = "2024"
 rust-version = "1.100.1"
 license = "PolyForm-Noncommercial-1.0.0"
+
+# Edition 2024 enables let-chains, so clippy now suggests collapsing the
+# existing nested `if let` / `if` blocks across the tree. Keep those blocks in
+# place for now: the edition upgrade should not turn into a repo-wide rewrite.
+[workspace.lints.clippy]
+collapsible_if = "allow"
 
 # The dependency budget. Every entry answers "why not the standard library".
 # Adding a line here is a decision; see docs/decisions/08-rust-port.md §3.
@@ -22,7 +28,7 @@ serde = { version = "1", features = ["derive"] }
 # Canonical re-encoding has to be byte-stable or golden files are a lie.
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 # 128 bits of entropy for event ids and tokens. std has no CSPRNG.
-getrandom = "0.3"
+getrandom = "0.4"
 # SHA-256 for the import id derivation; also the digest rustls already needs.
 ring = "0.17"
 # TLS because std has none, and native-tls would drag OpenSSL in on Linux.
@@ -33,14 +39,14 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 # The session index needs SQL with FTS5. bundled = one static SQLite, no
 # system dependency, reproducible on every target.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # fs_grep promises patterns. Writing a regex engine is not this project.
 regex = "1"
 # One call, on Windows only: `GetDiskFreeSpaceExW`, so `doctor` reports free
 # space without spawning PowerShell (~600 ms on this host, and unavailable when
 # policy blocks it). Already in the lock file as a `ring` dependency, so this
 # costs no new crate.
-windows-sys = { version = "0.52", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_Foundation",
     # doctor asks for free space (above); the terminal and the shell tool ask the

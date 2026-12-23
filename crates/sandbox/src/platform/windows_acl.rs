@@ -160,7 +160,7 @@ struct ProcessInformation {
 }
 
 #[link(name = "advapi32")]
-extern "system" {
+unsafe extern "system" {
     fn ConvertStringSidToSidW(text: *const u16, sid: *mut Sid) -> i32;
     fn ConvertSidToStringSidW(sid: Sid, text: *mut *mut u16) -> i32;
     fn GetNamedSecurityInfoW(
@@ -250,7 +250,7 @@ extern "system" {
 }
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     fn GetCurrentProcess() -> Handle;
     fn GetStdHandle(which: u32) -> Handle;
     fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
@@ -1516,8 +1516,10 @@ fn spawn(
         // `lpEnvironment` is null; DSH measured that an explicit block is rejected
         // by this API. Mutating the wrapper's own block is therefore the reliable
         // way to point the child at its private temp directory.
-        std::env::set_var("TEMP", scratch);
-        std::env::set_var("TMP", scratch);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("TEMP", scratch) };
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("TMP", scratch) };
     }
 
     let command_line = child_command_line(program, args, raw_cmd_line);
@@ -1600,7 +1602,8 @@ pub(crate) fn helper_code() -> Option<i32> {
             return Some(1);
         }
     };
-    std::env::remove_var(HELPER_ENV);
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var(HELPER_ENV) };
 
     let mut arguments = std::env::args_os().skip(1);
     let Some(program) = arguments.next() else {

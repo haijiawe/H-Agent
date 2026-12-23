@@ -47,7 +47,7 @@ cargo build -p h-agent-cli --offline
 node tests/browser/check.mjs
 ```
 
-它不用 Playwright/Puppeteer，也不加 npm 依赖：Node 22+ 自带 `WebSocket`（CI 的浏览器作业用 26.14.0），门禁自己启动真实 `h-agent web` 二进制，再用本机 Edge/Chrome 的 headless 模式通过 CDP 打开会话页。它断言的是浏览器自己的规则，而不是测试客户端替身：
+它不用 Playwright/Puppeteer，也不加 npm 依赖：Node 22+ 自带 `WebSocket`（CI 的浏览器作业用 26.15.1），门禁自己启动真实 `h-agent web` 二进制，再用本机 Edge/Chrome 的 headless 模式通过 CDP 打开会话页。它断言的是浏览器自己的规则，而不是测试客户端替身：
 
 1. `h_agent_token` cookie 存在，且是 `HttpOnly`、`SameSite=Strict`、`Path=/`；
 2. 会话 WebSocket 握手为 `101`，回显 `h-agent.v1` 子协议；

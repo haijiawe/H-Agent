@@ -746,11 +746,16 @@ describe('useWideLayout', () => {
   }
 
   it('answers narrow when the host has no matchMedia', () => {
-    // jsdom has no window.matchMedia, which is exactly the case the fallback
-    // exists for: an unknown viewport gets the screen that was tested.
-    const view = mount(<Probe />);
-    expect(view.container.textContent).toBe('narrow');
-    view.unmount();
+    // Simulate a host without window.matchMedia (an old embedded view):
+    // an unknown viewport gets the screen that was tested.
+    vi.stubGlobal('matchMedia', undefined);
+    try {
+      const view = mount(<Probe />);
+      expect(view.container.textContent).toBe('narrow');
+      view.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('follows a matchMedia answer when the host has one', () => {

@@ -23,3 +23,6 @@ serde_json.workspace = true
 # Features are pinned to the pure-Rust backend on purpose — `miniz_oxide` compiles
 # without a C toolchain, which is what keeps `--offline` builds on MSVC working.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[lints]
+workspace = true

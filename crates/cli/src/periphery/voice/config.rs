@@ -668,10 +668,8 @@ fn normalize_common(provider: &mut ProviderConfig) {
     provider.id = provider.id.trim().to_string();
     provider.kind = provider.kind.trim().to_string();
     provider.name = trim_option(provider.name.clone());
-    provider.base_url = trim_option(provider.base_url.clone()).map(|value| {
-        let trimmed = value.trim_end_matches('/').to_string();
-        trimmed
-    });
+    provider.base_url =
+        trim_option(provider.base_url.clone()).map(|value| value.trim_end_matches('/').to_string());
     provider.model = trim_option(provider.model.clone());
     provider.api_key = trim_option(provider.api_key.clone());
     provider.api_key_env = trim_option(provider.api_key_env.clone());

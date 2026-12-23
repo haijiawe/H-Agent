@@ -1317,7 +1317,12 @@ fn https_head(
 ) -> Result<u16, HeadError> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
+    // Same intentional *ring* provider as crates/net/src/transport/tls.rs.
+    #[allow(deprecated)]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| HeadError::Build(e.to_string()))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name = rustls_pki_types::ServerName::try_from(parts.host.clone())

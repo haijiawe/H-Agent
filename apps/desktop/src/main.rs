@@ -48,6 +48,10 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// its own spelling of the rest.
 const READY_PREFIX: &str = "h-agent web: open ";
 
+/// When stderr is a pipe, `h-agent web` keeps the token out of the log and
+/// prints the path to a 0600 file holding the URL instead.
+const READY_FILE_PREFIX: &str = "h-agent web: open-url-file ";
+
 /// Holds the server child so it can be stopped when the window closes.
 struct ServerProcess(Mutex<Option<Child>>);
 
@@ -70,6 +74,7 @@ fn take_child(state: &ServerProcess) -> Option<Child> {
 
 fn main() {
     tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
         .manage(ServerProcess(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle().clone();
@@ -97,7 +102,11 @@ fn main() {
                         return;
                     }
                 };
-                eprintln!("h-agent-desktop: serving {target}");
+                let mut logged = target.clone();
+                if logged.query_pairs().any(|(key, _)| key == "token") {
+                    logged.set_query(Some("token=redacted"));
+                }
+                eprintln!("h-agent-desktop: serving {logged}");
                 show(&handle, target);
             });
             Ok(())
@@ -220,12 +229,8 @@ fn wait_for_url(lines: &Receiver<String>) -> Result<String, String> {
         }
         match lines.recv_timeout(left) {
             Ok(line) => {
-                if let Some(url) = line.strip_prefix(READY_PREFIX) {
-                    let url = url.trim();
-                    if url.is_empty() {
-                        return Err("the server printed an empty URL".to_string());
-                    }
-                    return Ok(url.to_string());
+                if let Some(result) = ready_url_from_line(&line) {
+                    return result;
                 }
                 // Kept for the failure message: a server that refuses to start
                 // prints why on the same stream, and that sentence is the whole
@@ -247,6 +252,37 @@ fn wait_for_url(lines: &Receiver<String>) -> Result<String, String> {
             }
         }
     }
+}
+
+/// Read the URL from either credential handoff the server can emit.
+///
+/// `open <url>` is used on an interactive terminal; a piped stderr gets
+/// `open-url-file <path>` so the bearer token never lands in a captured log.
+fn ready_url_from_line(line: &str) -> Option<Result<String, String>> {
+    if let Some(url) = line.strip_prefix(READY_PREFIX) {
+        let url = url.trim();
+        return Some(if url.is_empty() {
+            Err("the server printed an empty URL".to_string())
+        } else {
+            Ok(url.to_string())
+        });
+    }
+    let path = line.strip_prefix(READY_FILE_PREFIX)?.trim();
+    if path.is_empty() {
+        return Some(Err("the server printed an empty URL file path".to_string()));
+    }
+    Some(
+        std::fs::read_to_string(path)
+            .map(|url| url.trim().to_string())
+            .map_err(|error| format!("could not read the server URL file {path}: {error}"))
+            .and_then(|url| {
+                if url.is_empty() {
+                    Err(format!("the server URL file {path} is empty"))
+                } else {
+                    Ok(url)
+                }
+            }),
+    )
 }
 
 /// Where the H-Agent binary is.

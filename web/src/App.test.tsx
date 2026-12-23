@@ -1,8 +1,9 @@
 // Smoke test of the whole tree: the app mounts, reads the hash route, and
 // renders the sidebar, the new-session page, a session screen and the settings
-// page without a runtime error. jsdom has no layout and no matchMedia, so the
-// transcript renders an empty window and the right dock is absent; the point
-// here is wiring, not geometry (geometry lives in Transcript/AppFrame tests).
+// page without a runtime error. These tests simulate a host without
+// matchMedia, so the transcript renders an empty window and the right dock is
+// absent; the point here is wiring, not geometry (geometry lives in
+// Transcript/AppFrame tests).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { interact, mount, waitFor } from './test/render';
@@ -44,6 +45,9 @@ function pack(slug: string, name: string, dock: string) {
 
 beforeEach(() => {
   window.location.hash = '';
+  // jsdom 31.3+ implements matchMedia; this suite exercises the narrow-host
+  // fallback, so opt out explicitly instead of relying on the old absence.
+  vi.stubGlobal('matchMedia', undefined);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -126,7 +130,7 @@ describe('App', () => {
     // This log records no workbench, so the picker says so. Guessing general
     // here would put a pack name on a session that never ran under one.
     expect(text).toContain('未记录');
-    // jsdom has no matchMedia, so useWideLayout answers false: the dock is a
+    // Without matchMedia, useWideLayout answers false: the dock is a
     // slide-over and is not mounted until the reader opens it.
     expect(view.container.querySelector('[data-testid="session-header-title"]')?.textContent).toBe('未命名会话');
     expect(view.container.querySelectorAll('[data-testid="session-right-toggle"]')).toHaveLength(1);

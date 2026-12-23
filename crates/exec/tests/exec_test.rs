@@ -274,7 +274,8 @@ fn working_directory_is_respected() {
 
 #[test]
 fn default_env_is_the_minimal_whitelist() {
-    std::env::set_var("H_AGENT_EXEC_LEAK_DEFAULT", "1");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_EXEC_LEAK_DEFAULT", "1") };
     let result = Pipe.run(helper("printenv")).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(output.contains("PATH="), "PATH missing:\n{output}");
@@ -286,7 +287,8 @@ fn default_env_is_the_minimal_whitelist() {
 
 #[test]
 fn empty_env_is_loader_minimum_only() {
-    std::env::set_var("H_AGENT_EXEC_LEAK_EMPTY", "1");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_EXEC_LEAK_EMPTY", "1") };
     let result = Pipe.run(helper("printenv").env(Vec::new())).unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
     assert!(
@@ -301,7 +303,8 @@ fn empty_env_is_loader_minimum_only() {
 
 #[test]
 fn explicit_env_is_exactly_that() {
-    std::env::set_var("H_AGENT_EXEC_LEAK_EXPLICIT", "1");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_EXEC_LEAK_EXPLICIT", "1") };
     let result = Pipe
         .run(helper("printenv").env(vec!["H_AGENT_ONLY=42".to_string()]))
         .unwrap();
@@ -322,7 +325,8 @@ fn explicit_env_is_exactly_that() {
 
 #[test]
 fn env_inherit_is_the_only_opt_in() {
-    std::env::set_var("H_AGENT_EXEC_LEAK_INHERIT", "1");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("H_AGENT_EXEC_LEAK_INHERIT", "1") };
     let result = Pipe
         .run(helper("printenv").env(vec![ENV_INHERIT.to_string(), "H_AGENT_ONLY=7".to_string()]))
         .unwrap();

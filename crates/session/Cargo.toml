@@ -11,3 +11,6 @@ rusqlite.workspace = true
 h-agent-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

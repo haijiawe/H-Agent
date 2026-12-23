@@ -16,4 +16,7 @@ ring.workspace = true
 
 # base64 is a shared codec now (`core::codec`), not a phone-pairing detail: the
 # server and llm both had hand-written copies that drifted on padding.
-base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+
+[lints]
+workspace = true

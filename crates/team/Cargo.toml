@@ -12,3 +12,6 @@ h-agent-exec = { path = "../exec" }
 h-agent-run = { path = "../run" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true
