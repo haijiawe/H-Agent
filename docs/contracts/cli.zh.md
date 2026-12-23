@@ -2198,7 +2198,14 @@ stdout 只输出协议帧，诊断信息写到 stderr。
 - **方法**：`initialize`、`ping`、`session/new`（`workspace?`、`model?`、`mode?`、
   `system?`、`sessionId?`）、`session/resume`（`sessionId`）、`session/list`、
   `session/prompt`（`sessionId`、`text`、`system?`）、`session/cancel`
-  （`sessionId`）、`session/close`（`sessionId`）、`shutdown`。
+  （`sessionId`）、`session/close`（`sessionId`）、`editor/context`（`sessionId`、
+  `file?`、`languageId?`、`selection?`）、`workspace/changes`（`sessionId`）、
+  `workspace/diff`（`sessionId`、`path`）、`shutdown`。
+- **编辑器桥接**：`editor/context` 在会话上保存当前工作区相对路径、可选语言与 0 基
+  选区，之后的 `session/prompt` 会附带有界的 `<editor_context>` 上下文块（`file`
+  缺失、`null` 或空串即清除）。`workspace/changes` 与 `workspace/diff` 复用 HTTP
+  工作区路由同一套 git 改动列表与 unified diff，因此各类编辑器插件只需实现这套统一
+  协议，不需要按 IDE 维护重复适配器。
 - **回合流程**：`session/prompt` 立即返回 `{accepted, queued}`；回合通过
   `session/turnStarted`、`session/event`、`session/delta` 与 `session/turnFinished`
   （`ok`、`stopReason`、可选 `finalAnswer`/`error`）通知回报。回合进行中再次发送的

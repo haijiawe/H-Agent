@@ -4,7 +4,8 @@
 //! nothing but protocol frames; diagnostics go to stderr. The server exposes
 //! the resident agent over sessions: `initialize`, `session/new`,
 //! `session/resume`, `session/list`, `session/prompt`, `session/cancel`,
-//! `session/close`, `ping`, and `shutdown`.
+//! `session/close`, `editor/context`, `workspace/changes`, `workspace/diff`,
+//! `ping`, and `shutdown`.
 //!
 //! `session/prompt` is accepted immediately (`accepted`, `queued`) and the turn
 //! reports through `session/turnStarted`, `session/event`, `session/delta` and
@@ -15,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,11 @@ methods:
   session/prompt    params: {sessionId, text, system?}; returns {accepted, queued}
   session/cancel    params: {sessionId}; cancels the running turn
   session/close     params: {sessionId}; closes the session and its runtime
+  editor/context    params: {sessionId, file?, languageId?, selection?};
+                    stores the active editor context (null/empty file clears);
+                    attached to every later session/prompt on that session
+  workspace/changes params: {sessionId}; lists git changes in the workspace
+  workspace/diff    params: {sessionId, path}; returns one file's unified diff
   shutdown          cancel all sessions and stop the server
 
 notifications (server -> client):
@@ -67,6 +73,8 @@ exit codes: 0 ok, 1 failure, 2 usage
 ";
 
 const PROTOCOL_VERSION: &str = "1";
+const EDITOR_SELECTION_LIMIT: usize = 16 * 1024;
+const EDITOR_LANGUAGE_LIMIT: usize = 64;
 const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
@@ -273,6 +281,23 @@ struct Session {
     shared: Arc<SessionShared>,
     sender: Sender<WorkerMessage>,
     join: Mutex<Option<JoinHandle<()>>>,
+    editor_context: Mutex<Option<EditorContext>>,
+}
+
+#[derive(Clone)]
+struct EditorContext {
+    file: String,
+    language: Option<String>,
+    selection: Option<EditorSelection>,
+}
+
+#[derive(Clone)]
+struct EditorSelection {
+    start_line: u64,
+    start_character: u64,
+    end_line: u64,
+    end_character: u64,
+    text: String,
 }
 
 struct SessionShared {
@@ -408,6 +433,8 @@ impl Server {
                             "queue": true,
                             "tools": true,
                             "resume": true,
+                            "editorContext": true,
+                            "workspaceDiff": true,
                         },
                         "defaults": {
                             "workspace": self.options.workspace.to_string_lossy(),
@@ -481,6 +508,36 @@ impl Server {
                 }
             },
             "session/close" => match self.session_close(&params) {
+                Ok(result) => {
+                    self.respond(id, result);
+                    false
+                }
+                Err(error) => {
+                    self.respond_error(id, error);
+                    false
+                }
+            },
+            "editor/context" => match self.editor_context(&params) {
+                Ok(result) => {
+                    self.respond(id, result);
+                    false
+                }
+                Err(error) => {
+                    self.respond_error(id, error);
+                    false
+                }
+            },
+            "workspace/changes" => match self.workspace_changes(&params) {
+                Ok(result) => {
+                    self.respond(id, result);
+                    false
+                }
+                Err(error) => {
+                    self.respond_error(id, error);
+                    false
+                }
+            },
+            "workspace/diff" => match self.workspace_diff(&params) {
                 Ok(result) => {
                     self.respond(id, result);
                     false
@@ -668,6 +725,7 @@ impl Server {
             shared,
             sender,
             join: Mutex::new(Some(join)),
+            editor_context: Mutex::new(None),
         });
         self.sessions.insert(session_id.to_string(), session);
         Ok(json!({
@@ -704,11 +762,16 @@ impl Server {
             .and_then(Value::as_str)
             .map(ToOwned::to_owned);
         let queued = session.shared.busy.load(Ordering::Acquire);
+        let context = session
+            .editor_context
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or(None);
         session
             .sender
             .send(WorkerMessage::Prompt {
                 request_id: request_id.clone(),
-                text: text.to_string(),
+                text: compose_prompt(text, context.as_ref()),
                 system,
             })
             .map_err(|_| RpcError::new(-32000, format!("session {:?} is closed", session.id)))?;
@@ -716,6 +779,97 @@ impl Server {
             "accepted": true,
             "queued": queued,
             "sessionId": session.id,
+        }))
+    }
+
+    fn editor_context(&self, params: &Value) -> Result<Value, RpcError> {
+        let session = self.lookup(params)?;
+        let raw_file = match params.get("file") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) if raw.trim().is_empty() => None,
+            Some(Value::String(raw)) => Some(raw.as_str()),
+            Some(_) => {
+                return Err(rpc_invalid_params(
+                    "editor/context file must be a string or null",
+                ))
+            }
+        };
+        let Some(raw_file) = raw_file else {
+            match session.editor_context.lock() {
+                Ok(mut guard) => *guard = None,
+                Err(poisoned) => *poisoned.into_inner() = None,
+            }
+            return Ok(json!({"sessionId": session.id, "cleared": true}));
+        };
+        let file = normalize_editor_file(&session.workspace, raw_file)?;
+        let language = params
+            .get("languageId")
+            .or_else(|| params.get("language"))
+            .and_then(Value::as_str)
+            .map(|raw| {
+                raw.chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(EDITOR_LANGUAGE_LIMIT)
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .filter(|value| !value.is_empty());
+        let selection = match params.get("selection") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(parse_editor_selection(value)?),
+        };
+        let context = EditorContext {
+            file: file.clone(),
+            language: language.clone(),
+            selection,
+        };
+        match session.editor_context.lock() {
+            Ok(mut guard) => *guard = Some(context),
+            Err(poisoned) => *poisoned.into_inner() = Some(context),
+        }
+        Ok(json!({
+            "sessionId": session.id,
+            "cleared": false,
+            "file": file,
+            "languageId": language,
+        }))
+    }
+
+    fn workspace_changes(&self, params: &Value) -> Result<Value, RpcError> {
+        let session = self.lookup(params)?;
+        let changes = h_agent_server::workspace_route::list_diff(&session.workspace)
+            .map_err(problem_to_rpc)?;
+        let changes: Vec<Value> = changes
+            .into_iter()
+            .map(|change| {
+                json!({
+                    "path": change.path,
+                    "status": change.status,
+                    "additions": change.additions,
+                    "deletions": change.deletions,
+                })
+            })
+            .collect();
+        Ok(json!({"sessionId": session.id, "changes": changes}))
+    }
+
+    fn workspace_diff(&self, params: &Value) -> Result<Value, RpcError> {
+        let session = self.lookup(params)?;
+        let path = params
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| rpc_invalid_params("workspace/diff requires non-empty path"))?;
+        let diff = h_agent_server::workspace_route::diff_for(&session.workspace, path)
+            .map_err(problem_to_rpc)?;
+        Ok(json!({
+            "sessionId": session.id,
+            "path": diff.path,
+            "status": diff.status,
+            "text": diff.text,
+            "truncated": diff.truncated,
         }))
     }
 
@@ -826,6 +980,135 @@ fn run_worker(
         }
     }
     host.close();
+}
+
+fn normalize_editor_file(workspace: &str, raw: &str) -> Result<String, RpcError> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return Err(rpc_invalid_params(
+            "editor/context file must be a non-empty path without control characters",
+        ));
+    }
+    let relative = if Path::new(raw).is_absolute() {
+        let root = std::fs::canonicalize(workspace)
+            .map_err(|error| RpcError::new(-32000, format!("workspace: {error}")))?;
+        let absolute = std::fs::canonicalize(raw).map_err(|_| {
+            rpc_invalid_params("editor/context file must be inside the session workspace")
+        })?;
+        let relative = absolute.strip_prefix(&root).map_err(|_| {
+            rpc_invalid_params("editor/context file must be inside the session workspace")
+        })?;
+        relative.to_string_lossy().replace('\\', "/")
+    } else {
+        raw.to_string()
+    };
+    let parts = h_agent_server::workspace_route::components(&relative).map_err(problem_to_rpc)?;
+    if parts.is_empty() {
+        return Err(rpc_invalid_params("editor/context file must name a file"));
+    }
+    Ok(parts.join("/"))
+}
+
+fn parse_editor_selection(value: &Value) -> Result<EditorSelection, RpcError> {
+    if !value.is_object() {
+        return Err(rpc_invalid_params(
+            "editor/context selection must be an object",
+        ));
+    }
+    let point = |edge: &str, field: &str| -> Result<u64, RpcError> {
+        value
+            .get(edge)
+            .and_then(|point| point.get(field))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                rpc_invalid_params(format!(
+                    "editor/context selection.{edge}.{field} must be a non-negative integer"
+                ))
+            })
+    };
+    let start_line = point("start", "line")?;
+    let start_character = point("start", "character")?;
+    let end_line = point("end", "line")?;
+    let end_character = point("end", "character")?;
+    if (end_line, end_character) < (start_line, start_character) {
+        return Err(rpc_invalid_params(
+            "editor/context selection end must not precede start",
+        ));
+    }
+    let text = match value.get("text") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => truncate_selection_text(text),
+        Some(_) => {
+            return Err(rpc_invalid_params(
+                "editor/context selection.text must be a string",
+            ))
+        }
+    };
+    Ok(EditorSelection {
+        start_line,
+        start_character,
+        end_line,
+        end_character,
+        text,
+    })
+}
+
+fn truncate_selection_text(text: &str) -> String {
+    if text.len() <= EDITOR_SELECTION_LIMIT {
+        return text.to_string();
+    }
+    let mut end = EDITOR_SELECTION_LIMIT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n...[selection truncated]", &text[..end])
+}
+
+fn escape_context_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn compose_prompt(text: &str, context: Option<&EditorContext>) -> String {
+    let Some(context) = context else {
+        return text.to_string();
+    };
+    let mut prompt = String::new();
+    prompt.push_str("<editor_context>\n");
+    prompt.push_str(&format!("file: {}\n", context.file));
+    if let Some(language) = &context.language {
+        prompt.push_str(&format!("language: {language}\n"));
+    }
+    if let Some(selection) = &context.selection {
+        prompt.push_str(&format!(
+            "selection: {}:{}-{}:{} (0-based line:character)\n",
+            selection.start_line,
+            selection.start_character,
+            selection.end_line,
+            selection.end_character
+        ));
+        if !selection.text.is_empty() {
+            prompt.push_str("<selected_text>\n");
+            prompt.push_str(&escape_context_text(&selection.text));
+            prompt.push_str("\n</selected_text>\n");
+        }
+    }
+    prompt.push_str("</editor_context>\n\n");
+    prompt.push_str(text);
+    prompt
+}
+
+fn problem_to_rpc(problem: h_agent_server::workspace_route::Problem) -> RpcError {
+    use h_agent_server::workspace_route::Problem;
+    match problem {
+        Problem::BadPath => {
+            rpc_invalid_params("path must be relative to the workspace and must not contain '..'")
+        }
+        Problem::NotFound => RpcError::new(404, "no such file or directory"),
+        Problem::NoRepository => RpcError::new(409, "workspace is not a git repository"),
+        other => RpcError::new(-32000, format!("workspace: {other:?}")),
+    }
 }
 
 fn finish_payload(
@@ -978,7 +1261,7 @@ fn build_host(
 mod tests {
     use super::*;
     use h_agent_core::Result as CoreResult;
-    use h_agent_llm::{Delta, Request, Stream};
+    use h_agent_llm::{Delta, Request, Role, Stream};
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
 
@@ -1020,6 +1303,15 @@ mod tests {
     }
 
     fn test_options(dir: &Path) -> ServerOptions {
+        test_options_with_provider(
+            dir,
+            Arc::new(CountingProvider {
+                calls: AtomicUsize::new(0),
+            }),
+        )
+    }
+
+    fn test_options_with_provider(dir: &Path, provider: Arc<dyn Provider>) -> ServerOptions {
         let mut cfg = Config::defaults();
         cfg.skills.roots.clear();
         cfg.workbench.roots.clear();
@@ -1030,10 +1322,32 @@ mod tests {
             workspace: dir.to_path_buf(),
             model: "test-model".into(),
             mode: "read-only".into(),
-            provider: Arc::new(CountingProvider {
-                calls: AtomicUsize::new(0),
-            }),
+            provider,
             provider_label: "test".into(),
+        }
+    }
+
+    struct RecordingProvider {
+        user_messages: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Provider for RecordingProvider {
+        fn stream(&self, request: &Request) -> CoreResult<Box<dyn Stream>> {
+            if let Some(message) = request
+                .messages
+                .iter()
+                .rev()
+                .find(|message| matches!(message.role, Role::User))
+            {
+                self.user_messages
+                    .lock()
+                    .expect("messages")
+                    .push(message.content.clone());
+            }
+            Ok(Box::new(OneShotStream {
+                text: "ok".into(),
+                delivered: false,
+            }))
         }
     }
 
@@ -1169,6 +1483,173 @@ mod tests {
         let closed = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(3)))
             .expect("session/close response");
         assert_eq!(closed["result"]["closed"], json!(true));
+        server.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_context_is_attached_to_prompts_and_validated() {
+        let dir = std::env::temp_dir().join(format!("h-agent-sdk-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").expect("file");
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(RecordingProvider {
+            user_messages: Arc::clone(&messages),
+        });
+        let (writer, buffer) = buffer_writer();
+        let mut server = Server::new(writer, test_options_with_provider(&dir, provider));
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"sdk-test-editor"}})
+                .to_string(),
+        );
+        assert!(
+            wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(1)))
+                .and_then(|frame| frame.get("result").cloned())
+                .is_some()
+        );
+
+        server.handle_line(
+            &json!({
+                "jsonrpc":"2.0","id":2,"method":"editor/context",
+                "params":{
+                    "sessionId":"sdk-test-editor",
+                    "file":"src\\main.rs",
+                    "languageId":"rust",
+                    "selection":{
+                        "start":{"line":0,"character":0},
+                        "end":{"line":0,"character":10},
+                        "text":"<b>&</b>"
+                    }
+                }
+            })
+            .to_string(),
+        );
+        let saved = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(2)))
+            .expect("editor/context response");
+        assert_eq!(saved["result"]["cleared"], json!(false), "{saved:?}");
+        assert_eq!(saved["result"]["file"], json!("src/main.rs"), "{saved:?}");
+
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"sdk-test-editor","text":"explain this"}})
+                .to_string(),
+        );
+        let finished = wait_for_frame(&buffer, |frame| {
+            frame.get("method") == Some(&json!("session/turnFinished"))
+        })
+        .expect("turnFinished notification");
+        assert_eq!(finished["params"]["ok"], json!(true), "{finished:?}");
+        {
+            let recorded = messages.lock().expect("messages");
+            assert_eq!(recorded.len(), 1, "{recorded:?}");
+            assert!(recorded[0].contains("<editor_context>"), "{recorded:?}");
+            assert!(recorded[0].contains("file: src/main.rs"), "{recorded:?}");
+            assert!(recorded[0].contains("language: rust"), "{recorded:?}");
+            assert!(
+                recorded[0].contains("selection: 0:0-0:10 (0-based line:character)"),
+                "{recorded:?}"
+            );
+            assert!(
+                recorded[0].contains("&lt;b&gt;&amp;&lt;/b&gt;"),
+                "{recorded:?}"
+            );
+            assert!(recorded[0].ends_with("explain this"), "{recorded:?}");
+        }
+
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":4,"method":"editor/context","params":{"sessionId":"sdk-test-editor","file":"../escape"}})
+                .to_string(),
+        );
+        let rejected = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(4)))
+            .expect("rejected editor/context response");
+        assert_eq!(rejected["error"]["code"], json!(-32602), "{rejected:?}");
+
+        let absolute = std::fs::canonicalize(dir.join("src/main.rs")).expect("canonical file");
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":5,"method":"editor/context","params":{"sessionId":"sdk-test-editor","file":absolute}})
+                .to_string(),
+        );
+        let absolute_saved = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(5)))
+            .expect("absolute editor/context response");
+        assert_eq!(
+            absolute_saved["result"]["file"],
+            json!("src/main.rs"),
+            "{absolute_saved:?}"
+        );
+
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":6,"method":"editor/context","params":{"sessionId":"sdk-test-editor","file":null}})
+                .to_string(),
+        );
+        let cleared = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(6)))
+            .expect("clear editor/context response");
+        assert_eq!(cleared["result"]["cleared"], json!(true), "{cleared:?}");
+
+        server.close_all();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn workspace_methods_report_changes_and_unified_diff() {
+        let dir = std::env::temp_dir().join(format!("h-agent-sdk-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        run_git(&dir, &["init", "-q"]);
+        run_git(&dir, &["config", "user.email", "test@example.com"]);
+        run_git(&dir, &["config", "user.name", "Test"]);
+        run_git(&dir, &["config", "core.autocrlf", "false"]);
+        std::fs::write(dir.join("note.txt"), "one\n").expect("write");
+        run_git(&dir, &["add", "note.txt"]);
+        run_git(&dir, &["commit", "-q", "-m", "init"]);
+        std::fs::write(dir.join("note.txt"), "one\ntwo\n").expect("rewrite");
+
+        let (writer, buffer) = buffer_writer();
+        let mut server = Server::new(writer, test_options(&dir));
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"sessionId":"sdk-test-diff"}})
+                .to_string(),
+        );
+        assert!(
+            wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(1)))
+                .and_then(|frame| frame.get("result").cloned())
+                .is_some()
+        );
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":2,"method":"workspace/changes","params":{"sessionId":"sdk-test-diff"}})
+                .to_string(),
+        );
+        let changes = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(2)))
+            .expect("workspace/changes response");
+        let rows = changes["result"]["changes"].as_array().expect("changes");
+        let row = rows
+            .iter()
+            .find(|row| row.get("path") == Some(&json!("note.txt")))
+            .expect("note.txt row");
+        assert_eq!(row["additions"], json!(1), "{changes:?}");
+
+        server.handle_line(
+            &json!({"jsonrpc":"2.0","id":3,"method":"workspace/diff","params":{"sessionId":"sdk-test-diff","path":"note.txt"}})
+                .to_string(),
+        );
+        let diff = wait_for_frame(&buffer, |frame| frame.get("id") == Some(&json!(3)))
+            .expect("workspace/diff response");
+        assert_eq!(diff["result"]["path"], json!("note.txt"), "{diff:?}");
+        let text = diff["result"]["text"].as_str().unwrap_or_default();
+        assert!(text.contains("+two"), "{diff:?}");
+
         server.close_all();
         let _ = std::fs::remove_dir_all(&dir);
     }

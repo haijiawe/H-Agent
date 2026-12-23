@@ -2641,7 +2641,16 @@ diagnostics go to stderr.
 - **Methods**: `initialize`, `ping`, `session/new` (`workspace?`, `model?`,
   `mode?`, `system?`, `sessionId?`), `session/resume` (`sessionId`), `session/list`,
   `session/prompt` (`sessionId`, `text`, `system?`), `session/cancel`
-  (`sessionId`), `session/close` (`sessionId`), `shutdown`.
+  (`sessionId`), `session/close` (`sessionId`), `editor/context` (`sessionId`,
+  `file?`, `languageId?`, `selection?`), `workspace/changes` (`sessionId`),
+  `workspace/diff` (`sessionId`, `path`), `shutdown`.
+- **Editor bridge**: `editor/context` stores the active workspace-relative file,
+  optional language id and 0-based selection on the session; later
+  `session/prompt` calls attach it as a bounded `<editor_context>` block (a
+  missing, `null` or empty `file` clears it). `workspace/changes` and
+  `workspace/diff` return the same git-backed change list and unified diff as
+  the HTTP workspace routes, so any editor integration speaks one protocol
+  instead of maintaining a per-IDE adapter.
 - **Turn flow**: `session/prompt` returns `{accepted, queued}` immediately; the
   turn reports through `session/turnStarted`, `session/event`, `session/delta`
   and `session/turnFinished` (`ok`, `stopReason`, optional `finalAnswer`/`error`)
