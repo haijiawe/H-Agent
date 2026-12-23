@@ -2252,6 +2252,11 @@ fn imported_dsh_client_ui_bridges_remote_host_options_and_class_plugins() {
         eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
         return;
     }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    if !repo.join("web/node_modules/react/package.json").is_file() {
+        eprintln!("SKIPPED: web/node_modules/react is not installed");
+        return;
+    }
     let root = scratch("dsh-client-bridge");
     let bridge_source = root.join("bridge-source");
     write(
@@ -2556,7 +2561,6 @@ for (const dispose of effects) dispose();
 console.log('ok');
 "#,
     );
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let output = Command::new("node")
         .arg(&probe)
         .arg(&bridge_dir)

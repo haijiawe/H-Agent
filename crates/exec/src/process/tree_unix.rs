@@ -7,7 +7,7 @@
 
 use std::os::unix::process::CommandExt;
 
-extern "C" {
+unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
 }
 

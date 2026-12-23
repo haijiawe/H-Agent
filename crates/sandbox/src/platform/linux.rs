@@ -873,7 +873,7 @@ const ACCESS_FS_TRUNCATE: u64 = 0x4000;
 const ACCESS_NET_BIND_TCP: u64 = 0x1;
 const ACCESS_NET_CONNECT_TCP: u64 = 0x2;
 
-extern "C" {
+unsafe extern "C" {
     fn syscall(number: c_long, ...) -> c_long;
     fn prctl(option: c_int, ...) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
