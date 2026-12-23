@@ -2809,7 +2809,8 @@ commands:
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
                        DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
-                       Cline, Copilot, VS Code extension/.vsix, JetBrains,
+                       Cline, Copilot, Qwen Code, Kimi Code, Kiro, Goose,
+                       OpenHands, VS Code extension/.vsix, JetBrains,
                        Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
@@ -2982,8 +2983,13 @@ adapters, `remote.$host.isLoopback` reports the local connection, `modules.entri
 | JetBrains (`META-INF/plugin.xml`, `plugin.xml` or `src/main/resources/META-INF/plugin.xml`) | extracts plugin `id`/`name`/`version`/`vendor`/`description` and an `<action>` index into generated reference context; `partial: true`, JVM bytecode and IDE actions cannot execute in the Node adapter |
 | Dify (`app.yml`/`workflow.yml` YAML or a directory containing one) | recognizes `kind: app` or `app`+`workflow` documents, extracts app `name`/`description`/`mode`, the `workflow.graph.nodes` outline and prompt keys such as `prompt`/`prompt_template`/`system_prompt`, and generates an H-Agent skill carrying those instructions; `partial: true`, the Dify runtime, knowledge bases, tools and credentials are not migrated |
 | Coze (`bot.json`/`workflow.json` JSON or a directory) | recognizes `bot_id`/`prompt_info` exports or documents with `nodes`, extracts bot prompts and the node outline (including `llmParam` rows with `key: prompt`), and generates a skill; `partial: true`, the Coze runtime, plugins and credentials are not migrated |
+| Qwen Code extension (`qwen-extension.json`, same shape as Gemini CLI extensions) | imports `contextFileName`/`QWEN.md`/`AGENTS.md` context, `commands`, `skills`, `agents`, `mcpServers`, hooks and `excludeTools` filters |
+| Kimi Code plugin (`kimi.plugin.json` or `.kimi-plugin/plugin.json`) | imports `skills` (including a root `SKILL.md`), `commands`, `agents`, `mcpServers`, hooks, and merges `systemPrompt`/`systemPromptPath` into context; `partial: true`, Python tools and host APIs are not migrated |
+| Kiro custom agent (`.kiro/agents/*.json`, `.kiro/steering`, `.kiro/skills`, `.kiro/hooks`, `.kiro/settings/mcp.json`) | agent JSON becomes native experts and skills (keeping description, resources, welcomeMessage and MCP names); steering merges into rule context; skills, hooks and MCP import; `partial: true`, Kiro host UI/permission semantics are not migrated |
+| Goose recipe (`recipe.yaml`/`.yaml`/`.json` or a `.goose/recipes` directory) | recipe title, description, instructions, prompt, activities, parameters and sub-recipes become an H-Agent skill; stdio/HTTP extensions become MCP servers while builtin extensions are skipped with a warning; `.goosehints` joins context |
+| OpenHands (`.openhands/microagents`, `.openhands/skills`, `.openhands/agents`, `.openhands/{mcp,hooks}.json`, `AGENTS.md`) | microagents become skills (keeping trigger notes), and standard skills/agents/MCP/hooks/context import; `setup.sh` is not executed automatically and emits a warning |
 
-`plugin import <path>` also accepts a single `.yml`/`.yaml`/`.json` file (the common shape of Dify/Coze exports), staging it in a temporary directory before applying the formats above.
+`plugin import <path>` also accepts a single `.yml`/`.yaml`/`.json` file (Dify/Coze exports, Goose recipes or Kiro agent JSON), staging it in a temporary directory before applying the formats above.
 
 Install layout: the plugin directory goes under `<pluginRoot>/<name>/`
 (non-native layouts receive a generated `plugin.json` with a Node adapter and

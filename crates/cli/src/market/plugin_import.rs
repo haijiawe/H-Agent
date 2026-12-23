@@ -329,6 +329,11 @@ enum SourceKind {
     RooCode,
     Cline,
     Copilot,
+    QwenCode,
+    KimiCode,
+    Kiro,
+    Goose,
+    OpenHands,
     Vscode,
     JetBrains,
     Dify,
@@ -351,6 +356,11 @@ impl SourceKind {
             SourceKind::RooCode => "roo-code",
             SourceKind::Cline => "cline",
             SourceKind::Copilot => "copilot",
+            SourceKind::QwenCode => "qwen-code",
+            SourceKind::KimiCode => "kimi-code",
+            SourceKind::Kiro => "kiro",
+            SourceKind::Goose => "goose",
+            SourceKind::OpenHands => "openhands",
             SourceKind::Vscode => "vscode",
             SourceKind::JetBrains => "jetbrains",
             SourceKind::Dify => "dify",
@@ -3161,11 +3171,20 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     }
 
     let gemini = read_json_file(&source.join("gemini-extension.json"))?;
+    let qwen_manifest = read_json_file(&source.join("qwen-extension.json"))?;
     let claude_manifest = read_json_file(&source.join(".claude-plugin").join("plugin.json"))?;
     let codex_manifest = read_json_file(&source.join(".codex-plugin").join("plugin.json"))?;
     let cursor_manifest = read_json_file(&source.join(".cursor-plugin").join("plugin.json"))?;
     let copilot_manifest =
         read_json_file(&source.join(".github").join("plugin").join("plugin.json"))?;
+    let kimi_manifest = read_json_file(&source.join("kimi.plugin.json"))?.or(read_json_file(
+        &source.join(".kimi-plugin").join("plugin.json"),
+    )?);
+    let goose_document = find_goose_document(source);
+    let kiro_agent_document = find_kiro_agent_document(source);
+    let kiro_owned = kiro_source_manifest(source);
+    let goose_owned = goose_source_manifest(source, goose_document.as_ref());
+    let openhands_owned = openhands_source_manifest(source);
     let package_json = read_json_file(&source.join("package.json"))?;
     let opencode_config = read_jsonc_file(&source.join("opencode.json"))?
         .or(read_jsonc_file(&source.join("opencode.jsonc"))?)
@@ -3215,61 +3234,80 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     let coze_owned = coze_document
         .as_ref()
         .map(|(_, document)| coze_app_manifest(document));
+    let qwen_owned = qwen_manifest.as_ref().and_then(Value::as_object);
+    let kimi_owned = kimi_manifest.as_ref().and_then(Value::as_object);
+    let kiro_agent_owned = kiro_agent_document
+        .as_ref()
+        .map(|(_, document)| kiro_agent_manifest(document));
 
-    let (kind, manifest): (SourceKind, Option<&Map<String, Value>>) =
-        if let Some(map) = gemini.as_ref().and_then(Value::as_object) {
-            (SourceKind::GeminiCli, Some(map))
-        } else if let Some(map) = claude_manifest.as_ref().and_then(Value::as_object) {
-            (SourceKind::ClaudeCode, Some(map))
-        } else if let Some(map) = cursor_manifest.as_ref().and_then(Value::as_object) {
-            (SourceKind::Cursor, Some(map))
-        } else if dsh_bundle {
-            (
-                SourceKind::Dsh,
-                package_json.as_ref().and_then(Value::as_object),
-            )
-        } else if let Some(map) = root_plugin {
-            (SourceKind::AgentPlugins, Some(map))
-        } else if let Some(map) = codex_manifest.as_ref().and_then(Value::as_object) {
-            (SourceKind::Codex, Some(map))
-        } else if let Some(map) = copilot_manifest.as_ref().and_then(Value::as_object) {
-            (SourceKind::Copilot, Some(map))
-        } else if let Some(map) = opencode_manifest.as_ref() {
-            (SourceKind::OpenCode, Some(map))
-        } else if cline_package {
-            (SourceKind::Cline, package_map)
-        } else if let Some(map) = vscode_manifest {
-            (SourceKind::Vscode, Some(map))
-        } else if looks_like_windsurf_autodiscovery(source) {
-            (SourceKind::Windsurf, auto_map.as_ref())
-        } else if looks_like_continue_autodiscovery(source) {
-            (SourceKind::Continue, auto_map.as_ref())
-        } else if looks_like_roo_autodiscovery(source) {
-            (SourceKind::RooCode, auto_map.as_ref())
-        } else if looks_like_copilot_autodiscovery(source) {
-            (SourceKind::Copilot, auto_map.as_ref())
-        } else if looks_like_opencode_autodiscovery(source) {
-            (SourceKind::OpenCode, auto_map.as_ref())
-        } else if looks_like_claude_autodiscovery(source) {
-            (SourceKind::ClaudeCode, package_map)
-        } else if let Some(map) = jetbrains_owned.as_ref() {
-            (SourceKind::JetBrains, Some(map))
-        } else if let Some(map) = dify_owned.as_ref() {
-            (SourceKind::Dify, Some(map))
-        } else if let Some(map) = coze_owned.as_ref() {
-            (SourceKind::Coze, Some(map))
-        } else {
-            return Err(format!(
-                "{} is not a recognized plugin package (looked for native plugin.json, \
-             gemini-extension.json, .claude-plugin/plugin.json, .codex-plugin/plugin.json, \
+    let (kind, manifest): (SourceKind, Option<&Map<String, Value>>) = if let Some(map) = qwen_owned
+    {
+        (SourceKind::QwenCode, Some(map))
+    } else if let Some(map) = gemini.as_ref().and_then(Value::as_object) {
+        (SourceKind::GeminiCli, Some(map))
+    } else if let Some(map) = kimi_owned {
+        (SourceKind::KimiCode, Some(map))
+    } else if let Some(map) = claude_manifest.as_ref().and_then(Value::as_object) {
+        (SourceKind::ClaudeCode, Some(map))
+    } else if let Some(map) = cursor_manifest.as_ref().and_then(Value::as_object) {
+        (SourceKind::Cursor, Some(map))
+    } else if dsh_bundle {
+        (
+            SourceKind::Dsh,
+            package_json.as_ref().and_then(Value::as_object),
+        )
+    } else if let Some(map) = root_plugin {
+        (SourceKind::AgentPlugins, Some(map))
+    } else if let Some(map) = codex_manifest.as_ref().and_then(Value::as_object) {
+        (SourceKind::Codex, Some(map))
+    } else if let Some(map) = copilot_manifest.as_ref().and_then(Value::as_object) {
+        (SourceKind::Copilot, Some(map))
+    } else if let Some(map) = opencode_manifest.as_ref() {
+        (SourceKind::OpenCode, Some(map))
+    } else if cline_package {
+        (SourceKind::Cline, package_map)
+    } else if let Some(map) = kiro_owned.as_ref() {
+        (SourceKind::Kiro, Some(map))
+    } else if let Some(map) = goose_owned.as_ref() {
+        (SourceKind::Goose, Some(map))
+    } else if let Some(map) = openhands_owned.as_ref() {
+        (SourceKind::OpenHands, Some(map))
+    } else if let Some(map) = kiro_agent_owned.as_ref() {
+        (SourceKind::Kiro, Some(map))
+    } else if let Some(map) = vscode_manifest {
+        (SourceKind::Vscode, Some(map))
+    } else if looks_like_windsurf_autodiscovery(source) {
+        (SourceKind::Windsurf, auto_map.as_ref())
+    } else if looks_like_continue_autodiscovery(source) {
+        (SourceKind::Continue, auto_map.as_ref())
+    } else if looks_like_roo_autodiscovery(source) {
+        (SourceKind::RooCode, auto_map.as_ref())
+    } else if looks_like_copilot_autodiscovery(source) {
+        (SourceKind::Copilot, auto_map.as_ref())
+    } else if looks_like_opencode_autodiscovery(source) {
+        (SourceKind::OpenCode, auto_map.as_ref())
+    } else if looks_like_claude_autodiscovery(source) {
+        (SourceKind::ClaudeCode, package_map)
+    } else if let Some(map) = jetbrains_owned.as_ref() {
+        (SourceKind::JetBrains, Some(map))
+    } else if let Some(map) = dify_owned.as_ref() {
+        (SourceKind::Dify, Some(map))
+    } else if let Some(map) = coze_owned.as_ref() {
+        (SourceKind::Coze, Some(map))
+    } else {
+        return Err(format!(
+            "{} is not a recognized plugin package (looked for native plugin.json, \
+             qwen-extension.json, gemini-extension.json, kimi.plugin.json, \
+             .claude-plugin/plugin.json, .codex-plugin/plugin.json, \
              .cursor-plugin/plugin.json, .github/plugin/plugin.json, root plugin.json, \
-             opencode.json, VS Code extension package.json, package.json with dsh.bundle \
-             or cline.plugins, META-INF/plugin.xml, Dify app/workflow YAML, Coze bot/workflow \
-             JSON, and Cursor, OpenCode, Windsurf, Continue, Roo Code, Copilot or Claude \
-             component folders)",
-                source.display()
-            ));
-        };
+             opencode.json, .kiro agents/steering/skills, Goose recipes, OpenHands \
+             microagents/skills, VS Code extension package.json, package.json with \
+             dsh.bundle or cline.plugins, META-INF/plugin.xml, Dify app/workflow YAML, \
+             Coze bot/workflow JSON, and Cursor, OpenCode, Windsurf, Continue, Roo Code, \
+             Copilot, Qwen Code, Kimi Code, Kiro, Goose, OpenHands or Claude component folders)",
+            source.display()
+        ));
+    };
 
     let dir_name = source
         .file_name()
@@ -3347,7 +3385,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
     collect_context(source, kind, manifest, &mut plan);
     collect_mcp(source, kind, manifest, &installed_root, &mut plan)?;
     collect_hooks(source, kind, manifest, &installed_root, &mut plan)?;
-    if kind == SourceKind::GeminiCli {
+    if kind == SourceKind::GeminiCli || kind == SourceKind::QwenCode {
         collect_gemini_filters(manifest, &mut plan);
     }
     if kind == SourceKind::Dsh {
@@ -3367,6 +3405,13 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         collect_continue_config(source, &installed_root, &mut plan)?;
     }
     match kind {
+        SourceKind::Kiro => {
+            collect_kiro_source(source, kiro_agent_document.as_ref(), &mut plan)?;
+        }
+        SourceKind::Goose => {
+            collect_goose_source(source, goose_document.as_ref(), &mut plan)?;
+        }
+        SourceKind::OpenHands => collect_openhands_source(source, &mut plan)?,
         SourceKind::Vscode => collect_vscode_extension(source, manifest, &mut plan)?,
         SourceKind::JetBrains => collect_jetbrains_plugin(&jetbrains_xml, &mut plan),
         SourceKind::Dify => {
@@ -3380,6 +3425,47 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
             }
         }
         _ => {}
+    }
+    if kind == SourceKind::KimiCode {
+        plan.partial = true;
+        plan.warnings.push(
+            "Kimi Code Python tools and host APIs are not migrated; declarative skills, commands, agents, MCP and hooks were imported".to_string(),
+        );
+    }
+    if kind == SourceKind::Kiro {
+        plan.partial = true;
+        plan.warnings.push(
+            "Kiro host UI and permission semantics are not migrated; agents, steering, skills, hooks and MCP were imported".to_string(),
+        );
+    }
+    if kind == SourceKind::QwenCode {
+        if manifest
+            .and_then(|map| map.get("channels"))
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+        {
+            plan.partial = true;
+            plan.warnings.push(
+                "Qwen Code extension channels are not migrated; use H-Agent's own channels"
+                    .to_string(),
+            );
+        }
+        if manifest
+            .and_then(|map| map.get("settings"))
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.get("envVar").is_some_and(|value| !value.is_null())
+                        || item.get("settings").is_some()
+                })
+            })
+        {
+            plan.partial = true;
+            plan.warnings.push(
+                "Qwen Code extension settings/env vars must be configured in H-Agent manually"
+                    .to_string(),
+            );
+        }
     }
     if manifest.and_then(|map| map.get("apps")).is_some() {
         plan.warnings
@@ -3686,6 +3772,805 @@ fn collect_vscode_extension(
         );
     }
     plan.partial = true;
+    Ok(())
+}
+
+fn kiro_source_manifest(source: &Path) -> Option<Map<String, Value>> {
+    let relevant = [
+        ".kiro/agents",
+        ".kiro/steering",
+        ".kiro/skills",
+        ".kiro/hooks",
+        ".kiro/settings/mcp.json",
+    ];
+    if !any_exists(source, &relevant) {
+        return None;
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("kiro-agent");
+    let mut manifest = Map::new();
+    manifest.insert("name".into(), Value::String(name.to_string()));
+    manifest.insert("version".into(), Value::String("0.0.0".into()));
+    manifest.insert(
+        "description".into(),
+        Value::String("Kiro custom agents, steering, skills, hooks and MCP servers".into()),
+    );
+    if source.join("AGENTS.md").is_file() {
+        manifest.insert("context".into(), Value::String("AGENTS.md".into()));
+    }
+    let mut servers = Map::new();
+    let agents_dir = source.join(".kiro").join("agents");
+    if let Ok(entries) = fs::read_dir(&agents_dir) {
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            })
+            .collect();
+        files.sort();
+        for file in files {
+            if let Some(document) = read_json_file(&file).ok().flatten() {
+                if let Some(map) = document.as_object() {
+                    if let Some(Value::Object(agent_servers)) = map.get("mcpServers") {
+                        for (key, value) in agent_servers {
+                            servers.entry(key.clone()).or_insert_with(|| value.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !servers.is_empty() {
+        manifest.insert("mcpServers".into(), Value::Object(servers));
+    }
+    Some(manifest)
+}
+
+fn is_kiro_agent_document(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    if map.contains_key("bot_id") || map.contains_key("prompt_info") {
+        return false;
+    }
+    let has_name = map
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| !name.trim().is_empty());
+    if !has_name {
+        return false;
+    }
+    let has_description = map
+        .get("description")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    let kiro_signal = map.contains_key("mcpServers")
+        || map.contains_key("resources")
+        || map.contains_key("welcomeMessage")
+        || map.contains_key("includeMcpJson")
+        || map.contains_key("permissions")
+        || map.get("hooks").is_some_and(|hooks| {
+            hooks.as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.as_object()
+                        .is_some_and(|object| object.contains_key("trigger"))
+                })
+            })
+        });
+    has_description && kiro_signal
+}
+
+fn find_kiro_agent_document(source: &Path) -> Option<(PathBuf, Value)> {
+    for path in collect_document_candidates(source) {
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            != Some("json".to_string())
+        {
+            continue;
+        }
+        let Some(text) = read_text_limited(&path, 8 * 1024 * 1024) else {
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<Value>(&text) {
+            if is_kiro_agent_document(&value) {
+                return Some((path, value));
+            }
+        }
+    }
+    None
+}
+
+fn kiro_agent_manifest(document: &Value) -> Map<String, Value> {
+    let map = document.as_object();
+    let name = map
+        .and_then(|object| object.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("kiro-agent");
+    let description = map
+        .and_then(|object| object.get("description"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Kiro custom agent");
+    let version = map
+        .and_then(|object| object.get("version"))
+        .map(value_scalar_text)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "0.0.0".to_string());
+    let mut manifest = Map::new();
+    manifest.insert("name".into(), Value::String(name.to_string()));
+    manifest.insert("version".into(), Value::String(version));
+    manifest.insert("description".into(), Value::String(description.to_string()));
+    if let Some(servers) = map.and_then(|object| object.get("mcpServers")) {
+        manifest.insert("mcpServers".into(), servers.clone());
+    }
+    let hooks = convert_kiro_hooks(document);
+    if hooks.as_object().is_some_and(|object| !object.is_empty()) {
+        manifest.insert("hooks".into(), hooks);
+    }
+    manifest
+}
+
+fn convert_kiro_hooks(document: &Value) -> Value {
+    let entries = document
+        .get("hooks")
+        .and_then(Value::as_array)
+        .map(|items| items.as_slice())
+        .or_else(|| document.as_array().map(|items| items.as_slice()))
+        .unwrap_or(&[]);
+    let mut events: Map<String, Value> = Map::new();
+    for entry in entries {
+        let Some(object) = entry.as_object() else {
+            continue;
+        };
+        let Some(trigger) = object.get("trigger").and_then(Value::as_str) else {
+            continue;
+        };
+        let event = match trigger
+            .to_ascii_lowercase()
+            .replace(['_', '-'], "")
+            .as_str()
+        {
+            "pretooluse" => "PreToolUse",
+            "posttooluse" => "PostToolUse",
+            "promptsubmit" | "userpromptsubmit" => "UserPromptSubmit",
+            _ => continue,
+        };
+        let Some(action) = object.get("action").and_then(Value::as_object) else {
+            continue;
+        };
+        let action_type = action
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("command");
+        if action_type != "command" {
+            continue;
+        }
+        let Some(command) = action.get("command").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut hook = Map::new();
+        hook.insert("type".into(), Value::String("command".into()));
+        hook.insert("command".into(), Value::String(command.to_string()));
+        let mut group = Map::new();
+        if let Some(matcher) = object.get("matcher").and_then(Value::as_str) {
+            group.insert("matcher".into(), Value::String(matcher.to_string()));
+        }
+        group.insert("hooks".into(), Value::Array(vec![Value::Object(hook)]));
+        if let Some(items) = events
+            .entry(event.to_string())
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+        {
+            items.push(Value::Object(group));
+        }
+    }
+    Value::Object(events)
+}
+
+fn collect_kiro_source(
+    source: &Path,
+    agent_document: Option<&(PathBuf, Value)>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    if let Some((path, document)) = agent_document {
+        let fallback = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("agent");
+        push_kiro_agent(plan, document, fallback);
+    }
+    let agents_dir = source.join(".kiro").join("agents");
+    if agents_dir.is_dir() {
+        let mut files: Vec<PathBuf> = fs::read_dir(&agents_dir)
+            .map_err(|err| format!("read {}: {err}", agents_dir.display()))?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            })
+            .collect();
+        files.sort();
+        for file in files {
+            let Some(document) = read_json_file(&file)? else {
+                continue;
+            };
+            let fallback = file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("agent");
+            push_kiro_agent(plan, &document, fallback);
+        }
+    }
+    Ok(())
+}
+
+fn push_kiro_agent(plan: &mut Plan, document: &Value, fallback_name: &str) {
+    let Some(map) = document.as_object() else {
+        return;
+    };
+    let raw_name = map
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(fallback_name)
+        .to_string();
+    let description = map
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Kiro custom agent {raw_name}"));
+    let mut body = String::new();
+    body.push_str(&format!("# Kiro agent: {raw_name}\n\n{description}\n"));
+    if let Some(welcome) = map
+        .get("welcomeMessage")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        body.push_str(&format!("\n## Welcome message\n\n{}\n", welcome.trim()));
+    }
+    if let Some(Value::Array(resources)) = map.get("resources") {
+        let items: Vec<String> = resources
+            .iter()
+            .filter_map(|item| {
+                item.as_str().map(str::to_string).or_else(|| {
+                    item.get("source")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            body.push_str("\n## Resources\n");
+            for item in items {
+                body.push_str(&format!("\n- `{item}`"));
+            }
+            body.push('\n');
+        }
+    }
+    if let Some(Value::Array(tools)) = map.get("tools") {
+        let names: Vec<String> = tools
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect();
+        if !names.is_empty() {
+            body.push_str(&format!("\n## Declared tools\n\n{}\n", names.join(", ")));
+        }
+    }
+    if let Some(servers) = map.get("mcpServers").and_then(Value::as_object) {
+        if !servers.is_empty() {
+            let names: Vec<&str> = servers.keys().map(String::as_str).collect();
+            body.push_str(&format!("\n## MCP servers\n\n{}\n", names.join(", ")));
+        }
+    }
+    let mut expert_names: BTreeSet<String> = plan
+        .experts
+        .iter()
+        .map(|expert| expert.install_name.clone())
+        .collect();
+    let expert_slug = unique_skill_name(
+        &sanitize_expert_slug(&plan.name),
+        &format!("agent-{}", sanitize_expert_slug(&raw_name)),
+        &mut expert_names,
+    );
+    let mut front = String::new();
+    front.push_str("---\n");
+    front.push_str(&format!("name: {}\n", yaml_scalar(&raw_name)));
+    front.push_str(&format!("slug: {expert_slug}\n"));
+    front.push_str(&format!("description: {}\n", yaml_scalar(&description)));
+    front.push_str("enabled: true\n");
+    if let Some(model) = map
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    {
+        front.push_str(&format!("model: {}\n", yaml_scalar(model)));
+    }
+    front.push_str("---\n\n");
+    front.push_str(&body);
+    plan.experts.push(ExpertPlan {
+        install_name: expert_slug.clone(),
+        markdown: front,
+    });
+    let mut skill_names: BTreeSet<String> = plan
+        .skills
+        .iter()
+        .map(|skill| skill.install_name.clone())
+        .collect();
+    let install_name = unique_skill_name(
+        &plan.name.clone(),
+        &format!("agent-{}", sanitize_slug(&raw_name)),
+        &mut skill_names,
+    );
+    let skill_body = format!(
+        "Imported Kiro agent role `{raw_name}` is installed as a native H-Agent expert `{expert_slug}`.\n\n\
+         Call the `subagent` tool with `persona: \"{expert_slug}\"` to delegate to this role.\n\n---\n\n{body}"
+    );
+    plan.skills.push(SkillPlan {
+        install_name,
+        payload: SkillPayload::Generated {
+            description,
+            body: skill_body,
+        },
+    });
+}
+
+fn is_goose_recipe(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let recipe = map.get("recipe").and_then(Value::as_object).unwrap_or(map);
+    let has_title = recipe
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(|title| !title.trim().is_empty());
+    let has_body = ["instructions", "prompt"].iter().any(|key| {
+        recipe
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty())
+    });
+    has_title && has_body
+}
+
+fn parse_goose_document(path: &Path) -> Option<Value> {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    let value = if ext == "json" {
+        read_json_file(path).ok().flatten()?
+    } else if ext == "yaml" || ext == "yml" {
+        let text = read_text_limited(path, 8 * 1024 * 1024)?;
+        parse_yaml_subset(&text).ok()?
+    } else {
+        return None;
+    };
+    is_goose_recipe(&value).then_some(value)
+}
+
+fn find_goose_document(source: &Path) -> Option<(PathBuf, Value)> {
+    for path in collect_document_candidates(source) {
+        if let Some(value) = parse_goose_document(&path) {
+            return Some((path, value));
+        }
+    }
+    None
+}
+
+fn goose_recipe_map(value: &Value) -> Option<&Map<String, Value>> {
+    let map = value.as_object()?;
+    Some(map.get("recipe").and_then(Value::as_object).unwrap_or(map))
+}
+
+fn goose_extensions_to_servers(recipe: &Map<String, Value>) -> Map<String, Value> {
+    let mut servers = Map::new();
+    let Some(Value::Array(extensions)) = recipe.get("extensions") else {
+        return servers;
+    };
+    for (index, item) in extensions.iter().enumerate() {
+        let Some(extension) = item.as_object() else {
+            continue;
+        };
+        let name = extension
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("extension-{}", index + 1));
+        let kind = extension
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("stdio")
+            .to_ascii_lowercase();
+        if kind == "builtin" {
+            continue;
+        }
+        let mut spec = Map::new();
+        if matches!(kind.as_str(), "stdio" | "command" | "local") {
+            let command = extension
+                .get("cmd")
+                .or_else(|| extension.get("command"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if command.trim().is_empty() {
+                continue;
+            }
+            spec.insert("type".into(), Value::String("stdio".into()));
+            spec.insert("command".into(), Value::String(command.to_string()));
+            if let Some(args) = extension.get("args").and_then(Value::as_array) {
+                spec.insert("args".into(), Value::Array(args.clone()));
+            }
+            if let Some(env) = extension.get("env") {
+                spec.insert("env".into(), env.clone());
+            }
+            if let Some(seconds) = extension.get("timeout").and_then(Value::as_u64) {
+                spec.insert("timeoutMs".into(), Value::Number((seconds * 1000).into()));
+            }
+        } else if matches!(
+            kind.as_str(),
+            "sse" | "http" | "remote" | "streamable_http" | "streamable-http"
+        ) {
+            let url = extension
+                .get("uri")
+                .or_else(|| extension.get("url"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if url.trim().is_empty() {
+                continue;
+            }
+            let transport = if kind == "sse" { "sse" } else { "http" };
+            spec.insert("type".into(), Value::String(transport.into()));
+            spec.insert("url".into(), Value::String(url.to_string()));
+            if let Some(headers) = extension.get("headers") {
+                spec.insert("headers".into(), headers.clone());
+            }
+        } else {
+            continue;
+        }
+        servers.insert(name, Value::Object(spec));
+    }
+    servers
+}
+
+fn goose_source_manifest(
+    source: &Path,
+    document: Option<&(PathBuf, Value)>,
+) -> Option<Map<String, Value>> {
+    if let Some((_, value)) = document {
+        let recipe = goose_recipe_map(value)?;
+        let title = recipe
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("goose-recipe");
+        let description = recipe
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("Goose recipe");
+        let version = recipe
+            .get("version")
+            .map(value_scalar_text)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "0.0.0".to_string());
+        let mut manifest = Map::new();
+        manifest.insert("name".into(), Value::String(title.to_string()));
+        manifest.insert("version".into(), Value::String(version));
+        manifest.insert("description".into(), Value::String(description.to_string()));
+        let servers = goose_extensions_to_servers(recipe);
+        if !servers.is_empty() {
+            manifest.insert("mcpServers".into(), Value::Object(servers));
+        }
+        return Some(manifest);
+    }
+    let recipes_dir = source.join(".goose").join("recipes");
+    if !(recipes_dir.is_dir() || source.join(".goosehints").is_file()) {
+        return None;
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("goose-recipes");
+    let mut manifest = Map::new();
+    manifest.insert("name".into(), Value::String(name.to_string()));
+    manifest.insert("version".into(), Value::String("0.0.0".into()));
+    manifest.insert(
+        "description".into(),
+        Value::String("Goose recipes and project hints".into()),
+    );
+    Some(manifest)
+}
+
+fn collect_goose_source(
+    source: &Path,
+    document: Option<&(PathBuf, Value)>,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    let mut recipes: Vec<(String, Value)> = Vec::new();
+    if let Some((path, value)) = document {
+        let label = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("recipe")
+            .to_string();
+        recipes.push((label, value.clone()));
+    }
+    let recipes_dir = source.join(".goose").join("recipes");
+    if recipes_dir.is_dir() {
+        let mut files: Vec<PathBuf> = fs::read_dir(&recipes_dir)
+            .map_err(|err| format!("read {}: {err}", recipes_dir.display()))?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        matches!(ext.to_ascii_lowercase().as_str(), "yaml" | "yml" | "json")
+                    })
+            })
+            .collect();
+        files.sort();
+        for file in files {
+            if let Some(value) = parse_goose_document(&file) {
+                let label = file
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("recipe")
+                    .to_string();
+                recipes.push((label, value));
+            }
+        }
+    }
+    let mut names: BTreeSet<String> = plan
+        .skills
+        .iter()
+        .map(|skill| skill.install_name.clone())
+        .collect();
+    let mut builtin_count = 0usize;
+    for (fallback, value) in recipes {
+        let Some(recipe) = goose_recipe_map(&value) else {
+            continue;
+        };
+        let title = recipe
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&fallback)
+            .to_string();
+        let description = recipe
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Goose recipe")
+            .to_string();
+        if let Some(Value::Array(extensions)) = recipe.get("extensions") {
+            builtin_count += extensions
+                .iter()
+                .filter(|item| {
+                    item.get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("builtin"))
+                })
+                .count();
+        }
+        let mut body = format!("# {title}\n\n{description}\n");
+        if let Some(instructions) = recipe.get("instructions").and_then(Value::as_str) {
+            if !instructions.trim().is_empty() {
+                body.push_str(&format!("\n## Instructions\n\n{}\n", instructions.trim()));
+            }
+        }
+        if let Some(prompt) = recipe.get("prompt").and_then(Value::as_str) {
+            if !prompt.trim().is_empty() {
+                body.push_str(&format!("\n## Initial prompt\n\n{}\n", prompt.trim()));
+            }
+        }
+        if let Some(Value::Array(activities)) = recipe.get("activities") {
+            let items: Vec<String> = activities
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect();
+            if !items.is_empty() {
+                body.push_str("\n## Activities\n");
+                for item in items {
+                    body.push_str(&format!("\n- {item}"));
+                }
+                body.push('\n');
+            }
+        }
+        if let Some(Value::Array(parameters)) = recipe.get("parameters") {
+            let mut lines = Vec::new();
+            for parameter in parameters {
+                let Some(object) = parameter.as_object() else {
+                    continue;
+                };
+                let key = object
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .unwrap_or("parameter");
+                let requirement = object
+                    .get("requirement")
+                    .and_then(Value::as_str)
+                    .unwrap_or("optional");
+                let input_type = object
+                    .get("input_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("string");
+                let note = object
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                lines.push(format!("- `{key}` ({input_type}, {requirement}): {note}"));
+            }
+            if !lines.is_empty() {
+                body.push_str("\n## Parameters\n\n");
+                body.push_str(&lines.join("\n"));
+                body.push('\n');
+            }
+        }
+        if let Some(Value::Array(sub_recipes)) = recipe.get("sub_recipes") {
+            let items: Vec<String> = sub_recipes
+                .iter()
+                .filter_map(|item| {
+                    let object = item.as_object()?;
+                    let name = object.get("name").and_then(Value::as_str)?;
+                    let path = object.get("path").and_then(Value::as_str)?;
+                    Some(format!("- `{name}` -> `{path}`"))
+                })
+                .collect();
+            if !items.is_empty() {
+                body.push_str("\n## Sub-recipes\n\n");
+                body.push_str(&items.join("\n"));
+                body.push('\n');
+            }
+        }
+        let install_name = unique_skill_name(
+            &plan.name.clone(),
+            &format!("recipe-{}", sanitize_slug(&title)),
+            &mut names,
+        );
+        plan.skills.push(SkillPlan {
+            install_name,
+            payload: SkillPayload::Generated { description, body },
+        });
+    }
+    if builtin_count > 0 {
+        plan.partial = true;
+        plan.warnings.push(format!(
+            "{builtin_count} Goose built-in extension(s) were not migrated; H-Agent uses its own built-in tools"
+        ));
+    }
+    Ok(())
+}
+
+fn openhands_source_manifest(source: &Path) -> Option<Map<String, Value>> {
+    let relevant = [
+        ".openhands",
+        ".microagents",
+        ".agents/skills",
+        ".agents/agents",
+        ".openhands/mcp.json",
+        ".openhands/hooks.json",
+    ];
+    if !any_exists(source, &relevant) {
+        return None;
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("openhands-plugin");
+    let mut manifest = Map::new();
+    manifest.insert("name".into(), Value::String(name.to_string()));
+    manifest.insert("version".into(), Value::String("0.0.0".into()));
+    manifest.insert(
+        "description".into(),
+        Value::String("OpenHands microagents, skills, agents and hooks".into()),
+    );
+    for context in ["AGENTS.md", "CLAUDE.md", "GEMINI.md"] {
+        if source.join(context).is_file() {
+            manifest.insert("context".into(), Value::String(context.into()));
+            break;
+        }
+    }
+    Some(manifest)
+}
+
+fn collect_openhands_source(source: &Path, plan: &mut Plan) -> Result<(), String> {
+    let mut names: BTreeSet<String> = plan
+        .skills
+        .iter()
+        .map(|skill| skill.install_name.clone())
+        .collect();
+    let mut converted = 0usize;
+    for relative in [".openhands/microagents", ".microagents"] {
+        let dir = source.join(relative);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        walk_files(&dir, 0, &mut files)?;
+        files.sort();
+        for file in files {
+            if file
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+                != Some(true)
+            {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let (fields, body) = split_frontmatter(&text);
+            let body = body.trim();
+            if body.is_empty() {
+                continue;
+            }
+            let raw_name = fields
+                .get("name")
+                .cloned()
+                .or_else(|| {
+                    file.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "microagent".to_string());
+            let description = fields
+                .get("description")
+                .cloned()
+                .unwrap_or_else(|| first_line_summary(body, "OpenHands microagent"));
+            let mut skill_body = String::new();
+            if let Some(triggers) = fields.get("triggers") {
+                if !triggers.trim().is_empty() {
+                    skill_body.push_str(&format!(
+                        "OpenHands activates this microagent on triggers: {triggers}.\n\n"
+                    ));
+                }
+            }
+            skill_body.push_str(body);
+            let install_name = unique_skill_name(
+                &plan.name.clone(),
+                &format!("microagent-{}", sanitize_slug(&raw_name)),
+                &mut names,
+            );
+            plan.skills.push(SkillPlan {
+                install_name,
+                payload: SkillPayload::Generated {
+                    description,
+                    body: skill_body,
+                },
+            });
+            converted += 1;
+        }
+    }
+    if converted > 0 {
+        plan.warnings.push(format!(
+            "{converted} OpenHands microagent(s) were converted to H-Agent skills"
+        ));
+    }
+    if source.join(".openhands").join("setup.sh").is_file() {
+        plan.warnings.push(
+            "OpenHands .openhands/setup.sh is not executed automatically; review it before use"
+                .to_string(),
+        );
+        plan.partial = true;
+    }
     Ok(())
 }
 
@@ -4511,6 +5396,9 @@ fn collect_skills(
         if default.exists() {
             roots.push(default);
         }
+        if kind == SourceKind::KimiCode && source.join("SKILL.md").is_file() {
+            roots.push(source.to_path_buf());
+        }
         let extra: &[&str] = match kind {
             SourceKind::OpenCode => &[".opencode/skills"],
             SourceKind::Windsurf => &[".windsurf/skills", ".devin/skills"],
@@ -4518,6 +5406,11 @@ fn collect_skills(
             SourceKind::RooCode => &[".roo/skills"],
             SourceKind::Cline => &[".cline/skills", ".claude/skills"],
             SourceKind::Copilot => &[".github/skills", "com.github.copilot/skills"],
+            SourceKind::Kiro => &[".kiro/skills"],
+            SourceKind::OpenHands => &[".openhands/skills", ".agents/skills"],
+            SourceKind::Goose => &[".goose/skills"],
+            SourceKind::QwenCode => &[".qwen/skills"],
+            SourceKind::KimiCode => &[".kimi/skills"],
             _ => &[],
         };
         for relative in extra {
@@ -4649,6 +5542,8 @@ fn collect_commands(
         SourceKind::RooCode => &[".roo/commands"],
         SourceKind::Cline => &[".cline/workflows", ".claude/commands"],
         SourceKind::Copilot => &[".github/prompts", "com.github.copilot/commands"],
+        SourceKind::QwenCode => &[".qwen/commands"],
+        SourceKind::KimiCode => &[".kimi/commands"],
         _ => &[],
     };
     let defaults: Vec<&str> = std::iter::once("commands")
@@ -4798,6 +5693,9 @@ fn collect_agents(
         SourceKind::RooCode => &[".roo/agents"],
         SourceKind::Cline => &[".cline/agents", ".claude/agents"],
         SourceKind::Copilot => &[".github/agents", "com.github.copilot/agents"],
+        SourceKind::OpenHands => &[".openhands/agents", ".agents/agents"],
+        SourceKind::QwenCode => &[".qwen/agents"],
+        SourceKind::KimiCode => &[".kimi/agents"],
         _ => &[],
     };
     let defaults: Vec<&str> = ["agents", "subagents"]
@@ -5803,15 +6701,43 @@ fn collect_context(
     plan: &mut Plan,
 ) {
     let mut explicit: Option<String> = None;
-    let candidates: Vec<String> = if kind == SourceKind::GeminiCli {
+    let mut inline_context = String::new();
+    let candidates: Vec<String> = if matches!(kind, SourceKind::GeminiCli | SourceKind::QwenCode) {
         let mut names = Vec::new();
-        if let Some(name) = manifest
-            .and_then(|map| map.get("contextFileName"))
+        if let Some(field) = manifest.and_then(|map| map.get("contextFileName")) {
+            match field {
+                Value::String(name) if !name.trim().is_empty() => names.push(name.clone()),
+                Value::Array(items) => {
+                    for item in items {
+                        if let Some(name) = item.as_str().filter(|name| !name.trim().is_empty()) {
+                            names.push(name.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if names.is_empty() {
+            let default = if kind == SourceKind::QwenCode {
+                "QWEN.md"
+            } else {
+                "GEMINI.md"
+            };
+            if source.join(default).is_file() {
+                names.push(default.to_string());
+            }
+            if source.join("AGENTS.md").is_file() {
+                names.push("AGENTS.md".to_string());
+            }
+        }
+        names
+    } else if kind == SourceKind::KimiCode {
+        let mut names = Vec::new();
+        if let Some(path) = manifest
+            .and_then(|map| map.get("systemPromptPath"))
             .and_then(Value::as_str)
         {
-            names.push(name.to_string());
-        } else if source.join("GEMINI.md").is_file() {
-            names.push("GEMINI.md".to_string());
+            names.push(path.to_string());
         }
         names
     } else if let Some(name) = manifest
@@ -5864,6 +6790,8 @@ fn collect_context(
             SourceKind::RooCode => &[".roo/rules"],
             SourceKind::Cline => &[".clinerules", ".cline/rules"],
             SourceKind::Copilot => &[".github/instructions", "com.github.copilot/instructions"],
+            SourceKind::Kiro => &[".kiro/steering"],
+            SourceKind::Goose => &[".goosehints"],
             _ => &[],
         };
         for relative in defaults {
@@ -5936,9 +6864,12 @@ fn collect_context(
                 .and_then(|ext| ext.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let is_clinerule =
-                file.file_name().and_then(|name| name.to_str()) == Some(".clinerules");
-            if !is_clinerule && !matches!(extension.as_str(), "md" | "mdc" | "markdown") {
+            let file_name = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            let is_named_rule = matches!(file_name, ".clinerules" | ".goosehints" | "AGENTS.md");
+            if !is_named_rule && !matches!(extension.as_str(), "md" | "mdc" | "markdown") {
                 continue;
             }
             let canonical = file.canonicalize().unwrap_or_else(|_| file.clone());
@@ -5962,11 +6893,42 @@ fn collect_context(
         }
     }
 
+    if kind == SourceKind::KimiCode {
+        let mut parts = Vec::new();
+        if let Some(relative) = &explicit {
+            if let Ok(text) = fs::read_to_string(source.join(relative)) {
+                if !text.trim().is_empty() {
+                    parts.push(text.trim().to_string());
+                }
+            }
+        }
+        if let Some(text) = manifest
+            .and_then(|map| map.get("systemPrompt"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        {
+            parts.push(text.trim().to_string());
+        }
+        if !parts.is_empty() {
+            inline_context = parts.join("\n\n");
+            explicit = None;
+        }
+    }
+
     if rules.is_empty() {
-        plan.context = explicit;
+        if inline_context.trim().is_empty() {
+            plan.context = explicit;
+        } else {
+            plan.generated_context = Some(inline_context);
+            plan.context = Some("h-agent-context.md".to_string());
+        }
         return;
     }
     let mut combined = String::new();
+    if !inline_context.trim().is_empty() {
+        combined.push_str(inline_context.trim_end());
+        combined.push_str("\n\n");
+    }
     if let Some(relative) = &explicit {
         if let Ok(text) = fs::read_to_string(source.join(relative)) {
             combined.push_str(text.trim_end());
@@ -6033,6 +6995,18 @@ fn collect_mcp(
         }
         SourceKind::Cline => {
             filenames.push(".cline/mcp.json");
+        }
+        SourceKind::Kiro => {
+            filenames.push(".kiro/settings/mcp.json");
+        }
+        SourceKind::OpenHands => {
+            filenames.push(".openhands/mcp.json");
+        }
+        SourceKind::QwenCode => {
+            filenames.push(".qwen/settings.json");
+        }
+        SourceKind::KimiCode => {
+            filenames.push(".kimi/mcp.json");
         }
         _ => {}
     }
@@ -7641,11 +8615,43 @@ fn collect_hooks(
     if kind == SourceKind::Cursor {
         hook_files.push(".cursor/hooks.json");
     }
+    if kind == SourceKind::OpenHands {
+        hook_files.push(".openhands/hooks.json");
+    }
     for relative in hook_files {
         let path = source.join(relative);
         if path.is_file() {
             if let Some(value) = read_json_file(&path)? {
                 documents.push((relative.to_string(), value));
+            }
+        }
+    }
+    if kind == SourceKind::Kiro {
+        let hooks_dir = source.join(".kiro").join("hooks");
+        if hooks_dir.is_dir() {
+            let mut files: Vec<PathBuf> = fs::read_dir(&hooks_dir)
+                .map_err(|err| format!("read {}: {err}", hooks_dir.display()))?
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                })
+                .collect();
+            files.sort();
+            for file in files {
+                if let Some(document) = read_json_file(&file)? {
+                    let converted = convert_kiro_hooks(&document);
+                    if converted.as_object().is_some_and(|map| !map.is_empty()) {
+                        let label = file
+                            .strip_prefix(source)
+                            .unwrap_or(&file)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        documents.push((label, converted));
+                    }
+                }
             }
         }
     }

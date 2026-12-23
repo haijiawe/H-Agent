@@ -2353,7 +2353,8 @@ commands:
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
                        DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
-                       Cline, Copilot, VS Code extension/.vsix, JetBrains,
+                       Cline, Copilot, Qwen Code, Kimi Code, Kiro, Goose,
+                       OpenHands, VS Code extension/.vsix, JetBrains,
                        Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
@@ -2501,8 +2502,13 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 | JetBrains（`META-INF/plugin.xml`、`plugin.xml` 或 `src/main/resources/META-INF/plugin.xml`） | 提取插件 `id`/`name`/`version`/`vendor`/`description` 与 `<action>` 索引写入生成 context（参考用途）；`partial: true`，JVM 字节码与 IDE action 在 Node 适配器中不可执行 |
 | Dify（`app.yml`/`workflow.yml` 等 YAML，或包含此类文件的目录） | 识别 `kind: app` 或 `app`+`workflow` 文档，提取应用 `name`/`description`/`mode`、`workflow.graph.nodes` 大纲与 `prompt`/`prompt_template`/`system_prompt` 等提示词，生成一个携带这些指令的 H-Agent 技能；`partial: true`，Dify 运行时、知识库、工具与凭据不迁移 |
 | Coze（`bot.json`/`workflow.json` 等 JSON，或目录） | 识别 `bot_id`/`prompt_info` 或含 `nodes` 的导出，提取 bot 提示词与节点大纲（兼容 `llmParam` 的 `key: prompt` 数组），生成技能；`partial: true`，Coze 运行时、插件与凭据不迁移 |
+| Qwen Code 扩展（`qwen-extension.json`，结构与 Gemini CLI 扩展一致） | 导入 `contextFileName`/`QWEN.md`/`AGENTS.md` 上下文、`commands`、`skills`、`agents`、`mcpServers`、hooks 与 `excludeTools` 过滤 |
+| Kimi Code 插件（`kimi.plugin.json` 或 `.kimi-plugin/plugin.json`） | 导入 `skills`（含根 `SKILL.md`）、`commands`、`agents`、`mcpServers`、hooks，并把 `systemPrompt`/`systemPromptPath` 合并为上下文；`partial: true`，Python 工具与宿主 API 不迁移 |
+| Kiro 自定义 Agent（`.kiro/agents/*.json`、`.kiro/steering`、`.kiro/skills`、`.kiro/hooks`、`.kiro/settings/mcp.json`） | Agent JSON 转成原生专家与技能（保留 description、resources、welcomeMessage、MCP 名称）；steering 合并为规则上下文；skills、hooks、MCP 导入；`partial: true`，Kiro 宿主 UI/权限模型不迁移 |
+| Goose recipe（`recipe.yaml`/`.yaml`/`.json` 或 `.goose/recipes` 目录） | recipe 标题、说明、instructions、prompt、activities、parameters、sub-recipes 生成 H-Agent 技能；stdio/HTTP 扩展转成 MCP 服务器，builtin 扩展跳过并 warning；`.goosehints` 进入上下文 |
+| OpenHands（`.openhands/microagents`、`.openhands/skills`、`.openhands/agents`、`.openhands/{mcp,hooks}.json`、`AGENTS.md`） | microagents 转技能（保留 triggers 提示），标准 skills/agents/MCP/hooks/上下文导入；`setup.sh` 不自动执行并 warning |
 
-`plugin import <path>` 也接受单个 `.yml`/`.yaml`/`.json` 文件（Dify/Coze 导出常见形态），会自动放进临时目录再按上述格式识别。
+`plugin import <path>` 也接受单个 `.yml`/`.yaml`/`.json` 文件（Dify/Coze 导出、Goose recipe 或 Kiro agent JSON 常见形态），会自动放进临时目录再按上述格式识别。
 
 落盘位置：插件目录在 `<pluginRoot>/<name>/`（非原生布局会生成 Node 适配器的 `plugin.json`，
 原有清单若存在则保留为 `.h-agent-upstream-plugin.json`）；生成或复制的技能在

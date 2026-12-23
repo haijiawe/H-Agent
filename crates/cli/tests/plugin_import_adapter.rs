@@ -3447,3 +3447,213 @@ exports.activate = function (context) {
     assert_eq!(called["output"], "rainy in Hefei");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imports_qwen_kimi_kiro_goose_and_openhands_agent_ecosystems() {
+    let root = scratch("agent-ecosystems");
+
+    // ---- Qwen Code extension ------------------------------------------------
+    let qwen = root.join("qwen-kit");
+    write(
+        &qwen.join("qwen-extension.json"),
+        r#"{"name":"qwen-kit","version":"1.1.0","description":"Qwen Code extension","contextFileName":"QWEN.md"}"#,
+    );
+    write(
+        &qwen.join("QWEN.md"),
+        "# Qwen context\n\nAlways verify with cargo test.\n",
+    );
+    write(
+        &qwen.join("skills/qwen-helper/SKILL.md"),
+        "---\nname: qwen-helper\ndescription: Qwen helper\n---\n\nUse the Qwen helper workflow.\n",
+    );
+    let report = import_report(&qwen, &root);
+    assert_eq!(report.source, "qwen-code");
+    assert_eq!(report.name, "qwen-kit");
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("qwen-helper")));
+    let qwen_context = fs::read_to_string(PathBuf::from(&report.plugin_dir).join("QWEN.md"))
+        .expect("Qwen context");
+    assert!(qwen_context.contains("cargo test"));
+
+    // ---- Kimi Code plugin ---------------------------------------------------
+    let kimi = root.join("kimi-kit");
+    write(
+        &kimi.join("kimi.plugin.json"),
+        r#"{
+          "name": "kimi-kit",
+          "version": "0.3.0",
+          "description": "Kimi Code plugin",
+          "systemPrompt": "Answer in concise Chinese.",
+          "skills": "./skills",
+          "commands": "./commands",
+          "agents": "./agents",
+          "mcpServers": {
+            "snake": {"command": "python", "args": ["server.py"]}
+          },
+          "hooks": {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo check"}]}]
+          }
+        }"#,
+    );
+    write(
+        &kimi.join("skills/kimi-helper/SKILL.md"),
+        "---\nname: kimi-helper\ndescription: Kimi helper\n---\n\nFollow the Kimi helper.\n",
+    );
+    write(
+        &kimi.join("commands/hello.md"),
+        "---\ndescription: Say hello\n---\n\nSay hello to $ARGUMENTS.\n",
+    );
+    write(
+        &kimi.join("agents/researcher.md"),
+        "---\nname: researcher\ndescription: Researches topics\n---\n\nInvestigate carefully.\n",
+    );
+    let report = import_report(&kimi, &root);
+    assert_eq!(report.source, "kimi-code");
+    assert_eq!(report.name, "kimi-kit");
+    assert_eq!(report.context.as_deref(), Some("h-agent-context.md"));
+    assert_eq!(report.mcp_servers.len(), 1);
+    assert_eq!(report.hooks.len(), 1);
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("kimi-helper")));
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("cmd-hello")));
+    let kimi_context =
+        fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+            .expect("Kimi context");
+    assert!(kimi_context.contains("concise Chinese"));
+
+    // ---- Kiro custom agent workspace --------------------------------------
+    let kiro = root.join("kiro-kit");
+    write(
+        &kiro.join(".kiro/steering/style.md"),
+        "---\ninclusion: always\n---\n\nUse cargo fmt before committing.\n",
+    );
+    write(
+        &kiro.join(".kiro/skills/kiro-helper/SKILL.md"),
+        "---\nname: kiro-helper\ndescription: Kiro helper\n---\n\nUse the Kiro helper.\n",
+    );
+    write(
+        &kiro.join(".kiro/agents/reviewer.json"),
+        r#"{
+          "name": "Rust Reviewer",
+          "description": "Reviews Rust changes carefully",
+          "welcomeMessage": "I review Rust pull requests",
+          "resources": ["skill://kiro-helper/SKILL.md"],
+          "mcpServers": {"gh": {"command": "npx", "args": ["-y", "github-mcp"]}}
+        }"#,
+    );
+    write(
+        &kiro.join(".kiro/hooks/fmt.json"),
+        r#"{"version":"1","hooks":[{"name":"fmt","trigger":"PostToolUse","matcher":"write","action":{"type":"command","command":"cargo fmt"}}]}"#,
+    );
+    write(
+        &kiro.join(".kiro/settings/mcp.json"),
+        r#"{"mcpServers":{"docs":{"command":"npx","args":["-y","docs-mcp"]}}}"#,
+    );
+    let report = import_report(&kiro, &root);
+    assert_eq!(report.source, "kiro");
+    assert_eq!(report.hooks.len(), 1);
+    assert_eq!(report.mcp_servers.len(), 2);
+    assert_eq!(report.experts.len(), 1);
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("kiro-helper")));
+    let kiro_context =
+        fs::read_to_string(PathBuf::from(&report.plugin_dir).join("h-agent-context.md"))
+            .expect("Kiro steering context");
+    assert!(kiro_context.contains("Use cargo fmt before committing."));
+    assert!(!kiro_context.contains("inclusion:"));
+
+    // ---- Goose recipe -------------------------------------------------------
+    let goose_file = root.join("release-reviewer.yaml");
+    write(
+        &goose_file,
+        r#"title: Release Reviewer
+description: Reviews release notes and tests
+version: "1.0.0"
+instructions: |
+  Check the changelog and run the test suite.
+prompt: Review the next release.
+extensions:
+  - type: stdio
+    name: docs
+    cmd: npx
+    args: ["-y", "docs-mcp"]
+  - type: builtin
+    name: developer
+parameters:
+  - key: version
+    input_type: string
+    requirement: required
+    description: Release version
+"#,
+    );
+    let report = import_report(&goose_file, &root);
+    assert_eq!(report.source, "goose");
+    assert_eq!(report.name, "release-reviewer");
+    assert_eq!(report.mcp_servers.len(), 1);
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("recipe-release-reviewer")));
+    assert!(report
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("built-in")));
+    let goose_skill = fs::read_to_string(
+        root.join("data/skills")
+            .join(&report.skills[0])
+            .join("SKILL.md"),
+    )
+    .expect("Goose recipe skill");
+    assert!(goose_skill.contains("Check the changelog"));
+    assert!(goose_skill.contains("`version`"));
+    assert!(goose_skill.contains("Review the next release."));
+
+    // ---- OpenHands workspace ------------------------------------------------
+    let openhands = root.join("openhands-kit");
+    write(
+        &openhands.join("AGENTS.md"),
+        "# OpenHands project\n\nRun tests before edits.\n",
+    );
+    write(
+        &openhands.join(".openhands/microagents/rust.md"),
+        "---\nname: rust-agent\ndescription: Rust project microagent\ntriggers: rust, cargo\n---\n\nPrefer cargo test.\n",
+    );
+    write(
+        &openhands.join(".openhands/skills/helper/SKILL.md"),
+        "---\nname: helper\ndescription: OpenHands helper\n---\n\nUse the helper flow.\n",
+    );
+    write(
+        &openhands.join(".openhands/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews changes\n---\n\nReview changed files.\n",
+    );
+    write(
+        &openhands.join(".openhands/mcp.json"),
+        r#"{"mcpServers":{"browser":{"command":"npx","args":["-y","browser-mcp"]}}}"#,
+    );
+    write(
+        &openhands.join(".openhands/hooks.json"),
+        r#"{"hooks":{"PostToolUse":[{"matcher":"write","hooks":[{"type":"command","command":"echo done"}]}]}}"#,
+    );
+    let report = import_report(&openhands, &root);
+    assert_eq!(report.source, "openhands");
+    assert_eq!(report.context.as_deref(), Some("AGENTS.md"));
+    assert_eq!(report.hooks.len(), 1);
+    assert_eq!(report.mcp_servers.len(), 1);
+    assert_eq!(report.experts.len(), 1);
+    assert!(report
+        .skills
+        .iter()
+        .any(|skill| skill.contains("microagent-rust-agent")));
+    assert!(report.skills.iter().any(|skill| skill.contains("helper")));
+
+    let _ = fs::remove_dir_all(&root);
+}
