@@ -28,6 +28,37 @@ use h_agent_sandbox::{new, ErrorKind, Mode, Spec};
 // Only the Windows job-object tests start a child process, so these helpers would
 // be dead code when the test binary is cross-compiled to Linux or macOS.
 #[cfg(windows)]
+fn clear_scratch(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    if std::fs::remove_dir_all(path).is_ok() {
+        return;
+    }
+    // Sandboxed children write Low-integrity files. A Medium-integrity test
+    // process cannot delete them until their mandatory label is raised again.
+    let _ = std::process::Command::new("icacls")
+        .arg(path)
+        .args(["/setintegritylevel", "Medium", "/T", "/C", "/Q"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if std::fs::remove_dir_all(path).is_ok() {
+        return;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("scratch");
+    let stale = path.with_file_name(format!("{name}.stale-{}-{stamp}", std::process::id()));
+    std::fs::rename(path, &stale).expect("move aside stale scratch directory");
+}
+
+#[cfg(windows)]
 fn scratch(name: &str) -> PathBuf {
     // No pid in the path on purpose. The package identity is derived from the
     // workspace path, so a stable path keeps the grants (and the profile) across
@@ -40,7 +71,7 @@ fn scratch(name: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     let path = base.join("agent-sandbox-it").join(name);
-    let _ = std::fs::remove_dir_all(&path);
+    clear_scratch(&path);
     std::fs::create_dir_all(&path).expect("create scratch directory");
     std::fs::canonicalize(path).expect("canonical scratch directory")
 }
