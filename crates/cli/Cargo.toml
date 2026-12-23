@@ -37,6 +37,7 @@ h-agent-context = { path = "../context" }
 h-agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ctrlc = "3.4"
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 serde.workspace = true
 serde_json.workspace = true
 rustls.workspace = true

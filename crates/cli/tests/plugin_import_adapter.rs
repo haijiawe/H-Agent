@@ -3378,3 +3378,72 @@ workflow:
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn imports_vsix_archive_and_runs_extension_tools() {
+    if !node_available() {
+        eprintln!("SKIPPED: node is not on PATH, so generated adapters cannot start");
+        return;
+    }
+    let root = scratch("vsix-runtime");
+    let vsix = root.join("weather.vsix");
+    let file = fs::File::create(&vsix).expect("create vsix");
+    let mut zip = zip::ZipWriter::new(file);
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("extension.vsixmanifest", options)
+        .expect("manifest entry");
+    zip.write_all(b"<PackageManifest/>")
+        .expect("manifest bytes");
+    zip.start_file("extension/package.json", options)
+        .expect("package entry");
+    zip.write_all(
+        br#"{
+          "name": "vsix-weather",
+          "displayName": "VSIX Weather",
+          "version": "0.2.0",
+          "engines": {"vscode": "^1.100.0"},
+          "main": "./dist/extension.js",
+          "contributes": {
+            "languageModelTools": [{
+              "name": "vsix_forecast",
+              "modelDescription": "Forecast for a city",
+              "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}}
+            }]
+          }
+        }"#,
+    )
+    .expect("package bytes");
+    zip.start_file("extension/dist/extension.js", options)
+        .expect("extension entry");
+    zip.write_all(
+        br#"const vscode = require('vscode');
+exports.activate = function (context) {
+  context.subscriptions.push(vscode.lm.registerTool('vsix_forecast', {
+    async invoke(options) {
+      return new vscode.LanguageModelToolResult([
+        new vscode.LanguageModelTextPart('rainy in ' + options.input.city),
+      ]);
+    },
+  }));
+};
+"#,
+    )
+    .expect("extension bytes");
+    zip.finish().expect("finish vsix");
+
+    let report = import_report(&vsix, &root);
+    assert_eq!(report.source, "vscode");
+    assert_eq!(report.name, "vsix-weather");
+    assert!(report.partial);
+    let adapter = PathBuf::from(&report.plugin_dir).join("adapter.mjs");
+    let mut child = Adapter::start(&adapter);
+    let _ = child.request("initialize", json!({"protocolVersion": 1}));
+    let called = child.request(
+        "tools/call",
+        json!({"name": "vsix_forecast", "arguments": {"city": "Hefei"}}),
+    );
+    assert_eq!(called["isError"], false, "call failed: {called}");
+    assert_eq!(called["output"], "rainy in Hefei");
+    let _ = fs::remove_dir_all(&root);
+}

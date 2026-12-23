@@ -66,6 +66,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -407,7 +408,15 @@ impl Drop for ScratchArchive {
 /// Whether `path` can be passed to [`import_plugin`] (a directory or a local
 /// `.tar` / `.tar.gz` / `.tgz` archive).
 pub fn is_supported_import_source(path: &Path) -> bool {
-    path.is_dir() || (path.is_file() && (is_tar_archive(path) || is_single_document_file(path)))
+    path.is_dir()
+        || (path.is_file()
+            && (is_tar_archive(path) || is_vsix_archive(path) || is_single_document_file(path)))
+}
+
+fn is_vsix_archive(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".vsix"))
 }
 
 fn is_single_document_file(path: &Path) -> bool {
@@ -433,6 +442,11 @@ fn archive_package_root(extracted: &Path) -> Result<PathBuf, String> {
     if extracted.join("package.json").is_file() || extracted.join("plugin.json").is_file() {
         return Ok(extracted.to_path_buf());
     }
+    // VSIX archives keep the extension payload under `extension/` next to the
+    // manifest and content-types files.
+    if extracted.join("extension").join("package.json").is_file() {
+        return Ok(extracted.join("extension"));
+    }
     let mut dirs = Vec::new();
     let entries = fs::read_dir(extracted)
         .map_err(|err| format!("read extracted archive {}: {err}", extracted.display()))?;
@@ -452,6 +466,64 @@ fn archive_package_root(extracted: &Path) -> Result<PathBuf, String> {
         "archive does not contain a single plugin root (found {} top-level directories)",
         dirs.len()
     ))
+}
+
+fn extract_vsix_to(bytes: &[u8], destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination)
+        .map_err(|err| format!("create {}: {err}", destination.display()))?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|err| format!("read VSIX zip: {err}"))?;
+    let mut files = 0usize;
+    let mut total = 0u64;
+    for index in 0..archive.len() {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|err| format!("read VSIX entry {index}: {err}"))?;
+        let name = file
+            .name()
+            .map_err(|err| format!("read VSIX entry {index} name: {err}"))?
+            .replace('\\', "/");
+        if name.ends_with('/') {
+            continue;
+        }
+        let relative = Path::new(&name);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            continue;
+        }
+        if file
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            continue;
+        }
+        files += 1;
+        if files > MAX_SOURCE_FILES {
+            return Err(format!("VSIX contains more than {MAX_SOURCE_FILES} files"));
+        }
+        let remaining = MAX_SOURCE_BYTES.saturating_sub(total);
+        let mut buffer = Vec::new();
+        file.by_ref()
+            .take(remaining + 1)
+            .read_to_end(&mut buffer)
+            .map_err(|err| format!("unpack VSIX entry {name}: {err}"))?;
+        if buffer.len() as u64 > remaining {
+            return Err(format!(
+                "VSIX expands beyond the {MAX_SOURCE_BYTES} byte import limit"
+            ));
+        }
+        total += buffer.len() as u64;
+        let output = destination.join(relative);
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("create {}: {err}", parent.display()))?;
+        }
+        fs::write(&output, &buffer).map_err(|err| format!("write {}: {err}", output.display()))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1191,9 +1263,50 @@ fn prepare_import_source(
         }
         return Ok((scratch.clone(), source, Some(scratch)));
     }
+    if is_vsix_archive(&source) {
+        let metadata = fs::metadata(&source)
+            .map_err(|err| format!("cannot read {}: {err}", source.display()))?;
+        if metadata.len() > MAX_SOURCE_BYTES {
+            return Err(format!(
+                "{} is {} bytes, larger than the {} byte plugin import limit",
+                source.display(),
+                metadata.len(),
+                MAX_SOURCE_BYTES
+            ));
+        }
+        let bytes = fs::read(&source)
+            .map_err(|err| format!("cannot read VSIX {}: {err}", source.display()))?;
+        let stamp = format!("{}-{}", std::process::id(), nanos());
+        let scratch = options.data_dir.join(format!(".import-source-{stamp}.tmp"));
+        if scratch.exists() {
+            let _ = fs::remove_dir_all(&scratch);
+        }
+        extract_vsix_to(&bytes, &scratch).map_err(|err| {
+            let _ = fs::remove_dir_all(&scratch);
+            format!("cannot unpack VSIX {}: {err}", source.display())
+        })?;
+        let root = match archive_package_root(&scratch) {
+            Ok(root) => root,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&scratch);
+                return Err(format!("cannot import {}: {err}", source.display()));
+            }
+        };
+        let root = match root.canonicalize() {
+            Ok(root) => root,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&scratch);
+                return Err(format!(
+                    "cannot resolve extracted plugin root in {}: {err}",
+                    source.display()
+                ));
+            }
+        };
+        return Ok((root, source, Some(scratch)));
+    }
     if !is_tar_archive(&source) {
         return Err(format!(
-            "{} is not a directory or a .tar/.tar.gz/.tgz archive",
+            "{} is not a directory, export file, VSIX or .tar/.tar.gz/.tgz archive",
             source.display()
         ));
     }

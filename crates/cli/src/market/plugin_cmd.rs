@@ -39,7 +39,9 @@ commands:
   dev <name>           watch the plugin directory and restart on file changes
   import <path>        import a plugin written for another agent (H-Agent
                        native, Agent Plugins/Codex, Claude Code, Gemini CLI,
-                       or a DSH/Cordis bundle with an out-of-process runtime)
+                       DSH/Cordis, Cursor, OpenCode, Windsurf, Continue, Roo,
+                       Cline, Copilot, VS Code extension/.vsix, JetBrains,
+                       Dify/Coze)
   list                 show every installed plugin, its runtime and state
   start <name>         start the plugin and print its handshake
   stop <name>          send shutdown to a plugin started in this process
@@ -316,7 +318,10 @@ fn import_plugin(
         .first()
         .map(|value| (*value).to_string())
     else {
-        return usage_error(stderr, "import needs a plugin directory");
+        return usage_error(
+            stderr,
+            "import needs a plugin directory, export file or archive",
+        );
     };
     let plugin_root = match root_of(opt) {
         Ok(root) => root,

@@ -330,6 +330,7 @@ dependencies = [
  "serde_json",
  "webpki-roots",
  "windows-sys 0.52.0",
+ "zip",
 ]
 
 [[package]]
