@@ -73,6 +73,7 @@ skills/ examples/ bin/  随树技能 / 样例 / 手工发布二进制
 - 架构规则写成机器可校验规则（`architecture.yaml` + `tools/archcheck`），与代码共存，不靠自觉；门禁对人和 AI 同一套。（适用：全仓）
 - 一致性用例 `tests/conformance/cases/**` 是契约；不要为了 reader 通过去改它。（适用：tests/**、事件/协议改动）
 - `check.ps1 -EvalGate` 需要已配置模型并消耗 token，不属于 `make check`；`check.ps1 -Browser` 需要 Edge/Chrome，缺浏览器是失败不是跳过。（适用：评测/浏览器门禁）
+- `check-quality` 的预算已顶格（`expects 52/52`、`panics 2/2`、`eslintDisables 10/10`；`allows 49/51`、`unsafeBlocks 138/211`）：生产代码不要新增 `.expect(`、`panic!`、`eslint-disable`；改到旧点时顺手换成 `Result`/错误类型或去掉抑制；确需上调预算，必须在同一提交里写明理由并更新 `scripts/checks/check-quality.cjs` 的注释。这不是风格偏好，是门禁一碰就红的原因。（适用：crates/**、web/src/**）
 
 ## 7. 各工具入口
 

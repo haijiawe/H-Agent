@@ -29,7 +29,7 @@
 - **不发别的平台。** 特别地，**没有** `windows-arm64`、**没有** `linux-arm64`、**没有** `darwin-amd64`（Intel Mac）二进制。交叉编译目标（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）在开发机上只作为本地的**编译检查**存在（见 Makefile 的 `release` 目标）；两者都没有可用的目标链接器，而 `ring` 需要目标平台的 C 编译器，所以**不主张**有一个能跑起来的交叉链接二进制。`macos-latest` 是 Apple 芯片的 runner，因此只有 `darwin/arm64`。
 - **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v1.0.1` 的包自称别的版本或退回工作区构建。
 - **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
-- **没有代码签名，没有公证。** macOS 二进制未签名（见 §7）。
+- **没有代码签名，没有公证。** Windows 与 macOS 二进制都未签名（见 §7）；Linux 二进制不涉及代码签名。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
 
 ## 3. 版本字符串
@@ -165,9 +165,16 @@ h-agent chat     # 交互式会话
 1. **升级前备份**：先停掉正在运行的宿主（有 daemon 时 `h-agent daemon stop`，或 Ctrl+C 结束 `h-agent web`）。把当前二进制另存为带版本号的名字（例如 `h-agent-1.0.1.exe`），再复制整个数据目录（`$H_AGENT_HOME`，未设置时是 `~/.h-agent` / `%USERPROFILE%\.h-agent`，至少包含 `config.json` 和保存会话日志的子目录）到带时间戳的备份目录。记下备份时间、原版本号（`h-agent --version`）和数据目录路径；本文不假定存在自动化备份系统。
 2. **回滚步骤**：停掉新版本；用上一版 release 的 `SHA256SUMS` 校验并恢复备份的二进制（Unix 上恢复可执行权限）；如果新版本运行过，删掉或移走当前数据目录，把升级前的数据目录备份复制回去；再启动并用 `h-agent --version` 和 `GET /healthz` 确认版本与存活状态。会话日志是升级时唯一需要跨版本保留的状态，配置文件里若手动改过 provider 设置，请自行确认是否保留新改动。
 
-## 7. macOS：未签名二进制
+## 7. Windows / macOS：未签名二进制
 
-`h-agent-darwin-arm64` 产物**没有代码签名、没有公证**。macOS Gatekeeper 可能会隔离从浏览器下载的二进制，报出"无法打开，因为无法验证开发者"。两种办法：
+`h-agent-windows-amd64.exe` 与 `h-agent-darwin-arm64` 产物都**没有代码签名、没有公证**，这是当前发布链路的已知限制（要消除它需要证书 / Apple Developer 账号，见 §7.1）。
+
+**Windows（SmartScreen / 火绒等安全软件）**：从浏览器下载的 exe 带"来自网络"标记，首次运行会看到"Windows 已保护你的电脑 / 未知发布者"，安全软件也可能先拦截。先按 §5 核对 `SHA256SUMS`，确认一致后再放行：
+
+- 在 SmartScreen 对话框点"更多信息" → "仍要运行"；
+- 或先去掉下载标记再运行：`Unblock-File .\h-agent-windows-amd64.exe`（只在校验和核对通过之后做）。
+
+**macOS**：Gatekeeper 可能会隔离二进制，报出"无法打开，因为无法验证开发者"。两种办法：
 
 - 右键点文件 → **打开** → 在对话框里确认 **打开**（一次性），或者
 - 在终端里去掉隔离属性：
@@ -178,6 +185,14 @@ chmod +x ./h-agent-darwin-arm64
 ```
 
 只在校验完校验和（§5）之后才这么做。
+
+### 7.1 给发布加签名要准备什么（未实现）
+
+`release.yml` 目前没有签名步骤，原因只是缺凭据；接入时按下面清单做，不要伪造"已签名"状态：
+
+- **Windows**：Azure Trusted Signing 或 EV/OV 证书。在 `build` 的 Windows 作业里加一步 `signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 target/release/h-agent-windows-amd64.exe`，证书以仓库 secret（PFX base64 + 口令）注入，并在 CI 里用 `signtool verify /pa` 回验。
+- **macOS**：Apple Developer ID Application 证书 + App Store Connect API Key。对 `h-agent-darwin-arm64` 先 `codesign --force --options runtime --sign "Developer ID Application: ..."`，再 `xcrun notarytool submit ... --wait`，最后 `xcrun stapler staple`，并用 `spctl -a -vv` 回验。
+- 两处都改完后，把 §2 的"没有代码签名，没有公证"改成新的主张，并同步 README 的"状态与边界"。
 
 ## 8. 许可证
 
