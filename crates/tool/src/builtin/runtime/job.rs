@@ -680,14 +680,10 @@ impl JobManager {
         };
         let path = job.log.with_extension("json");
         let mut problems = Vec::new();
-        match serde_json::to_vec_pretty(&manifest) {
-            Ok(body) => {
-                if let Err(err) = fs::write(&path, body) {
-                    problems.push(format!("could not write {:?}: {err}", path));
-                }
-            }
-            Err(err) => problems.push(format!("could not encode {:?}: {err}", path)),
-        }
+        // Publish the run record first: readers (discover/rerun) use it to
+        // decide whether a manifest that says `running` still has a live owner.
+        // Writing the manifest first leaves a window where a live daemon job
+        // looks orphaned and a rerun is wrongly allowed.
         if let Some(workspace) = workspace_from_log(&job.log) {
             if let Some(problem) = sync_run_record(workspace, job) {
                 problems.push(problem);
@@ -697,6 +693,14 @@ impl JobManager {
                 "could not locate workspace for run record from {:?}",
                 job.log
             ));
+        }
+        match serde_json::to_vec_pretty(&manifest) {
+            Ok(body) => {
+                if let Err(err) = fs::write(&path, body) {
+                    problems.push(format!("could not write {:?}: {err}", path));
+                }
+            }
+            Err(err) => problems.push(format!("could not encode {:?}: {err}", path)),
         }
         if problems.is_empty() {
             None

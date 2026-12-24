@@ -8,7 +8,7 @@
 
 [![ci](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/haijiawe/H-Agent/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-1.0.1-0a4a57.svg)](Cargo.toml)
-[![Rust](https://img.shields.io/badge/rust-2021%20%7C%20MSRV%201.100.1-orange.svg)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/rust-2024%20%7C%20MSRV%201.100.1-orange.svg)](Cargo.toml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](docs/manual/overview.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](AGENTS.md)
@@ -79,7 +79,7 @@
 - Node.js **26.15.1 LTS**（`.nvmrc`、CI 与发布构建；`engines` 兼容下限 `^22.22.2 || ^24.15.0 || >=26.0.0`）
 - Git
 
-源仓库路径可以包含中文，但 cargo 的 **target 目录**必须是 ASCII；如果 checkout 路径含中文，把 `CARGO_TARGET_DIR` 指到一个 ASCII 目录（`check.ps1` 会自动设置；本机暖缓存可用 `C:\h-agent-target\rust-target`）。构建必须使用 MSVC 与 `--offline`。
+源仓库路径可以包含中文，但 cargo 的 **target 目录**必须是 ASCII；如果 checkout 路径含中文，把 `CARGO_TARGET_DIR` 指到一个 ASCII 目录（`check.ps1` 会自动设置到 `E:\h-agent-target\h-agent`，避免占用 C 盘）。构建必须使用 MSVC 与 `--offline`。
 
 首次建环境或缓存被清时，先在联网状态跑一次 `cargo fetch`（或 `make deps`）把依赖拉进本地缓存；之后 `cargo fetch --offline --target x86_64-pc-windows-msvc` 可做离线缓存自检。
 

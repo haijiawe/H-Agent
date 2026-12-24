@@ -39,6 +39,25 @@ fn board(label: &str) -> Board {
 }
 
 #[test]
+fn a_transiently_missing_board_file_keeps_the_last_good_snapshot() {
+    let root = temp_dir("transient-missing");
+    let board = Board::open(root.clone()).expect("open board");
+    board
+        .add_task(NewTask::new("still here").id("t1"))
+        .expect("add task");
+    // A concurrent writer replaces board.json with temp + rename; a reader on
+    // Windows can observe NotFound for a moment in between. That must not be
+    // frozen into the cache as an empty board and hide the task/lease.
+    std::fs::remove_file(board.path()).expect("remove board file");
+    let task = board
+        .task("t1")
+        .expect("a transiently missing file must not hide the cached task");
+    assert_eq!(task.id, "t1");
+    assert_eq!(board.revision(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_leftover_lock_file_without_a_live_owner_does_not_block_writes() {
     let root = temp_dir("leftover-lock");
     std::fs::write(root.join("board.lock"), b"999999\n").expect("write leftover lock");

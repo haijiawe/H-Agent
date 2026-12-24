@@ -306,8 +306,22 @@ impl RunStore {
     }
 
     /// Load one record. `Ok(None)` means there is no record with that id.
+    ///
+    /// Writers replace `run.json` with temp + rename. On Windows a reader can
+    /// briefly observe the file as missing or unreadable while the replacement
+    /// is in flight, so retry a few times before believing the record is gone.
     pub fn load(&self, id: &str) -> Result<Option<RunRecord>> {
-        self.load_unlocked(id)
+        let mut last = Ok(None);
+        for attempt in 0..5 {
+            match self.load_unlocked(id) {
+                Ok(Some(record)) => return Ok(Some(record)),
+                other => last = other,
+            }
+            if attempt < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        last
     }
 
     fn load_unlocked(&self, id: &str) -> Result<Option<RunRecord>> {
@@ -584,9 +598,9 @@ impl RunStore {
             let Some(name) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
             };
-            if entry.path().join(RUN_FILE).is_file() {
-                ids.push(name);
-            }
+            // Do not pre-check `run.json` with `is_file`: a concurrent
+            // temp+rename can hide it for a moment. `load` retries instead.
+            ids.push(name);
         }
         ids.sort();
         let mut out = Vec::with_capacity(ids.len());

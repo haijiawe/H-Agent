@@ -164,8 +164,10 @@ impl Tool for ShellTool {
         };
         let shell_line = if remote.is_some() {
             "Shell: /bin/sh -lc on the SSH host. Write POSIX sh syntax; do not use cmd.exe syntax or assume a Windows remote."
+        } else if cfg!(windows) {
+            "Shell: cmd.exe /c on Windows. Write cmd.exe syntax (echo, type, dir, %VAR%, && and & chaining); do not use POSIX sh syntax such as brace groups, cat, or $VAR."
         } else {
-            "Shell: cmd.exe /c on Windows, /bin/sh -c everywhere else. Write sh syntax; it is the lowest common denominator and also runs under bash."
+            "Shell: /bin/sh -c. Write POSIX sh syntax."
         };
         let escalation_line = if remote.is_some() {
             "Escalation: not available on a remote SSH shell. Commands already run outside H's local sandbox; there is no second boundary to remove. A call with \"escalate\": true or \"extraWrite\" is refused."
@@ -183,7 +185,7 @@ impl Tool for ShellTool {
         let mut properties = serde_json::Map::new();
         properties.insert(
             "command".into(),
-            json!({"type":"string","description":"Command line; sh syntax, cmd.exe on Windows. Empty is rejected."}),
+            json!({"type":"string","description":"Command line in the workspace shell's own syntax (cmd.exe on Windows, sh elsewhere). Empty is rejected."}),
         );
         properties.insert(
             "timeout_ms".into(),

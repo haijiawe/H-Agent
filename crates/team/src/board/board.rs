@@ -394,14 +394,21 @@ impl Board {
     }
 
     /// Read the board file, falling back to the cache only if the file is
-    /// temporarily unreadable; every mutation still fail-closes on a bad file.
+    /// temporarily unreadable or absent; every mutation still fail-closes on a
+    /// bad file.
+    ///
+    /// A missing file is *not* cached as an empty board: writers replace the
+    /// file with temp + rename, and on Windows a reader can briefly observe
+    /// `NotFound` between the old file leaving and the new one appearing. That
+    /// transient absence must not erase the cached snapshot and hide a live
+    /// lease; readers keep the last good state and pick up the next write.
     fn fresh(&self) -> State {
-        match read_state(&self.path()) {
-            Ok(state) => {
+        match read_state_if_present(&self.path()) {
+            Ok(Some(state)) => {
                 *lock(&self.state) = state.clone();
                 state
             }
-            Err(_) => lock(&self.state).clone(),
+            Ok(None) | Err(_) => lock(&self.state).clone(),
         }
     }
 
@@ -976,15 +983,22 @@ fn clipped(reason: &str) -> String {
     }
 }
 
-fn read_state(path: &Path) -> Result<State> {
+/// Read the board file, treating a missing file as `None` so readers can tell
+/// "the board is empty" from "the file is momentarily absent mid-replace".
+fn read_state_if_present(path: &Path) -> Result<Option<State>> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text, path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Ok(text) => parse(&text, path).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error::new(
             ErrorKind::Io,
             format!("team: cannot read board {}: {error}", path.display()),
         )),
     }
+}
+
+/// Read the board file; a missing file is an empty board (mutation paths).
+fn read_state(path: &Path) -> Result<State> {
+    Ok(read_state_if_present(path)?.unwrap_or_default())
 }
 
 /// Cross-process writer lock held by an open file handle plus a cross-host lease.

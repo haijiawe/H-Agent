@@ -47,7 +47,9 @@ if (-not $env:CARGO_TARGET_DIR) {
         if ([int]$ch -gt 127) { $nonAscii = $true; break }
     }
     if ($nonAscii) {
-        $env:CARGO_TARGET_DIR = Join-Path $env:SystemDrive 'h-agent-target\h-agent'
+        # Builds live on E: (data/builds), not the system drive, so a clean
+        # checkout does not fill C:.
+        $env:CARGO_TARGET_DIR = 'E:\h-agent-target\h-agent'
         Write-Host "CARGO_TARGET_DIR=$env:CARGO_TARGET_DIR (the checkout path is not ASCII)" -ForegroundColor DarkGray
     }
 }

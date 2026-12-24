@@ -349,7 +349,12 @@ fn make_turn_facts_log(path: &Path, session: &str, turn: u32) -> Result<(), Stri
             let mut event = Event::new(
                 session,
                 EventType::TOOL_RESULT,
-                Some(json!({"ok": false, "code": "no_approver"})),
+                Some(json!({
+                    "tool": "fs_write",
+                    "callId": format!("c-{index}"),
+                    "ok": false,
+                    "code": "no_approver"
+                })),
             );
             event.id = format!("bench-turn-{index}");
             event.ts = 1;

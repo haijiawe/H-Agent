@@ -934,7 +934,12 @@ fn runs_lists_process_and_workflow_records_with_filters() {
 
     let all = tool.call(call(&dir, json!({"action":"runs"})));
     assert!(!all.is_error, "{}", all.output);
-    assert_eq!(all.meta.get("count").and_then(Value::as_u64), Some(2));
+    assert_eq!(
+        all.meta.get("count").and_then(Value::as_u64),
+        Some(2),
+        "{}",
+        all.output
+    );
     let workflows = tool.call(call(
         &dir,
         json!({"action":"runs","kind":"workflow","status":"completed"}),

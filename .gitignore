@@ -59,6 +59,10 @@ web/debug.log
 /.h-agent/checkpoints/
 # PTY transcripts are process-local runtime output, not project source.
 /.h-agent/pty/
+# Eval baselines and history are recorded per machine against the local model
+# gateway; they are evidence for this host, not source.
+/.h-agent/eval-history/
+/.h-agent/general-baseline.json
 # Design-skill runs are local evidence (screenshots and generated pages), not a
 # deliverable the repository carries.
 /ui-design-runs/
