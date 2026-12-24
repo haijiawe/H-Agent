@@ -119,7 +119,7 @@
           "p50": 6.8082,
           "p95": 7.5947,
           "tolerance": 0.1,
-          "ceiling": 12
+          "ceiling": 50
         },
         {
           "name": "session_append_fsync",

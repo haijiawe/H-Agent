@@ -87,7 +87,7 @@ cargo run --release -q -p h-agent-bench -- -append-profile
 - 只比较同一平台、同一构建类型（release）、同一 `rustc` 的记录；跨平台数字只作背景。
 - 六个指标各在自己的子进程里测两次，取较好的一次；上一项的页缓存和一次外部负载不会单独决定门禁。
 - `value` 是最快阶段，`p50/p95` 是所有阶段的分位；单看 `value` 会掩盖抖动。
-- 设备瓶颈的行有绝对 `floor`（`session_append_batch ≥ 25k/s`、`session_replay_10k ≥ 100k/s`），Windows 启动有 `ceiling`（≤ 12 ms）。边界内是环境噪声，越过边界才是回退；与历史值的百分比只作诊断。
+- 设备瓶颈的行有绝对 `floor`（`session_append_batch ≥ 25k/s`、`session_replay_10k ≥ 100k/s`），Windows 启动有 `ceiling`（≤ 50 ms，2026-12-25 由 12 ms 放宽以容忍满载开发机）。边界内是环境噪声，越过边界才是回退；与历史值的百分比只作诊断。
 - 没有同工具、同模型、同轨迹的 A/B，就不能把“启动快”推广成“agent 循环更快”。启动时间和工具密集型回合是两件事。
 
 ## 4. 贡献门禁：提交前必须过的门
