@@ -15,7 +15,7 @@ use h_agent_llm::{
     PreparedRequest, ProviderErrorAdvice, ProviderErrorAdvisor, ProviderErrorContext,
     RequestPrepContext, RequestPreparer,
 };
-use h_agent_plugin::{Host, LoadOptions, ProviderFailureRequest, ProviderModelSpec};
+use h_agent_plugin::{Host, ProviderFailureRequest, ProviderModelSpec};
 
 const ADVISOR_BODY_MAX: usize = 16_384;
 const ADVISOR_MESSAGE_MAX: usize = 1_000;
@@ -34,9 +34,9 @@ fn clip_utf8(value: &str, max_bytes: usize) -> String {
 /// Start a host rooted at the config's plugin directories and load one plugin
 /// with its persistent `<dataDir>/plugin-data/<name>` data directory.
 ///
-/// This is the admin/CLI path (unsandboxed), used for sign-in flows, account
-/// listing and the per-request provider hook. The plugin still runs under the
-/// manifest's declared permissions; the host only passes its data dir.
+/// Host-managed provider/auth paths use the same OS confinement policy as
+/// mode-selected plugins: the plugin runs under its manifest permissions and
+/// fails closed if that confinement cannot be installed.
 pub fn load_plugin_host(cfg: &Config, plugin: &str) -> Result<Host, String> {
     let plugin = plugin.trim();
     if plugin.is_empty() {
@@ -50,14 +50,12 @@ pub fn load_plugin_host(cfg: &Config, plugin: &str) -> Result<Host, String> {
     let plugin_data = PathBuf::from(&cfg.data_dir)
         .join("plugin-data")
         .join(plugin);
-    host.load_with(
+    h_agent_runtime::wiring::plugin_support::load_isolated(
+        &host,
         plugin,
-        LoadOptions {
-            data_dir: Some(plugin_data),
-            ..LoadOptions::default()
-        },
-    )
-    .map_err(|error| error.message().to_string())?;
+        "provider",
+        &plugin_data,
+    )?;
     Ok(host)
 }
 
@@ -110,14 +108,12 @@ impl PluginProviderRuntime {
         if let Some(bundles) = &self.state.bundles {
             host.add_root(bundles);
         }
-        host.load_with(
+        h_agent_runtime::wiring::plugin_support::load_isolated(
+            &host,
             &self.state.plugin,
-            LoadOptions {
-                data_dir: Some(self.state.data_dir.clone()),
-                ..LoadOptions::default()
-            },
-        )
-        .map_err(|error| error.message().to_string())?;
+            "provider",
+            &self.state.data_dir,
+        )?;
         *slot = Some(host);
         Ok(())
     }
@@ -283,14 +279,12 @@ impl PluginFailureAdvisor {
                     if let Some(bundles) = &self.state.bundles {
                         host.add_root(bundles);
                     }
-                    host.load_with(
+                    h_agent_runtime::wiring::plugin_support::load_isolated(
+                        &host,
                         plugin,
-                        LoadOptions {
-                            data_dir: Some(self.state.data_dir.join("plugin-data").join(plugin)),
-                            ..LoadOptions::default()
-                        },
-                    )
-                    .map_err(|error| error.message().to_string())?;
+                        "provider",
+                        &self.state.data_dir.join("plugin-data").join(plugin),
+                    )?;
                     Ok(host)
                 })();
                 // `None` remembers "tried and unavailable" so a broken plugin

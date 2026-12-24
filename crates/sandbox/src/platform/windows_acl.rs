@@ -437,6 +437,18 @@ fn token_info_bytes(token: Handle, class: u32) -> CoreResult<Vec<u8>> {
     Ok(buffer)
 }
 
+fn read_u32_ne(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset.checked_add(4)?)?;
+    <[u8; 4]>::try_from(slice).ok().map(u32::from_ne_bytes)
+}
+
+fn read_usize_ne(bytes: &[u8], offset: usize) -> Option<usize> {
+    let slice = bytes.get(offset..offset.checked_add(std::mem::size_of::<usize>())?)?;
+    <[u8; std::mem::size_of::<usize>()]>::try_from(slice)
+        .ok()
+        .map(usize::from_ne_bytes)
+}
+
 /// Copy the token's user SID. The directory DACL needs an explicit
 /// full-control ACE for this SID before a mandatory label can be written:
 /// an owner gets implicit `READ_CONTROL`/`WRITE_DAC`, but not the
@@ -450,11 +462,13 @@ fn user_sid(token: Handle) -> CoreResult<Sid> {
             "sandbox: windows acl: TokenUser buffer is too small",
         ));
     }
-    let sid = usize::from_ne_bytes(
-        buffer[..std::mem::size_of::<usize>()]
-            .try_into()
-            .expect("pointer"),
-    ) as Sid;
+    let Some(raw_sid) = read_usize_ne(&buffer, 0) else {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            "sandbox: windows acl: TokenUser pointer is truncated",
+        ));
+    };
+    let sid = raw_sid as Sid;
     if sid.is_null() {
         return Err(Error::new(
             ErrorKind::Refused,
@@ -505,7 +519,12 @@ fn logon_sid(token: Handle) -> CoreResult<Sid> {
     }
     // TOKEN_GROUPS: DWORD GroupCount, then SID_AND_ATTRIBUTES[] at the
     // pointer-aligned offset 8 on 64-bit Windows.
-    let count = u32::from_ne_bytes(buffer[0..4].try_into().expect("u32"));
+    let Some(count) = read_u32_ne(&buffer, 0) else {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            "sandbox: windows acl: TokenGroups count is truncated",
+        ));
+    };
     let stride = std::mem::size_of::<SidAndAttributes>();
     let offset = 8usize;
     for index in 0..count as usize {
@@ -513,16 +532,13 @@ fn logon_sid(token: Handle) -> CoreResult<Sid> {
         if base + stride > buffer.len() {
             break;
         }
-        let sid = usize::from_ne_bytes(
-            buffer[base..base + std::mem::size_of::<usize>()]
-                .try_into()
-                .expect("pointer"),
-        ) as Sid;
-        let attributes = u32::from_ne_bytes(
-            buffer[base + std::mem::size_of::<usize>()..base + std::mem::size_of::<usize>() + 4]
-                .try_into()
-                .expect("attributes"),
-        );
+        let Some(raw_sid) = read_usize_ne(&buffer, base) else {
+            break;
+        };
+        let Some(attributes) = read_u32_ne(&buffer, base + std::mem::size_of::<usize>()) else {
+            break;
+        };
+        let sid = raw_sid as Sid;
         if attributes & SE_GROUP_LOGON_ID != SE_GROUP_LOGON_ID || sid.is_null() {
             continue;
         }
@@ -685,11 +701,13 @@ fn set_default_dacl(token: Handle, sid: Sid) -> CoreResult<()> {
             "sandbox: windows acl: token default DACL buffer is too short",
         ));
     }
-    let old_acl = usize::from_ne_bytes(
-        buffer[..std::mem::size_of::<usize>()]
-            .try_into()
-            .expect("pointer"),
-    ) as Acl;
+    let Some(raw_acl) = read_usize_ne(&buffer, 0) else {
+        return Err(Error::new(
+            ErrorKind::Refused,
+            "sandbox: windows acl: token default DACL buffer is too short",
+        ));
+    };
+    let old_acl = raw_acl as Acl;
     let entry = ExplicitAccessW {
         access_permissions: FILE_ALL_ACCESS,
         access_mode: GRANT_ACCESS,

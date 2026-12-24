@@ -54,6 +54,66 @@ test('a web any escape fails the gate', (t) => {
   assert.match(result.stdout, /any type escape/);
 });
 
+test('a cfg(test) use item does not hide later production code', (t) => {
+  const root = fixture(t, {
+    'crates/demo/src/lib.rs': [
+      '#[cfg(test)]',
+      'use crate::helper;',
+      '',
+      'pub fn boom() -> String {',
+      '    "x".parse::<i32>().expect("constant")',
+      '}',
+      '',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    fn works() { let _ = "1".parse::<i32>().unwrap(); }',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /"expects": 1/);
+  assert.match(result.stdout, /budget expects/);
+});
+
+test('production code after an inline cfg(test) item is still scanned', (t) => {
+  const root = fixture(t, {
+    'crates/demo/src/lib.rs': [
+      '#[cfg(test)]',
+      'fn helper() { let _ = format!("{{ not real brace }}{}"); }',
+      '',
+      'pub fn leak() { let _ = value().unwrap(); }',
+      '',
+    ].join('\n'),
+  });
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /production unwrap/);
+});
+
+test('braces in comments and strings inside cfg(test) items are balanced', (t) => {
+  const root = fixture(t, {
+    'crates/demo/src/lib.rs': [
+      '#[cfg(test)]',
+      'mod tests {',
+      '    // } not a closing brace',
+      '    /* { also not a brace */',
+      '    fn works() {',
+      '        let _ = r#"}"#;',
+      '        let _ = "\\"}}";',
+      "        let _ = '}';",
+      '    }',
+      '}',
+      '',
+      'pub fn safe() -> i32 { 1 }',
+      '',
+    ].join('\n'),
+  });
+  const result = run(root);
+  assert.equal(result.status, 0);
+});
+
 test('test modules may unwrap without failing production rules', (t) => {
   const root = fixture(t, {
     'crates/demo/src/lib.rs': [

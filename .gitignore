@@ -67,3 +67,11 @@ web/debug.log
 # deliverable the repository carries.
 /ui-design-runs/
 /style.json
+
+# Raw audit evidence (command logs, screenshots) is local evidence, not source;
+# the audit reports, issue ledger and helper scripts stay tracked.
+/audit/evidence/*
+!/audit/evidence/export-csv.cjs
+!/audit/evidence/inspect-translations.cjs
+!/audit/evidence/inspect-translations-all.cjs
+/audit/实施/验证证据/

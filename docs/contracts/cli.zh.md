@@ -2386,8 +2386,20 @@ flags:
   --force              let `new`/`import` replace a directory that already
                        exists (for `import`, only a directory created by an
                        earlier import)
+  --unsandboxed        load the plugin without the OS sandbox (environment
+                       isolation only; OS sandboxing is the default and fails
+                       closed when it cannot be installed)
+  --sandboxed          accepted for compatibility; OS sandboxing is the default
+  --account <name>     account name for `auth start`
+  --code <value>       code for `auth complete`
   -h, --help           this message
 ```
+
+`start`、`call`、`dev`、`providers`、`auth` 与 `accounts` 用与模式插件相同的 OS 约束加载插件
+（清单权限决定只读还是可写、是否允许联网）。宿主装不上该约束时命令 fail closed，不会启动一个
+不受约束的子进程；`--unsandboxed` 是显式退出开关，子进程仍只拿到筛选过的环境变量。
+启用前宿主会做一次带超时、按进程缓存的真实启动探测；若机制存在但子进程实际无法在沙箱里启动，
+则退回只做环境隔离并打印备注，而不是让每个插件都卡到超时。
 
 一张 flag 表服务全部子命令。某个子命令用不到的 flag 是被接受并忽略，而不是被拒绝，所以
 `--json` 在 `new` 上和它在 `list` 上一样能用。

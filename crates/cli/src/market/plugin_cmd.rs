@@ -79,8 +79,11 @@ flags:
   --as <name>          install an imported plugin under this H-Agent name
   --dry-run            let `import` report what it would do without writing
   --force              let `new`/`import` replace a directory that already exists
-  --sandboxed          start/call run the plugin under the OS sandbox according
-                       to its manifest permissions (environment isolation always)
+  --unsandboxed        load the plugin without the OS sandbox (environment
+                       isolation only; start/call/dev/providers/auth are
+                       sandboxed according to manifest permissions by default
+                       and fail closed when that confinement cannot be installed)
+  --sandboxed          accepted for compatibility; OS sandboxing is the default
   -h, --help           this message
 
 `new` writes a plugin that answers the handshake and one tool, so this sequence
@@ -126,7 +129,7 @@ struct Options {
     dry_run: bool,
     ui: bool,
     once: bool,
-    sandboxed: bool,
+    unsandboxed: bool,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -185,7 +188,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "dry-run" if flag.inline.is_none() => opt.dry_run = true,
             "ui" if flag.inline.is_none() => opt.ui = true,
             "once" if flag.inline.is_none() => opt.once = true,
-            "sandboxed" if flag.inline.is_none() => opt.sandboxed = true,
+            "sandboxed" if flag.inline.is_none() => {}
+            "unsandboxed" if flag.inline.is_none() => opt.unsandboxed = true,
             "interval" => {
                 let raw = parser.value(&flag)?;
                 match raw.parse::<u64>() {
@@ -259,8 +263,11 @@ fn host_of(opt: &Options) -> h_agent_core::Result<Arc<h_agent_plugin::Host>> {
     Ok(Arc::new(host))
 }
 
-/// Load a plugin for the CLI, optionally with the same OS isolation runtime
-/// applies to mode-selected plugins.
+/// Load a plugin for the CLI. OS isolation from `load_options_for` is the
+/// default; `--unsandboxed` is the explicit opt-out for environments where the
+/// host's OS sandbox cannot be used. When the default path cannot install OS
+/// confinement the command fails closed instead of starting an unconfined
+/// child.
 fn load_plugin(
     host: &h_agent_plugin::Host,
     opt: &Options,
@@ -271,7 +278,7 @@ fn load_plugin(
         .map_err(|error| error.message().to_string())?
         .join("plugin-data")
         .join(name);
-    if !opt.sandboxed {
+    if opt.unsandboxed {
         // Pass the persistent plugin data directory even without OS sandboxing;
         // otherwise plugin-managed auth/account state lands in a temp directory
         // and disappears between CLI calls.
@@ -291,15 +298,15 @@ fn load_plugin(
         .find(|manifest| manifest.name == name)
         .ok_or_else(|| format!("unknown plugin {name:?}"))?;
     let mut notes = Vec::new();
-    let support = h_agent_sandbox::available();
     let options = h_agent_runtime::wiring::plugin_support::load_options_for(
         None,
         "cli",
         &plugin_data,
         Some(&manifest),
-        support.filesystem,
+        h_agent_runtime::wiring::plugin_support::os_sandbox_available(),
         &mut notes,
-    );
+    )
+    .map_err(|refusal| format!("{refusal} (pass --unsandboxed to opt out)"))?;
     for note in &notes {
         let _ = writeln!(stderr, "h-agent plugin: {note}");
     }
@@ -1636,6 +1643,30 @@ mod tests {
     }
 
     #[test]
+    fn plugin_commands_are_sandboxed_by_default_and_can_opt_out() {
+        let mut err = Vec::new();
+        let opt = parse(&args(&["call", "reference", "echo"]), &mut err).expect("default parse");
+        assert!(
+            !opt.unsandboxed,
+            "OS sandboxing must be the default: {err:?}"
+        );
+        let mut err = Vec::new();
+        let opt = parse(
+            &args(&["call", "--unsandboxed", "reference", "echo"]),
+            &mut err,
+        )
+        .expect("parse");
+        assert!(opt.unsandboxed, "explicit opt-out must be honored");
+        let mut err = Vec::new();
+        let opt =
+            parse(&args(&["start", "--sandboxed", "reference"]), &mut err).expect("legacy flag");
+        assert!(
+            !opt.unsandboxed,
+            "--sandboxed stays accepted as the default behavior"
+        );
+    }
+
+    #[test]
     fn positionals_skip_flag_values() {
         // `--dir X` must not make X look like the plugin name.
         let source = args(&["start", "--dir", "/plugins", "alpha"]);
@@ -1862,6 +1893,7 @@ mod tests {
         let code = run(
             &args(&[
                 "dev",
+                "--unsandboxed",
                 "hello",
                 "--once",
                 "--json",
@@ -1920,6 +1952,7 @@ mod tests {
             let handshake = run(
                 &args(&[
                     "dev",
+                    "--unsandboxed",
                     name,
                     "--once",
                     "--json",
@@ -1953,6 +1986,7 @@ mod tests {
             let called = run(
                 &args(&[
                     "call",
+                    "--unsandboxed",
                     name,
                     "hello",
                     "--args",

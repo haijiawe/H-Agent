@@ -471,7 +471,7 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 内置插件、未列在 `plugins:` 的键、未知字段和未知权限都会在启动前报错。插件默认不继承宿主完整环境变量
 （除非声明 `read_env`），只保留解释器必需变量；`filesystem` 决定能否写插件目录与私有数据目录
 `<dataDir>/plugin-data/<name>`，否则只读运行；`network` 决定联网许可。宿主有可用 OS 沙箱后端时按这些
-声明隔离插件子进程（AppContainer/Landlock/Seatbelt 等）；后端不可用时只做环境隔离并在运行时备注说明。
+声明隔离插件子进程（AppContainer/Landlock/Seatbelt 等）；需要 OS 隔离却装不上时 fail closed（模式里该插件被跳过并在备注说明，`h-agent plugin` 命令直接失败）；只有显式 `--unsandboxed`、宿主没接执行沙箱、或带超时的真实启动探测失败时才退回只做环境隔离并在运行时备注说明。
 未知格式或重复 id 在读取包时拒绝。
 
 `creator` 是**创造模式**：拥有全部工具，并用 `plugin-dev` 插件指导新建/修改插件与模式。它写进

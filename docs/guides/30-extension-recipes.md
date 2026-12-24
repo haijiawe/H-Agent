@@ -231,8 +231,9 @@ h-agent daemon stop
 `read_prompt` 与 `read_tool` 由宿主直接按声明放行；`read_env` 决定是否继承宿主环境变量
 （未声明时只保留解释器必需变量）。`filesystem` 与 `network` 不只被记录：宿主有可用 OS
 沙箱后端时按权限构造进程隔离（`filesystem` 决定插件目录/私有数据目录/临时目录可写，缺省只读；
-缺省 `network` 禁止联网），隔离结果记录 `enforcement`（`full`/`partial`/`none`）。后端不可用
-时只做环境隔离并在运行时 notes 中说明。`spawn` 仍是声明：没有可用后端口时，宿主无法在不封死
+缺省 `network` 禁止联网），隔离结果记录 `enforcement`（`full`/`partial`/`none`）。需要 OS
+隔离却装不上时 fail closed：模式/宿主跳过该插件并记 note，CLI 命令返回失败；只有显式
+`--unsandboxed`（或宿主本身没接执行沙箱、或真实启动探测失败）才退回只做环境隔离并在 notes 中说明。`spawn` 仍是声明：没有可用后端口时，宿主无法在不封死
 解释器的前提下阻止子进程；后端不能拒绝子进程而清单未声明 `spawn` 时会产生告警。模式级
 `workbenches/<slug>/plugins.json` 可以把权限收窄为清单子集；设置页当前只显示声明/收窄后的权限，
 不显示 `enforcement`。远程市场与签名不在这个仓库里。

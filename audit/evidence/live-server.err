@@ -1,6 +1,0 @@
-h-agent: sandbox: skipping default read grant C:\Users\MSUser\AppData/Roaming/npm: more than 5000 entries; add it to sandboxAccess.read to grant it explicitly
-h-agent: sandbox: skipping default read grant C:\Users\MSUser\AppData/Roaming/npm: more than 5000 entries; add it to sandboxAccess.read to grant it explicitly
-h-agent: sandbox: skipping default read grant C:\Users\MSUser\AppData/Roaming/npm: more than 5000 entries; add it to sandboxAccess.read to grant it explicitly
-h-agent web: serving http://127.0.0.1:18421
-h-agent web: session=s_vc5r3sw81fh5cprzvj6czxnxcr model=audit-stub workspace=C:\h-agent-target\h-agent-audit-ws sandbox=read-only approve=web workbench=general
-h-agent web: open-url-file C:\h-agent-target\h-agent-audit-home\web-open-s_vc5r3sw81fh5cprzvj6czxnxcr.url

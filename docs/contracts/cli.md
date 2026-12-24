@@ -2844,10 +2844,24 @@ flags:
   --force              let `new`/`import` replace a directory that already
                        exists (for `import`, only a directory created by an
                        earlier import)
+  --unsandboxed        load the plugin without the OS sandbox (environment
+                       isolation only; OS sandboxing is the default and fails
+                       closed when it cannot be installed)
+  --sandboxed          accepted for compatibility; OS sandboxing is the default
+  --account <name>     account name for `auth start`
+  --code <value>       code for `auth complete`
   -h, --help           this message
 ```
 
-One flag table serves all subcommands. A flag that a subcommand does not use
+`start`, `call`, `dev`, `providers`, `auth` and `accounts` load the plugin with
+the same OS confinement runtime applies to mode-selected plugins (manifest
+permissions decide read-only vs. workspace-write and whether the network is
+allowed). When the host cannot install that confinement the command fails
+closed instead of starting an unconfined child; `--unsandboxed` is the explicit
+opt-out and still gives the child only the curated environment. Before enforcing,
+the host runs a cached, time-boxed launch probe; if the mechanism is present but
+a child cannot actually start under it, plugins load with environment isolation
+only and a note says so (rather than hanging every plugin until its timeout). A flag that a subcommand does not use
 is accepted and ignored rather than refused, so `--json` works on `new` exactly
 as it does on `list`.
 

@@ -214,7 +214,13 @@ impl Host {
         let mut found: Vec<Manifest> = Vec::new();
         let mut broken = Vec::new();
         for root in &self.roots {
-            let entries = match std::fs::read_dir(root) {
+            // Plugin directories handed in as relative roots (CLI `--dir plugins`)
+            // must become absolute before a manifest records its directory:
+            // `command_line` joins `directory` + `entry` and the child runs with
+            // `directory` as its cwd, so a relative pair resolves the entry twice
+            // (plugins/smoke/plugins/smoke/index.js) and the plugin never starts.
+            let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+            let entries = match std::fs::read_dir(&root) {
                 Ok(entries) => entries,
                 // A machine without this plugin directory is the normal case,
                 // not a failure: it means nobody installed anything here. With

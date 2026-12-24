@@ -1,5 +1,0 @@
-node -v: v22.23.2
-npm -v: 10.9.8
-package.json:7: "node": ">=22.12.0"
-README.md:74: - Node.js **22.12.0+**（构建 Web UI；CI 用 26.14.0）
-README.md:79: 首次建环境或缓存被清时，先在联网状态跑一次 `cargo fetch`（或 `make deps`）把依赖拉进本地缓存；之后 `cargo fetch --offline --target x86_64-pc-windows-msvc` 可做离线缓存自检。

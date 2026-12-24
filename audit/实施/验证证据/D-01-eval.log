@@ -1,5 +1,0 @@
-PASS read_one_file steps=2 tools=1 errors=0 tokens=23/10 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=23 model=0ms wall=6ms
-PASS write_one_file steps=2 tools=1 errors=0 tokens=20/9 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=20 model=0ms wall=10ms
-PASS tool_error_is_visible steps=2 tools=1 errors=1 tokens=19/8 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=19 model=0ms wall=5ms
-PASS answer_without_tool steps=1 tools=0 errors=0 tokens=8/2 cache=0/0 hits=0 ttft=0/0 calls=0 uncached=8 model=0ms wall=2ms
-4/4 tasks passed; correctness 4/4, latency probes 0/0

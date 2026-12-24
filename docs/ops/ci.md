@@ -16,6 +16,7 @@
 | `lint` | ubuntu-latest | 在当前 stable 上跑 `cargo fmt --check` 和 `cargo clippy --workspace --all-targets -- -D warnings` |
 | `web` | ubuntu-latest | Node 26.15.1：`npm ci`、`tsc --noEmit`、`vitest run`、`vite build`，以及 `web/scripts/bundle-budget.cjs` 的 JS/CSS 预算（JS 首屏 600 KiB gzip / 2,006,851 字节 raw，JS 总量 1600 KiB gzip，CSS 960,000 raw / 204,800 gzip） |
 | `browser` | windows-latest | Node 26.15.1 构建 `web/dist`，Rust 1.100.1 构建 CLI，再跑真实 Chrome 的 `tests/browser/check.mjs`；只在 `web/` 或 Rust 改动时开 |
+| `desktop` | windows-latest | 对独立的 `apps/desktop` 桌面壳（Tauri）跑 `cargo fmt --check` 与 `cargo check --locked`；只在 `apps/desktop/**` 改动时开，让它不再游离在所有门禁之外 |
 
 这些上限里只有 600 KiB gzip 是承诺，其余是防膨胀的派生/观测门槛——`web/scripts/bundle-budget.cjs` 头部逐条写明了它们的来历。**当前实测、余量、CSS 独立读数与历史读数记在 [web/README.md](../../web/README.md)。** 服务端已经对静态资源做 gzip 协商，所以 gzip 是浏览器实际收到的传输量，raw 仍用来抓压缩前的膨胀。
 
@@ -31,7 +32,7 @@
 | 改动 | 效果 |
 | --- | --- |
 | 对 `**/*.md`、`docs/**`、`LICENSE` 加 `paths-ignore` | 纯文档提交什么都不跑。它能弄坏的源码文件一个都没变。 |
-| 一个 `changes` 作业给 diff 分类，其余作业据此开启 | `test` 和 `lint` 需要 Rust 改动；`web` 需要 `web/` 改动；`sandbox-macos` 只需要 `crates/{sandbox,exec}/**` 或 `Cargo.*` |
+| 一个 `changes` 作业给 diff 分类，其余作业据此开启 | `test` 和 `lint` 需要 Rust 改动；`web` 需要 `web/` 改动；`sandbox-macos` 只需要 `crates/{sandbox,exec}/**` 或 `Cargo.*`；`desktop` 只在 `apps/desktop/**` 改动时开（它是独立 workspace，根工作区的 `test` 不再兼管它） |
 
 `sandbox-macos` 是这一切存在的原因。按 Linux 十倍的费率，它比其他常规作业加起来还贵，而它只可能在它测的那两个 crate 内部失败。`release.yml` 没动：打标签照样构建一切。
 

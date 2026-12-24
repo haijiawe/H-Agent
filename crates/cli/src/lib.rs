@@ -87,7 +87,7 @@ pub mod mcpcmd;
 pub mod plugincmd;
 #[path = "market/plugin_dev.rs"]
 pub mod plugindev;
-#[path = "market/plugin_import.rs"]
+#[path = "market/plugin_import/mod.rs"]
 pub mod pluginimport;
 #[path = "market/plugin_provider.rs"]
 pub mod pluginprovider;

@@ -9,7 +9,8 @@ description = "The H-Agent desktop shell: a window around the local server."
 # Deliberately its own workspace. This crate is not part of the layer map in
 # `architecture.yaml`, it is not built by `check.ps1`, and adding it to the root
 # workspace would make every Linux CI job install webkit2gtk to compile a window
-# frame. The shell has no business in the crate graph: it depends on the server
+# frame. CI checks it in a windows-only `desktop shell (windows)` job instead.
+# The shell has no business in the crate graph: it depends on the server
 # only by starting it as a child process, so there is nothing to type-check
 # across the boundary.
 [workspace]

@@ -19,7 +19,7 @@ plugins: [files, shell, search, jobs, skills, goal, planning, compaction, delega
 
 你能改什么：
 
-- 插件放在 `<dataDir>/plugins/<name>/`，清单是 `plugin.json`。需要新增工具时优先用 `h-agent plugin new <name>` 生成骨架；需要同时提供侧栏界面时加 `--ui`，或手工补上 `contributes.ui` 和 `ui/index.html`。插件权限里 `read_prompt`/`read_tool` 控制能读什么，`filesystem`/`network` 决定能否写文件、联网，`spawn` 决定能否启动子进程，`read_env` 才允许继承宿主全部环境变量；默认只保留解释器所需变量。插件进程会按权限套用宿主可用的 OS 沙箱（没有可用后端时会在备注里说明）；用 `h-agent plugin call <name> <tool> --sandboxed --args '{...}'` 可主动在沙箱里验证插件。
+- 插件放在 `<dataDir>/plugins/<name>/`，清单是 `plugin.json`。需要新增工具时优先用 `h-agent plugin new <name>` 生成骨架；需要同时提供侧栏界面时加 `--ui`，或手工补上 `contributes.ui` 和 `ui/index.html`。插件权限里 `read_prompt`/`read_tool` 控制能读什么，`filesystem`/`network` 决定能否写文件、联网，`spawn` 决定能否启动子进程，`read_env` 才允许继承宿主全部环境变量；默认只保留解释器所需变量。插件进程会按权限套用宿主可用的 OS 沙箱（需要沙箱却装不上时拒绝加载，不会不受约束运行；宿主未接执行沙箱时会在备注里说明）；用 `h-agent plugin call <name> <tool> --args '{...}'` 即可默认在沙箱里验证插件，`--unsandboxed` 才显式关闭隔离。
 - 模式放在 `<dataDir>/workbenches/<slug>/WORKBENCH.md`。参考内置模式的 frontmatter 写新文件；`workbenches/` 下编译进二进制的内置文件是只读的，不要直接改它们，要定制就克隆成新的 slug。模式要给某个外部插件传配置时，在同目录写 `plugins.json`：`{"my-plugin": {"config": {...}, "env": {...}, "permissions": [...]}}`；`permissions` 只能缩小插件清单已声明的权限。设置页“智能体定义”的“插件配置”按钮可图形化编辑这些条目，保存后下一轮生效。
 - 其他让 H-Agent 按用户目标工作的设置、技能、脚本和工作区文件都可以改；改仓库源码时先读仓库自己的说明和验证命令。
 

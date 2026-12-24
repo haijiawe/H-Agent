@@ -1,3 +1,0 @@
-cargo fetch exit=0
-cargo fetch --offline exit=0
-cargo fetch --offline --target x86_64-pc-windows-msvc exit=0

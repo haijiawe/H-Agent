@@ -90,9 +90,13 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 宿主为每个插件创建私有数据目录 `<dataDir>/plugin-data/<name>`（`initialize` 的 `params.dataDir`，
 也通过 `H_AGENT_PLUGIN_DATA` 提供）。声明 `filesystem` 时可写这里；未声明时该目录只读挂载。
 宿主有可用 OS 沙箱后端时按上述 `network`/`filesystem`/`spawn` 声明启动子进程（Windows AppContainer /
-Linux Landlock / macOS Seatbelt 等）；后端不可用时会在运行时备注里明确写明只做了环境隔离，
-不会假装已经隔离。`h-agent plugin call <name> <tool> --sandboxed` 与 `plugin start --sandboxed`
-可主动启用 OS 沙箱。Windows 下 Node 插件在 AppContainer 内会由宿主自动加 `--preserve-symlinks`
+Linux Landlock / macOS Seatbelt 等）；需要 OS 沙箱却装不上时 **fail closed**：模式/宿主拒绝加载该插件，
+`h-agent plugin start/call/...` 命令直接失败，不会启动不受约束的子进程。只有显式 `--unsandboxed`
+（CLI）或宿主本身没有接入执行沙箱时，才退回只做环境隔离，并在运行时备注里明确写明。
+`h-agent plugin call <name> <tool>` 与 `plugin start <name>` 默认就带 OS 沙箱（`--sandboxed` 仍接受以兼容旧脚本）。
+宿主在启用 OS 沙箱前会做一次带超时的真实启动探测（`os_sandbox_available`）：若机制存在但子进程在容器里
+无法启动（探测超时/失败），按“宿主没有可用执行沙箱”处理，退回环境隔离并写运行时备注，避免所有插件加载卡死。
+Windows 下 Node 插件在 AppContainer 内会由宿主自动加 `--preserve-symlinks`
 与 `--preserve-symlinks-main`（`realpathSync` 无法逐级 lstat 卷根）；非只读隔离时运行时会按
 `<dataDir>/plugin-runtime` 准备私有运行时副本，避免向系统级 Node/Python 目录写 ACL 失败。
 

@@ -104,7 +104,7 @@ JSON-RPC 2.0，一行一个对象，UTF-8，`\n` 结尾。协议写在 `PROTOCOL
 `Manifest.permissions` 是一个闭集，解析时校验、运行时可查询（`Host::permissions`）：
 `read_prompt` 允许 `before_turn` 看到用户消息，`read_tool` 允许 `before_tool`/`after_tool`
 看到调用与结果；`read_env` 允许继承宿主完整环境变量，未声明时只保留解释器/系统必需变量；
-`network`/`filesystem`/`spawn` 在宿主有 OS 沙箱后端时由 runtime 适配到 `ProcessIsolation` 实际约束子进程（未声明则禁网/只读；Windows AppContainer 下未声明 `spawn` 时作业对象限制活动进程数从而拒绝创建子进程，Linux/macOS 目前只记 note）。`h-agent plugin call/start --sandboxed` 可主动启用隔离；Windows 下 Node 插件会由宿主补 `--preserve-symlinks`/`--preserve-symlinks-main`，私有运行时复制到 `<dataDir>/plugin-runtime`。`Host::load_with(LoadOptions)`
+`network`/`filesystem`/`spawn` 在宿主有 OS 沙箱后端时由 runtime 适配到 `ProcessIsolation` 实际约束子进程（未声明则禁网/只读；Windows AppContainer 下未声明 `spawn` 时作业对象限制活动进程数从而拒绝创建子进程，Linux/macOS 目前只记 note）。需要 OS 隔离却装不上时 fail closed：模式/宿主跳过该插件并记 note，CLI 命令返回失败；只有 `h-agent plugin ... --unsandboxed` 显式退出隔离（或宿主没接执行沙箱、或真实启动探测失败）才退回只做环境隔离；探测失败会打印备注。`plugin start/call/dev` 默认沙箱化；Windows 下 Node 插件会由宿主补 `--preserve-symlinks`/`--preserve-symlinks-main`，私有运行时复制到 `<dataDir>/plugin-runtime`。`Host::load_with(LoadOptions)`
 接收模式配置（随 `initialize.params.config` 下发）、显式环境变量、权限交集、私有数据目录与
 隔离适配器；`spawn_with_policy` 先应用隔离再设置 stdio 管道，因为 enforcer 可能把命令改写为
 重新执行的 wrapper。没有声明对应读权限的钩子阶段会被 runtime 跳过并记一条 note——先给数据

@@ -1,8 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
-     Running tests\http_conformance.rs (C:\h-agent-target\rust-target\debug\build\h-agent-server/ad6506019ac6677e\out\http_conformance-ad6506019ac6677e.exe)
-
-running 1 test
-test http_conformance_cases ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1.57s
-

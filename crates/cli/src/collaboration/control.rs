@@ -57,6 +57,10 @@ pub struct Control {
     /// host keeps OAuth device-code flows and in-memory plugin caches alive
     /// across the start/poll/complete calls of one sign-in.
     plugin_hosts: Mutex<HashMap<String, Host>>,
+    /// Whether plugin hosts opened here apply OS confinement. Unit tests clear
+    /// it because the libtest harness binary has no sandbox re-exec helper; the
+    /// production constructor leaves it true.
+    plugin_isolation: bool,
     teams: Mutex<HashMap<String, Child>>,
     prompts: Mutex<Vec<Child>>,
 }
@@ -191,6 +195,7 @@ impl Control {
             plugin_root,
             config_path: None,
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: true,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         })
@@ -460,19 +465,30 @@ impl Control {
         if bundles.is_dir() {
             host.add_root(&bundles);
         }
-        host.load_with(
-            name,
-            LoadOptions {
-                data_dir: Some(self.data_dir.join("plugin-data").join(name)),
-                ..LoadOptions::default()
-            },
-        )
-        .map_err(|error| {
-            Problem::Io(format!(
-                "failed to start plugin {name:?}: {}",
-                error.message()
-            ))
-        })?;
+        let plugin_data = self.data_dir.join("plugin-data").join(name);
+        if self.plugin_isolation {
+            h_agent_runtime::wiring::plugin_support::load_isolated(
+                &host,
+                name,
+                "control",
+                &plugin_data,
+            )
+            .map_err(|error| Problem::Io(format!("failed to start plugin {name:?}: {error}")))?;
+        } else {
+            host.load_with(
+                name,
+                LoadOptions {
+                    data_dir: Some(plugin_data),
+                    ..LoadOptions::default()
+                },
+            )
+            .map_err(|error| {
+                Problem::Io(format!(
+                    "failed to start plugin {name:?}: {}",
+                    error.message()
+                ))
+            })?;
+        }
         hosts.insert(name.to_string(), host);
         Ok(())
     }
@@ -1751,6 +1767,7 @@ mod tests {
             plugin_root: root.join("plugins"),
             config_path: None,
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1798,6 +1815,7 @@ mod tests {
             plugin_root,
             config_path: Some(config_path.clone()),
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1902,6 +1920,7 @@ mod tests {
             plugin_root: plugin_root.clone(),
             config_path: Some(config_path.clone()),
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -1983,6 +2002,7 @@ mod tests {
             plugin_root: plugin_root.clone(),
             config_path: Some(root.join("config.json")),
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -2114,6 +2134,7 @@ mod tests {
             plugin_root,
             config_path: None,
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -2207,6 +2228,7 @@ mod tests {
             plugin_root,
             config_path: None,
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };
@@ -2399,6 +2421,7 @@ process.stdin.on('data', (chunk) => {
             plugin_root,
             config_path: None,
             plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
             teams: Mutex::new(HashMap::new()),
             prompts: Mutex::new(Vec::new()),
         };

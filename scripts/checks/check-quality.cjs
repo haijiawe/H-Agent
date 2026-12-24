@@ -13,11 +13,14 @@ const BUDGETS = {
   // The two remaining `panic!` calls are the tool registry's registration
   // fail-fast (empty name / duplicate name are wiring bugs, not user input).
   panics: 2,
-  allows: 49,
+  allows: 50,
   // `daemon start`'s reviewed Windows spawn block and the remaining scoped
-  // unsafe blocks; both counts were lowered to the measured values after the
-  // expect debt was paid, so any new `#[allow(`/`unsafe {` must be justified.
-  unsafeBlocks: 138,
+  // unsafe blocks. Counts cover production code on both sides of inline
+  // `#[cfg(test)]`/`#[test]` items (the scanner masks test items by brace
+  // matching instead of truncating the file at the first marker), so these are
+  // the measured production values; any new `#[allow(`/`unsafe {` must be
+  // justified.
+  unsafeBlocks: 261,
   eslintDisables: 10,
 };
 
@@ -52,6 +55,232 @@ function relative(full) {
   return path.relative(root, full).replaceAll('\\', '/');
 }
 
+function isIdentChar(char) {
+  return char !== undefined && /[A-Za-z0-9_]/.test(char);
+}
+
+// Index just past a normal string literal whose opening quote is at `start`.
+function skipQuoted(src, start, quote) {
+  let i = start + 1;
+  while (i < src.length) {
+    if (src[i] === '\\') i += 2;
+    else if (src[i] === quote) return i + 1;
+    else i += 1;
+  }
+  return src.length;
+}
+
+// Index just past a block comment that starts at `start` (`/*`); Rust nests them.
+function skipBlockComment(src, start) {
+  let depth = 0;
+  let i = start;
+  while (i < src.length) {
+    if (src[i] === '/' && src[i + 1] === '*') {
+      depth += 1;
+      i += 2;
+    } else if (src[i] === '*' && src[i + 1] === '/') {
+      depth -= 1;
+      i += 2;
+      if (depth === 0) return i;
+    } else i += 1;
+  }
+  return src.length;
+}
+
+// If a raw string (`r"..."`, `r#"..."#`, `br#"..."#`) starts at `start`, return its
+// end index; otherwise return -1.
+function skipRawString(src, start) {
+  let i = start;
+  if (src[i] === 'b') i += 1;
+  if (src[i] !== 'r') return -1;
+  i += 1;
+  let hashes = 0;
+  while (src[i] === '#') {
+    hashes += 1;
+    i += 1;
+  }
+  if (src[i] !== '"') return -1;
+  i += 1;
+  const close = `"${'#'.repeat(hashes)}`;
+  const end = src.indexOf(close, i);
+  return end < 0 ? src.length : end + close.length;
+}
+
+// Index just past a char literal at `start`, or start + 1 for a lifetime tick.
+function skipChar(src, start) {
+  let i = start + 1;
+  if (src[i] === '\\') {
+    i += 2;
+    while (i < src.length && src[i] !== "'") i += 1;
+    return Math.min(src.length, i + 1);
+  }
+  if (i + 1 < src.length && src[i + 1] === "'") return i + 2;
+  return start + 1;
+}
+
+// Replace every `#[cfg(test)]` item (module, fn, use, impl, …) with spaces,
+// keeping newlines and every other character at its original offset. Tests live
+// in such items; production code before, between and after them must still be
+// scanned, so this cannot stop at the first marker.
+function maskCfgTestItems(src) {
+  const mask = new Uint8Array(src.length);
+  let i = 0;
+  const skipTrivia = (j) => {
+    for (;;) {
+      while (j < src.length && /\s/.test(src[j])) j += 1;
+      if (src[j] === '/' && src[j + 1] === '/') {
+        while (j < src.length && src[j] !== '\n') j += 1;
+      } else if (src[j] === '/' && src[j + 1] === '*') {
+        j = skipBlockComment(src, j);
+      } else return j;
+    }
+  };
+  while (i < src.length) {
+    const char = src[i];
+    if (char === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+    } else if (char === '/' && src[i + 1] === '*') {
+      i = skipBlockComment(src, i);
+    } else if (char === '"') {
+      i = skipQuoted(src, i, '"');
+    } else if (char === "'") {
+      i = skipChar(src, i);
+    } else if (char === 'r' || (char === 'b' && (src[i + 1] === 'r' || src[i + 1] === '"'))) {
+      const prev = src[i - 1];
+      if (isIdentChar(prev)) {
+        i += 1;
+        continue;
+      }
+      const rawEnd = skipRawString(src, i);
+      if (rawEnd >= 0) i = rawEnd;
+      else if (char === 'b' && src[i + 1] === '"') i = skipQuoted(src, i + 1, '"');
+      else i += 1;
+    } else if (char === '#' && src[i + 1] === '[') {
+      // Find the matching `]` of this outer attribute (strings may contain `]`).
+      let j = i + 2;
+      let depth = 1;
+      while (j < src.length && depth > 0) {
+        if (src[j] === '"') j = skipQuoted(src, j, '"');
+        else if (src[j] === "'") j = skipChar(src, j);
+        else if (src[j] === '/' && src[j + 1] === '/') {
+          while (j < src.length && src[j] !== '\n') j += 1;
+        } else if (src[j] === '/' && src[j + 1] === '*') j = skipBlockComment(src, j);
+        else {
+          if (src[j] === '[') depth += 1;
+          else if (src[j] === ']') depth -= 1;
+          j += 1;
+        }
+      }
+      const attr = src.slice(i + 2, j - 1).replace(/\s+/g, '');
+      // Test-only items: `#[cfg(test)]`, `#[test]`, `#[tokio::test]`, ...
+      const isCfgTest = attr === 'cfg(test)';
+      const isTestFn = attr === 'test' || /^(?:[A-Za-z_]\w*::)*test$/.test(attr);
+      if (isCfgTest || isTestFn) {
+        // Skip further attributes/comments/docs that precede the same item.
+        let k = skipTrivia(j);
+        for (;;) {
+          k = skipTrivia(k);
+          if (src[k] !== '#') break;
+          let close;
+          let inner;
+          if (src[k + 1] === '[') inner = k + 2;
+          else if (src[k + 1] === '!' && src[k + 2] === '[') inner = k + 3;
+          else break;
+          close = inner;
+          let depthB = 1;
+          while (close < src.length && depthB > 0) {
+            if (src[close] === '"') close = skipQuoted(src, close, '"');
+            else if (src[close] === '[') {
+              depthB += 1;
+              close += 1;
+            } else if (src[close] === ']') {
+              depthB -= 1;
+              close += 1;
+            } else close += 1;
+          }
+          k = close;
+        }
+        if (isTestFn) {
+          // A `#[test]` function has no body to mask? It does — fall through to
+          // the body scan below, which also skips other attributes.
+        }
+        // Find the item body: `{ ... }` or `;`. Skip comments/strings and nested
+        // parens/brackets (attributes on the item, `where` clauses, etc.).
+        let start = k;
+        let end = -1;
+        let paren = 0;
+        let bracket = 0;
+        while (k < src.length) {
+          const c = src[k];
+          if (c === '"') {
+            k = skipQuoted(src, k, '"');
+          } else if (c === "'") {
+            k = skipChar(src, k);
+          } else if (c === '/' && src[k + 1] === '/') {
+            while (k < src.length && src[k] !== '\n') k += 1;
+          } else if (c === '/' && src[k + 1] === '*') {
+            k = skipBlockComment(src, k);
+          } else if (c === '(') {
+            paren += 1;
+            k += 1;
+          } else if (c === ')') {
+            paren -= 1;
+            k += 1;
+          } else if (c === '[') {
+            bracket += 1;
+            k += 1;
+          } else if (c === ']') {
+            bracket -= 1;
+            k += 1;
+          } else if (c === ';' && paren === 0 && bracket === 0) {
+            end = k + 1;
+            break;
+          } else if (c === '{' && paren === 0 && bracket === 0) {
+            let depthB = 0;
+            while (k < src.length) {
+              const b = src[k];
+              if (b === '"') k = skipQuoted(src, k, '"');
+              else if (b === "'") k = skipChar(src, k);
+              else if (b === '/' && src[k + 1] === '/') {
+                while (k < src.length && src[k] !== '\n') k += 1;
+              } else if (b === '/' && src[k + 1] === '*') {
+                k = skipBlockComment(src, k);
+              } else if (b === 'r' && !isIdentChar(src[k - 1]) && skipRawString(src, k) >= 0) {
+                k = skipRawString(src, k);
+              } else if (b === 'b' && src[k + 1] === 'r' && !isIdentChar(src[k - 1]) && skipRawString(src, k) >= 0) {
+                k = skipRawString(src, k);
+              } else if (b === '{') {
+                depthB += 1;
+                k += 1;
+              } else if (b === '}') {
+                depthB -= 1;
+                k += 1;
+                if (depthB === 0) break;
+              } else k += 1;
+            }
+            end = k;
+            break;
+          } else k += 1;
+        }
+        if (end > start) {
+          for (let m = i; m < end; m += 1) mask[m] = 1;
+          i = end;
+          continue;
+        }
+      }
+      i = j;
+    } else {
+      i += 1;
+    }
+  }
+  let out = '';
+  for (let k = 0; k < src.length; k += 1) {
+    if (!mask[k]) out += src[k];
+    else out += src[k] === '\n' ? '\n' : ' ';
+  }
+  return out;
+}
+
 function scanRust() {
   const crateDir = path.join(root, 'crates');
   if (!fs.existsSync(crateDir)) return;
@@ -59,18 +288,12 @@ function scanRust() {
     if (!full.endsWith('.rs')) return;
     const rel = relative(full);
     if (/\/(tests|examples)\//.test(rel) || /(?:^|\/)(?:tests?|.*_test)\.rs$/.test(rel)) return;
-    const lines = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
-    let boundary = lines.length;
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i].includes('#[cfg(test)]')) {
-        boundary = i;
-        break;
-      }
-    }
+    const raw = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
+    const lines = maskCfgTestItems(raw).split(/\r?\n/);
     stats.rustFiles += 1;
-    stats.productionLines += boundary;
-    for (let i = 0; i < boundary; i += 1) {
+    for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
+      if (line.trim() !== '') stats.productionLines += 1;
       if (/\.unwrap\s*\(\s*\)/.test(line)) findings.push(`${rel}:${i + 1}: production unwrap()`);
       if (/\b(?:todo|unimplemented)!\s*\(/.test(line)) findings.push(`${rel}:${i + 1}: unfinished macro in production`);
       if (/\bdbg!\s*\(/.test(line)) findings.push(`${rel}:${i + 1}: dbg! in production`);

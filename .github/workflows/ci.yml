@@ -63,6 +63,7 @@ jobs:
       rust: ${{ steps.diff.outputs.rust }}
       web: ${{ steps.diff.outputs.web }}
       sandbox: ${{ steps.diff.outputs.sandbox }}
+      desktop: ${{ steps.diff.outputs.desktop }}
       markdown: ${{ steps.diff.outputs.markdown }}
     steps:
       - uses: actions/checkout@v4
@@ -97,10 +98,15 @@ jobs:
           rust=false
           web=false
           sandbox=false
+          desktop=false
           markdown=false
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
+              # The desktop shell is its own cargo workspace, so a change there
+              # cannot break the root workspace and vice versa; it gets a
+              # windows-only check job instead of riding the Linux matrix.
+              apps/desktop/*) desktop=true; continue ;;
               # A markdown-only change cannot break the build, but it can break a
               # link, and a dead link is the only defect a reader hits before the
               # first test. The `markdown` job below is what pays attention.
@@ -123,6 +129,7 @@ jobs:
             echo "rust=$rust"
             echo "web=$web"
             echo "sandbox=$sandbox"
+            echo "desktop=$desktop"
             echo "markdown=$markdown"
           } >> "$GITHUB_OUTPUT"
 
@@ -243,6 +250,47 @@ jobs:
 
       - name: run the browser gate
         run: node tests/browser/check.mjs --binary target\debug\h-agent.exe
+
+  # The desktop shell is a separate cargo workspace under `apps/desktop`, so
+  # the root `test`/`lint` jobs never saw it and it could rot unnoticed. It only
+  # builds on Windows (WebView2); the job checks formatting and compilation of
+  # the shell plus its vendored tauri/glib stack.
+  desktop:
+    name: desktop shell (windows)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/desktop
+    env:
+      # The workspace sets -D warnings for its own crates; the desktop shell
+      # pulls a large vendored tauri stack whose upstream warnings are not ours.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install the minimum supported Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+
+      - name: cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ runner.os }}-cargo-desktop-1.100.1-${{ hashFiles('apps/desktop/Cargo.lock') }}
+
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo check
+        run: cargo check --locked
 
   # Runtime evidence for the macOS enforcer, kept out of the `test` matrix so a
   # failure names sandbox-exec instead of an unrelated workspace test. The crate

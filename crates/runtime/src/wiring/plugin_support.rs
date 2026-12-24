@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use h_agent_plugin::{LoadOptions, ProcessIsolation};
 use h_agent_sandbox::{Enforcer, Mode, Spec};
@@ -310,13 +310,16 @@ impl ProcessIsolation for SandboxIsolation {
 ///   data directory and the per-process temp directory.
 /// * `network` absent: no network. Present: network allowed.
 ///
-/// Where this host has no working backend the plugin still gets the curated
-/// environment, and the note says OS confinement was not installed.
+/// Where this host has no working backend, loading fails closed: an enabled
+/// plugin is not started without the OS confinement its permissions assume.
+/// Callers that are deliberately asking for a degraded load (a host with no
+/// execution sandbox wired at all) never reach this function; they get the
+/// environment-only note from [`load_options_for`].
 pub fn isolation_for(
     manifest: &h_agent_plugin::Manifest,
     plugin_data: &Path,
     notes: &mut Notes,
-) -> Option<Arc<dyn ProcessIsolation>> {
+) -> std::result::Result<Arc<dyn ProcessIsolation>, String> {
     let workspace =
         std::fs::canonicalize(&manifest.directory).unwrap_or_else(|_| manifest.directory.clone());
     let filesystem = manifest.allows("filesystem");
@@ -379,23 +382,90 @@ pub fn isolation_for(
                     enforcer.name()
                 ));
             }
-            Some(Arc::new(SandboxIsolation {
+            Ok(Arc::new(SandboxIsolation {
                 enforcer: Arc::from(enforcer),
                 enforcement,
-            }))
+            }) as Arc<dyn ProcessIsolation>)
         }
-        Err(error) => {
-            notes.push(format!(
-                "plugin {}: OS sandbox unavailable ({}); running with environment isolation only",
-                manifest.name,
-                error.message()
-            ));
-            None
+        Err(error) => Err(format!(
+            "plugin {}: OS sandbox unavailable ({}); refusing to load without OS confinement",
+            manifest.name,
+            error.message()
+        )),
+    }
+}
+
+/// Whether this host can actually start a child under the OS sandbox.
+///
+/// [`h_agent_sandbox::available`] only asks whether the mechanism exists
+/// (AppContainer profile derivable, etc.). On some Windows hosts process creation
+/// inside the container never completes, which would make every sandboxed plugin
+/// load hang until its timeout. This runs one trivial command through the real
+/// enforcer with a short deadline and caches the answer for the process.
+pub fn os_sandbox_available() -> bool {
+    static USABLE: OnceLock<bool> = OnceLock::new();
+    *USABLE.get_or_init(|| {
+        if !h_agent_sandbox::available().filesystem {
+            return false;
+        }
+        if !cfg!(windows) {
+            return true;
+        }
+        probe_sandbox_launch()
+    })
+}
+
+#[cfg(windows)]
+fn probe_sandbox_launch() -> bool {
+    let mut spec = Spec::new(Mode::ReadOnly);
+    let workspace = std::env::temp_dir();
+    let workspace = std::fs::canonicalize(&workspace).unwrap_or(workspace);
+    spec.workspace = workspace.display().to_string();
+    spec.wrapper = std::env::current_exe()
+        .ok()
+        .map(|path| path.display().to_string());
+    let Ok(enforcer) = h_agent_sandbox::new(spec, None) else {
+        return false;
+    };
+    let mut command = std::process::Command::new("cmd");
+    command
+        .args(["/c", "exit", "0"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if enforcer.apply(&mut command).is_err() {
+        return false;
+    }
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
         }
     }
 }
 
+#[cfg(not(windows))]
+fn probe_sandbox_launch() -> bool {
+    true
+}
+
 /// Build the `LoadOptions` for one mode-selected plugin.
+///
+/// When the host wired an execution sandbox (`os_sandbox_available`), a plugin
+/// whose confinement cannot be installed is refused (`Err`) rather than loaded
+/// unconfined. A host that wired no sandbox at all loads the plugin with
+/// environment isolation only and records that explicitly in `notes`.
 pub fn load_options_for(
     entry: Option<&ModePluginEntry>,
     mode: &str,
@@ -403,7 +473,7 @@ pub fn load_options_for(
     manifest: Option<&h_agent_plugin::Manifest>,
     os_sandbox_available: bool,
     notes: &mut Notes,
-) -> LoadOptions {
+) -> std::result::Result<LoadOptions, String> {
     let _ = std::fs::create_dir_all(plugin_data);
     let mut extra_env = entry.map(|entry| entry.env.clone()).unwrap_or_default();
     if os_sandbox_available {
@@ -412,18 +482,55 @@ pub fn load_options_for(
         }
     }
     let isolation = if os_sandbox_available {
-        manifest.and_then(|manifest| isolation_for(manifest, plugin_data, notes))
+        match manifest {
+            Some(manifest) => Some(isolation_for(manifest, plugin_data, notes)?),
+            None => None,
+        }
     } else {
+        if let Some(manifest) = manifest {
+            notes.push(format!(
+                "plugin {}: host supplied no execution sandbox; loading with environment isolation only",
+                manifest.name
+            ));
+        }
         None
     };
-    LoadOptions {
+    Ok(LoadOptions {
         config: entry.map(|entry| entry.config.clone()),
         mode: Some(mode.to_string()),
         data_dir: Some(plugin_data.to_path_buf()),
         extra_env,
         permissions: entry.and_then(|entry| entry.permissions.clone()),
         isolation,
-    }
+    })
+}
+
+/// Load one already-rooted plugin with the same OS confinement policy as
+/// mode-selected plugins (fail closed when the backend cannot confine it).
+/// Used by host-managed paths outside `build`: CLI provider/auth flows and
+/// admin control hosts, so none of them silently start an unconfined child.
+pub fn load_isolated(
+    host: &h_agent_plugin::Host,
+    plugin: &str,
+    mode: &str,
+    plugin_data: &Path,
+) -> std::result::Result<h_agent_plugin::Loaded, String> {
+    let (manifests, _) = host.discover();
+    let manifest = manifests
+        .into_iter()
+        .find(|manifest| manifest.name == plugin)
+        .ok_or_else(|| format!("unknown plugin {plugin:?}"))?;
+    let mut notes = Vec::new();
+    let options = load_options_for(
+        None,
+        mode,
+        plugin_data,
+        Some(&manifest),
+        os_sandbox_available(),
+        &mut notes,
+    )?;
+    host.load_with(plugin, options)
+        .map_err(|error| error.message().to_string())
 }
 
 /// Where an interpreter copy can live without fighting the ACL of its original

@@ -114,5 +114,7 @@ web UI 可以调用三个 Tauri command：`browser_open(url)`、`browser_close()
 * 它不在这里构建安装包。`cargo build` 产出
   `target/{debug,release}/h-agent-desktop.exe`；`tauri.conf.json` 里有打包元数据，
   但这台机器上没装 `tauri` CLI，构建也不需要它。
-* 它不在 `check.ps1` 或 CI 的覆盖范围内。原因见「构建」；壳自己没有测试，
-  所以这里没有任何东西能通过一个它并不参与的门禁。
+* 它是独立的 cargo workspace，不在根 `check.ps1` 的覆盖范围内（根工作区每个 Linux
+  作业不必为它安装 webkit2gtk）。CI 的 `desktop shell (windows)` 作业会在 `apps/desktop/**`
+  改动时跑 `cargo fmt --check` 与 `cargo check --locked`，保证这个壳不会悄悄烂掉；壳本身
+  仍没有自己的测试。

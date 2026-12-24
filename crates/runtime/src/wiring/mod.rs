@@ -96,8 +96,6 @@ pub const SKILL_TOOL_NAME: &str = "skill";
 /// of them.
 pub const MAX_SKILLS_IN_DESCRIPTION: usize = 24;
 
-const EMPTY_OBJECT_SCHEMA: &str = r#"{"type":"object","properties":{}}"#;
-
 /// A line the caller should print on stderr (a skipped server, a skill
 /// warning). Collected rather than printed so this module stays testable
 /// without capturing a process's stderr.
@@ -937,14 +935,23 @@ fn register_plugins(
         for (name, required_by_mode) in &active {
             let name = name.as_str();
             let plugin_data = options.data_dir.join("plugin-data").join(name);
-            let load_options = plugin_support::load_options_for(
+            let load_options = match plugin_support::load_options_for(
                 mode_config.get(name),
                 mode_slug,
                 &plugin_data,
                 discovered.get(name),
-                options.exec_sandbox.is_some(),
+                options.exec_sandbox.is_some() && plugin_support::os_sandbox_available(),
                 notes,
-            );
+            ) {
+                Ok(load_options) => load_options,
+                Err(refusal) => {
+                    // Fail closed: a plugin whose OS confinement could not be
+                    // installed is skipped with a visible note, not started
+                    // unconfined.
+                    notes.push(format!("plugin {name} skipped: {refusal}"));
+                    continue;
+                }
+            };
             match host.load_with(name, load_options) {
                 Ok(loaded) => {
                     let version = &loaded.handshake.version;
@@ -1069,8 +1076,7 @@ fn register_plugins(
                 schema: if spec.schema.is_object() {
                     spec.schema.clone()
                 } else {
-                    serde_json::from_str(EMPTY_OBJECT_SCHEMA)
-                        .expect("the empty schema is a constant")
+                    serde_json::json!({ "type": "object", "properties": {} })
                 },
             };
             let tool = bridges::PluginTool::new_with_presentation(

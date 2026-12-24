@@ -1,7 +1,0 @@
-    Checking h-agent-subagent v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\subagent)
-   Compiling h-agent-server v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\server)
-    Checking h-agent-runtime v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\runtime)
-    Checking h-agent-kernel v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\kernel)
-    Checking h-agent-cli v0.2.1 (E:\GitHub\我的项目\H-Agent\crates\cli)
-    Checking h-agent-ws v0.2.1 (E:\GitHub\我的项目\H-Agent\tests\ws)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.90s
