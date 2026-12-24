@@ -324,15 +324,12 @@ pub(super) fn glm_business_error(root: &serde_json::Value) -> Option<String> {
         Some(serde_json::Value::String(s)) => s.trim().parse::<i64>().ok(),
         _ => None,
     };
-    if matches!(code, Some(0) | Some(200)) || code.is_none() {
+    if matches!(code, Some(0) | Some(200)) {
         return None;
     }
+    let code = code?;
     let message = string_field(root, &["msg", "message"]);
-    Some(format!(
-        "code {} {}",
-        code.expect("checked non-zero"),
-        message
-    ))
+    Some(format!("code {code} {message}"))
 }
 
 /// Parse the WorkBuddy browser-login or refresh payload. Both wrap the auth

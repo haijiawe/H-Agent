@@ -1694,10 +1694,12 @@ impl Tool for JobTool {
             "start" if !idempotency_key.is_empty() => {
                 let scope = format!("job:{}:{}", self.manager.sandbox_name(), args.timeout_ms);
                 let workspace_text = workspace.to_string_lossy().into_owned();
-                let receipts = self
-                    .receipts
-                    .as_ref()
-                    .expect("the key was rejected before this when receipts are absent");
+                let Some(receipts) = self.receipts.as_ref() else {
+                    return ToolResult::error(
+                        receipt::CODE_UNAVAILABLE,
+                        "job: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory and session log.",
+                    );
+                };
                 match receipts.begin(
                     &workspace_text,
                     &idempotency_key,

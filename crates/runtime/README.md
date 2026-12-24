@@ -40,7 +40,7 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 
 稳定入口是 `Runtime::build` 与 `RuntimeOptions`；`Runtime` 暴露 `executor`、`runner`、`catalog`、`names`、
 `registry`、`policy`、`plugins`、`hooks`、`notes`、`close`，并保留 `as_wired`/`into_wired` 给尚未迁移的调用方。
-`session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。`apply` 现在经共享 `ProjectionRegistry` 分发给内部 `HostProjection` 单元（去重与跳过计数由注册表记账，`projection_stats()` 可查），读取仍通过 `Deref` 暴露原有公开字段。
+`session::SessionProjection` 是 CLI 与 HTTP 共用的会话读模型，只从事件日志折叠，不另存一份状态。宿主单元 `HostProjection` 直接内联在 `SessionProjection` 里（`apply` 按与 `h_agent_session::history::registry::ProjectionRegistry` 相同的游标口径记去重/跳过/失败计数，`projection_stats()` 返回同形状的单格统计），读取通过 `Deref` 暴露原有公开字段，不存在"未注册就读不到"的状态。
 会话头/模型/计划模式/标题/工作台/审批/沙箱/结束等公共折叠统一复用 `h_agent_session::SessionMeta`；`Host` 会用运行时审批器自动补齐 `Options::plan_review`，让计划模式的 `exit_plan_mode` 走现有审批界面（有审批器才可批准，否则拒绝并保持计划模式）；
 `SessionProjection` 只叠加宿主读模型额外需要的状态、幂等键、重试回合与收件箱，不要再复制一份公共折叠规则。
 默认值解析统一走 `Runtime::defaults` / `apply_agent_defaults`；生产 `Runtime` 都从 `Runtime::build` 构建，

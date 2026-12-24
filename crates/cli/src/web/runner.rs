@@ -244,7 +244,7 @@ impl WebRunner {
     }
 
     pub(super) fn current_model(&self) -> String {
-        self.model.lock().expect("web: model lock poisoned").clone()
+        lock_recover(&self.model).clone()
     }
 
     /// Hand the enforcer to every tool set this runner builds.
@@ -710,8 +710,8 @@ impl ResidentHost {
     }
 
     pub(super) fn turn(&self, ctx: &TurnContext, data_dir: &Path, text: &str) {
-        let _guard = self.lock.lock().expect("web: host lock poisoned");
-        *self.slot.lock().expect("web: turn slot poisoned") = Some(ctx.clone());
+        let _guard = lock_recover(&self.lock);
+        *lock_recover(&self.slot) = Some(ctx.clone());
         // The cancellation flag outlives the turn it stopped. Without this the
         // second turn of a session would begin already cancelled, which is the
         // kind of bug that only shows up after an operator presses stop once.
@@ -806,7 +806,7 @@ impl ResidentHost {
                 }
             }
         }
-        *self.slot.lock().expect("web: turn slot poisoned") = None;
+        *lock_recover(&self.slot) = None;
     }
 }
 
@@ -918,7 +918,7 @@ impl WebRunner {
         let model_epoch = self.model_epoch.load(Ordering::SeqCst);
         let capability_epoch = crate::capabilities_epoch::current();
         let fingerprint = capability_fingerprint(&self.env);
-        let mut hosts = self.hosts.lock().expect("web: hosts lock poisoned");
+        let mut hosts = lock_recover(&self.hosts);
         let now = Instant::now();
         let max = self.env.cfg.web.max_resident_sessions as usize;
         let idle = Duration::from_secs(self.env.cfg.web.resident_idle_secs);
@@ -940,10 +940,7 @@ impl WebRunner {
                 && host.capability_fingerprint == fingerprint
             {
                 host.in_flight.fetch_add(1, Ordering::SeqCst);
-                *self
-                    .agent_cancel
-                    .lock()
-                    .expect("web: agent_cancel poisoned") = host.cancel.clone();
+                *lock_recover(&self.agent_cancel) = host.cancel.clone();
                 return Ok(HostLease { host });
             }
             // The pack, approval mode, model or capability level changed. A
@@ -970,10 +967,7 @@ impl WebRunner {
             };
             if can_reuse {
                 host.in_flight.fetch_add(1, Ordering::SeqCst);
-                *self
-                    .agent_cancel
-                    .lock()
-                    .expect("web: agent_cancel poisoned") = host.cancel.clone();
+                *lock_recover(&self.agent_cancel) = host.cancel.clone();
                 return Ok(HostLease { host });
             }
         }
@@ -988,10 +982,7 @@ impl WebRunner {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
         let cancel = h_agent_agent::Cancel::default();
-        *self
-            .agent_cancel
-            .lock()
-            .expect("web: agent_cancel poisoned") = cancel.clone();
+        *lock_recover(&self.agent_cancel) = cancel.clone();
 
         let log: Arc<dyn EventLog> = Arc::new(ServerLog {
             server: Arc::clone(&self.server),
@@ -1189,12 +1180,7 @@ impl WebRunner {
         // A level picked in the composer wins over the startup snapshot of
         // `config.json`. The chip writes both, but only this copy is live: the
         // file is not re-read until the next restart.
-        let effort = self
-            .effort
-            .lock()
-            .expect("web: effort lock poisoned")
-            .trim()
-            .to_string();
+        let effort = lock_recover(&self.effort).trim().to_string();
         if !effort.is_empty() {
             opts.reasoning_effort = Some(effort);
         }
@@ -1337,7 +1323,7 @@ impl TurnRunner for WebRunner {
     fn regenerate_title(&self, session_id: &str) -> Result<(String, u64)> {
         let host = self.host_for(session_id)?;
         host.lease.ensure_current()?;
-        let _turn_guard = host.lock.lock().expect("web: host lock poisoned");
+        let _turn_guard = lock_recover(&host.lock);
         let report = host.agent().regenerate_title(None).map_err(|error| {
             h_agent_core::Error::new(h_agent_core::ErrorKind::Invalid, error.message())
         })?;

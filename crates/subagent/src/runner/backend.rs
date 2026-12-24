@@ -1214,6 +1214,12 @@ impl ProcessBackend {
             }
         }
 
+        if forced.is_none() && response.is_none() {
+            forced = Some(Error::new(
+                ErrorKind::Io,
+                "subagent backend: worker produced no response",
+            ));
+        }
         if let Some(error) = forced {
             // The run did not settle. Send cancel when we have not already,
             // close stdin, and reap with a bounded escalation.
@@ -1233,7 +1239,12 @@ impl ProcessBackend {
             return Err(error);
         }
 
-        let mut outcome = response.expect("response or forced error");
+        let Some(mut outcome) = response else {
+            return Err(Error::new(
+                ErrorKind::Io,
+                "subagent backend: worker produced no response",
+            ));
+        };
         if outcome.id.is_none() {
             outcome.id = Some(run_id);
         }

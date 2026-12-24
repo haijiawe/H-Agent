@@ -6,14 +6,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const BUDGETS = {
-  expects: 52,
+  // Paid down to zero: every production `.expect(` now propagates an error,
+  // recovers a poisoned web-runner lock, or builds JSON directly instead of
+  // parsing a constant. Do not add any back.
+  expects: 0,
+  // The two remaining `panic!` calls are the tool registry's registration
+  // fail-fast (empty name / duplicate name are wiring bugs, not user input).
   panics: 2,
-  // +1 allow / +1 unsafe block: `daemon start` hides the parent's standard
-  // handles for one Windows spawn so a detached web host cannot keep a pipe
-  // open after `daemon start --json | ...`; the block is reviewed and scoped
-  // to that one call site in crates/cli/src/web/daemon_cmd.rs.
-  allows: 51,
-  unsafeBlocks: 211,
+  allows: 49,
+  // `daemon start`'s reviewed Windows spawn block and the remaining scoped
+  // unsafe blocks; both counts were lowered to the measured values after the
+  // expect debt was paid, so any new `#[allow(`/`unsafe {` must be justified.
+  unsafeBlocks: 138,
   eslintDisables: 10,
 };
 

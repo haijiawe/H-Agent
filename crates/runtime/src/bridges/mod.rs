@@ -239,10 +239,16 @@ impl Tool for ExpertTool {
         ToolSpec {
             name: EXPERT_TOOL_NAME.to_string(),
             description: self.description.clone(),
-            schema: serde_json::from_str(
-                r#"{"type":"object","properties":{"name":{"type":"string","description":"Expert slug from the roster."}},"required":["name"]}"#,
-            )
-            .expect("the expert schema is a constant"),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Expert slug from the roster."
+                    }
+                },
+                "required": ["name"]
+            }),
         }
     }
 

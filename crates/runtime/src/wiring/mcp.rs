@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::{
     push_bridge_rule, CODE_MCP_CALL_FAILED, CODE_MCP_SERVER_GONE, CODE_MCP_TOOL_ERROR,
-    EMPTY_OBJECT_SCHEMA, MCP_NAME_PREFIX,
+    MCP_NAME_PREFIX,
 };
 
 /// Escapes one name segment so the result contains only `[a-z0-9_]`.
@@ -889,7 +889,7 @@ pub(super) fn mcp_spec(name: &str, server: &str, remote: &str, def: &ToolDef) ->
     let schema = if def.input_schema.is_object() {
         def.input_schema.clone()
     } else {
-        serde_json::from_str(EMPTY_OBJECT_SCHEMA).expect("the empty schema is a constant")
+        json!({"type": "object", "properties": {}})
     };
     ToolSpec {
         name: name.to_string(),

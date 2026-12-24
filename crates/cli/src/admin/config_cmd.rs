@@ -338,13 +338,12 @@ fn lookup<'a>(root: &'a Value, segments: &[String]) -> Option<&'a Value> {
 }
 
 fn assign(root: &mut Value, segments: &[String], value: Value) -> Result<(), String> {
-    if segments.is_empty() {
+    let Some((last, parents)) = segments.split_last() else {
         return Err("empty key".to_string());
-    }
+    };
     if !root.is_object() {
         *root = Value::Object(serde_json::Map::new());
     }
-    let (last, parents) = segments.split_last().expect("non-empty");
     let mut current = root;
     for segment in parents {
         if let Ok(index) = segment.parse::<usize>() {

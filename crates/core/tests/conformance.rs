@@ -167,7 +167,7 @@ fn accepted_logs_parse_and_reproduce_their_canonical_bytes() {
         );
         for (got, want) in events.iter().zip(case.canonical.iter()) {
             let got_bytes = got.canonical().expect("re-encoding works");
-            let want_bytes = encode(want);
+            let want_bytes = encode(want).expect("re-encoding works");
             assert_eq!(
                 got_bytes, want_bytes,
                 "{}: canonical bytes differ\n  case: {}\n  got:  {}\n  want: {}",

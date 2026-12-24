@@ -1152,8 +1152,11 @@ fn parse_objects(data: &[u8]) -> HashMap<u32, Value> {
     let mut covered_until = 0usize;
     // Object headers are line-oriented in practice. The regex is byte-based so
     // a binary comment before the first object cannot make it skip the file.
-    let header = regex::bytes::Regex::new(r"(?m)^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+obj\b")
-        .expect("the object-header regex is valid");
+    // The pattern is a constant; if it ever failed to compile, skipping the
+    // scan is safer than aborting the whole extraction.
+    let Ok(header) = regex::bytes::Regex::new(r"(?m)^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+obj\b") else {
+        return objects;
+    };
     for found in header.find_iter(data) {
         if found.start() < covered_until {
             continue;

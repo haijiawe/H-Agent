@@ -463,7 +463,7 @@ pub fn action_for(mode: &str, class: Class) -> Option<&'static str> {
 }
 
 pub fn default_rules(mode: &str) -> Rules {
-    let mut rules = match mode {
+    let rules = match mode {
         "read-only" | "workspace-write" => {
             let read_only = mode == "read-only";
             Rules {
@@ -499,9 +499,19 @@ pub fn default_rules(mode: &str) -> Rules {
             return read_only;
         }
     };
-    rules
-        .validate()
-        .expect("built-in rules are validated constants");
+    validated(rules)
+}
+
+/// Validate the returned built-in rule set, failing closed with an explicit
+/// note if a constant rule is ever malformed instead of aborting the process.
+fn validated(mut rules: Rules) -> Rules {
+    if let Err(problem) = rules.validate() {
+        rules.rules.clear();
+        rules.fallback = Decision::Deny;
+        rules.fallback_reason =
+            "built-in rules failed validation; failing closed and denying every call".into();
+        rules.note = format!("built-in rules failed validation: {problem}");
+    }
     rules
 }
 

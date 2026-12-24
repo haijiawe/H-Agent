@@ -133,7 +133,9 @@ impl PluginProviderRuntime {
             .map_err(|_| "plugin provider lock is poisoned".to_string())?;
         let host = {
             self.ensure_host(&mut guard)?;
-            guard.as_ref().expect("ensured above")
+            guard
+                .as_ref()
+                .ok_or_else(|| "plugin host was not created".to_string())?
         };
         let prepared = host
             .provider_prepare_request(&self.state.plugin, &self.state.provider, model, phase)

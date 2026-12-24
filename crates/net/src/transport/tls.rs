@@ -241,10 +241,15 @@ fn connect_tcp(address: &str, deadline: Option<Instant>) -> Result<TcpStream> {
             Err(error) => last_error = Some((*socket_addr, error)),
         }
     }
-    connected.ok_or_else(|| {
-        let (bad, error) = last_error.expect("at least one address was tried");
-        transport(&format!("cannot connect to {address} ({bad}): {error}"))
-    })
+    match (connected, last_error) {
+        (Some(stream), _) => Ok(stream),
+        (None, Some((bad, error))) => Err(transport(&format!(
+            "cannot connect to {address} ({bad}): {error}"
+        ))),
+        (None, None) => Err(transport(&format!(
+            "cannot connect to {address}: no address was tried"
+        ))),
+    }
 }
 
 /// Send a CONNECT request and require a 2xx before any TLS bytes are sent.

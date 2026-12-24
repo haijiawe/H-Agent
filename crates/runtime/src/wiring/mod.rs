@@ -98,20 +98,6 @@ pub const MAX_SKILLS_IN_DESCRIPTION: usize = 24;
 
 const EMPTY_OBJECT_SCHEMA: &str = r#"{"type":"object","properties":{}}"#;
 
-const SKILL_TOOL_SCHEMA: &str = r#"{
-  "type": "object",
-  "properties": {
-    "name": {"type": "string", "description": "Name of the skill to load."},
-    "file": {"type": "string", "description": "Optional relative path of an auxiliary file inside that skill's directory (for example \"references/guide.md\"). The loaded skill names its directory and lists its files. Omit to get the skill body."},
-    "list": {"type": "boolean", "description": "List the installed skills and their descriptions without loading one. When true, name is optional."}
-  },
-  "anyOf": [
-    {"required": ["name"]},
-    {"properties": {"list": {"const": true}}, "required": ["list"]}
-  ],
-  "additionalProperties": false
-}"#;
-
 /// A line the caller should print on stderr (a skipped server, a skill
 /// warning). Collected rather than printed so this module stays testable
 /// without capturing a process's stderr.

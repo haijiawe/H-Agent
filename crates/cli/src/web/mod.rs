@@ -96,6 +96,16 @@ use runner::*;
 
 pub use run::run;
 
+/// Locks a web-runner mutex, recovering the data if another thread panicked
+/// while holding it. The guarded values are plain handles (runner cache, turn
+/// slots, host map, cancel flags, model/effort strings), so a poisoned lock
+/// must not take the whole web host down; callers re-check what they need.
+pub(super) fn lock_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

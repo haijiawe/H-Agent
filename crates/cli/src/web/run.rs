@@ -714,7 +714,7 @@ fn install_runner_factory(
     let runners: Arc<SessionRunnerCache> = Arc::new(Mutex::new(Vec::new()));
     let max_runners = run.cfg.web.max_resident_sessions as usize;
     server_options.new_runner = Some(Arc::new(move |session_id: &str| {
-        let mut cache = runners.lock().expect("web: runner cache poisoned");
+        let mut cache = lock_recover(&runners);
         if let Some(index) = cache.iter().position(|(id, _)| id == session_id) {
             let entry = cache.remove(index);
             let runner = Arc::clone(&entry.1);
@@ -723,12 +723,10 @@ fn install_runner_factory(
         }
         drop(cache);
 
-        let server = server_slot
-            .lock()
-            .expect("web: server slot poisoned")
-            .as_ref()
-            .cloned()
-            .expect("web: runner created before server was ready");
+        let server = lock_recover(&server_slot).as_ref().cloned();
+        let Some(server) = server else {
+            return Arc::new(ServerNotReadyRunner);
+        };
         let runner: Arc<dyn TurnRunner> = Arc::new(
             WebRunner::new(
                 server,
@@ -755,7 +753,7 @@ fn install_runner_factory(
             .with_remote_fs(remote_fs.clone()),
         );
 
-        let mut cache = runners.lock().expect("web: runner cache poisoned");
+        let mut cache = lock_recover(&runners);
         // Another request may have won the race while this runner was built;
         // the server serialises one session, but the cache must not keep two.
         if let Some((_, existing)) = cache.iter().find(|(id, _)| id == session_id) {
@@ -769,6 +767,24 @@ fn install_runner_factory(
     }));
 }
 
+/// Runner handed out if the server asks for a turn before `start_server` has
+/// published its handle into the shared slot. Every turn fails with a normal
+/// error response instead of aborting the whole web host.
+struct ServerNotReadyRunner;
+
+impl TurnRunner for ServerNotReadyRunner {
+    fn run_turn(&self, _ctx: &TurnContext, _session_id: &str, _text: &str) -> Result<()> {
+        Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            "web: server is not ready for turns yet",
+        ))
+    }
+
+    fn cancel(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 fn start_server(
     options: ServerOptions,
     server_slot: Arc<Mutex<Option<Arc<h_agent_server::Server>>>>,
@@ -778,7 +794,7 @@ fn start_server(
         Ok(server) => Arc::new(server),
         Err(e) => return Err(runtime_error(stderr, &format!("server: {}", e.message()))),
     };
-    *server_slot.lock().expect("web: server slot poisoned") = Some(Arc::clone(&server));
+    *lock_recover(&server_slot) = Some(Arc::clone(&server));
 
     let (serve_tx, serve_rx) = std::sync::mpsc::channel::<Result<()>>();
     {

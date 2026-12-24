@@ -17,13 +17,12 @@ const PLACEHOLDER: &str = r#"<!doctype html>
 <p>Run <code>make web</code> from the workspace root, then rebuild the server.</p></body></html>
 "#;
 
-fn main() {
-    let manifest =
-        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR set by cargo"));
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let dist = manifest.join("..").join("..").join("web").join("dist");
     println!("cargo:rerun-if-changed={}", dist.display());
 
-    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR set by cargo"));
+    let out = PathBuf::from(env::var("OUT_DIR")?);
     let target = out.join("embedded_assets.rs");
 
     let mut assets: Vec<(String, Vec<u8>)> = Vec::new();
@@ -58,7 +57,8 @@ fn main() {
         rust.push_str("\"),\n");
     }
     rust.push_str("];\n");
-    fs::write(&target, rust).expect("write generated asset table");
+    fs::write(&target, rust)?;
+    Ok(())
 }
 
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {

@@ -1035,12 +1035,9 @@ fn servers_array(root: &mut Value) -> std::result::Result<&mut Vec<Value>, Strin
         .as_object_mut()
         .ok_or_else(|| "config.json is not an object".to_string())?;
     let mcp = object.entry("mcp".to_string()).or_insert_with(|| json!({}));
-    if !mcp.is_object() {
-        return Err("config.json: mcp is not an object".to_string());
-    }
     let servers = mcp
         .as_object_mut()
-        .expect("checked object")
+        .ok_or_else(|| "config.json: mcp is not an object".to_string())?
         .entry("servers".to_string())
         .or_insert_with(|| json!([]));
     servers

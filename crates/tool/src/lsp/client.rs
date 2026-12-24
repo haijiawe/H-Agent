@@ -276,7 +276,10 @@ impl LspManager {
             .get(name)
             .is_some_and(|entry| entry.client.root() == root)
         {
-            let entry = self.clients.get_mut(name).expect("checked above");
+            let entry = self
+                .clients
+                .get_mut(name)
+                .ok_or_else(|| format!("lsp: client {name:?} vanished while borrowing"))?;
             entry.last_used = Instant::now();
             return Ok(&mut entry.client);
         }
@@ -294,14 +297,11 @@ impl LspManager {
             }
         }
         let client = LspClient::spawn(&server, root)?;
-        self.clients.insert(
-            name.to_string(),
-            Entry {
-                client,
-                last_used: Instant::now(),
-            },
-        );
-        Ok(&mut self.clients.get_mut(name).expect("just inserted").client)
+        let entry = self.clients.entry(name.to_string()).or_insert(Entry {
+            client,
+            last_used: Instant::now(),
+        });
+        Ok(&mut entry.client)
     }
 
     fn evict_idle(&mut self) {

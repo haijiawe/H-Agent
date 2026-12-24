@@ -819,9 +819,9 @@ impl RemoteBrowserCheck {
         if !trimmed.starts_with("file://") {
             return validate_url(trimmed, self.fs.workspace(), allow_remote);
         }
-        let rest = trimmed
-            .strip_prefix("file://")
-            .expect("file:// prefix checked");
+        let Some(rest) = trimmed.strip_prefix("file://") else {
+            return validate_url(trimmed, self.fs.workspace(), allow_remote);
+        };
         if !rest.starts_with('/') || rest.contains('?') || rest.contains('#') {
             return Err("browser_check: file URL must be an absolute file:/// path".into());
         }

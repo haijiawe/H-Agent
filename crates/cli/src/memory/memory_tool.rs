@@ -6,7 +6,7 @@
 //! read is a tool error rather than an empty list.
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use h_agent_config::Config;
 use h_agent_llm::ToolSpec;
@@ -18,18 +18,22 @@ use crate::memory_retriever::{LexicalRetriever, Retriever};
 
 pub const NAME: &str = "memory";
 
-const SCHEMA: &str = r#"{
-  "type": "object",
-  "properties": {
-    "action": {"type": "string", "enum": ["recall", "remember", "forget"]},
-    "scope": {"type": "string", "enum": ["project", "global"]},
-    "text": {"type": "string"},
-    "id": {"type": "string"},
-    "workspace": {"type": "string"},
-    "query": {"type": "string", "description": "For recall: rank live entries by relevance to this text instead of newest-first."}
-  },
-  "required": ["action"]
-}"#;
+/// The tool's argument schema, built directly as JSON so there is no text to
+/// parse (and therefore no parse failure to handle).
+fn schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["recall", "remember", "forget"]},
+            "scope": {"type": "string", "enum": ["project", "global"]},
+            "text": {"type": "string"},
+            "id": {"type": "string"},
+            "workspace": {"type": "string"},
+            "query": {"type": "string", "description": "For recall: rank live entries by relevance to this text instead of newest-first."}
+        },
+        "required": ["action"]
+    })
+}
 
 pub struct MemoryTool {
     data_dir: PathBuf,
@@ -136,10 +140,6 @@ impl MemoryTool {
 
 impl Tool for MemoryTool {
     fn spec(&self) -> ToolSpec {
-        static PARSED: OnceLock<Value> = OnceLock::new();
-        let schema = PARSED
-            .get_or_init(|| serde_json::from_str(SCHEMA).expect("the memory schema is a constant"))
-            .clone();
         ToolSpec {
             name: NAME.to_string(),
             description: "Read or update the cross-session notebook. `recall` lists live entries, \
@@ -151,7 +151,7 @@ impl Tool for MemoryTool {
                           global scope is shared by every project. Store durable preferences and \
                           constraints, never secrets or tokens."
                 .to_string(),
-            schema,
+            schema: schema(),
         }
     }
 

@@ -18,7 +18,7 @@ use h_agent_tool::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{MAX_SKILLS_IN_DESCRIPTION, SKILL_TOOL_NAME, SKILL_TOOL_SCHEMA};
+use super::{MAX_SKILLS_IN_DESCRIPTION, SKILL_TOOL_NAME};
 
 #[derive(Deserialize)]
 struct SkillToolArgs {
@@ -39,10 +39,31 @@ pub(super) struct SkillTool {
     limits: Limits,
 }
 
-/// The schema is a build-time constant; parsing it once keeps every tool-list
-/// request from re-decoding the same JSON. `ToolSpec` owns a `Value`, so the
-/// clone is the only per-call cost left.
+/// The schema is built once from a JSON literal; building it directly (rather
+/// than parsing a string) means there is no parse failure to handle. `ToolSpec`
+/// owns a `Value`, so the clone is the only per-call cost left.
 static SKILL_SCHEMA: OnceLock<serde_json::Value> = OnceLock::new();
+
+fn skill_schema() -> &'static serde_json::Value {
+    SKILL_SCHEMA.get_or_init(|| {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Name of the skill to load."},
+                "file": {
+                    "type": "string",
+                    "description": "Optional relative path of an auxiliary file inside that skill's directory (for example \"references/guide.md\"). The loaded skill names its directory and lists its files. Omit to get the skill body."
+                },
+                "list": {"type": "boolean", "description": "List the installed skills and their descriptions without loading one. When true, name is optional."}
+            },
+            "anyOf": [
+                {"required": ["name"]},
+                {"properties": {"list": {"const": true}}, "required": ["list"]}
+            ],
+            "additionalProperties": false
+        })
+    })
+}
 
 impl Tool for SkillTool {
     /// Reads what an outsider wrote, so the loop labels the output.
@@ -54,11 +75,7 @@ impl Tool for SkillTool {
         ToolSpec {
             name: SKILL_TOOL_NAME.to_string(),
             description: self.description.clone(),
-            schema: SKILL_SCHEMA
-                .get_or_init(|| {
-                    serde_json::from_str(SKILL_TOOL_SCHEMA).expect("the skill schema is a constant")
-                })
-                .clone(),
+            schema: skill_schema().clone(),
         }
     }
 

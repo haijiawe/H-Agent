@@ -230,13 +230,13 @@ fn choose_server(
         .filter(|server| server.matches(path))
         .cloned()
         .collect();
-    match matches.len() {
-        0 => Err(format!(
+    match matches.as_slice() {
+        [] => Err(format!(
             "lsp: no configured server matches {}; configured: {}",
             path.display(),
             server_list(servers)
         )),
-        1 => Ok(matches.into_iter().next().expect("one match")),
+        [only] => Ok(only.clone()),
         _ => Err(format!(
             "lsp: several servers match {} ({}); pass \"server\" to choose one",
             path.display(),

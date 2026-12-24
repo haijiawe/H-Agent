@@ -220,10 +220,12 @@ impl Tool for PresentTool {
         let (manifest, fell_back) = manifest_path(&self.data_dir, &workspace);
         let mut claim = None;
         if !idempotency_key.is_empty() {
-            let receipts = self
-                .receipts
-                .as_ref()
-                .expect("the key was rejected before this when receipts are absent");
+            let Some(receipts) = self.receipts.as_ref() else {
+                return Result::error(
+                    receipt::CODE_UNAVAILABLE,
+                    "present: idempotencyKey is not available in this turn: no receipt store is configured. Call without a key, or use a turn that has a data directory and session log.",
+                );
+            };
             let identity = target.to_string_lossy();
             match receipts.begin(
                 &workspace.to_string_lossy(),
@@ -518,10 +520,12 @@ impl Tool for RemotePresentTool {
         let displayed = remote_display(&self.fs, &rel);
         let mut claim = None;
         if !idempotency_key.is_empty() {
-            let receipts = self
-                .receipts
-                .as_ref()
-                .expect("the key was rejected before this when receipts are absent");
+            let Some(receipts) = self.receipts.as_ref() else {
+                return Result::error(
+                    receipt::CODE_UNAVAILABLE,
+                    "present: idempotencyKey is not available in this turn: no receipt store is configured. Call without a key, or use a turn that has a data directory and session log.",
+                );
+            };
             let scope = format!("present:ssh:{}:{}", self.fs.target(), self.fs.workspace());
             match receipts.begin(self.fs.workspace(), &idempotency_key, &scope, &rel) {
                 Ok(Lookup::Fresh(claimed)) => claim = Some(claimed),

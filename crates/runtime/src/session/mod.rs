@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use h_agent_core::{Event, Result};
 use h_agent_session::history::fold::{self, ApprovalProjection, TurnState};
-use h_agent_session::history::registry::{Projection, ProjectionRegistry, ProjectionStats};
+use h_agent_session::history::registry::{Projection, ProjectionStats};
 use h_agent_session::{Approval, SessionMeta};
 use serde_json::Value;
 
@@ -210,18 +210,25 @@ impl Projection for HostProjection {
 }
 
 /// The session projection. Reads dereference to [`HostProjection`]; every
-/// event enters through [`SessionProjection::apply`], which is a thin adapter
-/// over the shared [`ProjectionRegistry`] (one cell today, extensible without
-/// changing callers).
+/// event enters through [`SessionProjection::apply`]. The host cell is the
+/// only projection today, so it is stored inline with the same per-cell
+/// counters the shared `ProjectionRegistry` keeps (observed sequence,
+/// applied/skipped/failed). Inline storage makes reads total: there is no
+/// "registered or not" state to unwrap on the read path.
 pub struct SessionProjection {
-    registry: ProjectionRegistry,
+    host: HostProjection,
+    observed_seq: u64,
+    applied: u64,
+    skipped: u64,
+    failed: u64,
+    last_error: Option<String>,
 }
 
 impl std::fmt::Debug for SessionProjection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionProjection")
-            .field("host", self.host())
-            .field("cells", &self.registry.keys())
+            .field("host", &self.host)
+            .field("cells", &[(HostProjection::KEY, HostProjection::VERSION)])
             .finish()
     }
 }
@@ -230,57 +237,83 @@ impl Deref for SessionProjection {
     type Target = HostProjection;
 
     fn deref(&self) -> &Self::Target {
-        self.registry
-            .get::<HostProjection>()
-            .expect("SessionProjection always registers its host cell")
+        &self.host
     }
 }
 
 impl DerefMut for SessionProjection {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.registry
-            .get_mut::<HostProjection>()
-            .expect("SessionProjection always registers its host cell")
+        &mut self.host
     }
 }
 
 impl SessionProjection {
     pub fn new(id: impl Into<String>, path: PathBuf) -> Self {
-        let mut registry = ProjectionRegistry::new();
-        registry.register_with(HostProjection {
-            id: id.into(),
-            path,
-            ..HostProjection::default()
-        });
-        Self { registry }
+        Self {
+            host: HostProjection {
+                id: id.into(),
+                path,
+                ..HostProjection::default()
+            },
+            observed_seq: 0,
+            applied: 0,
+            skipped: 0,
+            failed: 0,
+            last_error: None,
+        }
     }
 
-    fn host(&self) -> &HostProjection {
-        self.registry
-            .get::<HostProjection>()
-            .expect("SessionProjection always registers its host cell")
-    }
-
-    /// Feed one committed event through the registry. The host cell never
-    /// returns an error; the return value stays `()` for existing callers.
+    /// Feed one committed event. Repeated sequence rows are skipped and
+    /// counted, matching the registry's per-cell cursor; a failing apply is
+    /// counted and recorded rather than propagated. The host cell never
+    /// returns an error, and the return type stays `()` for existing callers.
     pub fn apply(&mut self, event: &Event) {
-        let _ = self.registry.apply(event);
+        if event.seq != 0 && event.seq <= self.observed_seq {
+            self.skipped = self.skipped.saturating_add(1);
+            self.host.on_duplicate(event);
+            return;
+        }
+        match self.host.apply(event) {
+            Ok(()) => {
+                self.applied = self.applied.saturating_add(1);
+                if event.seq > self.observed_seq {
+                    self.observed_seq = event.seq;
+                }
+            }
+            Err(error) => {
+                self.failed = self.failed.saturating_add(1);
+                self.last_error = Some(error.message().to_string());
+            }
+        }
     }
 
-    /// Per-cell counters from the registry, for diagnostics and tests.
+    /// Per-cell counters, for diagnostics and tests. Same shape the shared
+    /// registry reports for a single cell.
     pub fn projection_stats(&self) -> Vec<ProjectionStats> {
-        self.registry.stats()
+        vec![ProjectionStats {
+            key: HostProjection::KEY,
+            version: HostProjection::VERSION,
+            observed_seq: self.observed_seq,
+            applied: self.applied,
+            skipped: self.skipped,
+            failed: self.failed,
+            last_error: self.last_error.clone(),
+        }]
     }
 }
 
 impl Clone for SessionProjection {
     fn clone(&self) -> Self {
-        let mut registry = ProjectionRegistry::new();
-        registry.register_with(self.host().clone());
-        Self { registry }
+        Self {
+            host: self.host.clone(),
+            observed_seq: 0,
+            applied: 0,
+            skipped: 0,
+            failed: 0,
+            last_error: None,
+        }
     }
 }
-
 /// First string value among `keys`, or the empty string when absent.
 pub fn payload_str(payload: Option<&Value>, keys: &[&str]) -> String {
     payload_string(payload, keys).unwrap_or_default()

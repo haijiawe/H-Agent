@@ -310,11 +310,10 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             shell = shell.with_remote(remote.clone());
         }
     }
-    let mut tools: Vec<Arc<dyn Tool>> = if files_remote {
-        let remote = options
-            .remote_fs
-            .as_ref()
-            .expect("a remote file world was built from a remote_fs option");
+    // `files_remote` is true exactly when `remote_fs` is `Some` (see
+    // `Options::world`), so binding the option here is the same decision
+    // without an unwrap.
+    let mut tools: Vec<Arc<dyn Tool>> = if let Some(remote) = options.remote_fs.as_ref() {
         let fs = RemoteFs::new(remote.clone());
         let verify = VerifyTool::new(limits)
             .with_remote(fs.shell())

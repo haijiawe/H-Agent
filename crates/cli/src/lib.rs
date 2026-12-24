@@ -824,23 +824,25 @@ pub fn llm_options(cfg: &h_agent_config::Config) -> h_agent_llm::Options {
         "openai".to_string()
     };
     let mut plugin_error_advisor: Option<h_agent_llm::ProviderErrorAdvisor> = None;
-    let plugin_preparer: Option<h_agent_llm::RequestPreparer> = if plugin_managed {
-        let provider = custom.expect("plugin-managed custom provider");
-        match crate::pluginprovider::PluginProviderRuntime::new(cfg, provider) {
-            Ok(runtime) => {
-                plugin_error_advisor = Some(runtime.error_advisor());
-                Some(runtime.preparer())
+    let plugin_preparer: Option<h_agent_llm::RequestPreparer> = match custom {
+        Some(provider) if plugin_managed => {
+            match crate::pluginprovider::PluginProviderRuntime::new(cfg, provider) {
+                Ok(runtime) => {
+                    plugin_error_advisor = Some(runtime.error_advisor());
+                    Some(runtime.preparer())
+                }
+                Err(message) => Some(std::sync::Arc::new(
+                    move |_: &h_agent_llm::RequestPrepContext| Err(message.clone()),
+                )),
             }
-            Err(message) => Some(std::sync::Arc::new(
-                move |_: &h_agent_llm::RequestPrepContext| Err(message.clone()),
-            )),
         }
-    } else {
-        plugin_error_advisor = Some(
-            crate::pluginprovider::PluginFailureAdvisor::new(cfg, &failure_provider)
-                .error_advisor(),
-        );
-        None
+        _ => {
+            plugin_error_advisor = Some(
+                crate::pluginprovider::PluginFailureAdvisor::new(cfg, &failure_provider)
+                    .error_advisor(),
+            );
+            None
+        }
     };
     let token_source = if plugin_managed {
         None

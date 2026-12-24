@@ -225,4 +225,8 @@ chmod +x ./h-agent-darwin-arm64
 
 每个作业都打印了自己的 `--version`（`… windows/amd64 rustc 1.100.0`、`… linux/amd64 rustc 1.100.0`、`… darwin/arm64 rustc 1.100.0`）并通过了 `assets/index-` 标记检查；随后发布作业生成 `SHA256SUMS`、用 `sha256sum --check` 校验它，并上传了合计 12,754,274 字节的产物集。`Publish GitHub release` 那一步显示为**已跳过**，那正是这道闸在做它该做的事。
 
-**在开发者的 Windows 主机上从没验过**，因此不主张：Linux 和 macOS 二进制超出 `--version` 之外的执行、任何 `windows-arm64` / `linux-arm64` / `darwin-amd64` 产物（一个都没产出）、签名/公证、安装器行为、自更新（两者都不存在）。本机用的是 MSVC 加 ASCII target 目录；CI 路径用的是在线 Cargo 加 `CARGO_TARGET_DIR=target`，而现在已知两条路都能产出二进制。
+**2026-12-25 Windows 自签名签名演练**：`workflow_dispatch` 运行
+[51672924291](https://github.com/haijiawe/H-Agent/actions/runs/51672924291) 的
+`build h-agent-windows-amd64.exe` 作业里，`Sign binary (Windows)` 步骤成功（位于 `Verify binary (Windows)` 之后、`Upload binary artifact` 之前）。下载该作业产物 `h-agent-windows-amd64.exe` 在本机用 `Get-AuthenticodeSignature` 复核：`SignatureType=Authenticode`，签名者 `CN=HAIJIAWE, O=HAIJIAWE, E=3253932980@qq.com`，证书指纹 `12EE51CC57B562E1DD48FC68EE1323473AF2DB4C`，带 DigiCert RFC 3161 时间戳；由于证书根不受公共信任，链状态为 `UnknownError`（"证书链在不受信任的根处终止"），这是自签名证书的预期结果。
+
+**在开发者的 Windows 主机上从没验过**，因此不主张：Linux 和 macOS 二进制超出 `--version` 之外的执行、任何 `windows-arm64` / `linux-arm64` / `darwin-amd64` 产物（一个都没产出）、macOS 签名/公证（Windows 自签名已在上面的演练中验过）、安装器行为、自更新（两者都不存在）。本机用的是 MSVC 加 ASCII target 目录；CI 路径用的是在线 Cargo 加 `CARGO_TARGET_DIR=target`，而现在已知两条路都能产出二进制。

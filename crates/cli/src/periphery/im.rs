@@ -730,7 +730,13 @@ pub fn handle_inbound(
             }
         }
     }
-    let reply = result.expect("delivery result");
+    let Some(reply) = result else {
+        return Response::error(
+            500,
+            "internal_error",
+            "IM delivery produced no result".to_string(),
+        );
+    };
     if let Some(state) = chats.get_mut(&chat_key) {
         if reply.seq > state.last_delivered_seq {
             state.last_delivered_seq = reply.seq;
