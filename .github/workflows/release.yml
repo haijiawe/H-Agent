@@ -202,6 +202,50 @@ jobs:
           }
           Write-Output "OK: --version shape, commit $commit and embedded 'assets/index-' marker verified"
 
+      # ---------------------------------------------------------------------
+      # Windows code signing with the author's self-signed publisher certificate
+      # (docs/ops/release.md §2/§7). The PFX + password live in repository
+      # secrets WINDOWS_PFX_BASE64 / WINDOWS_PFX_PASSWORD. A missing secret is
+      # a hard failure: a tag must never silently publish an unsigned Windows
+      # binary now that signing is part of the release contract. The
+      # certificate is self-signed, so chain status is "untrusted root" by
+      # design; we assert a HAIJIAWE signer certificate is embedded and that
+      # the signed binary still runs, not that the chain is publicly trusted.
+      # ---------------------------------------------------------------------
+      - name: Sign binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_PASSWORD)) {
+            Write-Error 'WINDOWS_PFX_BASE64 / WINDOWS_PFX_PASSWORD secrets are missing; refusing to publish an unsigned Windows binary.'
+            exit 1
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'h-agent-codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64.Trim()))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { Write-Error 'signtool.exe (x64) not found under Windows Kits\10\bin'; exit 1 }
+          $bin = "target/release/${{ matrix.artifact }}"
+          & $signtool.FullName sign /f $pfx /p $env:WINDOWS_PFX_PASSWORD /fd sha256 /td sha256 /tr http://timestamp.digicert.com $bin
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool sign failed with exit code $LASTEXITCODE"; exit 1 }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $sig = Get-AuthenticodeSignature -FilePath $bin
+          if (-not $sig.SignerCertificate) { Write-Error 'no signer certificate embedded after signing'; exit 1 }
+          if ($sig.SignerCertificate.Subject -notlike 'CN=HAIJIAWE*') { Write-Error "unexpected signer: $($sig.SignerCertificate.Subject)"; exit 1 }
+          Write-Output "signed by: $($sig.SignerCertificate.Subject) thumbprint=$($sig.SignerCertificate.Thumbprint) status=$($sig.Status)"
+          # Signing appends the signature to the PE; prove the binary still runs.
+          $got = & $bin --version
+          Write-Output $got
+          if (-not ($got -like "h-agent * ${{ matrix.os }}/${{ matrix.arch }} rustc *")) {
+            Write-Error "signed binary --version unexpected: $got"
+            exit 1
+          }
+
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:

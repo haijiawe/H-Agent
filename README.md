@@ -206,7 +206,7 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 ## 状态与边界
 
 - 项目仍在早期开发，版本与接口会变；以 `docs/contracts/` 的冻结契约为准。
-- **GitHub Releases 下载的二进制没有代码签名/公证**（Windows SmartScreen 会提示"未知发布者"，macOS 会被 Gatekeeper 拦）：先按 [发布产物](docs/ops/release.md#5-校验下载sha256sums) 核对 `SHA256SUMS`，再按 §7 放行；接入签名的准备清单见同一文档 §7.1。
+- **GitHub Releases 的 Windows 二进制用作者自签名证书签名，macOS 二进制未签名/未公证**（自签名不消除 SmartScreen "未知发布者"提示，macOS 会被 Gatekeeper 拦）：先按 [发布产物](docs/ops/release.md#5-校验下载sha256sums) 核对 `SHA256SUMS`，再按 §7 放行；签名实现与证书指纹见同一文档 §7.1。
 - Windows 是主开发平台；Linux 与 macOS 由 CI 覆盖，但本机未逐一验证。
 - **Windows 沙箱默认 AppContainer，回退时只限制写。** AppContainer 路径用 package SID 管读写、`internetClient` 管网络、Job Object 管进程树与资源；主机没有 AppContainer，或配置了 `net_allowlist` 时，回退到 ACL 受限令牌，此时只限制写、网络仍开放，`enforcement=partial` 会如实报出。Windows 没有按主机名的 allowlist；需要严格 per-host 网络隔离时，用 Linux 的 bwrap 严格路径、容器或远端执行器。
 - Web 控制台同时提供行式命令终端与持久交互终端（xterm）：行式终端按会话当前沙箱模式选择对应的 enforcer，宿主无法构建该模式时直接拒绝；持久 PTY 只对 `full-access` 宿主且当前会话仍为 `full-access` 开放，切到 `workspace-write`/`read-only` 的会话会被拒绝，支持原始输入与窗口缩放；独立 `pty` 工具也只在 Windows + `full-access` 注册。
