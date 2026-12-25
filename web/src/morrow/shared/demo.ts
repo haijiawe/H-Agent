@@ -330,3 +330,42 @@ export function demoModel(sessionId?: string | null): MorrowShellModel {
       : null,
   };
 }
+
+// Demo 路由的本地改名/归档/删除：只改 fixture 模型，不写日志。真实路由走
+// live 的 rename/archive/remove，不经过这几个叠加函数。
+
+/** 同时改壳标题和当前会话行标题。 */
+export function withDemoTitle(model: MorrowShellModel, title: string): MorrowShellModel {
+  const active = model.activeSessionId;
+  return {
+    ...model,
+    title,
+    sessions: model.sessions.map((session) =>
+      session.id === active ? { ...session, title } : session,
+    ),
+  };
+}
+
+/** 把当前会话标成已归档；`archived` 为 false 时原样返回。 */
+export function withDemoArchived(model: MorrowShellModel, archived: boolean): MorrowShellModel {
+  if (!archived || model.activeSessionId === null) return model;
+  const active = model.activeSessionId;
+  return {
+    ...model,
+    sessions: model.sessions.map((session) =>
+      session.id === active ? { ...session, archived: true } : session,
+    ),
+  };
+}
+
+/** 从侧栏模型里拿掉一行；`id` 为 null 时原样返回。 */
+export function withoutDemoSession(
+  model: MorrowShellModel,
+  id: string | null,
+): MorrowShellModel {
+  if (id === null) return model;
+  return {
+    ...model,
+    sessions: model.sessions.filter((session) => session.id !== id),
+  };
+}

@@ -11,13 +11,7 @@
 // 右侧是模型+推理等级与一枚 34px 圆形主按钮。空草稿运行中主按钮是 Stop；
 // 有草稿时 Enter 进入本机队列，回合结束后逐条发出。
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type {
-  ChangeEvent,
-  ClipboardEvent,
-  DragEvent,
-  JSX,
-  KeyboardEvent,
-} from 'react';
+import type { JSX, KeyboardEvent } from 'react';
 import type { AgentApi, OutgoingAttachment } from '../../api/core/client';
 import type { PathHit, PathSearchResult } from '../../api/workspace/workbench';
 import { formatBytes, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../../state/composer/attachments';
@@ -26,6 +20,7 @@ import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraf
 import { useInboxController } from '../../state/session/useInboxController';
 import { externalCommandDraft, type ExternalSlashCommand } from '../../state/composer/slash';
 import {
+  composerFileHandlers,
   cycleSlashIndex,
   resizeComposerArea,
   useExternalSlashCommands,
@@ -795,29 +790,12 @@ export function MorrowComposer({
     }
   };
 
-  const pick = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const input = event.currentTarget;
-    const picked = Array.from(input.files ?? []);
-    // 清空 value 才能再次选同一个文件；文件 input 只在新值不同时触发 change。
-    input.value = '';
-    await addPicked(picked);
-  };
-
   const acceptsDrop = canAttach && !blocked && !reading;
-  const onDrop = (event: DragEvent<HTMLFormElement>): void => {
-    if (!acceptsDrop) return;
-    event.preventDefault();
-    setDragging(false);
-    const picked = Array.from(event.dataTransfer.files ?? []);
-    if (picked.length > 0) void addPicked(picked);
-  };
-  const onPaste = (event: ClipboardEvent<HTMLFormElement>): void => {
-    if (!acceptsDrop) return;
-    const picked = Array.from(event.clipboardData.files ?? []);
-    if (picked.length === 0) return;
-    event.preventDefault();
-    void addPicked(picked);
-  };
+  const { onDragOver, onDragLeave, onDrop, onPaste, onPick } = composerFileHandlers({
+    acceptsDrop,
+    setDragging,
+    addPicked,
+  });
 
   const inputLabel = disabled
     ? ui('morrow.composer.waiting')
@@ -991,18 +969,8 @@ export function MorrowComposer({
           event.preventDefault();
           if (!runSurfaceCommand(draft)) void submit();
         }}
-        onDragOver={(event) => {
-          if (!acceptsDrop) return;
-          if (!Array.from(event.dataTransfer.types).includes('Files')) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-          setDragging(true);
-        }}
-        onDragLeave={(event) => {
-          const next = event.relatedTarget;
-          if (next instanceof Node && event.currentTarget.contains(next)) return;
-          setDragging(false);
-        }}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
         onDrop={onDrop}
         onPaste={onPaste}
       >
@@ -1236,9 +1204,7 @@ export function MorrowComposer({
         type="file"
         multiple
         hidden
-        onChange={(event: ChangeEvent<HTMLInputElement>) => {
-          void pick(event);
-        }}
+        onChange={onPick}
       />
 
       <textarea

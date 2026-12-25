@@ -23,6 +23,7 @@ import { HostTaskBar } from './HostTaskBar';
 import { HostManuscript } from './HostManuscript';
 import { BoardActivity, BoardContext, BoardDiff, BoardPlan, BoardTeam } from './HostBoardPanels';
 import { MorrowSidebar } from './MorrowSidebar';
+import { hostWorkspaceNavProps } from './hostWorkspaceProps';
 import { MorrowPalette } from './MorrowPalette';
 import { MorrowConversation } from '../conversation/MorrowConversation';
 import { MorrowSubagentChat } from '../conversation/MorrowSubagentChat';
@@ -798,6 +799,25 @@ export function MorrowHostShell({
       });
     }
   }, [model.workbench, model.activeSessionId, commitLayout]);
+  const workspaceNav = hostWorkspaceNavProps({
+    onNewSession,
+    onNewSessionIn,
+    workspaces,
+    workspaceTitles,
+    removedWorkspaces,
+    workspace,
+    onPickWorkspace,
+    onRemoveWorkspace,
+    onRenameWorkspace,
+    sidebarGroupBy,
+    onSidebarGroupBy,
+    sidebarArchived,
+    onSidebarArchived,
+    pins,
+    onTogglePin,
+    workspacePicking,
+    workspaceError,
+  });
   const [compact, setCompact] = useState(readCompact);
   const [boardMode, setBoardMode] = useState(variant === 'board');
   const [boardRightOpen, setBoardRightOpen] = useState(true);
@@ -1804,23 +1824,7 @@ export function MorrowHostShell({
                   model={model}
                   open={false}
                   onClose={() => undefined}
-                  onNewSession={onNewSession}
-                  {...(onNewSessionIn === undefined ? {} : { onNewSessionIn })}
-                  workspaces={workspaces}
-                  {...(workspaceTitles === undefined ? {} : { workspaceTitles })}
-                  {...(removedWorkspaces === undefined ? {} : { removedWorkspaces })}
-                  workspace={workspace}
-                  {...(onPickWorkspace === undefined ? {} : { onPickWorkspace })}
-                  {...(onRemoveWorkspace === undefined ? {} : { onRemoveWorkspace })}
-                  {...(onRenameWorkspace === undefined ? {} : { onRenameWorkspace })}
-                  {...(sidebarGroupBy === undefined ? {} : { sidebarGroupBy })}
-                  {...(onSidebarGroupBy === undefined ? {} : { onSidebarGroupBy })}
-                  {...(sidebarArchived === undefined ? {} : { sidebarArchived })}
-                  {...(onSidebarArchived === undefined ? {} : { onSidebarArchived })}
-                  {...(pins === undefined ? {} : { pins })}
-                  {...(onTogglePin === undefined ? {} : { onTogglePin })}
-                  workspacePicking={workspacePicking}
-                  workspaceError={workspaceError}
+                  {...workspaceNav}
                   onOpenSession={onOpenSession}
                   onOpenSettings={onOpenSettings}
                   query={query}
@@ -2218,23 +2222,7 @@ export function MorrowHostShell({
               model={model}
               open={sidebarOpen}
               onClose={() => setSidebarOpen(false)}
-              onNewSession={onNewSession}
-              {...(onNewSessionIn === undefined ? {} : { onNewSessionIn })}
-              workspaces={workspaces}
-              {...(workspaceTitles === undefined ? {} : { workspaceTitles })}
-              {...(removedWorkspaces === undefined ? {} : { removedWorkspaces })}
-              workspace={workspace}
-              {...(onPickWorkspace === undefined ? {} : { onPickWorkspace })}
-              {...(onRemoveWorkspace === undefined ? {} : { onRemoveWorkspace })}
-              {...(onRenameWorkspace === undefined ? {} : { onRenameWorkspace })}
-              {...(sidebarGroupBy === undefined ? {} : { sidebarGroupBy })}
-              {...(onSidebarGroupBy === undefined ? {} : { onSidebarGroupBy })}
-              {...(sidebarArchived === undefined ? {} : { sidebarArchived })}
-              {...(onSidebarArchived === undefined ? {} : { onSidebarArchived })}
-              {...(pins === undefined ? {} : { pins })}
-              {...(onTogglePin === undefined ? {} : { onTogglePin })}
-              workspacePicking={workspacePicking}
-              workspaceError={workspaceError}
+              {...workspaceNav}
               onOpenSession={(id) => {
                 setSidebarOpen(false);
                 onOpenSession(id);

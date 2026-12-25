@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use crate::text::strip_comment;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
     pub name: String,
@@ -193,31 +195,6 @@ fn split_assignment(text: &str) -> Option<(&str, &str)> {
         }
     }
     None
-}
-
-fn strip_comment(text: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut previous_whitespace = true;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-            previous_whitespace = ch.is_whitespace();
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '#' if !in_single && !in_double && previous_whitespace => {
-                return &text[..index];
-            }
-            _ => {}
-        }
-        previous_whitespace = ch.is_whitespace();
-    }
-    text
 }
 
 fn unquote(text: &str) -> String {

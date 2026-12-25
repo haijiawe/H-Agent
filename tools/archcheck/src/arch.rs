@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::text::strip_comment;
+
 #[derive(Debug, Clone)]
 pub struct CratePlacement {
     pub layer: String,
@@ -282,31 +284,6 @@ fn split_key_value(text: &str) -> Option<(String, String)> {
         }
     }
     None
-}
-
-fn strip_comment(text: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut previous_whitespace = true;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-            previous_whitespace = ch.is_whitespace();
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '#' if !in_single && !in_double && previous_whitespace => {
-                return &text[..index];
-            }
-            _ => {}
-        }
-        previous_whitespace = ch.is_whitespace();
-    }
-    text
 }
 
 fn parse_list(text: &str) -> Result<Vec<String>, String> {

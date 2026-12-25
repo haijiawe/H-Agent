@@ -13,6 +13,7 @@ mod layout;
 mod manifest;
 mod readme;
 mod report;
+mod text;
 
 use std::fs;
 use std::path::{Path, PathBuf};

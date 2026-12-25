@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { MorrowShell } from './MorrowShell';
-import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
+import { DEMO_PRIMARY_ID, demoModel, withDemoArchived, withDemoTitle, withoutDemoSession } from '../shared/demo';
 import { CANVAS_DEFAULT, canvasLimits, clampCanvasWidth } from './canvasWidth';
 import { useAgentModel } from '../shared/agentAdapter';
 import type { MorrowShellModel } from '../shared/types';
@@ -75,34 +75,10 @@ export function MorrowPreviewPage({ onLeave, onOpenSettings }: MorrowPreviewPage
   const live = useAgentModel(query.source === 'h' ? query.session : null);
   const base = live ?? demo;
   // demo 的本地改名叠加在 fixture 之上：不写任何日志，刷新即回原样。
-  const model: MorrowShellModel =
-    demoTitle === null
-      ? base
-      : {
-          ...base,
-          title: demoTitle,
-          sessions: base.sessions.map((session) =>
-            session.id === base.activeSessionId ? { ...session, title: demoTitle } : session,
-          ),
-        };
+  const model: MorrowShellModel = demoTitle === null ? base : withDemoTitle(base, demoTitle);
   // demo 的归档标记与删除各自单独叠加：它们可以和改名同时生效，也可能落在
   // 不同的行上——归档标记落在当前会话，删除只拿掉被点的那一行。
-  const archivedModel: MorrowShellModel =
-    demoArchived && model.activeSessionId !== null
-      ? {
-          ...model,
-          sessions: model.sessions.map((session) =>
-            session.id === model.activeSessionId ? { ...session, archived: true } : session,
-          ),
-        }
-      : model;
-  const shown: MorrowShellModel =
-    demoDeleted === null
-      ? archivedModel
-      : {
-          ...archivedModel,
-          sessions: archivedModel.sessions.filter((session) => session.id !== demoDeleted),
-        };
+  const shown = withoutDemoSession(withDemoArchived(model, demoArchived), demoDeleted);
 
   const onNewSession = useCallback(() => {
     openDemoSession(DEMO_PRIMARY_ID);

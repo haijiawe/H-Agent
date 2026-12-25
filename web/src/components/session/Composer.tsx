@@ -16,13 +16,7 @@
 // The decisions themselves live in state/composer/composerDraft.ts so the
 // Morrow shell draws the same composer without a second copy of the send path.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type {
-  ChangeEvent,
-  ClipboardEvent,
-  DragEvent,
-  KeyboardEvent,
-  ReactNode,
-} from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import type { OutgoingAttachment } from '../../api/core/client';
 import {
   formatBytes,
@@ -35,6 +29,7 @@ import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraf
 import type { SlashCommand } from '../../state/composer/slash';
 import { externalCommandDraft, type ExternalSlashCommand } from '../../state/composer/slash';
 import {
+  composerFileHandlers,
   cycleSlashIndex,
   resizeComposerArea,
   useExternalSlashCommands,
@@ -288,32 +283,12 @@ export function Composer({
     }
   };
 
-  const pick = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const input = event.currentTarget;
-    const picked = Array.from(input.files ?? []);
-    // Clearing the input is what lets the same file be picked twice: a file
-    // input only fires `change` when its value differs from the last one.
-    input.value = '';
-    await addPicked(picked);
-  };
-
   const acceptsDrop = !blocked && !reading;
-  const onDrop = (event: DragEvent<HTMLFormElement>): void => {
-    if (!acceptsDrop) return;
-    event.preventDefault();
-    setDragging(false);
-    const picked = Array.from(event.dataTransfer.files ?? []);
-    if (picked.length > 0) void addPicked(picked);
-  };
-  const onPaste = (event: ClipboardEvent<HTMLFormElement>): void => {
-    if (!acceptsDrop) return;
-    const picked = Array.from(event.clipboardData.files ?? []);
-    if (picked.length === 0) return;
-    // Files win over their filename text: pasting a screenshot should attach
-    // the image, not type "image.png" into the draft.
-    event.preventDefault();
-    void addPicked(picked);
-  };
+  const { onDragOver, onDragLeave, onDrop, onPaste, onPick } = composerFileHandlers({
+    acceptsDrop,
+    setDragging,
+    addPicked,
+  });
 
   // 占位文字只说「这是什么」，快捷键全文进 title 与工具条小字：占位文字在
   // 窄输入框里会折行，折行的占位文字比没有占位文字更难读。前缀「给代理发
@@ -367,18 +342,8 @@ export function Composer({
         event.preventDefault();
         void submit();
       }}
-      onDragOver={(event) => {
-        if (!acceptsDrop) return;
-        if (!Array.from(event.dataTransfer.types).includes('Files')) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'copy';
-        setDragging(true);
-      }}
-      onDragLeave={(event) => {
-        const next = event.relatedTarget;
-        if (next instanceof Node && event.currentTarget.contains(next)) return;
-        setDragging(false);
-      }}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
       onDrop={onDrop}
       onPaste={onPaste}
     >
@@ -549,9 +514,7 @@ export function Composer({
             title={pickerHint}
             tabIndex={-1}
             disabled={blocked || reading}
-            onChange={(event) => {
-              void pick(event);
-            }}
+            onChange={onPick}
           />
           <VoiceButton
             disabled={blocked || disabled}

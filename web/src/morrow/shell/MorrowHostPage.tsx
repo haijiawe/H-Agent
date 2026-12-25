@@ -10,9 +10,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
 import { MorrowHostShell, type HostRetryPrompt } from './MorrowHostShell';
+import { hostWorkspaceNavProps } from './hostWorkspaceProps';
 import { CONTINUE_TURN_PROMPT_KEY } from '../../components/session/RetryTurnBanner';
 import { dismissedTurn, dismissTurn } from '../../state/session/attention';
-import { DEMO_PRIMARY_ID, demoModel } from '../shared/demo';
+import { DEMO_PRIMARY_ID, demoModel, withDemoArchived, withDemoTitle, withoutDemoSession } from '../shared/demo';
 import { useAgentModel } from '../shared/agentAdapter';
 import type { MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
@@ -155,31 +156,8 @@ export function MorrowHostPage({
   }, [activeSessionId]);
 
   const model: MorrowShellModel =
-    demoTitle === null
-      ? scopedBase
-      : {
-          ...scopedBase,
-          title: demoTitle,
-          sessions: scopedBase.sessions.map((session) =>
-            session.id === scopedBase.activeSessionId ? { ...session, title: demoTitle } : session,
-          ),
-        };
-  const archivedModel: MorrowShellModel =
-    demoArchived && model.activeSessionId !== null
-      ? {
-          ...model,
-          sessions: model.sessions.map((session) =>
-            session.id === model.activeSessionId ? { ...session, archived: true } : session,
-          ),
-        }
-      : model;
-  const shown: MorrowShellModel =
-    demoDeleted === null
-      ? archivedModel
-      : {
-          ...archivedModel,
-          sessions: archivedModel.sessions.filter((session) => session.id !== demoDeleted),
-        };
+    demoTitle === null ? scopedBase : withDemoTitle(scopedBase, demoTitle);
+  const shown = withoutDemoSession(withDemoArchived(model, demoArchived), demoDeleted);
 
   const onOpenSession = useCallback(
     (id: string) => {
@@ -295,23 +273,25 @@ export function MorrowHostPage({
     <MorrowHostShell
       model={shown}
       variant="board"
-      onNewSession={onNewSession}
-      {...(onNewSessionIn === undefined ? {} : { onNewSessionIn })}
-      workspaces={workspaces}
-      {...(workspaceTitles === undefined ? {} : { workspaceTitles })}
-      {...(removedWorkspaces === undefined ? {} : { removedWorkspaces })}
-      workspace={workspace}
-      {...(onPickWorkspace === undefined ? {} : { onPickWorkspace })}
-      {...(onRemoveWorkspace === undefined ? {} : { onRemoveWorkspace })}
-      {...(onRenameWorkspace === undefined ? {} : { onRenameWorkspace })}
-      {...(sidebarGroupBy === undefined ? {} : { sidebarGroupBy })}
-      {...(onSidebarGroupBy === undefined ? {} : { onSidebarGroupBy })}
-      {...(sidebarArchived === undefined ? {} : { sidebarArchived })}
-      {...(onSidebarArchived === undefined ? {} : { onSidebarArchived })}
-      {...(pins === undefined ? {} : { pins })}
-      {...(onTogglePin === undefined ? {} : { onTogglePin })}
-      workspacePicking={workspacePicking}
-      workspaceError={workspaceError}
+      {...hostWorkspaceNavProps({
+        onNewSession,
+        onNewSessionIn,
+        workspaces,
+        workspaceTitles,
+        removedWorkspaces,
+        workspace,
+        onPickWorkspace,
+        onRemoveWorkspace,
+        onRenameWorkspace,
+        sidebarGroupBy,
+        onSidebarGroupBy,
+        sidebarArchived,
+        onSidebarArchived,
+        pins,
+        onTogglePin,
+        workspacePicking,
+        workspaceError,
+      })}
       onOpenSession={onOpenSession}
       onOpenSettings={onOpenSettings}
       onLeave={onLeave}
