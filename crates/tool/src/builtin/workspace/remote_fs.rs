@@ -44,7 +44,7 @@ use h_agent_exec::{Pipe, Result as ExecResult, Runner};
 
 use crate::builtin::file_schema;
 use crate::builtin::fs::{
-    glob_match, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
+    glob_match, grep_max_results, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
 };
 use crate::builtin::image::{sniff_media_type_bytes, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
 use crate::builtin::lines;
@@ -60,7 +60,6 @@ use crate::Tool;
 const BINARY_SNIFF_BYTES: usize = 8 << 10;
 const REMOTE_READ_MAX: usize = 4 << 20;
 const GLOB_MAX_RESULTS: usize = 500;
-const GREP_DEFAULT_MAX: usize = 100;
 const GREP_MAX_FILE_BYTES: u64 = 2 << 20;
 const GLOB_BUDGET: Duration = Duration::from_secs(20);
 const GREP_BUDGET: Duration = Duration::from_secs(30);
@@ -1407,27 +1406,17 @@ impl Tool for RemoteFsWrite {
         if idempotency_key.is_empty() {
             return self.run(&call, args);
         }
-        let receipts = match &self.receipts {
-            Some(receipts) => receipts,
-            None => {
-                return Result::error(
-                    receipt::CODE_UNAVAILABLE,
-                    "fs_write: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
-                )
-            }
+        let receipts = match receipt::validate_write_edit(
+            "fs_write",
+            &idempotency_key,
+            self.receipts.as_ref(),
+            &args.path,
+            "remote workspace root",
+            None,
+        ) {
+            Ok(receipts) => receipts,
+            Err(result) => return result,
         };
-        if !receipt::valid_key(&idempotency_key) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_write: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
-            );
-        }
-        if args.path.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_write: path is required (a path relative to the remote workspace root)",
-            );
-        }
         let scope = format!("fs_write:remote:{}", self.fs.target());
         let command = json!({
             "path": &args.path,
@@ -1580,33 +1569,17 @@ impl Tool for RemoteFsEdit {
         if idempotency_key.is_empty() {
             return self.run(&call, args);
         }
-        let receipts = match &self.receipts {
-            Some(receipts) => receipts,
-            None => {
-                return Result::error(
-                    receipt::CODE_UNAVAILABLE,
-                    "fs_edit: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
-                )
-            }
+        let receipts = match receipt::validate_write_edit(
+            "fs_edit",
+            &idempotency_key,
+            self.receipts.as_ref(),
+            &args.path,
+            "remote workspace root",
+            Some(&args.old),
+        ) {
+            Ok(receipts) => receipts,
+            Err(result) => return result,
         };
-        if !receipt::valid_key(&idempotency_key) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
-            );
-        }
-        if args.path.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: path is required (a path relative to the remote workspace root)",
-            );
-        }
-        if args.old.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: old is empty; nothing to match. Use fs_write to create or replace a whole file.",
-            );
-        }
         let target = self.fs.shell().target().to_string();
         let workspace = self.fs.workspace().to_string();
         let scope = format!("fs_edit:ssh:{target}:{workspace}");
@@ -1850,19 +1823,9 @@ impl Tool for RemoteFsGrep {
             Err(err) => return Result::error(ERR_BAD_ARGS, format!("fs_grep: invalid regexp {:?}: {err} (Go uses RE2 syntax: lookahead/lookbehind and backreferences are not supported)", args.pattern)),
         };
         let _ = regex;
-        if args.max_results < 0 {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!(
-                    "fs_grep: maxResults must be positive, got {}",
-                    args.max_results
-                ),
-            );
-        }
-        let max_results = if args.max_results == 0 {
-            GREP_DEFAULT_MAX
-        } else {
-            args.max_results as usize
+        let max_results = match grep_max_results("fs_grep", args.max_results) {
+            Ok(max_results) => max_results,
+            Err(result) => return result,
         };
         if !args.include.is_empty() {
             let include = normalize_pattern(&args.include);

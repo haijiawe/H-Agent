@@ -392,27 +392,17 @@ impl Tool for FsWrite {
         if idempotency_key.is_empty() {
             return self.run(&call, args);
         }
-        let receipts = match &self.receipts {
-            Some(receipts) => receipts,
-            None => {
-                return Result::error(
-                    receipt::CODE_UNAVAILABLE,
-                    "fs_write: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
-                )
-            }
+        let receipts = match receipt::validate_write_edit(
+            "fs_write",
+            &idempotency_key,
+            self.receipts.as_ref(),
+            &args.path,
+            "workspace root",
+            None,
+        ) {
+            Ok(receipts) => receipts,
+            Err(result) => return result,
         };
-        if !receipt::valid_key(&idempotency_key) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_write: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
-            );
-        }
-        if args.path.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_write: path is required (a path relative to the workspace root)",
-            );
-        }
         let workspace = if call.workspace.is_empty() {
             ".".to_string()
         } else {
@@ -604,33 +594,17 @@ impl Tool for FsEdit {
         if idempotency_key.is_empty() {
             return self.run(&call, args);
         }
-        let receipts = match &self.receipts {
-            Some(receipts) => receipts,
-            None => {
-                return Result::error(
-                    receipt::CODE_UNAVAILABLE,
-                    "fs_edit: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
-                )
-            }
+        let receipts = match receipt::validate_write_edit(
+            "fs_edit",
+            &idempotency_key,
+            self.receipts.as_ref(),
+            &args.path,
+            "workspace root",
+            Some(&args.old),
+        ) {
+            Ok(receipts) => receipts,
+            Err(result) => return result,
         };
-        if !receipt::valid_key(&idempotency_key) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
-            );
-        }
-        if args.path.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: path is required (a path relative to the workspace root)",
-            );
-        }
-        if args.old.is_empty() {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "fs_edit: old is empty; nothing to match. Use fs_write to create or replace a whole file.",
-            );
-        }
         let workspace = if call.workspace.is_empty() {
             ".".to_string()
         } else {
@@ -914,19 +888,9 @@ impl Tool for FsGrep {
             Ok(regex) => regex,
             Err(err) => return Result::error(ERR_BAD_ARGS, format!("fs_grep: invalid regexp {:?}: {err} (Go uses RE2 syntax: lookahead/lookbehind and backreferences are not supported)", args.pattern)),
         };
-        if args.max_results < 0 {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!(
-                    "fs_grep: maxResults must be positive, got {}",
-                    args.max_results
-                ),
-            );
-        }
-        let max_results = if args.max_results == 0 {
-            GREP_DEFAULT_MAX
-        } else {
-            args.max_results as usize
+        let max_results = match grep_max_results("fs_grep", args.max_results) {
+            Ok(max_results) => max_results,
+            Err(result) => return result,
         };
         if !args.include.is_empty() {
             let include = normalize_pattern(&args.include);
@@ -1244,6 +1208,22 @@ pub(crate) fn normalize_pattern(pattern: &str) -> String {
         text = rest.to_string();
     }
     text
+}
+
+/// Resolve a grep result cap: `0` means the default, and a negative value is
+/// refused before any matching starts.
+pub(crate) fn grep_max_results(tool: &str, requested: i64) -> std::result::Result<usize, Result> {
+    if requested < 0 {
+        return Err(Result::error(
+            ERR_BAD_ARGS,
+            format!("{tool}: maxResults must be positive, got {requested}"),
+        ));
+    }
+    Ok(if requested == 0 {
+        GREP_DEFAULT_MAX
+    } else {
+        requested as usize
+    })
 }
 
 pub(crate) fn validate_glob(pattern: &str) -> std::result::Result<(), String> {

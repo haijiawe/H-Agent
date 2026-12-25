@@ -89,6 +89,41 @@ fn cargo_cli_command(target: &Path) -> (Command, String) {
     (command, shown)
 }
 
+/// Build the eval command rooted at `repo`: run the source tree when the
+/// checkout has the CLI crate, otherwise the current executable. Both forms
+/// run with `repo` as their working directory.
+fn eval_cli_command(
+    repo: &Path,
+    target: &Path,
+    log_path: &Path,
+) -> std::result::Result<(Command, String), EvalRun> {
+    if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
+        let (mut command, shown) = cargo_cli_command(target);
+        command.current_dir(repo);
+        return Ok((command, shown));
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        let message = "cannot locate current executable\n";
+        let _ = fs::write(log_path, message);
+        return Err(EvalRun {
+            exit: EXIT_FAILURE,
+            log: log_path.display().to_string(),
+        });
+    };
+    let mut command = Command::new(&exe);
+    command.current_dir(repo);
+    Ok((command, format!("{} ", exe.display())))
+}
+
+/// Run a child with a null stdin and captured stdout/stderr in `dir`.
+fn configure_piped(command: &mut Command, dir: &Path) {
+    command
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+}
+
 pub(super) fn run_full_eval(
     repo: &Path,
     round_root: &Path,
@@ -120,20 +155,9 @@ pub(super) fn run_eval(
 ) -> EvalRun {
     let log_path = round_root.join("eval.log");
     let json_path = round_root.join("eval.json");
-    let (mut command, shown) = if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
-        cargo_cli_command(target)
-    } else {
-        let Ok(exe) = std::env::current_exe() else {
-            let message = "cannot locate current executable\n";
-            let _ = fs::write(&log_path, message);
-            return EvalRun {
-                exit: EXIT_FAILURE,
-                log: log_path.display().to_string(),
-            };
-        };
-        let mut command = Command::new(&exe);
-        command.current_dir(repo);
-        (command, format!("{} ", exe.display()))
+    let (mut command, shown) = match eval_cli_command(repo, target, &log_path) {
+        Ok(pair) => pair,
+        Err(run) => return run,
     };
     command
         .arg("eval")
@@ -355,34 +379,13 @@ pub(super) fn run_cycle_eval(round_root: &Path, task: &str, model: &str, repo: &
     // merged code, not reuse the pre-repair executable. A dedicated target
     // directory also avoids trying to replace the running h-agent.exe on
     // Windows.
-    let mut command = Command::new("cargo");
-    command.current_dir(repo);
-    let shown = if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
-        let target = round_root
-            .parent()
-            .map(|path| path.join("eval-target"))
-            .unwrap_or_else(|| round_root.join("eval-target"));
-        command
-            .arg("run")
-            .arg("--target-dir")
-            .arg(&target)
-            .args(["-q", "-p", "h-agent-cli", "--"]);
-        format!(
-            "cargo run --target-dir {} -q -p h-agent-cli -- ",
-            target.display()
-        )
-    } else {
-        let Ok(exe) = std::env::current_exe() else {
-            let message = "cannot locate current executable\n";
-            let _ = fs::write(&log_path, message);
-            return EvalRun {
-                exit: EXIT_FAILURE,
-                log: log_path.display().to_string(),
-            };
-        };
-        command = Command::new(&exe);
-        command.current_dir(repo);
-        format!("{} ", exe.display())
+    let target = round_root
+        .parent()
+        .map(|path| path.join("eval-target"))
+        .unwrap_or_else(|| round_root.join("eval-target"));
+    let (mut command, shown) = match eval_cli_command(repo, &target, &log_path) {
+        Ok(pair) => pair,
+        Err(run) => return run,
     };
     command
         .arg("eval")
@@ -585,11 +588,7 @@ pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: 
     let (mut process, shown) = cargo_cli_command(target);
     let command = format!("{shown}eval --general --task {task}");
     process.args(["eval", "--general", "--task", task]);
-    process
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    configure_piped(&mut process, worktree);
     match process.output() {
         Ok(output) => {
             let tail = tail_text(&output.stdout, &output.stderr);
@@ -624,11 +623,7 @@ pub(super) fn finish_eval_process(
     log: &Path,
     json_out: Option<&Path>,
 ) -> Check {
-    process
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    configure_piped(&mut process, worktree);
     match process.output() {
         Ok(output) => {
             if let Some(path) = json_out {
@@ -699,11 +694,7 @@ pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path)
     process.args(["--brief"]);
     process.arg(root);
     process.args(["--keep", "--json", "--model", model]);
-    process
-        .current_dir(repo)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    configure_piped(&mut process, repo);
     match process.output() {
         Ok(output) => {
             let _ = fs::write(&json_path, &output.stdout);
@@ -735,13 +726,10 @@ pub(super) fn run_self_repair_child(
     args: &[String],
 ) -> Result<(i32, Value, String), String> {
     let exe = std::env::current_exe().map_err(|err| format!("current executable: {err}"))?;
-    let output = Command::new(exe)
-        .arg("self")
-        .args(args)
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut command = Command::new(exe);
+    command.arg("self").args(args);
+    configure_piped(&mut command, worktree);
+    let output = command
         .output()
         .map_err(|err| format!("spawn self repair: {err}"))?;
     let exit = output.status.code().unwrap_or(-1);
@@ -804,17 +792,15 @@ pub(super) fn run_skill_install(worktree: &Path, skill_dir: &Path, root: &Path) 
         skill_dir.display(),
         root.display()
     );
-    let output = Command::new(exe)
+    let mut child = Command::new(exe);
+    child
         .args(["skill", "install", "--from"])
         .arg(skill_dir)
         .arg("--root")
         .arg(root)
-        .args(["--force", "--json"])
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output();
+        .args(["--force", "--json"]);
+    configure_piped(&mut child, worktree);
+    let output = child.output();
     match output {
         Ok(output) => Check {
             command,
@@ -903,22 +889,18 @@ pub(super) fn run_eval_card_with_home(
         "H_AGENT_HOME={} {shown}eval --general --live --task {task} --model {model} --json",
         home.display()
     );
-    process
-        .args([
-            "eval",
-            "--general",
-            "--live",
-            "--task",
-            task,
-            "--model",
-            model,
-            "--json",
-        ])
-        .current_dir(worktree)
-        .env("H_AGENT_HOME", home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    process.args([
+        "eval",
+        "--general",
+        "--live",
+        "--task",
+        task,
+        "--model",
+        model,
+        "--json",
+    ]);
+    configure_piped(&mut process, worktree);
+    process.env("H_AGENT_HOME", home);
     match process.output() {
         Ok(output) => {
             let tail = tail_text(&output.stdout, &output.stderr);

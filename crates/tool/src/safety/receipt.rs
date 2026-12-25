@@ -332,6 +332,48 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
+/// Validate the shared idempotency preamble for fs write/edit tools and return
+/// the receipt store that owns the key. `root` names the workspace in the
+/// empty-path error; `old` is the edit match text (absent for writes).
+pub(crate) fn validate_write_edit<'a>(
+    tool: &str,
+    idempotency_key: &str,
+    receipts: Option<&'a Receipts>,
+    path: &str,
+    root: &str,
+    old: Option<&str>,
+) -> std::result::Result<&'a Receipts, ToolResult> {
+    let Some(receipts) = receipts else {
+        return Err(ToolResult::error(
+            CODE_UNAVAILABLE,
+            format!(
+                "{tool}: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory."
+            ),
+        ));
+    };
+    if !valid_key(idempotency_key) {
+        return Err(ToolResult::error(
+            crate::contract::ERR_BAD_ARGS,
+            format!(
+                "{tool}: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'."
+            ),
+        ));
+    }
+    if path.is_empty() {
+        return Err(ToolResult::error(
+            crate::contract::ERR_BAD_ARGS,
+            format!("{tool}: path is required (a path relative to the {root})"),
+        ));
+    }
+    if old == Some("") {
+        return Err(ToolResult::error(
+            crate::contract::ERR_BAD_ARGS,
+            "fs_edit: old is empty; nothing to match. Use fs_write to create or replace a whole file.",
+        ));
+    }
+    Ok(receipts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
