@@ -127,6 +127,21 @@ struct ExplicitAccessW {
     trustee: TrusteeW,
 }
 
+fn access_entry(permissions: u32, mode: u32, inheritance: u32, sid: Sid) -> ExplicitAccessW {
+    ExplicitAccessW {
+        access_permissions: permissions,
+        access_mode: mode,
+        inheritance,
+        trustee: TrusteeW {
+            multiple_trustee: std::ptr::null_mut(),
+            multiple_trustee_operation: 0,
+            trustee_form: TRUSTEE_IS_SID,
+            trustee_type: TRUSTEE_IS_UNKNOWN,
+            name: sid.cast::<u16>(),
+        },
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct StartupInfoW {
@@ -708,18 +723,7 @@ fn set_default_dacl(token: Handle, sid: Sid) -> CoreResult<()> {
         ));
     };
     let old_acl = raw_acl as Acl;
-    let entry = ExplicitAccessW {
-        access_permissions: FILE_ALL_ACCESS,
-        access_mode: GRANT_ACCESS,
-        inheritance: NO_INHERITANCE,
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: sid.cast::<u16>(),
-        },
-    };
+    let entry = access_entry(FILE_ALL_ACCESS, GRANT_ACCESS, NO_INHERITANCE, sid);
     let mut new_acl: Acl = std::ptr::null_mut();
     let code = unsafe { SetEntriesInAclW(1, &entry, old_acl, &mut new_acl) };
     if code != 0 {
@@ -1104,43 +1108,20 @@ fn add_user_full_control(
     }
     let mut entries = Vec::with_capacity(3);
     if is_dir {
-        entries.push(ExplicitAccessW {
-            access_permissions: FILE_DELETE_CHILD,
-            access_mode: DENY_ACCESS,
-            inheritance: CONTAINER_INHERIT_ACE,
-            trustee: TrusteeW {
-                multiple_trustee: std::ptr::null_mut(),
-                multiple_trustee_operation: 0,
-                trustee_form: TRUSTEE_IS_SID,
-                trustee_type: TRUSTEE_IS_UNKNOWN,
-                name: world.cast::<u16>(),
-            },
-        });
+        entries.push(access_entry(
+            FILE_DELETE_CHILD,
+            DENY_ACCESS,
+            CONTAINER_INHERIT_ACE,
+            world,
+        ));
     }
-    entries.push(ExplicitAccessW {
-        access_permissions: GRANT_MASK,
-        access_mode: GRANT_ACCESS,
+    entries.push(access_entry(GRANT_MASK, GRANT_ACCESS, inheritance, sid));
+    entries.push(access_entry(
+        FILE_ALL_ACCESS,
+        GRANT_ACCESS,
         inheritance,
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: sid.cast::<u16>(),
-        },
-    });
-    entries.push(ExplicitAccessW {
-        access_permissions: FILE_ALL_ACCESS,
-        access_mode: GRANT_ACCESS,
-        inheritance,
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: user.cast::<u16>(),
-        },
-    });
+        user,
+    ));
     let mut new_acl: Acl = std::ptr::null_mut();
     let code = unsafe {
         SetEntriesInAclW(
@@ -1211,35 +1192,23 @@ fn grant_write_with_user(
     }
     let mut entries = Vec::with_capacity(2);
     if is_dir {
-        entries.push(ExplicitAccessW {
-            access_permissions: FILE_DELETE_CHILD,
-            access_mode: DENY_ACCESS,
-            inheritance: CONTAINER_INHERIT_ACE,
-            trustee: TrusteeW {
-                multiple_trustee: std::ptr::null_mut(),
-                multiple_trustee_operation: 0,
-                trustee_form: TRUSTEE_IS_SID,
-                trustee_type: TRUSTEE_IS_UNKNOWN,
-                name: world.cast::<u16>(),
-            },
-        });
+        entries.push(access_entry(
+            FILE_DELETE_CHILD,
+            DENY_ACCESS,
+            CONTAINER_INHERIT_ACE,
+            world,
+        ));
     }
-    entries.push(ExplicitAccessW {
-        access_permissions: GRANT_MASK,
-        access_mode: GRANT_ACCESS,
-        inheritance: if is_dir {
+    entries.push(access_entry(
+        GRANT_MASK,
+        GRANT_ACCESS,
+        if is_dir {
             CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
         } else {
             0
         },
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: sid.cast::<u16>(),
-        },
-    });
+        sid,
+    ));
     let label = match low_label_acl(low, is_dir) {
         Ok(label) => label,
         Err(error) => {
@@ -1740,18 +1709,7 @@ mod tests {
             0,
             "read the test directory DACL"
         );
-        let entry = ExplicitAccessW {
-            access_permissions: FILE_ALL_ACCESS,
-            access_mode: GRANT_ACCESS,
-            inheritance: 0,
-            trustee: TrusteeW {
-                multiple_trustee: std::ptr::null_mut(),
-                multiple_trustee_operation: 0,
-                trustee_form: TRUSTEE_IS_SID,
-                trustee_type: TRUSTEE_IS_UNKNOWN,
-                name: sid.cast::<u16>(),
-            },
-        };
+        let entry = access_entry(FILE_ALL_ACCESS, GRANT_ACCESS, 0, sid);
         let mut new_acl: Acl = std::ptr::null_mut();
         assert_eq!(
             unsafe { SetEntriesInAclW(1, &entry, old_dacl, &mut new_acl) },

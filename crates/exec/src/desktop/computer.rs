@@ -698,13 +698,10 @@ mod imp {
         out
     }
 
-    /// Read the selected bitmap into top-down pixels, releasing every GDI handle
-    /// on both success and failure.
+    /// Read the selected bitmap into top-down pixels. The owning `CaptureCanvas`
+    /// releases every GDI handle when it drops.
     fn read_bitmap_pixels(
-        screen: Hdc,
-        bitmap: Hbitmap,
-        memory: Hdc,
-        old: Hgdiobj,
+        canvas: &CaptureCanvas,
         width: i32,
         height: i32,
     ) -> Result<Vec<u8>, String> {
@@ -713,8 +710,8 @@ mod imp {
         let mut info = bitmap_info(width, height, image_size);
         let lines = unsafe {
             GetDIBits(
-                screen,
-                bitmap,
+                canvas.screen,
+                canvas.bitmap,
                 0,
                 height as u32,
                 pixels.as_mut_ptr().cast(),
@@ -722,56 +719,87 @@ mod imp {
                 DIB_RGB_COLORS,
             )
         };
-        unsafe {
-            if old != 0 {
-                SelectObject(memory, old);
-            }
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
-        }
         if lines != height {
             return Err(format!("GetDIBits returned {lines} of {height} scan lines"));
         }
         Ok(pixels)
     }
 
+    /// A screen-compatible memory DC with a selected bitmap. Dropping it restores
+    /// the previous selection and releases the bitmap, DC and screen handles.
+    struct CaptureCanvas {
+        screen: Hdc,
+        memory: Hdc,
+        bitmap: Hbitmap,
+        old: Hgdiobj,
+    }
+
+    impl CaptureCanvas {
+        fn new(width: i32, height: i32) -> Result<Self, String> {
+            let screen = unsafe { GetDC(0) };
+            if screen == 0 {
+                return Err("GetDC(NULL) returned no device context".into());
+            }
+            let memory = unsafe { CreateCompatibleDC(screen) };
+            if memory == 0 {
+                unsafe { ReleaseDC(0, screen) };
+                return Err("CreateCompatibleDC failed".into());
+            }
+            let bitmap = unsafe { CreateCompatibleBitmap(screen, width, height) };
+            if bitmap == 0 {
+                unsafe {
+                    DeleteDC(memory);
+                    ReleaseDC(0, screen);
+                }
+                return Err("CreateCompatibleBitmap failed".into());
+            }
+            let old = unsafe { SelectObject(memory, bitmap) };
+            Ok(Self {
+                screen,
+                memory,
+                bitmap,
+                old,
+            })
+        }
+    }
+
+    impl Drop for CaptureCanvas {
+        fn drop(&mut self) {
+            // SAFETY: all handles came from `CaptureCanvas::new`; restore the
+            // previous selection before deleting the bitmap and both DCs.
+            unsafe {
+                if self.old != 0 {
+                    SelectObject(self.memory, self.old);
+                }
+                DeleteObject(self.bitmap);
+                DeleteDC(self.memory);
+                ReleaseDC(0, self.screen);
+            }
+        }
+    }
+
     /// Capture the primary monitor as a 32-bit BMP. No temporary file: the
     /// Web desktop preview streams these bytes straight to the browser.
     pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
         let (width, height) = screen_size()?;
-        let screen = unsafe { GetDC(0) };
-        if screen == 0 {
-            return Err("GetDC(NULL) returned no device context".into());
-        }
-        let memory = unsafe { CreateCompatibleDC(screen) };
-        if memory == 0 {
-            unsafe { ReleaseDC(0, screen) };
-            return Err("CreateCompatibleDC failed".into());
-        }
-        let bitmap = unsafe { CreateCompatibleBitmap(screen, width, height) };
-        if bitmap == 0 {
-            unsafe {
-                DeleteDC(memory);
-                ReleaseDC(0, screen);
-            }
-            return Err("CreateCompatibleBitmap failed".into());
-        }
-        let old = unsafe { SelectObject(memory, bitmap) };
-        let copied = unsafe { BitBlt(memory, 0, 0, width, height, screen, 0, 0, SRCCOPY) };
+        let canvas = CaptureCanvas::new(width, height)?;
+        let copied = unsafe {
+            BitBlt(
+                canvas.memory,
+                0,
+                0,
+                width,
+                height,
+                canvas.screen,
+                0,
+                0,
+                SRCCOPY,
+            )
+        };
         if copied == 0 {
-            unsafe {
-                if old != 0 {
-                    SelectObject(memory, old);
-                }
-                DeleteObject(bitmap);
-                DeleteDC(memory);
-                ReleaseDC(0, screen);
-            }
             return Err("BitBlt could not copy the screen".into());
         }
-
-        let pixels = read_bitmap_pixels(screen, bitmap, memory, old, width, height)?;
+        let pixels = read_bitmap_pixels(&canvas, width, height)?;
 
         Ok((encode_bmp(&pixels, width, height), width, height))
     }
@@ -819,42 +847,17 @@ mod imp {
                 "window {handle} is too large to capture ({width}x{height})"
             ));
         }
-        let screen = unsafe { GetDC(0) };
-        if screen == 0 {
-            return Err("GetDC(NULL) returned no device context".into());
-        }
-        let memory = unsafe { CreateCompatibleDC(screen) };
-        if memory == 0 {
-            unsafe { ReleaseDC(0, screen) };
-            return Err("CreateCompatibleDC failed".into());
-        }
-        let bitmap = unsafe { CreateCompatibleBitmap(screen, width, height) };
-        if bitmap == 0 {
-            unsafe {
-                DeleteDC(memory);
-                ReleaseDC(0, screen);
-            }
-            return Err("CreateCompatibleBitmap failed".into());
-        }
-        let old = unsafe { SelectObject(memory, bitmap) };
-        // SAFETY: `memory` owns a bitmap of exactly `width`x`height`; PrintWindow
-        // copies the window subtree into that device context.
-        let mut printed = unsafe { PrintWindow(hwnd, memory, 2) };
+        let canvas = CaptureCanvas::new(width, height)?;
+        // SAFETY: `canvas.memory` owns a bitmap of exactly `width`x`height`;
+        // PrintWindow copies the window subtree into that device context.
+        let mut printed = unsafe { PrintWindow(hwnd, canvas.memory, 2) };
         if printed == 0 {
-            printed = unsafe { PrintWindow(hwnd, memory, 0) };
+            printed = unsafe { PrintWindow(hwnd, canvas.memory, 0) };
         }
         if printed == 0 {
-            unsafe {
-                if old != 0 {
-                    SelectObject(memory, old);
-                }
-                DeleteObject(bitmap);
-                DeleteDC(memory);
-                ReleaseDC(0, screen);
-            }
             return Err("PrintWindow could not capture the window".into());
         }
-        let pixels = read_bitmap_pixels(screen, bitmap, memory, old, width, height)?;
+        let pixels = read_bitmap_pixels(&canvas, width, height)?;
         Ok((encode_bmp(&pixels, width, height), width, height))
     }
 
