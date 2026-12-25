@@ -18,6 +18,57 @@ fn attachment_values(attachments: Vec<AttachmentRef>) -> Vec<Value> {
     }
 }
 
+/// Read the required `Idempotency-Key` header and enforce its size limit.
+/// Every retry-safe write route shares this gate so a replay key cannot mean
+/// something different depending on which endpoint received it.
+fn idempotency_key(request: &Request) -> ApiResult<String> {
+    let key = request
+        .header(IDEMPOTENCY_KEY_HEADER)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if key.is_empty() {
+        return Err(ApiFailure::new(
+            428,
+            code::PRECONDITION_FAILED,
+            "the Idempotency-Key header is required",
+        ));
+    }
+    if key.len() > MAX_KEY {
+        return Err(ApiFailure::bad("the idempotency key is too long"));
+    }
+    Ok(key)
+}
+
+/// Answer an already-recorded idempotency key without appending a second row.
+fn existing_message(state: &SessionState, key: &str) -> Option<PostMessageResponse> {
+    state.idem.get(key).map(|seq| PostMessageResponse {
+        seq: *seq,
+        accepted: true,
+        deduplicated: true,
+    })
+}
+
+/// Reject new prompts, retries and retry-safe writes for sessions that can no
+/// longer accept a turn.
+fn ensure_accepting_messages(state: &SessionState) -> ApiResult<()> {
+    match state.status() {
+        status::ENDED | status::ABORTED => {
+            Err(
+                ApiFailure::new(409, code::CONFLICT, "the session has ended")
+                    .with_details(json!({ "status": state.status() })),
+            )
+        }
+        status::AWAITING_APPROVAL => Err(ApiFailure::new(
+            409,
+            code::CONFLICT,
+            "the session is waiting for an approval",
+        )
+        .with_details(json!({ "status": state.status() }))),
+        _ => Ok(()),
+    }
+}
+
 /// A create request that passed every check, with process defaults applied.
 ///
 /// Only `Server::approved` builds one, so holding an `Approved` means "no check
@@ -342,21 +393,7 @@ impl Server {
 
     pub(super) fn handle_post_message(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: PostMessageRequest = self.parse_json(request)?.unwrap_or(PostMessageRequest {
             text: String::new(),
             attachments: None,
@@ -480,30 +517,10 @@ impl Server {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if let Some(seq) = state.idem.get(key) {
-            return Ok(PostMessageResponse {
-                seq: *seq,
-                accepted: true,
-                deduplicated: true,
-            });
+        if let Some(reply) = existing_message(&state, key) {
+            return Ok(reply);
         }
-        match state.status() {
-            status::ENDED | status::ABORTED => {
-                return Err(
-                    ApiFailure::new(409, code::CONFLICT, "the session has ended")
-                        .with_details(json!({ "status": state.status() })),
-                );
-            }
-            status::AWAITING_APPROVAL => {
-                return Err(ApiFailure::new(
-                    409,
-                    code::CONFLICT,
-                    "the session is waiting for an approval",
-                )
-                .with_details(json!({ "status": state.status() })));
-            }
-            _ => {}
-        }
+        ensure_accepting_messages(&state)?;
         let mode = body
             .mode
             .as_deref()
@@ -838,21 +855,7 @@ impl Server {
         if !request.body.iter().all(|byte| byte.is_ascii_whitespace()) {
             return Err(ApiFailure::bad("retry takes no request body"));
         }
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let result = self.accept_retry(id, &key)?;
         let status = if result.deduplicated { 200 } else { 202 };
         Ok(Response::json(status, &result))
@@ -862,30 +865,10 @@ impl Server {
         let _slot = self.session_lock(id);
         let _guard = lock_slot(&_slot);
         let state = self.fold_session(id).map_err(fold_failure)?;
-        if let Some(seq) = state.idem.get(key) {
-            return Ok(PostMessageResponse {
-                seq: *seq,
-                accepted: true,
-                deduplicated: true,
-            });
+        if let Some(reply) = existing_message(&state, key) {
+            return Ok(reply);
         }
-        match state.status() {
-            status::ENDED | status::ABORTED => {
-                return Err(
-                    ApiFailure::new(409, code::CONFLICT, "the session has ended")
-                        .with_details(json!({ "status": state.status() })),
-                );
-            }
-            status::AWAITING_APPROVAL => {
-                return Err(ApiFailure::new(
-                    409,
-                    code::CONFLICT,
-                    "the session is waiting for an approval",
-                )
-                .with_details(json!({ "status": state.status() })));
-            }
-            _ => {}
-        }
+        ensure_accepting_messages(&state)?;
         let Some(last) = state.turns.last_turn() else {
             return Err(ApiFailure::new(
                 409,
@@ -1008,18 +991,7 @@ impl Server {
 
     pub(super) fn handle_steer(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
+        let key = idempotency_key(request)?;
         let body: SteerRequest = self.parse_json(request)?.unwrap_or(SteerRequest {
             text: String::new(),
         });
@@ -1097,21 +1069,7 @@ impl Server {
         id: &str,
     ) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: h_agent_protocol::SwitchWorkbenchRequest =
             self.parse_json(request)?
                 .unwrap_or(h_agent_protocol::SwitchWorkbenchRequest {
@@ -1232,21 +1190,7 @@ impl Server {
     /// then, which is the same moment a pack switch takes effect.
     pub(super) fn handle_set_approve(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: h_agent_protocol::SetApproveRequest =
             self.parse_json(request)?
                 .unwrap_or(h_agent_protocol::SetApproveRequest {
@@ -1366,21 +1310,7 @@ impl Server {
     /// neither knob appends nothing and answers 200: "already there" is a fact.
     pub(super) fn handle_set_permission(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: h_agent_protocol::SetPermissionRequest =
             self.parse_json(request)?
                 .unwrap_or(h_agent_protocol::SetPermissionRequest {
@@ -1696,21 +1626,7 @@ impl Server {
     /// agrees with.
     pub(super) fn handle_rename(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: h_agent_protocol::RenameSessionRequest =
             self.parse_json(request)?
                 .unwrap_or(h_agent_protocol::RenameSessionRequest {
@@ -1791,21 +1707,7 @@ impl Server {
     /// with the same key answers from the row it already wrote.
     pub(super) fn handle_command(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: CommandRequest = self.parse_json(request)?.unwrap_or(CommandRequest {
             command: String::new(),
         });
@@ -1921,21 +1823,7 @@ impl Server {
     /// write happens, and a read-only session may still say the answer was bad.
     pub(super) fn handle_feedback(&self, request: &Request, id: &str) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let key = request
-            .header(IDEMPOTENCY_KEY_HEADER)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if key.is_empty() {
-            return Err(ApiFailure::new(
-                428,
-                code::PRECONDITION_FAILED,
-                "the Idempotency-Key header is required",
-            ));
-        }
-        if key.len() > MAX_KEY {
-            return Err(ApiFailure::bad("the idempotency key is too long"));
-        }
+        let key = idempotency_key(request)?;
         let body: FeedbackRequest = self.parse_json(request)?.ok_or_else(|| {
             ApiFailure::new(
                 422,

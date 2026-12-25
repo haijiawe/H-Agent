@@ -1011,17 +1011,15 @@ impl Host {
         Ok(catalog)
     }
 
-    /// Report a failed model request to the plugin and accept optional
-    /// retry/backoff/code advice. This is a best-effort classification hook:
-    /// callers must keep the original upstream error if the plugin is down or
-    /// answers late.
-    pub fn provider_request_failure(
+    /// Validate and send one `providers/request/failure` call after the caller
+    /// has checked that the plugin claims `providerRetry`. Both the namespaced
+    /// and the host-global entry points share this exact protocol.
+    fn send_provider_failure(
         &self,
         name: &str,
         provider: &str,
         request: &ProviderFailureRequest,
     ) -> Result<ProviderRetryAdvice> {
-        self.require_provider_method(name, provider, |c| c.provider_retry, "providerRetry")?;
         if request.provider != provider {
             return Err(Error::new(
                 Kind::ProtocolError,
@@ -1057,6 +1055,20 @@ impl Host {
         Ok(advice)
     }
 
+    /// Report a failed model request to the plugin and accept optional
+    /// retry/backoff/code advice. This is a best-effort classification hook:
+    /// callers must keep the original upstream error if the plugin is down or
+    /// answers late.
+    pub fn provider_request_failure(
+        &self,
+        name: &str,
+        provider: &str,
+        request: &ProviderFailureRequest,
+    ) -> Result<ProviderRetryAdvice> {
+        self.require_provider_method(name, provider, |c| c.provider_retry, "providerRetry")?;
+        self.send_provider_failure(name, provider, request)
+    }
+
     /// Best-effort failure classification for any host platform (not only a
     /// plugin-managed provider). Unlike [`Host::provider_request_failure`] the
     /// `provider` argument is the host's platform/line identifier and is not
@@ -1075,39 +1087,7 @@ impl Host {
                 format!("{name}: plugin does not claim the providerRetry capability"),
             ));
         }
-        if request.provider != provider {
-            return Err(Error::new(
-                Kind::ProtocolError,
-                "providers/request/failure request.provider must match the provider argument"
-                    .to_string(),
-            ));
-        }
-        request.validate().map_err(|message| {
-            Error::new(
-                Kind::ProtocolError,
-                format!("providers/request/failure request is invalid: {message}"),
-            )
-        })?;
-        let params = serde_json::to_value(request).map_err(|error| {
-            Error::new(
-                Kind::ProtocolError,
-                format!("providers/request/failure request could not be encoded: {error}"),
-            )
-        })?;
-        let value = self.call_method(name, "providers/request/failure", Some(params))?;
-        let advice: ProviderRetryAdvice = serde_json::from_value(value).map_err(|error| {
-            Error::new(
-                Kind::BadResponse,
-                format!("{name}: providers/request/failure answered malformed advice: {error}"),
-            )
-        })?;
-        advice.validate().map_err(|message| {
-            Error::new(
-                Kind::BadResponse,
-                format!("{name}: providers/request/failure answered invalid advice: {message}"),
-            )
-        })?;
-        Ok(advice)
+        self.send_provider_failure(name, provider, request)
     }
 
     /// Ask a plugin for its provider health/status card. Used by the settings
