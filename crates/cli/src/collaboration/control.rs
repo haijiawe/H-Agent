@@ -2015,6 +2015,7 @@ mod tests {
 
         // Dry run reports the identity, writes nothing and leaves the epoch alone.
         let before = crate::capabilities_epoch::current();
+        let local_before = crate::capabilities_epoch::bumps_on_this_thread();
         let preview = control
             .import_plugin(&request(&source, false, true))
             .expect("preview");
@@ -2023,7 +2024,11 @@ mod tests {
         assert_eq!(preview.description, "Demo plugin");
         assert!(preview.dry_run);
         assert!(!plugin_root.join("demo").exists());
-        assert_eq!(crate::capabilities_epoch::current(), before);
+        assert_eq!(
+            crate::capabilities_epoch::bumps_on_this_thread(),
+            local_before,
+            "a dry run must not bump the capability epoch"
+        );
         assert!(control
             .plugins()
             .expect("catalog")
