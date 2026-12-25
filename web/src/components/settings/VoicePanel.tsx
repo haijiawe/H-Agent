@@ -610,6 +610,51 @@ function ProviderEditor({
 
 // ---- panel -----------------------------------------------------------------
 
+interface VoiceProviderActionsProps {
+  editing: boolean;
+  confirmingDelete: boolean;
+  busy: boolean;
+  name: string;
+  onToggleEdit: () => void;
+  onRemove: () => void;
+  onCancelDelete: () => void;
+  onAskDelete: () => void;
+}
+
+/** Edit and two-step delete controls shared by STT and TTS provider rows. */
+function VoiceProviderActions({
+  editing,
+  confirmingDelete,
+  busy,
+  name,
+  onToggleEdit,
+  onRemove,
+  onCancelDelete,
+  onAskDelete,
+}: VoiceProviderActionsProps) {
+  return (
+    <span className="voice-provider-actions">
+      <button type="button" className="button" onClick={onToggleEdit}>
+        {editing ? ui('settings.periphery.voice.collapse') : ui('settings.periphery.voice.editProvider')}
+      </button>
+      {confirmingDelete ? (
+        <>
+          <button type="button" className="button" disabled={busy} onClick={onRemove}>
+            {ui('settings.periphery.voice.deleteConfirm', { v1: name })}
+          </button>
+          <button type="button" className="button" onClick={onCancelDelete}>
+            {ui('settings.periphery.voice.cancel')}
+          </button>
+        </>
+      ) : (
+        <button type="button" className="button" disabled={busy} onClick={onAskDelete}>
+          {ui('settings.periphery.voice.delete')}
+        </button>
+      )}
+    </span>
+  );
+}
+
 export function VoicePanel() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -815,39 +860,16 @@ export function VoicePanel() {
             {availabilityText(provider.availability, provider.enabled)}
           </span>
           {selected ? <span className="voice-badge is-selected">{ui('settings.periphery.voice.current')}</span> : null}
-          <span className="voice-provider-actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() => setEditing(editing === key ? null : key)}
-            >
-              {editing === key ? ui('settings.periphery.voice.collapse') : ui('settings.periphery.voice.editProvider')}
-            </button>
-            {confirmDelete === key ? (
-              <>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={busy !== null}
-                  onClick={() => removeProvider('stt', provider.id)}
-                >
-                  {ui('settings.periphery.voice.deleteConfirm', { v1: provider.name || provider.id })}
-                </button>
-                <button type="button" className="button" onClick={() => setConfirmDelete(null)}>
-                  {ui('settings.periphery.voice.cancel')}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button"
-                disabled={busy !== null}
-                onClick={() => setConfirmDelete(key)}
-              >
-                {ui('settings.periphery.voice.delete')}
-              </button>
-            )}
-          </span>
+          <VoiceProviderActions
+            editing={editing === key}
+            confirmingDelete={confirmDelete === key}
+            busy={busy !== null}
+            name={provider.name || provider.id}
+            onToggleEdit={() => setEditing(editing === key ? null : key)}
+            onRemove={() => removeProvider('stt', provider.id)}
+            onCancelDelete={() => setConfirmDelete(null)}
+            onAskDelete={() => setConfirmDelete(key)}
+          />
         </div>
         <p className="settings-note">
           {ui('settings.periphery.voice.providerMeta', {
@@ -992,39 +1014,16 @@ export function VoicePanel() {
             {availabilityText(provider.availability, provider.enabled)}
           </span>
           {selected ? <span className="voice-badge is-selected">{ui('settings.periphery.voice.current')}</span> : null}
-          <span className="voice-provider-actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() => setEditing(editing === key ? null : key)}
-            >
-              {editing === key ? ui('settings.periphery.voice.collapse') : ui('settings.periphery.voice.editProvider')}
-            </button>
-            {confirmDelete === key ? (
-              <>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={busy !== null}
-                  onClick={() => removeProvider('tts', provider.id)}
-                >
-                  {ui('settings.periphery.voice.deleteConfirm', { v1: provider.name || provider.id })}
-                </button>
-                <button type="button" className="button" onClick={() => setConfirmDelete(null)}>
-                  {ui('settings.periphery.voice.cancel')}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button"
-                disabled={busy !== null}
-                onClick={() => setConfirmDelete(key)}
-              >
-                {ui('settings.periphery.voice.delete')}
-              </button>
-            )}
-          </span>
+          <VoiceProviderActions
+            editing={editing === key}
+            confirmingDelete={confirmDelete === key}
+            busy={busy !== null}
+            name={provider.name || provider.id}
+            onToggleEdit={() => setEditing(editing === key ? null : key)}
+            onRemove={() => removeProvider('tts', provider.id)}
+            onCancelDelete={() => setConfirmDelete(null)}
+            onAskDelete={() => setConfirmDelete(key)}
+          />
         </div>
         <p className="settings-note">
           {ui('settings.periphery.voice.ttsMeta', {

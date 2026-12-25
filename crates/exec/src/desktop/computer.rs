@@ -654,6 +654,88 @@ mod imp {
         }
     }
 
+    /// Describe a top-down 32-bit DIB for `GetDIBits`.
+    fn bitmap_info(width: i32, height: i32, image_size: usize) -> BitmapInfo {
+        BitmapInfo {
+            header: BitmapInfoHeader {
+                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                width,
+                height: -height,
+                planes: 1,
+                bit_count: 32,
+                compression: BI_RGB,
+                size_image: image_size as u32,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                clr_used: 0,
+                clr_important: 0,
+            },
+            colors: [0],
+        }
+    }
+
+    /// Wrap top-down BGRA pixels in a 32-bit BMP file.
+    fn encode_bmp(pixels: &[u8], width: i32, height: i32) -> Vec<u8> {
+        let image_size = width as usize * 4 * height as usize;
+        let file_size = 14 + 40 + image_size;
+        let mut out = Vec::with_capacity(file_size);
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&(file_size as u32).to_le_bytes());
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&54u32.to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&(-height).to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&BI_RGB.to_le_bytes());
+        out.extend_from_slice(&(image_size as u32).to_le_bytes());
+        out.extend_from_slice(&0i32.to_le_bytes());
+        out.extend_from_slice(&0i32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(pixels);
+        out
+    }
+
+    /// Read the selected bitmap into top-down pixels, releasing every GDI handle
+    /// on both success and failure.
+    fn read_bitmap_pixels(
+        screen: Hdc,
+        bitmap: Hbitmap,
+        memory: Hdc,
+        old: Hgdiobj,
+        width: i32,
+        height: i32,
+    ) -> Result<Vec<u8>, String> {
+        let image_size = width as usize * 4 * height as usize;
+        let mut pixels = vec![0u8; image_size];
+        let mut info = bitmap_info(width, height, image_size);
+        let lines = unsafe {
+            GetDIBits(
+                screen,
+                bitmap,
+                0,
+                height as u32,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            )
+        };
+        unsafe {
+            if old != 0 {
+                SelectObject(memory, old);
+            }
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+        if lines != height {
+            return Err(format!("GetDIBits returned {lines} of {height} scan lines"));
+        }
+        Ok(pixels)
+    }
+
     /// Capture the primary monitor as a 32-bit BMP. No temporary file: the
     /// Web desktop preview streams these bytes straight to the browser.
     pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
@@ -689,67 +771,9 @@ mod imp {
             return Err("BitBlt could not copy the screen".into());
         }
 
-        let row = width as usize * 4;
-        let image_size = row * height as usize;
-        let mut pixels = vec![0u8; image_size];
-        let mut info = BitmapInfo {
-            header: BitmapInfoHeader {
-                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-                width,
-                height: -height,
-                planes: 1,
-                bit_count: 32,
-                compression: BI_RGB,
-                size_image: image_size as u32,
-                x_pels_per_meter: 0,
-                y_pels_per_meter: 0,
-                clr_used: 0,
-                clr_important: 0,
-            },
-            colors: [0],
-        };
-        let lines = unsafe {
-            GetDIBits(
-                screen,
-                bitmap,
-                0,
-                height as u32,
-                pixels.as_mut_ptr().cast(),
-                &mut info,
-                DIB_RGB_COLORS,
-            )
-        };
-        unsafe {
-            if old != 0 {
-                SelectObject(memory, old);
-            }
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
-        }
-        if lines != height {
-            return Err(format!("GetDIBits returned {lines} of {height} scan lines"));
-        }
+        let pixels = read_bitmap_pixels(screen, bitmap, memory, old, width, height)?;
 
-        let file_size = 14 + 40 + image_size;
-        let mut out = Vec::with_capacity(file_size);
-        out.extend_from_slice(b"BM");
-        out.extend_from_slice(&(file_size as u32).to_le_bytes());
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(&54u32.to_le_bytes());
-        out.extend_from_slice(&40u32.to_le_bytes());
-        out.extend_from_slice(&width.to_le_bytes());
-        out.extend_from_slice(&(-height).to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&BI_RGB.to_le_bytes());
-        out.extend_from_slice(&(image_size as u32).to_le_bytes());
-        out.extend_from_slice(&0i32.to_le_bytes());
-        out.extend_from_slice(&0i32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&pixels);
-        Ok((out, width, height))
+        Ok((encode_bmp(&pixels, width, height), width, height))
     }
 
     pub fn capture_primary(path: &Path) -> Result<(i32, i32), String> {
@@ -830,66 +854,8 @@ mod imp {
             }
             return Err("PrintWindow could not capture the window".into());
         }
-        let row = width as usize * 4;
-        let image_size = row * height as usize;
-        let mut pixels = vec![0u8; image_size];
-        let mut info = BitmapInfo {
-            header: BitmapInfoHeader {
-                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-                width,
-                height: -height,
-                planes: 1,
-                bit_count: 32,
-                compression: BI_RGB,
-                size_image: image_size as u32,
-                x_pels_per_meter: 0,
-                y_pels_per_meter: 0,
-                clr_used: 0,
-                clr_important: 0,
-            },
-            colors: [0],
-        };
-        let lines = unsafe {
-            GetDIBits(
-                screen,
-                bitmap,
-                0,
-                height as u32,
-                pixels.as_mut_ptr().cast(),
-                &mut info,
-                DIB_RGB_COLORS,
-            )
-        };
-        unsafe {
-            if old != 0 {
-                SelectObject(memory, old);
-            }
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            ReleaseDC(0, screen);
-        }
-        if lines != height {
-            return Err(format!("GetDIBits returned {lines} of {height} scan lines"));
-        }
-        let file_size = 14 + 40 + image_size;
-        let mut out = Vec::with_capacity(file_size);
-        out.extend_from_slice(b"BM");
-        out.extend_from_slice(&(file_size as u32).to_le_bytes());
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(&54u32.to_le_bytes());
-        out.extend_from_slice(&40u32.to_le_bytes());
-        out.extend_from_slice(&width.to_le_bytes());
-        out.extend_from_slice(&(-height).to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&BI_RGB.to_le_bytes());
-        out.extend_from_slice(&(image_size as u32).to_le_bytes());
-        out.extend_from_slice(&0i32.to_le_bytes());
-        out.extend_from_slice(&0i32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&pixels);
-        Ok((out, width, height))
+        let pixels = read_bitmap_pixels(screen, bitmap, memory, old, width, height)?;
+        Ok((encode_bmp(&pixels, width, height), width, height))
     }
 
     pub fn capture_window(path: &Path, handle: i64) -> Result<(i32, i32), String> {

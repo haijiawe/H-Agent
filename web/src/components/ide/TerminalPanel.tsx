@@ -440,6 +440,81 @@ function PtyScreen({ store }: { store: PtyStore }) {
   );
 }
 
+interface TerminalActionsProps {
+  state: TerminalState;
+  onClear: () => void;
+  onReconnect: () => void;
+  onCancel: () => void;
+}
+
+/** Clear/reconnect/cancel controls shared by the tab and the compact dock. */
+function TerminalActions({ state, onClear, onReconnect, onCancel }: TerminalActionsProps) {
+  if (!state.dead && state.rows.length === 0) return null;
+  return (
+    <div className="wb-term-actions">
+      {state.rows.length > 0 ? (
+        <button type="button" className="button button-ghost" onClick={onClear}>{ui('ui.e8db7ce0cc')}</button>
+      ) : null}
+      {state.dead ? (
+        <button
+          type="button"
+          className="button button-ghost wb-term-reconnect"
+          onClick={onReconnect}
+          disabled={state.reconnecting}
+        >{state.reconnecting ? ui('terminal.reconnecting') : ui('terminal.reconnect')}</button>
+      ) : (
+        <button
+          type="button"
+          className="button button-ghost"
+          onClick={onCancel}
+          disabled={!state.running}
+        >{ui('ui.44e681a374')}</button>
+      )}
+    </div>
+  );
+}
+
+interface TerminalFormProps {
+  state: TerminalState;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onSubmit: (event?: FormEvent<HTMLFormElement>) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
+}
+
+/** One-line command input shared by the tab and the compact dock. */
+function TerminalForm({ state, draft, onDraftChange, onSubmit, onKeyDown }: TerminalFormProps) {
+  return (
+    <form className="wb-term-form" onSubmit={onSubmit}>
+      <span className="wb-term-prompt" aria-hidden="true">
+        $
+      </span>
+      <input
+        className="wb-term-input"
+        value={draft}
+        disabled={state.running || state.dead}
+        aria-label={ui('ui.cf0b5df0dd')}
+        placeholder={
+          state.reconnecting
+            ? ui('terminal.reconnecting')
+            : state.dead
+              ? ui("dyn.3540daf5f3")
+              : state.running
+                ? ui("dyn.6adb046768")
+                : ui("dyn.1fb8d3aa07")
+        }
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => {
+          onDraftChange(event.target.value);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      <button type="submit" className="button button-ghost" disabled={state.running || state.dead}>{ui('ui.0c3acd446f')}</button>
+    </form>
+  );
+}
+
 export function TerminalPanel({ sessionId, connect, ptyConnect, store: shared }: TerminalPanelProps) {
   const store = useStore(shared, sessionId, connect);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -580,32 +655,14 @@ export function TerminalPanel({ sessionId, connect, ptyConnect, store: shared }:
               </button>
             )}
           </div>
-        ) : state.dead || state.rows.length > 0 ? (
-          <div className="wb-term-actions">
-            {state.rows.length > 0 ? (
-              <button type="button" className="button button-ghost" onClick={clearLog}>{ui('ui.e8db7ce0cc')}</button>
-            ) : null}
-            {state.dead ? (
-              <button
-                type="button"
-                className="button button-ghost wb-term-reconnect"
-                onClick={() => {
-                  store.reconnect();
-                }}
-                disabled={state.reconnecting}
-              >{state.reconnecting ? ui('terminal.reconnecting') : ui('terminal.reconnect')}</button>
-            ) : (
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => {
-                  store.cancel();
-                }}
-                disabled={!state.running}
-              >{ui('ui.44e681a374')}</button>
-            )}
-          </div>
-        ) : null}
+        ) : (
+          <TerminalActions
+            state={state}
+            onClear={clearLog}
+            onReconnect={() => store.reconnect()}
+            onCancel={() => store.cancel()}
+          />
+        )}
       </div>
       {interactive ? (
         <PtyScreen store={ptyStore} />
@@ -628,33 +685,13 @@ export function TerminalPanel({ sessionId, connect, ptyConnect, store: shared }:
               {state.notice}
             </p>
           ) : null}
-          <form className="wb-term-form" onSubmit={submit}>
-            <span className="wb-term-prompt" aria-hidden="true">
-              $
-            </span>
-            <input
-              className="wb-term-input"
-              value={draft}
-              disabled={state.running || state.dead}
-              aria-label={ui('ui.cf0b5df0dd')}
-              placeholder={
-                state.reconnecting
-                  ? ui('terminal.reconnecting')
-                  : state.dead
-                    ? ui("dyn.3540daf5f3")
-                    : state.running
-                      ? ui("dyn.6adb046768")
-                      : ui("dyn.1fb8d3aa07")
-              }
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => {
-                setDraft(event.target.value);
-              }}
-              onKeyDown={onInputKeyDown}
-            />
-            <button type="submit" className="button button-ghost" disabled={state.running || state.dead}>{ui('ui.0c3acd446f')}</button>
-          </form>
+          <TerminalForm
+            state={state}
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={submit}
+            onKeyDown={onInputKeyDown}
+          />
         </>
       )}
     </div>
@@ -709,39 +746,15 @@ export function TerminalDock({ store }: { store: TerminalStore }) {
       <div className="wb-term-head">
         <span className="wb-term-title">{ui('ui.7f55a26d7d')}</span>
         <span className={state.dead ? 'wb-term-state is-dead' : 'wb-term-state'}>{stateText(state)}</span>
-        {state.dead || state.rows.length > 0 ? (
-          <div className="wb-term-actions">
-            {state.rows.length > 0 ? (
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => {
-                  store.clear();
-                  stickRef.current = true;
-                }}
-              >{ui('ui.e8db7ce0cc')}</button>
-            ) : null}
-            {state.dead ? (
-              <button
-                type="button"
-                className="button button-ghost wb-term-reconnect"
-                onClick={() => {
-                  store.reconnect();
-                }}
-                disabled={state.reconnecting}
-              >{state.reconnecting ? ui('terminal.reconnecting') : ui('terminal.reconnect')}</button>
-            ) : (
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => {
-                  store.cancel();
-                }}
-                disabled={!state.running}
-              >{ui('ui.44e681a374')}</button>
-            )}
-          </div>
-        ) : null}
+        <TerminalActions
+          state={state}
+          onClear={() => {
+            store.clear();
+            stickRef.current = true;
+          }}
+          onReconnect={() => store.reconnect()}
+          onCancel={() => store.cancel()}
+        />
       </div>
       <div className="wb-term-log" ref={logRef} onScroll={onLogScroll} role="log" aria-label={ui('ui.2fb4bf22ac')}>
         {rows.map((row) => (
@@ -760,33 +773,13 @@ export function TerminalDock({ store }: { store: TerminalStore }) {
           {state.notice}
         </p>
       ) : null}
-      <form className="wb-term-form" onSubmit={submit}>
-        <span className="wb-term-prompt" aria-hidden="true">
-          $
-        </span>
-        <input
-          className="wb-term-input"
-          value={draft}
-          disabled={state.running || state.dead}
-          aria-label={ui('ui.cf0b5df0dd')}
-          placeholder={
-            state.reconnecting
-              ? ui('terminal.reconnecting')
-              : state.dead
-                ? ui("dyn.3540daf5f3")
-                : state.running
-                  ? ui("dyn.6adb046768")
-                  : ui("dyn.1fb8d3aa07")
-          }
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => {
-            setDraft(event.target.value);
-          }}
-          onKeyDown={onInputKeyDown}
-        />
-        <button type="submit" className="button button-ghost" disabled={state.running || state.dead}>{ui('ui.0c3acd446f')}</button>
-      </form>
+      <TerminalForm
+        state={state}
+        draft={draft}
+        onDraftChange={setDraft}
+        onSubmit={submit}
+        onKeyDown={onInputKeyDown}
+      />
     </section>
   );
 }
