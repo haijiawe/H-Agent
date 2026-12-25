@@ -1772,18 +1772,19 @@ fn register_team(
     }
 }
 
-fn subagent_options(
+/// The parent tool runner a child sees: the live registry behind a weak handle,
+/// no interactive approver, and the same limits/spill settings as the host.
+fn parent_executor_runner(
     options: &BuildOptions<'_>,
     registry: &Arc<Registry>,
-    policy: &Arc<dyn Policy>,
-    logger: &NoteLogger,
-) -> h_agent_subagent::Options {
+    policy: Arc<dyn Policy>,
+) -> Arc<dyn h_agent_agent::ToolRunner> {
     let auto_verify = auto_verify_group(registry, options.cfg);
-    let parent_runner: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
+    Arc::new(ExecutorRunner {
         executor: Executor::new_weak(
             Arc::downgrade(registry),
             ExecutorOptions {
-                policy: Some(Arc::clone(policy)),
+                policy: Some(policy),
                 approver: None,
                 limits: options.limits,
                 workspace: options.workspace.clone(),
@@ -1795,7 +1796,12 @@ fn subagent_options(
         ),
         auto_verify,
         ptc_only: Arc::new(Vec::new()),
-    });
+    })
+}
+
+/// Fields every in-process subagent runner starts from; callers only set the
+/// pool depth/size, tools and per-mode extras.
+fn base_subagent_options(options: &BuildOptions<'_>) -> h_agent_subagent::Options {
     let mut sub = h_agent_subagent::Options::new(
         Arc::clone(&options.provider),
         options.data_dir.clone(),
@@ -1804,7 +1810,18 @@ fn subagent_options(
     );
     sub.system = options.system.clone();
     configure_child_search(&mut sub, options.workbench);
-    sub.tools = Some(Arc::clone(&parent_runner));
+    sub
+}
+
+fn subagent_options(
+    options: &BuildOptions<'_>,
+    registry: &Arc<Registry>,
+    policy: &Arc<dyn Policy>,
+    logger: &NoteLogger,
+) -> h_agent_subagent::Options {
+    let parent_runner = parent_executor_runner(options, registry, Arc::clone(policy));
+    let mut sub = base_subagent_options(options);
+    sub.tools = Some(parent_runner);
     sub.max_depth = options.cfg.subagent.max_depth as usize;
     // Zero means "the package default" (one, serial). A higher number lets the
     // model fan out; excess children queue on the runner's pool.
@@ -2256,33 +2273,9 @@ fn build_worker_runner(
     policy: Arc<dyn Policy>,
     logger: NoteLogger,
 ) -> h_agent_core::Result<Arc<h_agent_subagent::Runner>> {
-    let auto_verify = auto_verify_group(registry, options.cfg);
     let child_approver = options.child_approver.clone();
-    let parent_runner: Arc<dyn h_agent_agent::ToolRunner> = Arc::new(ExecutorRunner {
-        executor: Executor::new_weak(
-            Arc::downgrade(registry),
-            ExecutorOptions {
-                policy: Some(policy),
-                approver: None,
-                limits: options.limits,
-                workspace: options.workspace.clone(),
-                spill_bytes: options.cfg.tools.spill_bytes,
-                spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
-                batch_max: h_agent_tool::DEFAULT_BATCH_MAX,
-                middleware: None,
-            },
-        ),
-        auto_verify,
-        ptc_only: Arc::new(Vec::new()),
-    });
-    let mut sub = h_agent_subagent::Options::new(
-        Arc::clone(&options.provider),
-        options.data_dir.clone(),
-        options.workspace.clone(),
-        options.model.clone(),
-    );
-    sub.system = options.system.clone();
-    configure_child_search(&mut sub, options.workbench);
+    let parent_runner = parent_executor_runner(options, registry, policy);
+    let mut sub = base_subagent_options(options);
     sub.tools = Some(parent_runner);
     // A worker is one level deep, whatever `subagent.maxDepth` says: the roster
     // said how many workers, not how many generations of workers.

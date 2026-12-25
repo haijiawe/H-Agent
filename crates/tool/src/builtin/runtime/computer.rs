@@ -71,6 +71,38 @@ pub struct ComputerTool {
     ledger: Mutex<InputLedger>,
 }
 
+/// Create the workspace screenshot directory, or return the error result the
+/// caller should hand back unchanged.
+fn screenshot_directory(call: &Call) -> Result<PathBuf, ToolResult> {
+    let workspace = if call.workspace.trim().is_empty() {
+        "."
+    } else {
+        call.workspace.as_str()
+    };
+    let directory = Path::new(workspace)
+        .join(crate::state::DIR)
+        .join("screenshots");
+    if let Err(err) = fs::create_dir_all(&directory) {
+        return Err(ToolResult::error(
+            CODE_IO_ERROR,
+            format!(
+                "computer: create {}: {err}; no screenshot was taken",
+                directory.display()
+            ),
+        ));
+    }
+    Ok(directory)
+}
+
+fn next_screenshot_path(directory: &Path, prefix: &str) -> PathBuf {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let sequence = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
+    directory.join(format!("{prefix}-{millis}-{sequence}.bmp"))
+}
+
 impl ComputerTool {
     pub fn new(_limits: Limits) -> Self {
         Self {
@@ -147,29 +179,11 @@ impl ComputerTool {
     }
 
     fn screenshot(&self, call: &Call) -> ToolResult {
-        let workspace = if call.workspace.trim().is_empty() {
-            "."
-        } else {
-            call.workspace.as_str()
+        let directory = match screenshot_directory(call) {
+            Ok(directory) => directory,
+            Err(result) => return result,
         };
-        let directory = Path::new(workspace)
-            .join(crate::state::DIR)
-            .join("screenshots");
-        if let Err(err) = fs::create_dir_all(&directory) {
-            return ToolResult::error(
-                CODE_IO_ERROR,
-                format!(
-                    "computer: create {}: {err}; no screenshot was taken",
-                    directory.display()
-                ),
-            );
-        }
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0);
-        let sequence = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
-        let path = directory.join(format!("screen-{millis}-{sequence}.bmp"));
+        let path = next_screenshot_path(&directory, "screen");
         match h_agent_exec::computer::screenshot(&path) {
             Ok((width, height)) => {
                 let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
@@ -217,29 +231,11 @@ impl ComputerTool {
                 )
             }
         };
-        let workspace = if call.workspace.trim().is_empty() {
-            "."
-        } else {
-            call.workspace.as_str()
+        let directory = match screenshot_directory(call) {
+            Ok(directory) => directory,
+            Err(result) => return result,
         };
-        let directory = Path::new(workspace)
-            .join(crate::state::DIR)
-            .join("screenshots");
-        if let Err(err) = fs::create_dir_all(&directory) {
-            return ToolResult::error(
-                CODE_IO_ERROR,
-                format!(
-                    "computer: create {}: {err}; no screenshot was taken",
-                    directory.display()
-                ),
-            );
-        }
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0);
-        let sequence = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
-        let path = directory.join(format!("window-{handle}-{millis}-{sequence}.bmp"));
+        let path = next_screenshot_path(&directory, &format!("window-{handle}"));
         match h_agent_exec::computer::capture_window(&path, handle) {
             Ok((width, height)) => {
                 let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);

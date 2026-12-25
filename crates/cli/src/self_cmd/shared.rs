@@ -74,6 +74,21 @@ pub(super) fn cycle_repair_args(
     args
 }
 
+/// Build the `cargo run ... h-agent-cli --` prefix and its printable form so
+/// every self-check invokes the same package binary the same way.
+fn cargo_cli_command(target: &Path) -> (Command, String) {
+    let mut command = Command::new("cargo");
+    command
+        .args(["run", "--target-dir"])
+        .arg(target)
+        .args(["-q", "-p", "h-agent-cli", "--"]);
+    let shown = format!(
+        "cargo run --target-dir {} -q -p h-agent-cli -- ",
+        target.display()
+    );
+    (command, shown)
+}
+
 pub(super) fn run_full_eval(
     repo: &Path,
     round_root: &Path,
@@ -105,18 +120,8 @@ pub(super) fn run_eval(
 ) -> EvalRun {
     let log_path = round_root.join("eval.log");
     let json_path = round_root.join("eval.json");
-    let mut command = Command::new("cargo");
-    command.current_dir(repo);
-    let shown = if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
-        command
-            .arg("run")
-            .arg("--target-dir")
-            .arg(target)
-            .args(["-q", "-p", "h-agent-cli", "--"]);
-        format!(
-            "cargo run --target-dir {} -q -p h-agent-cli -- ",
-            target.display()
-        )
+    let (mut command, shown) = if repo.join("crates").join("cli").join("Cargo.toml").is_file() {
+        cargo_cli_command(target)
     } else {
         let Ok(exe) = std::env::current_exe() else {
             let message = "cannot locate current executable\n";
@@ -126,9 +131,9 @@ pub(super) fn run_eval(
                 log: log_path.display().to_string(),
             };
         };
-        command = Command::new(&exe);
+        let mut command = Command::new(&exe);
         command.current_dir(repo);
-        format!("{} ", exe.display())
+        (command, format!("{} ", exe.display()))
     };
     command
         .arg("eval")
@@ -570,23 +575,9 @@ pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: 
 }
 
 pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: &Path) -> Check {
-    let command = format!(
-        "cargo run --target-dir {} -q -p h-agent-cli -- eval --general --task {task}",
-        target.display()
-    );
-    let mut process = Command::new("cargo");
-    process.args(["run", "--target-dir"]);
-    process.arg(target);
-    process.args([
-        "-q",
-        "-p",
-        "h-agent-cli",
-        "--",
-        "eval",
-        "--general",
-        "--task",
-        task,
-    ]);
+    let (mut process, shown) = cargo_cli_command(target);
+    let command = format!("{shown}eval --general --task {task}");
+    process.args(["eval", "--general", "--task", task]);
     process
         .current_dir(worktree)
         .stdin(Stdio::null())
@@ -666,19 +657,12 @@ pub(super) fn run_eval_card_with_brief(
     brief_dir: &Path,
     log: &Path,
 ) -> Check {
+    let (mut process, shown) = cargo_cli_command(target);
     let command = format!(
-        "cargo run --target-dir {} -q -p h-agent-cli -- eval --general --live --task {task} --model {model} --brief {} --keep --json",
-        target.display(),
+        "{shown}eval --general --live --task {task} --model {model} --brief {} --keep --json",
         brief_dir.display()
     );
-    let mut process = Command::new("cargo");
-    process.args(["run", "--target-dir"]);
-    process.arg(target);
     process.args([
-        "-q",
-        "-p",
-        "h-agent-cli",
-        "--",
         "eval",
         "--general",
         "--live",
@@ -702,19 +686,8 @@ pub(super) fn run_eval_card_with_brief(
 pub(super) fn run_all_eval(repo: &Path, root: &Path, model: &str, target: &Path) -> EvalRun {
     let json_path = root.join("eval.json");
     let log_path = root.join("eval.log");
-    let mut process = Command::new("cargo");
-    process.args(["run", "--target-dir"]);
-    process.arg(target);
-    process.args([
-        "-q",
-        "-p",
-        "h-agent-cli",
-        "--",
-        "eval",
-        "--general",
-        "--live",
-        "--history",
-    ]);
+    let (mut process, _) = cargo_cli_command(target);
+    process.args(["eval", "--general", "--live", "--history"]);
     process.arg(root.join("history"));
     process.args(["--brief"]);
     process.arg(root);
@@ -941,20 +914,13 @@ pub(super) fn run_eval_card_with_home(
     home: &Path,
     log: &Path,
 ) -> Check {
+    let (mut process, shown) = cargo_cli_command(target);
     let command = format!(
-        "H_AGENT_HOME={} cargo run --target-dir {} -q -p h-agent-cli -- eval --general --live --task {task} --model {model} --json",
-        home.display(),
-        target.display()
+        "H_AGENT_HOME={} {shown}eval --general --live --task {task} --model {model} --json",
+        home.display()
     );
-    let mut process = Command::new("cargo");
     process
-        .args(["run", "--target-dir"])
-        .arg(target)
         .args([
-            "-q",
-            "-p",
-            "h-agent-cli",
-            "--",
             "eval",
             "--general",
             "--live",

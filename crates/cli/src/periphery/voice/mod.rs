@@ -261,28 +261,8 @@ fn resolve_stt<'a>(config: &'a VoiceConfig, data_dir: &Path) -> SttResolution<'a
             preparable.or_else(|| ordered.first().copied())
         }
     };
-    let (ready, reason, message) = if let Some(provider) = provider {
-        let (availability, _) = stt_availability(provider, data_dir);
-        if status_phase(&availability) == "ready" {
-            (true, None, None)
-        } else if status_phase(&availability) == "failed" {
-            (
-                false,
-                Some("failed".to_string()),
-                status_message(&availability).map(str::to_string),
-            )
-        } else {
-            (
-                false,
-                status_reason(&availability).map(str::to_string),
-                status_message(&availability).map(str::to_string),
-            )
-        }
-    } else if mode == "explicit" {
-        (false, Some("not-found".to_string()), None)
-    } else {
-        (false, Some("no-provider".to_string()), None)
-    };
+    let availability = provider.map(|provider| stt_availability(provider, data_dir).0);
+    let (ready, reason, message) = resolution_state(mode, availability);
     let provider_id = if mode == "explicit" {
         saved.to_string()
     } else {
@@ -302,6 +282,44 @@ fn resolve_stt<'a>(config: &'a VoiceConfig, data_dir: &Path) -> SttResolution<'a
         ready,
         reason,
         message,
+    }
+}
+
+/// Fold a provider's availability document (or `None` when no provider was
+/// selected) into the `(ready, reason, message)` triple shared by STT/TTS
+/// resolution.
+fn resolution_state(
+    mode: &str,
+    availability: Option<Value>,
+) -> (bool, Option<String>, Option<String>) {
+    let Some(availability) = availability else {
+        return (
+            false,
+            Some(
+                if mode == "explicit" {
+                    "not-found"
+                } else {
+                    "no-provider"
+                }
+                .to_string(),
+            ),
+            None,
+        );
+    };
+    if status_phase(&availability) == "ready" {
+        (true, None, None)
+    } else if status_phase(&availability) == "failed" {
+        (
+            false,
+            Some("failed".to_string()),
+            status_message(&availability).map(str::to_string),
+        )
+    } else {
+        (
+            false,
+            status_reason(&availability).map(str::to_string),
+            status_message(&availability).map(str::to_string),
+        )
     }
 }
 
@@ -332,28 +350,8 @@ fn resolve_tts<'a>(config: &'a VoiceConfig) -> TtsResolution<'a> {
             .find(|provider| status_phase(&tts_availability(provider)) == "ready")
             .or_else(|| ordered.first().copied())
     };
-    let (ready, reason, message) = if let Some(provider) = provider {
-        let availability = tts_availability(provider);
-        if status_phase(&availability) == "ready" {
-            (true, None, None)
-        } else if status_phase(&availability) == "failed" {
-            (
-                false,
-                Some("failed".to_string()),
-                status_message(&availability).map(str::to_string),
-            )
-        } else {
-            (
-                false,
-                status_reason(&availability).map(str::to_string),
-                status_message(&availability).map(str::to_string),
-            )
-        }
-    } else if mode == "explicit" {
-        (false, Some("not-found".to_string()), None)
-    } else {
-        (false, Some("no-provider".to_string()), None)
-    };
+    let availability = provider.map(tts_availability);
+    let (ready, reason, message) = resolution_state(mode, availability);
     let provider_id = if mode == "explicit" {
         saved.to_string()
     } else {

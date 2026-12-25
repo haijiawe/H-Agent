@@ -2,6 +2,27 @@
 
 use super::*;
 
+fn validated_team_dispatch(
+    body: &crate::control_route::TeamDispatchRequest,
+) -> std::result::Result<(String, Option<usize>), ApiFailure> {
+    let team = body.team.trim();
+    if !plain_name(team) {
+        return Err(ApiFailure::new(
+            422,
+            code::UNPROCESSABLE,
+            "a team slug is one path segment of lowercase letters, digits and hyphens",
+        ));
+    }
+    if body.max_parallel == Some(0) {
+        return Err(ApiFailure::new(
+            422,
+            code::UNPROCESSABLE,
+            "maxParallel must be at least 1",
+        ));
+    }
+    Ok((team.to_string(), body.max_parallel))
+}
+
 impl Server {
     pub(in crate::server) fn handle_usage(&self, id: &str) -> ApiResult<Response> {
         match crate::usage_route::summarize(&self.shared.options.data_dir, id) {
@@ -575,21 +596,7 @@ impl Server {
         let body: crate::control_route::TeamDispatchRequest = self
             .parse_json(request)?
             .ok_or_else(|| ApiFailure::new(422, code::UNPROCESSABLE, "a dispatch needs a team"))?;
-        let team = body.team.trim();
-        if !plain_name(team) {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a team slug is one path segment of lowercase letters, digits and hyphens",
-            ));
-        }
-        if body.max_parallel == Some(0) {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "maxParallel must be at least 1",
-            ));
-        }
+        let (team, max_parallel) = validated_team_dispatch(&body)?;
         let admin = self.shared.options.control_admin.as_ref().ok_or_else(|| {
             ApiFailure::new(
                 501,
@@ -598,10 +605,7 @@ impl Server {
             )
         })?;
         let reply = admin
-            .dispatch_team(&crate::control_route::TeamDispatchRequest {
-                team: team.to_string(),
-                max_parallel: body.max_parallel,
-            })
+            .dispatch_team(&crate::control_route::TeamDispatchRequest { team, max_parallel })
             .map_err(control_failure)?;
         Ok(Response::json(202, &reply))
     }
@@ -622,21 +626,7 @@ impl Server {
         let body: crate::control_route::TeamDispatchRequest = self
             .parse_json(request)?
             .ok_or_else(|| ApiFailure::new(422, code::UNPROCESSABLE, "a retry needs a team"))?;
-        let team = body.team.trim();
-        if !plain_name(team) {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "a team slug is one path segment of lowercase letters, digits and hyphens",
-            ));
-        }
-        if body.max_parallel == Some(0) {
-            return Err(ApiFailure::new(
-                422,
-                code::UNPROCESSABLE,
-                "maxParallel must be at least 1",
-            ));
-        }
+        let (team, max_parallel) = validated_team_dispatch(&body)?;
         let admin = self.shared.options.control_admin.as_ref().ok_or_else(|| {
             ApiFailure::new(
                 501,
@@ -647,10 +637,7 @@ impl Server {
         let reply = admin
             .retry_team(
                 board,
-                &crate::control_route::TeamDispatchRequest {
-                    team: team.to_string(),
-                    max_parallel: body.max_parallel,
-                },
+                &crate::control_route::TeamDispatchRequest { team, max_parallel },
             )
             .map_err(control_failure)?;
         Ok(Response::json(202, &reply))
