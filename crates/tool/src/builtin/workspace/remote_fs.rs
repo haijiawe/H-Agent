@@ -46,6 +46,7 @@ use crate::builtin::file_schema;
 use crate::builtin::fs::{
     glob_match, grep_max_results, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
 };
+use crate::builtin::fs_args::{GlobArgs, GrepArgs, ReadArgs, WriteArgs};
 use crate::builtin::image::{sniff_media_type_bytes, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
 use crate::builtin::lines;
 use crate::contract::{
@@ -1097,23 +1098,6 @@ fn fail(op: &str, path: &str, error: RemoteFsError) -> Result {
 }
 
 #[derive(Deserialize)]
-struct ReadArgs {
-    path: String,
-    #[serde(default)]
-    offset: i64,
-    #[serde(default)]
-    limit: i64,
-}
-
-#[derive(Deserialize)]
-struct WriteArgs {
-    path: String,
-    content: String,
-    #[serde(default, rename = "idempotencyKey")]
-    idempotency_key: String,
-}
-
-#[derive(Deserialize)]
 struct EditArgs {
     path: String,
     old: String,
@@ -1122,24 +1106,6 @@ struct EditArgs {
     replace_all: bool,
     #[serde(default, rename = "idempotencyKey")]
     idempotency_key: String,
-}
-
-#[derive(Deserialize)]
-struct GlobArgs {
-    pattern: String,
-    #[serde(default)]
-    path: String,
-}
-
-#[derive(Deserialize)]
-struct GrepArgs {
-    pattern: String,
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    include: String,
-    #[serde(default)]
-    max_results: i64,
 }
 
 pub struct RemoteFsRead {

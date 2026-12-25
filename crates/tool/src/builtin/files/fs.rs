@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::builtin::checkpoint;
 use crate::builtin::file_schema;
+use crate::builtin::fs_args::{GlobArgs, GrepArgs, ReadArgs, WriteArgs};
 use crate::builtin::lines;
 use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
@@ -202,23 +203,6 @@ impl Default for FsEdit {
 }
 
 #[derive(Deserialize)]
-struct ReadArgs {
-    path: String,
-    #[serde(default)]
-    offset: i64,
-    #[serde(default)]
-    limit: i64,
-}
-
-#[derive(Deserialize)]
-struct WriteArgs {
-    path: String,
-    content: String,
-    #[serde(default, rename = "idempotencyKey")]
-    idempotency_key: String,
-}
-
-#[derive(Deserialize)]
 struct EditArgs {
     path: String,
     old: String,
@@ -227,24 +211,6 @@ struct EditArgs {
     replace_all: bool,
     #[serde(default, rename = "idempotencyKey")]
     idempotency_key: String,
-}
-
-#[derive(Deserialize)]
-struct GlobArgs {
-    pattern: String,
-    #[serde(default)]
-    path: String,
-}
-
-#[derive(Deserialize)]
-struct GrepArgs {
-    pattern: String,
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    include: String,
-    #[serde(default)]
-    max_results: i64,
 }
 
 impl Tool for FsRead {

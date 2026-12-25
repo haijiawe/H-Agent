@@ -1123,6 +1123,27 @@ fn download_bounded(url: &str, label: &str) -> Result<Vec<u8>, String> {
     Ok(response.body)
 }
 
+/// Resolve the extracted archive root and clean up `scratch` on failure.
+fn extracted_root(scratch: &Path, source: &Path) -> Result<PathBuf, String> {
+    let root = match archive_package_root(scratch) {
+        Ok(root) => root,
+        Err(err) => {
+            let _ = fs::remove_dir_all(scratch);
+            return Err(format!("cannot import {}: {err}", source.display()));
+        }
+    };
+    match root.canonicalize() {
+        Ok(root) => Ok(root),
+        Err(err) => {
+            let _ = fs::remove_dir_all(scratch);
+            Err(format!(
+                "cannot resolve extracted plugin root in {}: {err}",
+                source.display()
+            ))
+        }
+    }
+}
+
 fn extract_archive_bytes_to_root(
     bytes: &[u8],
     scratch: &Path,
@@ -1333,24 +1354,7 @@ fn prepare_import_source(
             let _ = fs::remove_dir_all(&scratch);
             format!("cannot unpack VSIX {}: {err}", source.display())
         })?;
-        let root = match archive_package_root(&scratch) {
-            Ok(root) => root,
-            Err(err) => {
-                let _ = fs::remove_dir_all(&scratch);
-                return Err(format!("cannot import {}: {err}", source.display()));
-            }
-        };
-        let root = match root.canonicalize() {
-            Ok(root) => root,
-            Err(err) => {
-                let _ = fs::remove_dir_all(&scratch);
-                return Err(format!(
-                    "cannot resolve extracted plugin root in {}: {err}",
-                    source.display()
-                ));
-            }
-        };
-        return Ok((root, source, Some(scratch)));
+        return Ok((extracted_root(&scratch, &source)?, source, Some(scratch)));
     }
     if !is_tar_archive(&source) {
         return Err(format!(
@@ -1379,24 +1383,7 @@ fn prepare_import_source(
         let _ = fs::remove_dir_all(&scratch);
         format!("cannot unpack {}: {err}", source.display())
     })?;
-    let root = match archive_package_root(&scratch) {
-        Ok(root) => root,
-        Err(err) => {
-            let _ = fs::remove_dir_all(&scratch);
-            return Err(format!("cannot import {}: {err}", source.display()));
-        }
-    };
-    let root = match root.canonicalize() {
-        Ok(root) => root,
-        Err(err) => {
-            let _ = fs::remove_dir_all(&scratch);
-            return Err(format!(
-                "cannot resolve extracted plugin root in {}: {err}",
-                source.display()
-            ));
-        }
-    };
-    Ok((root, source, Some(scratch)))
+    Ok((extracted_root(&scratch, &source)?, source, Some(scratch)))
 }
 
 fn import_plugin_from(

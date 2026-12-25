@@ -32,6 +32,8 @@ pub mod todo;
 pub(crate) mod file_schema;
 #[path = "files/fs.rs"]
 pub mod fs;
+#[path = "files/fs_args.rs"]
+pub(crate) mod fs_args;
 #[path = "files/lines.rs"]
 pub mod lines;
 #[path = "files/lsp.rs"]
