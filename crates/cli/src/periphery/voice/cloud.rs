@@ -168,14 +168,8 @@ fn parse_transcript_response(
     })
 }
 
-/// DeepSeek cloud transcription (`deepseek-asr`): canonical WAV sent as the
-/// single multipart `file` field to `/v1/tools/asr`.
-pub fn transcribe_deepseek(
-    provider: &ProviderConfig,
-    audio: &[u8],
-    language: &str,
-) -> Result<Transcript, VoiceError> {
-    let key = provider.resolved_api_key().ok_or_else(|| {
+fn require_api_key(provider: &ProviderConfig) -> Result<String, VoiceError> {
+    provider.resolved_api_key().ok_or_else(|| {
         VoiceError::new(
             "sign-in-required",
             format!(
@@ -184,7 +178,10 @@ pub fn transcribe_deepseek(
                 provider.effective_api_key_env()
             ),
         )
-    })?;
+    })
+}
+
+fn validate_recording(provider: &ProviderConfig, audio: &[u8]) -> Result<f64, VoiceError> {
     let audio_seconds = wav::validate_wave(audio, provider.effective_max_duration())
         .map_err(|message| VoiceError::new("invalid-audio", message))?;
     if audio.len() > provider.effective_max_bytes().min(MAX_AUDIO_BYTES) {
@@ -197,6 +194,33 @@ pub fn transcribe_deepseek(
             ),
         ));
     }
+    Ok(audio_seconds)
+}
+
+fn validate_synthesis_text(provider: &ProviderConfig, text: &str) -> Result<(), VoiceError> {
+    let characters = text.encode_utf16().count();
+    let limit = provider.effective_max_characters() as usize;
+    if text.trim().is_empty() {
+        return Err(VoiceError::new("text-rejected", "text is empty"));
+    }
+    if characters > limit {
+        return Err(VoiceError::new(
+            "text-rejected",
+            format!("text is {characters} UTF-16 code units; the provider accepts {limit}"),
+        ));
+    }
+    Ok(())
+}
+
+/// DeepSeek cloud transcription (`deepseek-asr`): canonical WAV sent as the
+/// single multipart `file` field to `/v1/tools/asr`.
+pub fn transcribe_deepseek(
+    provider: &ProviderConfig,
+    audio: &[u8],
+    language: &str,
+) -> Result<Transcript, VoiceError> {
+    let key = require_api_key(provider)?;
+    let audio_seconds = validate_recording(provider, audio)?;
     let _ = language;
     let boundary = format!(
         "h-agent-speech-{}",
@@ -240,28 +264,8 @@ pub fn transcribe_openai(
     audio: &[u8],
     language: &str,
 ) -> Result<Transcript, VoiceError> {
-    let key = provider.resolved_api_key().ok_or_else(|| {
-        VoiceError::new(
-            "sign-in-required",
-            format!(
-                "{} requires an API key; set {} or save one in Voice settings",
-                provider.display_name(),
-                provider.effective_api_key_env()
-            ),
-        )
-    })?;
-    let audio_seconds = wav::validate_wave(audio, provider.effective_max_duration())
-        .map_err(|message| VoiceError::new("invalid-audio", message))?;
-    if audio.len() > provider.effective_max_bytes().min(MAX_AUDIO_BYTES) {
-        return Err(VoiceError::new(
-            "invalid-audio",
-            format!(
-                "recording is {} bytes; the provider accepts {}",
-                audio.len(),
-                provider.effective_max_bytes()
-            ),
-        ));
-    }
+    let key = require_api_key(provider)?;
+    let audio_seconds = validate_recording(provider, audio)?;
     let model = provider
         .effective_model()
         .unwrap_or_else(|| "whisper-1".to_string());
@@ -349,27 +353,8 @@ pub fn synthesize_deepseek(
     text: &str,
     voice: &str,
 ) -> Result<TtsAudio, VoiceError> {
-    let key = provider.resolved_api_key().ok_or_else(|| {
-        VoiceError::new(
-            "sign-in-required",
-            format!(
-                "{} requires an API key; set {} or save one in Voice settings",
-                provider.display_name(),
-                provider.effective_api_key_env()
-            ),
-        )
-    })?;
-    let characters = text.encode_utf16().count();
-    let limit = provider.effective_max_characters() as usize;
-    if text.trim().is_empty() {
-        return Err(VoiceError::new("text-rejected", "text is empty"));
-    }
-    if characters > limit {
-        return Err(VoiceError::new(
-            "text-rejected",
-            format!("text is {characters} UTF-16 code units; the provider accepts {limit}"),
-        ));
-    }
+    let key = require_api_key(provider)?;
+    validate_synthesis_text(provider, text)?;
     let payload = json!({
         "text": text,
         "voice_id": voice,
@@ -396,27 +381,8 @@ pub fn synthesize_openai(
     text: &str,
     voice: &str,
 ) -> Result<TtsAudio, VoiceError> {
-    let key = provider.resolved_api_key().ok_or_else(|| {
-        VoiceError::new(
-            "sign-in-required",
-            format!(
-                "{} requires an API key; set {} or save one in Voice settings",
-                provider.display_name(),
-                provider.effective_api_key_env()
-            ),
-        )
-    })?;
-    let characters = text.encode_utf16().count();
-    let limit = provider.effective_max_characters() as usize;
-    if text.trim().is_empty() {
-        return Err(VoiceError::new("text-rejected", "text is empty"));
-    }
-    if characters > limit {
-        return Err(VoiceError::new(
-            "text-rejected",
-            format!("text is {characters} UTF-16 code units; the provider accepts {limit}"),
-        ));
-    }
+    let key = require_api_key(provider)?;
+    validate_synthesis_text(provider, text)?;
     let model = provider
         .effective_model()
         .unwrap_or_else(|| "gpt-4o-mini-tts".to_string());

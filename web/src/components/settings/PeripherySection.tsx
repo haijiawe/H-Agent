@@ -380,6 +380,50 @@ function ConnectorsPanel() {
 
 // ---- webhooks -------------------------------------------------------------
 
+interface PeripheryCredentialsProps {
+  name: string;
+  secret: string;
+  editing: boolean;
+  onNameChange: (name: string) => void;
+  onSecretChange: (secret: string) => void;
+}
+
+/** Name (only when creating) and secret inputs shared by webhook and IM forms. */
+function PeripheryCredentials({
+  name,
+  secret,
+  editing,
+  onNameChange,
+  onSecretChange,
+}: PeripheryCredentialsProps) {
+  return (
+    <>
+      {!editing ? (
+        <label className="settings-provider-field">
+          <span>{ui('settings.periphery.name')}</span>
+          <input
+            className="settings-input settings-provider-text"
+            value={name}
+            onChange={(event) => onNameChange(event.target.value)}
+            aria-label={ui('settings.periphery.name')}
+          />
+        </label>
+      ) : null}
+      <label className="settings-provider-field">
+        <span>{ui('settings.periphery.secret')}</span>
+        <input
+          type="password"
+          className="settings-input settings-provider-text"
+          value={secret}
+          onChange={(event) => onSecretChange(event.target.value)}
+          placeholder={editing ? ui('settings.periphery.secretKeep') : ''}
+          aria-label={ui('settings.periphery.secret')}
+        />
+      </label>
+    </>
+  );
+}
+
 function WebhooksPanel() {
   const [report, setReport] = useState<WebhookReport>({ sources: [], deliveries: [], configPath: '' });
   const [error, setError] = useState<string | null>(null);
@@ -518,28 +562,13 @@ function WebhooksPanel() {
           {editing !== null ? ui('settings.periphery.webhooks.editTitle', { v1: editing.name }) : ui('settings.periphery.webhooks.addTitle')}
         </h4>
         <div className="settings-provider-defaults-grid">
-          {editing === null ? (
-            <label className="settings-provider-field">
-              <span>{ui('settings.periphery.name')}</span>
-              <input
-                className="settings-input settings-provider-text"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-                aria-label={ui('settings.periphery.name')}
-              />
-            </label>
-          ) : null}
-          <label className="settings-provider-field">
-            <span>{ui('settings.periphery.secret')}</span>
-            <input
-              type="password"
-              className="settings-input settings-provider-text"
-              value={form.secret}
-              onChange={(event) => setForm({ ...form, secret: event.target.value })}
-              placeholder={editing !== null ? ui('settings.periphery.secretKeep') : ''}
-              aria-label={ui('settings.periphery.secret')}
-            />
-          </label>
+          <PeripheryCredentials
+            name={form.name}
+            secret={form.secret}
+            editing={editing !== null}
+            onNameChange={(name) => setForm({ ...form, name })}
+            onSecretChange={(secret) => setForm({ ...form, secret })}
+          />
           <label className="settings-provider-field">
             <span>{ui('settings.periphery.webhooks.header')}</span>
             <input
@@ -840,28 +869,13 @@ function ImPanel() {
           {editingName !== null ? ui('settings.periphery.im.editTitle', { v1: editingName }) : ui('settings.periphery.im.addTitle')}
         </h4>
         <div className="settings-provider-defaults-grid">
-          {editingName === null ? (
-            <label className="settings-provider-field">
-              <span>{ui('settings.periphery.name')}</span>
-              <input
-                className="settings-input settings-provider-text"
-                value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-                aria-label={ui('settings.periphery.name')}
-              />
-            </label>
-          ) : null}
-          <label className="settings-provider-field">
-            <span>{ui('settings.periphery.secret')}</span>
-            <input
-              type="password"
-              className="settings-input settings-provider-text"
-              value={form.secret}
-              onChange={(event) => setForm({ ...form, secret: event.target.value })}
-              placeholder={editingName !== null ? ui('settings.periphery.secretKeep') : ''}
-              aria-label={ui('settings.periphery.secret')}
-            />
-          </label>
+          <PeripheryCredentials
+            name={form.name}
+            secret={form.secret}
+            editing={editingName !== null}
+            onNameChange={(name) => setForm({ ...form, name })}
+            onSecretChange={(secret) => setForm({ ...form, secret })}
+          />
           <label className="settings-provider-field">
             <span>{ui('settings.periphery.im.authMode')}</span>
             <select

@@ -266,24 +266,130 @@ pub(super) fn parse_cycle(args: &[String], stderr: &mut dyn Write) -> Result<Cyc
     })
 }
 
+/// Flags shared by the evolve, grow and codify parsers. Keeping them in one
+/// struct lets one parser arm set them and one validator check the conflicts.
+#[derive(Default)]
+struct SharedFlags {
+    verify: Option<String>,
+    no_verify: bool,
+    apply: bool,
+    tag: bool,
+    dry_run: bool,
+    json: bool,
+    out: Option<PathBuf>,
+    ledger: Option<PathBuf>,
+    no_ledger: bool,
+}
+
+/// Consume a flag common to evolve, grow and codify. Returns `Ok(false)` when
+/// the flag belongs to the command-specific half of its parser.
+fn parse_shared_flag(
+    args: &[String],
+    index: &mut usize,
+    arg: &str,
+    stderr: &mut dyn Write,
+    usage: &str,
+    flags: &mut SharedFlags,
+) -> Result<bool, i32> {
+    match arg {
+        "--verify" => {
+            let Some(value) = args.get(*index) else {
+                let _ = writeln!(stderr, "h-agent self: --verify needs a command\n\n{usage}");
+                return Err(EXIT_USAGE);
+            };
+            if value.trim().is_empty() {
+                let _ = writeln!(stderr, "h-agent self: --verify needs a command\n\n{usage}");
+                return Err(EXIT_USAGE);
+            }
+            flags.verify = Some(value.clone());
+            *index += 1;
+        }
+        "--out" => {
+            let Some(value) = args.get(*index) else {
+                let _ = writeln!(stderr, "h-agent self: --out needs a directory\n\n{usage}");
+                return Err(EXIT_USAGE);
+            };
+            if value.trim().is_empty() {
+                let _ = writeln!(stderr, "h-agent self: --out needs a directory\n\n{usage}");
+                return Err(EXIT_USAGE);
+            }
+            flags.out = Some(PathBuf::from(value));
+            *index += 1;
+        }
+        "--ledger" => {
+            let Some(value) = args.get(*index) else {
+                let _ = writeln!(stderr, "h-agent self: --ledger needs a file\n\n{usage}");
+                return Err(EXIT_USAGE);
+            };
+            if value.trim().is_empty() {
+                let _ = writeln!(stderr, "h-agent self: --ledger needs a file\n\n{usage}");
+                return Err(EXIT_USAGE);
+            }
+            flags.ledger = Some(PathBuf::from(value));
+            *index += 1;
+        }
+        "--no-ledger" => flags.no_ledger = true,
+        "--no-verify" => flags.no_verify = true,
+        "--apply" => flags.apply = true,
+        "--no-tag" => flags.tag = false,
+        "--dry-run" => flags.dry_run = true,
+        "--json" => flags.json = true,
+        "-h" | "--help" => {
+            let _ = writeln!(stderr, "{}", usage.trim_end());
+            return Err(EXIT_OK);
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn validate_shared_flags(
+    stderr: &mut dyn Write,
+    usage: &str,
+    flags: &SharedFlags,
+) -> Result<(), i32> {
+    if flags.no_verify && flags.verify.is_some() {
+        let _ = writeln!(
+            stderr,
+            "h-agent self: --no-verify and --verify cannot be combined\n\n{usage}"
+        );
+        return Err(EXIT_USAGE);
+    }
+    if flags.no_ledger && flags.ledger.is_some() {
+        let _ = writeln!(
+            stderr,
+            "h-agent self: --no-ledger and --ledger cannot be combined\n\n{usage}"
+        );
+        return Err(EXIT_USAGE);
+    }
+    Ok(())
+}
+
+fn unexpected_argument(stderr: &mut dyn Write, usage: &str, other: &str) -> i32 {
+    let _ = writeln!(
+        stderr,
+        "h-agent self: unexpected argument {:?}\n\n{usage}",
+        one_line(other)
+    );
+    EXIT_USAGE
+}
+
 pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<EvolveOptions, i32> {
     let mut baseline: Option<PathBuf> = None;
     let mut model = String::new();
     let mut rounds = 1usize;
-    let mut verify: Option<String> = None;
-    let mut no_verify = false;
-    let mut apply = false;
     let mut restore = false;
-    let mut tag = true;
-    let mut dry_run = false;
-    let mut json = false;
-    let mut out: Option<PathBuf> = None;
-    let mut ledger: Option<PathBuf> = None;
-    let mut no_ledger = false;
+    let mut flags = SharedFlags {
+        tag: true,
+        ..SharedFlags::default()
+    };
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         index += 1;
+        if parse_shared_flag(args, &mut index, arg, stderr, EVOLVE_USAGE, &mut flags)? {
+            continue;
+        }
         match arg.as_str() {
             "--baseline" => {
                 let Some(value) = args.get(index) else {
@@ -339,71 +445,7 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 rounds = parsed;
                 index += 1;
             }
-            "--verify" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                verify = Some(value.clone());
-                index += 1;
-            }
-            "--out" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                out = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--ledger" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{EVOLVE_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                ledger = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--no-ledger" => no_ledger = true,
-            "--no-verify" => no_verify = true,
-            "--apply" => apply = true,
             "--restore" => restore = true,
-            "--no-tag" => tag = false,
-            "--dry-run" => dry_run = true,
-            "--json" => json = true,
-            "-h" | "--help" => {
-                let _ = writeln!(stderr, "{}", EVOLVE_USAGE.trim_end());
-                return Err(EXIT_OK);
-            }
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
@@ -412,29 +454,11 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(
-                    stderr,
-                    "h-agent self: unexpected argument {:?}\n\n{EVOLVE_USAGE}",
-                    one_line(other)
-                );
-                return Err(EXIT_USAGE);
+                return Err(unexpected_argument(stderr, EVOLVE_USAGE, other));
             }
         }
     }
-    if no_verify && verify.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-verify and --verify cannot be combined\n\n{EVOLVE_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if no_ledger && ledger.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-ledger and --ledger cannot be combined\n\n{EVOLVE_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
+    validate_shared_flags(stderr, EVOLVE_USAGE, &flags)?;
     // The default baseline is derived from the repository in `evolve`, so an
     // omitted --baseline means "use the per-repository default", not a usage
     // error.
@@ -442,16 +466,16 @@ pub(super) fn parse_evolve(args: &[String], stderr: &mut dyn Write) -> Result<Ev
         baseline,
         model,
         rounds,
-        verify,
-        no_verify,
-        apply,
+        verify: flags.verify,
+        no_verify: flags.no_verify,
+        apply: flags.apply,
         restore,
-        tag,
-        dry_run,
-        json,
-        out,
-        ledger,
-        no_ledger,
+        tag: flags.tag,
+        dry_run: flags.dry_run,
+        json: flags.json,
+        out: flags.out,
+        ledger: flags.ledger,
+        no_ledger: flags.no_ledger,
     })
 }
 
@@ -459,19 +483,17 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
     let mut from: Option<String> = None;
     let mut card: Option<PathBuf> = None;
     let mut model = String::new();
-    let mut verify: Option<String> = None;
-    let mut no_verify = false;
-    let mut apply = false;
-    let mut tag = true;
-    let mut dry_run = false;
-    let mut json = false;
-    let mut out: Option<PathBuf> = None;
-    let mut ledger: Option<PathBuf> = None;
-    let mut no_ledger = false;
+    let mut flags = SharedFlags {
+        tag: true,
+        ..SharedFlags::default()
+    };
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         index += 1;
+        if parse_shared_flag(args, &mut index, arg, stderr, GROW_USAGE, &mut flags)? {
+            continue;
+        }
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
@@ -520,70 +542,6 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 model = value.clone();
                 index += 1;
             }
-            "--verify" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                verify = Some(value.clone());
-                index += 1;
-            }
-            "--out" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                out = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--ledger" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{GROW_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                ledger = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--no-ledger" => no_ledger = true,
-            "--no-verify" => no_verify = true,
-            "--apply" => apply = true,
-            "--no-tag" => tag = false,
-            "--dry-run" => dry_run = true,
-            "--json" => json = true,
-            "-h" | "--help" => {
-                let _ = writeln!(stderr, "{}", GROW_USAGE.trim_end());
-                return Err(EXIT_OK);
-            }
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
@@ -592,29 +550,11 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(
-                    stderr,
-                    "h-agent self: unexpected argument {:?}\n\n{GROW_USAGE}",
-                    one_line(other)
-                );
-                return Err(EXIT_USAGE);
+                return Err(unexpected_argument(stderr, GROW_USAGE, other));
             }
         }
     }
-    if no_verify && verify.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-verify and --verify cannot be combined\n\n{GROW_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if no_ledger && ledger.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-ledger and --ledger cannot be combined\n\n{GROW_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
+    validate_shared_flags(stderr, GROW_USAGE, &flags)?;
     let Some(from) = from else {
         let _ = writeln!(
             stderr,
@@ -626,15 +566,15 @@ pub(super) fn parse_grow(args: &[String], stderr: &mut dyn Write) -> Result<Grow
         from,
         card,
         model,
-        verify,
-        no_verify,
-        apply,
-        tag,
-        dry_run,
-        json,
-        out,
-        ledger,
-        no_ledger,
+        verify: flags.verify,
+        no_verify: flags.no_verify,
+        apply: flags.apply,
+        tag: flags.tag,
+        dry_run: flags.dry_run,
+        json: flags.json,
+        out: flags.out,
+        ledger: flags.ledger,
+        no_ledger: flags.no_ledger,
     })
 }
 
@@ -643,19 +583,17 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
     let mut name: Option<String> = None;
     let mut model = String::new();
     let mut smoke_card: Option<String> = None;
-    let mut verify: Option<String> = None;
-    let mut no_verify = false;
-    let mut apply = false;
-    let mut tag = true;
-    let mut dry_run = false;
-    let mut json = false;
-    let mut out: Option<PathBuf> = None;
-    let mut ledger: Option<PathBuf> = None;
-    let mut no_ledger = false;
+    let mut flags = SharedFlags {
+        tag: true,
+        ..SharedFlags::default()
+    };
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         index += 1;
+        if parse_shared_flag(args, &mut index, arg, stderr, CODIFY_USAGE, &mut flags)? {
+            continue;
+        }
         match arg.as_str() {
             "--from" => {
                 let Some(value) = args.get(index) else {
@@ -715,70 +653,6 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 smoke_card = Some(value.clone());
                 index += 1;
             }
-            "--verify" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --verify needs a command\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                verify = Some(value.clone());
-                index += 1;
-            }
-            "--out" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --out needs a directory\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                out = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--ledger" => {
-                let Some(value) = args.get(index) else {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                };
-                if value.trim().is_empty() {
-                    let _ = writeln!(
-                        stderr,
-                        "h-agent self: --ledger needs a file\n\n{CODIFY_USAGE}"
-                    );
-                    return Err(EXIT_USAGE);
-                }
-                ledger = Some(PathBuf::from(value));
-                index += 1;
-            }
-            "--no-ledger" => no_ledger = true,
-            "--no-verify" => no_verify = true,
-            "--apply" => apply = true,
-            "--no-tag" => tag = false,
-            "--dry-run" => dry_run = true,
-            "--json" => json = true,
-            "-h" | "--help" => {
-                let _ = writeln!(stderr, "{}", CODIFY_USAGE.trim_end());
-                return Err(EXIT_OK);
-            }
             other if other.starts_with('-') => {
                 let _ = writeln!(
                     stderr,
@@ -787,29 +661,11 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
                 return Err(EXIT_USAGE);
             }
             other => {
-                let _ = writeln!(
-                    stderr,
-                    "h-agent self: unexpected argument {:?}\n\n{CODIFY_USAGE}",
-                    one_line(other)
-                );
-                return Err(EXIT_USAGE);
+                return Err(unexpected_argument(stderr, CODIFY_USAGE, other));
             }
         }
     }
-    if no_verify && verify.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-verify and --verify cannot be combined\n\n{CODIFY_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
-    if no_ledger && ledger.is_some() {
-        let _ = writeln!(
-            stderr,
-            "h-agent self: --no-ledger and --ledger cannot be combined\n\n{CODIFY_USAGE}"
-        );
-        return Err(EXIT_USAGE);
-    }
+    validate_shared_flags(stderr, CODIFY_USAGE, &flags)?;
     let (Some(from), Some(name)) = (from, name) else {
         let _ = writeln!(
             stderr,
@@ -832,14 +688,14 @@ pub(super) fn parse_codify(args: &[String], stderr: &mut dyn Write) -> Result<Co
         name,
         model,
         smoke_card,
-        verify,
-        no_verify,
-        apply,
-        tag,
-        dry_run,
-        json,
-        out,
-        ledger,
-        no_ledger,
+        verify: flags.verify,
+        no_verify: flags.no_verify,
+        apply: flags.apply,
+        tag: flags.tag,
+        dry_run: flags.dry_run,
+        json: flags.json,
+        out: flags.out,
+        ledger: flags.ledger,
+        no_ledger: flags.no_ledger,
     })
 }

@@ -365,6 +365,75 @@ impl Runner {
         (done, handle)
     }
 
+    /// Register the cancel handle and start the marker watcher as one step so
+    /// every child entry point pairs them the same way.
+    fn begin_child_watch(
+        &self,
+        child_id: &str,
+        cancel: &Cancel,
+    ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+        self.options
+            .canceller
+            .register(child_id.to_string(), cancel.clone());
+        self.watch_cancel(child_id)
+    }
+
+    fn end_child_watch(
+        &self,
+        child_id: &str,
+        watch_done: Arc<AtomicBool>,
+        watcher: std::thread::JoinHandle<()>,
+    ) {
+        self.options.canceller.unregister(child_id);
+        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = watcher.join();
+    }
+
+    /// Run one turn of a local agent with cancellation registration, the
+    /// cross-process marker watcher, start/queue draining and cleanup around it.
+    fn run_watched_turn<F>(
+        &self,
+        child_id: &str,
+        store: &h_agent_session::Store,
+        agent: &h_agent_agent::Agent,
+        cancel: &Cancel,
+        run: F,
+    ) -> (h_agent_agent::RunResult, Option<Error>, u64)
+    where
+        F: FnOnce() -> (h_agent_agent::RunResult, Option<Error>),
+    {
+        let (watch_done, watcher) = self.begin_child_watch(child_id, cancel);
+        let floor = store.last_seq();
+        self.fire_subagent_start(child_id, agent);
+        let (run_result, loop_error) = run();
+        let (run_result, loop_error) =
+            self.drain_queued(agent, run_result, loop_error, cancel.is_cancelled());
+        self.end_child_watch(child_id, watch_done, watcher);
+        (run_result, loop_error, floor)
+    }
+
+    /// Fold a finished local turn into the child snapshot the callers return.
+    fn apply_local_turn_result(
+        out: &mut ChildRun,
+        store: &h_agent_session::Store,
+        cancel: &Cancel,
+        run_result: &h_agent_agent::RunResult,
+        loop_error: Option<Error>,
+        floor: u64,
+    ) {
+        out.steps = run_result.steps;
+        out.error = loop_error;
+        out.cancelled = cancel.is_cancelled()
+            || run_result.reason == h_agent_agent::TURN_CANCELLED
+            || out
+                .error
+                .as_ref()
+                .map(h_agent_agent::is_cancelled)
+                .unwrap_or(false);
+        out.apply_facts(read_child_facts(store));
+        out.structured = read_structured(store, floor);
+    }
+
     /// Send more work to a continuable child, tagged with a [`Delivery`]. Both
     /// deliveries append a turn here (see [`Delivery`]); this is the named
     /// control entry point a UI or a tool uses so the intent is on the record.
@@ -533,16 +602,11 @@ impl Runner {
         }
         let (mut out, store, agent, cancel, _model, _schema) =
             self.open_continuable_agent(child_id, "", "")?;
-        self.options
-            .canceller
-            .register(out.id.clone(), cancel.clone());
-        let (watch_done, watcher) = self.watch_cancel(&out.id);
+        let (watch_done, watcher) = self.begin_child_watch(&out.id, &cancel);
         let floor = store.last_seq();
         self.fire_subagent_start(&out.id, &agent);
         let (results, loop_error) = agent.kick();
-        self.options.canceller.unregister(&out.id);
-        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = watcher.join();
+        self.end_child_watch(&out.id, watch_done, watcher);
         self.fire_subagent_stop(
             &out.id,
             if loop_error.is_some() {
@@ -1422,35 +1486,9 @@ impl Runner {
             worktree,
             mode,
         } = prepared;
-        self.options
-            .canceller
-            .register(out.id.clone(), cancel.clone());
-        let (watch_done, watcher) = self.watch_cancel(&out.id);
-        // Only a structured submission recorded after this boundary belongs to
-        // this run: an earlier turn's receipt must never be reported as this
-        // turn's result.
-        let floor = store.last_seq();
-        self.fire_subagent_start(&out.id, &agent);
-        let (run_result, loop_error) = agent.run(prompt);
-        let (run_result, loop_error) =
-            self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
-        self.options.canceller.unregister(&out.id);
-        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = watcher.join();
-
-        out.steps = run_result.steps;
-        out.error = loop_error;
-        out.cancelled = cancel.is_cancelled()
-            || run_result.reason == h_agent_agent::TURN_CANCELLED
-            || out
-                .error
-                .as_ref()
-                .map(h_agent_agent::is_cancelled)
-                .unwrap_or(false);
-
-        let facts = read_child_facts(&store);
-        out.apply_facts(facts);
-        out.structured = read_structured(&store, floor);
+        let (run_result, loop_error, floor) =
+            self.run_watched_turn(&out.id, &store, &agent, &cancel, || agent.run(prompt));
+        Self::apply_local_turn_result(&mut out, &store, &cancel, &run_result, loop_error, floor);
 
         out.mode = mode;
         let reason = if out.error.is_some() {
@@ -1568,35 +1606,10 @@ impl Runner {
         let (mut out, store, agent, cancel, model, schema) =
             self.open_continuable_agent(child_id, system_override, model_override)?;
         out.structured_required = schema.is_some();
-        self.options
-            .canceller
-            .register(out.id.clone(), cancel.clone());
-        let (watch_done, watcher) = self.watch_cancel(&out.id);
-        // This turn's receipt must be submitted in this turn. Without the
-        // boundary, the previous turn's receipt would be re-read from the log
-        // and passed off as the answer to the new prompt.
-        let floor = store.last_seq();
-        self.fire_subagent_start(&out.id, &agent);
-        let (run_result, loop_error) = agent.run(prompt);
-        let (run_result, loop_error) =
-            self.drain_queued(&agent, run_result, loop_error, cancel.is_cancelled());
-        self.options.canceller.unregister(&out.id);
-        watch_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = watcher.join();
-
+        let (run_result, loop_error, floor) =
+            self.run_watched_turn(&out.id, &store, &agent, &cancel, || agent.run(prompt));
         out.model = model;
-        out.steps = run_result.steps;
-        out.error = loop_error;
-        out.cancelled = cancel.is_cancelled()
-            || run_result.reason == h_agent_agent::TURN_CANCELLED
-            || out
-                .error
-                .as_ref()
-                .map(h_agent_agent::is_cancelled)
-                .unwrap_or(false);
-        let facts = read_child_facts(&store);
-        out.apply_facts(facts);
-        out.structured = read_structured(&store, floor);
+        Self::apply_local_turn_result(&mut out, &store, &cancel, &run_result, loop_error, floor);
         self.fire_subagent_stop(
             &out.id,
             if out.error.is_some() {

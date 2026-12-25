@@ -199,6 +199,45 @@ impl Default for BrowserCheck {
     }
 }
 
+/// Argument checks shared by the local and SSH browser checks. Each message is
+/// complete so both callers can return it under `ERR_BAD_ARGS` unchanged.
+fn validate_args(args: &Args) -> std::result::Result<(), String> {
+    if !(1_000..=60_000).contains(&args.timeout_ms) {
+        return Err("browser_check: timeoutMs must be between 1000 and 60000".to_string());
+    }
+    if !(320..=4096).contains(&args.width) || !(320..=4096).contains(&args.height) {
+        return Err("browser_check: width and height must be between 320 and 4096".to_string());
+    }
+    if args.selectors.len() > MAX_SELECTORS || args.text.len() > MAX_TEXT_CHECKS {
+        return Err(format!(
+            "browser_check: at most {} selectors and {} text checks",
+            MAX_SELECTORS, MAX_TEXT_CHECKS
+        ));
+    }
+    if args
+        .selectors
+        .iter()
+        .any(|selector| selector.trim().is_empty())
+        || args.text.iter().any(|text| text.is_empty())
+    {
+        return Err("browser_check: selectors and text checks must be non-empty".to_string());
+    }
+    if args
+        .screenshot
+        .as_deref()
+        .is_some_and(|path| path.trim().is_empty())
+    {
+        return Err("browser_check: screenshot path is empty".to_string());
+    }
+    if args.actions.len() > MAX_ACTIONS {
+        return Err(format!("browser_check: at most {MAX_ACTIONS} actions"));
+    }
+    if args.url.len() > MAX_URL_BYTES {
+        return Err("browser_check: url is too long".to_string());
+    }
+    Ok(())
+}
+
 impl Tool for BrowserCheck {
     /// Reads what an outsider wrote, so the loop labels the output.
     fn untrusted(&self) -> bool {
@@ -245,55 +284,10 @@ impl Tool for BrowserCheck {
                 return Result::error(ERR_BAD_ARGS, format!("browser_check: {err}"));
             }
         };
+        if let Err(message) = validate_args(&args) {
+            return Result::error(ERR_BAD_ARGS, message);
+        }
         let timeout_ms = args.timeout_ms;
-        if !(1_000..=60_000).contains(&timeout_ms) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: timeoutMs must be between 1000 and 60000",
-            );
-        }
-        if !(320..=4096).contains(&args.width) || !(320..=4096).contains(&args.height) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: width and height must be between 320 and 4096",
-            );
-        }
-        if args.selectors.len() > MAX_SELECTORS || args.text.len() > MAX_TEXT_CHECKS {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!(
-                    "browser_check: at most {} selectors and {} text checks",
-                    MAX_SELECTORS, MAX_TEXT_CHECKS
-                ),
-            );
-        }
-        if args
-            .selectors
-            .iter()
-            .any(|selector| selector.trim().is_empty())
-            || args.text.iter().any(|text| text.is_empty())
-        {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: selectors and text checks must be non-empty",
-            );
-        }
-        if args
-            .screenshot
-            .as_deref()
-            .is_some_and(|path| path.trim().is_empty())
-        {
-            return Result::error(ERR_BAD_ARGS, "browser_check: screenshot path is empty");
-        }
-        if args.actions.len() > MAX_ACTIONS {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!("browser_check: at most {MAX_ACTIONS} actions"),
-            );
-        }
-        if args.url.len() > MAX_URL_BYTES {
-            return Result::error(ERR_BAD_ARGS, "browser_check: url is too long");
-        }
         if let Err(message) = validate_url(&args.url, &call.workspace, args.allow_remote) {
             return Result::error(CODE_BAD_URL, message);
         }
@@ -536,53 +530,8 @@ impl Tool for RemoteBrowserCheck {
             Ok(args) => args,
             Err(result) => return result,
         };
-        if !(1_000..=60_000).contains(&args.timeout_ms) {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: timeoutMs must be between 1000 and 60000",
-            );
-        }
-        if args.width < 320 || args.width > 4096 || args.height < 320 || args.height > 4096 {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: width and height must be between 320 and 4096",
-            );
-        }
-        if args.selectors.len() > MAX_SELECTORS || args.text.len() > MAX_TEXT_CHECKS {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!(
-                    "browser_check: at most {} selectors and {} text checks",
-                    MAX_SELECTORS, MAX_TEXT_CHECKS
-                ),
-            );
-        }
-        if args
-            .selectors
-            .iter()
-            .any(|selector| selector.trim().is_empty())
-            || args.text.iter().any(|text| text.is_empty())
-        {
-            return Result::error(
-                ERR_BAD_ARGS,
-                "browser_check: selectors and text checks must be non-empty",
-            );
-        }
-        if args
-            .screenshot
-            .as_deref()
-            .is_some_and(|path| path.trim().is_empty())
-        {
-            return Result::error(ERR_BAD_ARGS, "browser_check: screenshot path is empty");
-        }
-        if args.actions.len() > MAX_ACTIONS {
-            return Result::error(
-                ERR_BAD_ARGS,
-                format!("browser_check: at most {MAX_ACTIONS} actions"),
-            );
-        }
-        if args.url.len() > MAX_URL_BYTES {
-            return Result::error(ERR_BAD_ARGS, "browser_check: url is too long");
+        if let Err(message) = validate_args(&args) {
+            return Result::error(ERR_BAD_ARGS, message);
         }
         if let Err(message) = self.validate_remote_url(&args.url, args.allow_remote) {
             return Result::error(CODE_BAD_URL, message);

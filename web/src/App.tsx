@@ -1041,6 +1041,31 @@ export function App({ baseUrl }: AppProps) {
     ? 'general'
     : (wb.packs[0]?.slug ?? '');
 
+  // 宿主设置弹层与 #/settings 路由共用同一层样式和懒加载边界，只有回调和
+  // 插件更新的注入不同。
+  const settingsSurface = (onBack: () => void, onUpdatePlugin?: typeof updatePlugin) => (
+    <div className="morrow-root mo-settings-theme">
+      <Suspense
+        fallback={
+          <div className="approval-backdrop" role="status">
+            <p className="muted">{t('ui.f950213ab7')}</p>
+          </div>
+        }
+      >
+        <SettingsPageLazy
+          packs={wb.packs}
+          packsError={wb.loaded ? null : wb.error}
+          onRetryPacks={() => workbenches.refresh()}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          approvals={wb.approvals}
+          defaultApprove={wb.defaultApprove}
+          {...(onUpdatePlugin === undefined ? {} : { onUpdatePlugin })}
+          onBack={onBack}
+        />
+      </Suspense>
+    </div>
+  );
+
   if (route.name === 'share') {
     return (
       <Suspense fallback={<div className="morrow-loading" role="status">{t('正在加载…')}</div>}>
@@ -1080,25 +1105,7 @@ export function App({ baseUrl }: AppProps) {
         {hostSettingsOpen ? (
           // 宿主自己的设置弹层：不切 #/settings，所以底下的宿主、对话、终端
           // 都还在原位；关掉后只收起这一层，不重新拉一次会话。
-          <div className="morrow-root mo-settings-theme">
-            <Suspense
-              fallback={
-                <div className="approval-backdrop" role="status">
-                  <p className="muted">{t('ui.f950213ab7')}</p>
-                </div>
-              }
-            >
-              <SettingsPageLazy
-                packs={wb.packs}
-                packsError={wb.loaded ? null : wb.error}
-                onRetryPacks={() => workbenches.refresh()}
-                onOpenShortcuts={() => setShortcutsOpen(true)}
-                approvals={wb.approvals}
-                defaultApprove={wb.defaultApprove}
-                onBack={() => setHostSettingsOpen(false)}
-              />
-            </Suspense>
-          </div>
+          settingsSurface(() => setHostSettingsOpen(false))
         ) : null}
         {shortcutsOpen ? (
           <Suspense fallback={null}>
@@ -1272,26 +1279,7 @@ export function App({ baseUrl }: AppProps) {
         // 首帧它还没到，那样会先画出一个没有遮罩的裸边框，然后被真正的弹窗顶掉——正好
         // 是一次闪。这里复用首屏已有的 .approval-backdrop（同一个 --scrim 遮罩、同样铺满
         // 窗口）与 .muted 说明字：读者看到的是遮罩先落、对话框随后放上去，没有空白帧。
-        <div className="morrow-root mo-settings-theme">
-          <Suspense
-            fallback={
-              <div className="approval-backdrop" role="status">
-                <p className="muted">{t('ui.f950213ab7')}</p>
-              </div>
-            }
-          >
-            <SettingsPageLazy
-              packs={wb.packs}
-              packsError={wb.loaded ? null : wb.error}
-              onRetryPacks={() => workbenches.refresh()}
-              onOpenShortcuts={() => setShortcutsOpen(true)}
-              approvals={wb.approvals}
-              defaultApprove={wb.defaultApprove}
-              onUpdatePlugin={updatePlugin}
-              onBack={closeSettings}
-            />
-          </Suspense>
-        </div>
+        settingsSurface(closeSettings, updatePlugin)
       ) : null}
       <QuotaNoticeHost
         useNotice={useQuotaNotice}
