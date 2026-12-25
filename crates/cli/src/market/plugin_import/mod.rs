@@ -1376,20 +1376,7 @@ fn import_plugin_from(
         .as_ref()
         .map(|record| record.mcp_servers.clone())
         .unwrap_or_default();
-    if target.exists() {
-        if !options.force {
-            return Err(format!(
-                "{} already exists; pass --force to replace it",
-                target.display()
-            ));
-        }
-        if existing.is_none() {
-            return Err(format!(
-                "{} exists and was not created by `h-agent plugin import`; pass --as <name> to install beside it",
-                target.display()
-            ));
-        }
-    }
+    check_target_replaceable(&target, existing.as_ref(), options.force)?;
 
     // Resolve MCP name collisions before anything touches disk. Imported names
     // are prefixed with the plugin name so two packages never silently take
@@ -1402,90 +1389,16 @@ fn import_plugin_from(
     // Skill directories are global under <dataDir>/skills. Replacing a skill is
     // only allowed when the previous import record owns it.
     let skill_root = options.data_dir.join("skills");
-    let mut seen_skills = BTreeSet::new();
-    if let Some(base) = existing.as_ref() {
-        seen_skills.extend(base.skills.iter().cloned());
-    }
-    for skill in &plan.skills {
-        let skill_dir = skill_root.join(&skill.install_name);
-        if skill_dir.exists() && !seen_skills.contains(&skill.install_name) {
-            return Err(format!(
-                "{} already exists and was not installed by an earlier import of {}; \
-                 choose a different --as name or move the skill directory away",
-                skill_dir.display(),
-                plan.name
-            ));
-        }
-        if !seen_skills.insert(skill.install_name.clone()) && existing.is_none() {
-            return Err(format!(
-                "planned skill name {} is duplicated",
-                skill.install_name
-            ));
-        }
-    }
+    check_skill_targets(&plan, existing.as_ref(), &skill_root)?;
 
     // Imported agent roles are installed as native experts under
     // <dataDir>/experts. Replacing one is only allowed when the earlier import
     // record owns it, the same ownership rule as skills above.
     let expert_root = options.data_dir.join("experts");
-    let mut seen_experts = BTreeSet::new();
-    if let Some(base) = existing.as_ref() {
-        seen_experts.extend(base.experts.iter().cloned());
-    }
-    let mut planned_experts = BTreeSet::new();
-    for expert in &plan.experts {
-        let final_file = expert_root.join(format!("{}.md", expert.install_name));
-        if final_file.exists() && !seen_experts.contains(&expert.install_name) {
-            return Err(format!(
-                "{} already exists and was not installed by an earlier import of {}; \
-                 choose a different --as name or move the expert file away",
-                final_file.display(),
-                plan.name
-            ));
-        }
-        if !planned_experts.insert(expert.install_name.clone()) {
-            return Err(format!(
-                "planned expert name {} is duplicated",
-                expert.install_name
-            ));
-        }
-    }
-    // Imported agent roles are installed as native experts under
-    // <dataDir>/experts. Replacing one is only allowed when the earlier import
-    // record owns it, the same ownership rule as skills above.
-    let expert_root = options.data_dir.join("experts");
-    let mut seen_experts = BTreeSet::new();
-    if let Some(base) = existing.as_ref() {
-        seen_experts.extend(base.experts.iter().cloned());
-    }
-    let mut planned_experts = BTreeSet::new();
-    for expert in &plan.experts {
-        let final_file = expert_root.join(format!("{}.md", expert.install_name));
-        if final_file.exists() && !seen_experts.contains(&expert.install_name) {
-            return Err(format!(
-                "{} already exists and was not installed by an earlier import of {}; \
-                 choose a different --as name or move the expert file away",
-                final_file.display(),
-                plan.name
-            ));
-        }
-        if !planned_experts.insert(expert.install_name.clone()) {
-            return Err(format!(
-                "planned expert name {} is duplicated",
-                expert.install_name
-            ));
-        }
-    }
+    let planned_experts = check_expert_targets(&plan, existing.as_ref(), &expert_root)?;
     let stale_experts: Vec<String> = existing
         .as_ref()
-        .map(|record| {
-            record
-                .experts
-                .iter()
-                .filter(|name| !planned_experts.contains(*name) && is_simple_component(name))
-                .cloned()
-                .collect()
-        })
+        .map(|record| stale_owned(&record.experts, &planned_experts))
         .unwrap_or_default();
 
     let report_mcp: Vec<String> = kept_mcp.iter().map(|server| server.name.clone()).collect();
@@ -1506,22 +1419,13 @@ fn import_plugin_from(
         .iter()
         .map(|expert| expert.install_name.clone())
         .collect();
-    let planned_skill_names: BTreeSet<&str> = report_skills.iter().map(String::as_str).collect();
+    let planned_skill_names: BTreeSet<String> = report_skills.iter().cloned().collect();
     // Owned skills that the new version no longer ships are moved aside with
     // the commit (and restored on rollback) instead of lingering forever as
     // orphan directories the next import no longer knows about.
     let stale_skills: Vec<String> = existing
         .as_ref()
-        .map(|record| {
-            record
-                .skills
-                .iter()
-                .filter(|name| {
-                    !planned_skill_names.contains(name.as_str()) && is_simple_component(name)
-                })
-                .cloned()
-                .collect()
-        })
+        .map(|record| stale_owned(&record.skills, &planned_skill_names))
         .unwrap_or_default();
 
     let report = ImportReport {
@@ -1777,6 +1681,96 @@ fn cleanup_plugin_staging(
             expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name)),
         );
     }
+}
+
+fn check_target_replaceable(
+    target: &Path,
+    existing: Option<&ImportRecord>,
+    force: bool,
+) -> Result<(), String> {
+    if !target.exists() {
+        return Ok(());
+    }
+    if !force {
+        return Err(format!(
+            "{} already exists; pass --force to replace it",
+            target.display()
+        ));
+    }
+    if existing.is_none() {
+        return Err(format!(
+            "{} exists and was not created by `h-agent plugin import`; pass --as <name> to install beside it",
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
+fn check_skill_targets(
+    plan: &Plan,
+    existing: Option<&ImportRecord>,
+    skill_root: &Path,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    if let Some(base) = existing {
+        seen.extend(base.skills.iter().cloned());
+    }
+    for skill in &plan.skills {
+        let skill_dir = skill_root.join(&skill.install_name);
+        if skill_dir.exists() && !seen.contains(&skill.install_name) {
+            return Err(format!(
+                "{} already exists and was not installed by an earlier import of {}; \
+                 choose a different --as name or move the skill directory away",
+                skill_dir.display(),
+                plan.name
+            ));
+        }
+        if !seen.insert(skill.install_name.clone()) && existing.is_none() {
+            return Err(format!(
+                "planned skill name {} is duplicated",
+                skill.install_name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_expert_targets(
+    plan: &Plan,
+    existing: Option<&ImportRecord>,
+    expert_root: &Path,
+) -> Result<BTreeSet<String>, String> {
+    let mut seen = BTreeSet::new();
+    if let Some(base) = existing {
+        seen.extend(base.experts.iter().cloned());
+    }
+    let mut planned = BTreeSet::new();
+    for expert in &plan.experts {
+        let final_file = expert_root.join(format!("{}.md", expert.install_name));
+        if final_file.exists() && !seen.contains(&expert.install_name) {
+            return Err(format!(
+                "{} already exists and was not installed by an earlier import of {}; \
+                 choose a different --as name or move the expert file away",
+                final_file.display(),
+                plan.name
+            ));
+        }
+        if !planned.insert(expert.install_name.clone()) {
+            return Err(format!(
+                "planned expert name {} is duplicated",
+                expert.install_name
+            ));
+        }
+    }
+    Ok(planned)
+}
+
+fn stale_owned(owned: &[String], planned: &BTreeSet<String>) -> Vec<String> {
+    owned
+        .iter()
+        .filter(|name| !planned.contains(*name) && is_simple_component(name))
+        .cloned()
+        .collect()
 }
 
 fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String> {

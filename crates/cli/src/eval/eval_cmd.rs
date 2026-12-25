@@ -1075,19 +1075,30 @@ fn all_live_tasks() -> Vec<LiveTask> {
     tasks
 }
 
-fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+/// Load the config and build the provider + resolved model for a live eval run.
+fn eval_model_route(
+    options: &Options,
+    stderr: &mut dyn Write,
+) -> Result<
+    (
+        h_agent_config::Config,
+        String,
+        Arc<dyn h_agent_llm::Provider>,
+    ),
+    i32,
+> {
     let path = match h_agent_config::default_path() {
         Ok(path) => path,
         Err(err) => {
             let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
-            return EXIT_FAILURE;
+            return Err(EXIT_FAILURE);
         }
     };
     let cfg = match h_agent_config::Config::load(&path) {
         Ok(cfg) => cfg,
         Err(err) => {
             let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
-            return EXIT_FAILURE;
+            return Err(EXIT_FAILURE);
         }
     };
     let model = if options.model.trim().is_empty() {
@@ -1100,14 +1111,22 @@ fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
             stderr,
             "h-agent eval: no model configured; pass --model or set config.json model"
         );
-        return EXIT_USAGE;
+        return Err(EXIT_USAGE);
     }
     let (provider, _label) = match crate::build_provider(&cfg) {
         Ok(provider) => provider,
         Err(err) => {
             let _ = writeln!(stderr, "h-agent eval: provider: {}", err.message());
-            return EXIT_FAILURE;
+            return Err(EXIT_FAILURE);
         }
+    };
+    Ok((cfg, model, provider))
+}
+
+fn run_live(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let (_cfg, model, provider) = match eval_model_route(options, stderr) {
+        Ok(route) => route,
+        Err(code) => return code,
     };
     let tools = ToolFactory::plain();
     let mut selected = all_live_tasks();
@@ -1398,38 +1417,9 @@ fn run_gaia(options: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -
         }
     };
 
-    let path = match h_agent_config::default_path() {
-        Ok(path) => path,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
-    let cfg = match h_agent_config::Config::load(&path) {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent eval: config: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
-    let model = if options.model.trim().is_empty() {
-        cfg.model.trim().to_string()
-    } else {
-        options.model.trim().to_string()
-    };
-    if model.is_empty() {
-        let _ = writeln!(
-            stderr,
-            "h-agent eval: no model configured; pass --model or set config.json model"
-        );
-        return EXIT_USAGE;
-    }
-    let (provider, _label) = match crate::build_provider(&cfg) {
-        Ok(provider) => provider,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent eval: provider: {}", err.message());
-            return EXIT_FAILURE;
-        }
+    let (cfg, model, provider) = match eval_model_route(options, stderr) {
+        Ok(route) => route,
+        Err(code) => return code,
     };
     let tools = ToolFactory::from_config(&cfg);
     let mut warnings = Vec::new();

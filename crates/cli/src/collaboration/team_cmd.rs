@@ -237,6 +237,60 @@ fn apply_worker_tools(
     Ok(())
 }
 
+/// Build the shared config, provider and subagent runner for a team dispatch.
+/// One provider serves every worker in the run so they share the model and
+/// data directory instead of multiplying TLS handshakes.
+fn worker_pool(
+    opt: &Options,
+    stderr: &mut dyn Write,
+) -> std::result::Result<(h_agent_config::Config, crate::bridges::SubagentWorkers), i32> {
+    let cfg = config_for(opt);
+    let (provider, _label) = match crate::build_provider(&cfg) {
+        Ok(provider) => provider,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent team: no LLM provider: {}", err.message());
+            return Err(EXIT_FAILURE);
+        }
+    };
+    let workspace = workspace_dir();
+    let model = if opt.model.trim().is_empty() {
+        cfg.model.clone()
+    } else {
+        opt.model.trim().to_string()
+    };
+    if model.trim().is_empty() {
+        // The subagent's own message ("Model is required") names the symptom but not
+        // the fix, and it arrives with the crate prefix stacked on ours. Say what to
+        // do while we still know we are the team command.
+        let _ = writeln!(
+            stderr,
+            "h-agent team: no model configured: pass --model <name> or set \"model\" in config.json"
+        );
+        return Err(EXIT_FAILURE);
+    }
+    let dir = data_dir(opt);
+    let mut sub = h_agent_subagent::Options::new(
+        Arc::clone(&provider),
+        dir.clone(),
+        workspace.clone(),
+        model,
+    );
+    sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
+    if let Err(message) = apply_worker_tools(&mut sub, opt, &workspace, &dir) {
+        let _ = writeln!(stderr, "h-agent team: --tools: {message}");
+        return Err(EXIT_USAGE);
+    }
+    let runner = match h_agent_subagent::Runner::new(sub) {
+        Ok(runner) => Arc::new(runner),
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent team: subagent: {}", err.message());
+            return Err(EXIT_FAILURE);
+        }
+    };
+    let workers = crate::bridges::SubagentWorkers::new(Arc::clone(&runner), workspace);
+    Ok((cfg, workers))
+}
+
 fn scan_roots(
     roots: &[PathBuf],
     stderr: &mut dyn Write,
@@ -417,52 +471,11 @@ fn run_team(
     }
 
     // One provider and one runner for the whole dispatch: the workers share the
-    // model and the data directory, and a per-worker provider would multiply the
-    // TLS handshakes for no gain.
-    let cfg = config_for(opt);
-    let (provider, _label) = match crate::build_provider(&cfg) {
-        Ok(provider) => provider,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent team: no LLM provider: {}", err.message());
-            return EXIT_FAILURE;
-        }
+    // model and the data directory.
+    let (cfg, workers) = match worker_pool(opt, stderr) {
+        Ok(built) => built,
+        Err(code) => return code,
     };
-    let workspace = workspace_dir();
-    let model = if opt.model.trim().is_empty() {
-        cfg.model.clone()
-    } else {
-        opt.model.trim().to_string()
-    };
-    if model.trim().is_empty() {
-        // The subagent's own message ("Model is required") names the symptom but not
-        // the fix, and it arrives with the crate prefix stacked on ours. Say what to
-        // do while we still know we are the team command.
-        let _ = writeln!(
-            stderr,
-            "h-agent team: no model configured: pass --model <name> or set \"model\" in config.json"
-        );
-        return EXIT_FAILURE;
-    }
-    let dir = data_dir(opt);
-    let mut sub = h_agent_subagent::Options::new(
-        Arc::clone(&provider),
-        dir.clone(),
-        workspace.clone(),
-        model,
-    );
-    sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    if let Err(message) = apply_worker_tools(&mut sub, opt, &workspace, &dir) {
-        let _ = writeln!(stderr, "h-agent team: --tools: {message}");
-        return EXIT_USAGE;
-    }
-    let runner = match h_agent_subagent::Runner::new(sub) {
-        Ok(runner) => Arc::new(runner),
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent team: subagent: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
-    let workers = crate::bridges::SubagentWorkers::new(Arc::clone(&runner), workspace);
 
     // A board per run, named after the team and the moment: two runs of the same
     // team are two dispatches, and sharing one board would let the second claim
@@ -696,47 +709,10 @@ fn workflow_run(
         );
     }
 
-    let cfg = config_for(opt);
-    let (provider, _label) = match crate::build_provider(&cfg) {
-        Ok(provider) => provider,
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent team: no LLM provider: {}", err.message());
-            return EXIT_FAILURE;
-        }
+    let (cfg, workers) = match worker_pool(opt, stderr) {
+        Ok(built) => built,
+        Err(code) => return code,
     };
-    let workspace = workspace_dir();
-    let model = if opt.model.trim().is_empty() {
-        cfg.model.clone()
-    } else {
-        opt.model.trim().to_string()
-    };
-    if model.trim().is_empty() {
-        let _ = writeln!(
-            stderr,
-            "h-agent team: no model configured: pass --model <name> or set \"model\" in config.json"
-        );
-        return EXIT_FAILURE;
-    }
-    let dir = data_dir(opt);
-    let mut sub = h_agent_subagent::Options::new(
-        Arc::clone(&provider),
-        dir.clone(),
-        workspace.clone(),
-        model,
-    );
-    sub.max_depth = cfg.subagent.max_depth.max(1) as usize;
-    if let Err(message) = apply_worker_tools(&mut sub, opt, &workspace, &dir) {
-        let _ = writeln!(stderr, "h-agent team: --tools: {message}");
-        return EXIT_USAGE;
-    }
-    let runner = match h_agent_subagent::Runner::new(sub) {
-        Ok(runner) => Arc::new(runner),
-        Err(err) => {
-            let _ = writeln!(stderr, "h-agent team: subagent: {}", err.message());
-            return EXIT_FAILURE;
-        }
-    };
-    let workers = crate::bridges::SubagentWorkers::new(Arc::clone(&runner), workspace);
 
     let parallel = if opt.max_parallel > 0 {
         opt.max_parallel

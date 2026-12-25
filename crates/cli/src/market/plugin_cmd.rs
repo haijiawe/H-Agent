@@ -982,6 +982,48 @@ fn call(opt: &Options, args: &[String], stdout: &mut dyn Write, stderr: &mut dyn
     EXIT_OK
 }
 
+/// Fetch a plugin's provider specs and, when the plugin advertises live model
+/// catalogs, fill each provider's model list from the host.
+fn provider_specs(
+    host: &h_agent_plugin::Host,
+    name: &str,
+    loaded: &h_agent_plugin::Loaded,
+    stderr: &mut dyn Write,
+) -> std::result::Result<Vec<h_agent_plugin::ProviderSpec>, i32> {
+    let mut specs = match host.providers(name) {
+        Ok(specs) => specs,
+        Err(err) => {
+            return Err(fail(
+                stderr,
+                &format!(
+                    "h-agent plugin: providers {name:?}: {} ({})",
+                    err.message(),
+                    err.code()
+                ),
+            ))
+        }
+    };
+    if loaded.handshake.capabilities.provider_models {
+        for spec in &mut specs {
+            match host.provider_models(name, &spec.id) {
+                Ok(catalog) => spec.models = catalog.models,
+                Err(err) => {
+                    return Err(fail(
+                        stderr,
+                        &format!(
+                            "h-agent plugin: models {name:?} {}: {} ({})",
+                            spec.id,
+                            err.message(),
+                            err.code()
+                        ),
+                    ))
+                }
+            }
+        }
+    }
+    Ok(specs)
+}
+
 fn providers(
     opt: &Options,
     args: &[String],
@@ -1002,37 +1044,10 @@ fn providers(
         Ok(loaded) => loaded,
         Err(err) => return fail(stderr, &format!("h-agent plugin: load {name:?}: {err}")),
     };
-    let mut specs = match host.providers(&name) {
+    let specs = match provider_specs(&host, &name, &loaded, stderr) {
         Ok(specs) => specs,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!(
-                    "h-agent plugin: providers {name:?}: {} ({})",
-                    err.message(),
-                    err.code()
-                ),
-            )
-        }
+        Err(code) => return code,
     };
-    if loaded.handshake.capabilities.provider_models {
-        for spec in &mut specs {
-            match host.provider_models(&name, &spec.id) {
-                Ok(catalog) => spec.models = catalog.models,
-                Err(err) => {
-                    return fail(
-                        stderr,
-                        &format!(
-                            "h-agent plugin: models {name:?} {}: {} ({})",
-                            spec.id,
-                            err.message(),
-                            err.code()
-                        ),
-                    )
-                }
-            }
-        }
-    }
     if opt.json {
         return crate::write_json(
             stdout,
@@ -1095,37 +1110,10 @@ fn sync_providers(
             &format!("h-agent plugin: {name:?} does not declare the providers capability"),
         );
     }
-    let mut specs = match host.providers(&name) {
+    let specs = match provider_specs(&host, &name, &loaded, stderr) {
         Ok(specs) => specs,
-        Err(err) => {
-            return fail(
-                stderr,
-                &format!(
-                    "h-agent plugin: providers {name:?}: {} ({})",
-                    err.message(),
-                    err.code()
-                ),
-            )
-        }
+        Err(code) => return code,
     };
-    if loaded.handshake.capabilities.provider_models {
-        for spec in &mut specs {
-            match host.provider_models(&name, &spec.id) {
-                Ok(catalog) => spec.models = catalog.models,
-                Err(err) => {
-                    return fail(
-                        stderr,
-                        &format!(
-                            "h-agent plugin: models {name:?} {}: {} ({})",
-                            spec.id,
-                            err.message(),
-                            err.code()
-                        ),
-                    )
-                }
-            }
-        }
-    }
     if specs.is_empty() {
         let _ = writeln!(
             stdout,

@@ -411,6 +411,63 @@ impl ProviderAdmin {
         Ok(account)
     }
 
+    /// Resolve the provider/account a one-line admin request names and build
+    /// that line's config with the fallback chain cleared, so a probe or model
+    /// catalogue never gets answered by a backup line.
+    fn line_route(
+        cfg: Config,
+        requested_provider: &str,
+        requested_account: &str,
+    ) -> Result<LineRoute, AdminError> {
+        let current = subscription::canonical_alias(cfg.provider.trim()).to_string();
+        let requested = requested_provider.trim();
+        let provider = if requested.is_empty() {
+            current.clone()
+        } else {
+            subscription::canonical_alias(&requested.to_ascii_lowercase()).to_string()
+        };
+        let line = if provider == current {
+            None
+        } else {
+            subscription::find(&provider)
+        };
+        let custom = if provider == current {
+            None
+        } else {
+            cfg.custom_provider(&provider).cloned()
+        };
+        if provider != current && line.is_none() && custom.is_none() {
+            return Err(AdminError::bad(format!(
+                "unknown provider line: {requested}"
+            )));
+        }
+        let account = if requested_account.trim().is_empty() {
+            if line.is_none() && custom.is_none() {
+                cfg.oauth.account.trim().to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            Self::account(&cfg, requested_account)?
+        };
+        let mut target = if let Some(custom) = &custom {
+            Self::custom_config(&cfg, custom, &account)
+        } else if let Some(line) = line {
+            Self::line_config(&cfg, line, &account)
+        } else {
+            cfg.clone()
+        };
+        target.provider = provider.clone();
+        target.oauth.account = account.clone();
+        target.fallback.clear();
+        Ok(LineRoute {
+            cfg,
+            provider,
+            account,
+            target,
+        })
+    }
+
     fn mutation(&self, line: &SubscriptionLine, account: &str, cfg: &Config) -> Mutation {
         Mutation {
             provider: line.id.to_string(),
@@ -421,6 +478,15 @@ impl ProviderAdmin {
             message: "已写入 config.json；重启 h-agent web 后才会使用新线路。".to_string(),
         }
     }
+}
+
+/// The config, canonical provider id, account and single-line target resolved
+/// by [`ProviderAdmin::line_route`].
+struct LineRoute {
+    cfg: Config,
+    provider: String,
+    account: String,
+    target: Config,
 }
 
 impl Admin for ProviderAdmin {
@@ -772,38 +838,16 @@ impl Admin for ProviderAdmin {
     }
 
     fn probe(&self, request: ProbeRequest) -> Result<ProbeReply, AdminError> {
-        let cfg = self.lock_config()?.clone();
-        let current = subscription::canonical_alias(cfg.provider.trim()).to_string();
-        let requested = request.provider.trim();
-        let provider = if requested.is_empty() {
-            current.clone()
-        } else {
-            subscription::canonical_alias(&requested.to_ascii_lowercase()).to_string()
-        };
-        let line = if provider == current {
-            None
-        } else {
-            subscription::find(&provider)
-        };
-        let custom = if provider == current {
-            None
-        } else {
-            cfg.custom_provider(&provider).cloned()
-        };
-        if provider != current && line.is_none() && custom.is_none() {
-            return Err(AdminError::bad(format!(
-                "unknown provider line: {requested}"
-            )));
-        }
-        let account = if request.account.trim().is_empty() {
-            if line.is_none() && custom.is_none() {
-                cfg.oauth.account.trim().to_string()
-            } else {
-                String::new()
-            }
-        } else {
-            Self::account(&cfg, &request.account)?
-        };
+        let LineRoute {
+            cfg,
+            provider,
+            account,
+            mut target,
+        } = Self::line_route(
+            self.lock_config()?.clone(),
+            request.provider.trim(),
+            request.account.trim(),
+        )?;
         let model = if request.model.trim().is_empty() {
             cfg.model.trim().to_string()
         } else {
@@ -812,19 +856,7 @@ impl Admin for ProviderAdmin {
         if model.is_empty() {
             return Err(AdminError::bad("no model configured for this probe"));
         }
-        let mut target = if let Some(custom) = &custom {
-            Self::custom_config(&cfg, custom, &account)
-        } else if let Some(line) = line {
-            Self::line_config(&cfg, line, &account)
-        } else {
-            cfg.clone()
-        };
-        target.provider = provider.clone();
         target.model = model.clone();
-        target.oauth.account = account.clone();
-        // A probe asks one line, not the operator's fallback chain: a healthy
-        // backup answering while the named line is down would be a false pass.
-        target.fallback.clear();
 
         let started = std::time::Instant::now();
         let reply = match crate::build_provider(&target) {
@@ -862,51 +894,18 @@ impl Admin for ProviderAdmin {
     }
 
     fn catalog(&self, request: CatalogRequest) -> Result<CatalogReply, AdminError> {
-        let cfg = self.lock_config()?.clone();
-        let current = subscription::canonical_alias(cfg.provider.trim()).to_string();
-        let requested = request.provider.trim();
-        let provider = if requested.is_empty() {
-            current.clone()
-        } else {
-            subscription::canonical_alias(&requested.to_ascii_lowercase()).to_string()
-        };
-        let line = if provider == current {
-            None
-        } else {
-            subscription::find(&provider)
-        };
-        let custom = if provider == current {
-            None
-        } else {
-            cfg.custom_provider(&provider).cloned()
-        };
-        if provider != current && line.is_none() && custom.is_none() {
-            return Err(AdminError::bad(format!(
-                "unknown provider line: {requested}"
-            )));
-        }
-        let account = if request.account.trim().is_empty() {
-            if line.is_none() && custom.is_none() {
-                cfg.oauth.account.trim().to_string()
-            } else {
-                String::new()
-            }
-        } else {
-            Self::account(&cfg, &request.account)?
-        };
-        let mut target = if let Some(custom) = &custom {
-            Self::custom_config(&cfg, custom, &account)
-        } else if let Some(line) = line {
-            Self::line_config(&cfg, line, &account)
-        } else {
-            cfg.clone()
-        };
-        target.provider = provider.clone();
-        target.oauth.account = account.clone();
+        let LineRoute {
+            provider,
+            account,
+            target,
+            ..
+        } = Self::line_route(
+            self.lock_config()?.clone(),
+            request.provider.trim(),
+            request.account.trim(),
+        )?;
         // A catalogue belongs to one line. Asking the fallback chain would let
         // a healthy backup answer while the named line is down.
-        target.fallback.clear();
-
         let started = std::time::Instant::now();
         let client = match h_agent_llm::Client::new(crate::llm_options(&target)) {
             Ok(client) => client,
