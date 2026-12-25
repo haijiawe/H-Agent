@@ -13,19 +13,18 @@
 // appended from the last seq; an active child is polled, a settled one is not.
 // Unknown event versions fail closed (decodeEvent throws) instead of being
 // half-rendered as a conversation that looks complete.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { AgentApi } from '../../api/core/client';
-import type { Event } from '../../api/core/events';
 import { describeState, modeLabel, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../transcript/Transcript';
-import { SUBAGENT_MAX_EVENTS, readSubagentLog } from './subagentLog';
+import { SUBAGENT_MAX_EVENTS } from './subagentLog';
+import { useSubagentLog } from './useSubagentLog';
 import { t as ui } from '../../i18n';
 import '../../styles/panels/subagent-window.css';
 
 /** A guard against a pathological child log freezing the reader. */
 const MAX_EVENTS = SUBAGENT_MAX_EVENTS;
-const POLL_MS = 2500;
 
 export interface SubagentWindowProps {
   api: AgentApi;
@@ -35,78 +34,20 @@ export interface SubagentWindowProps {
   onClose(): void;
 }
 
-function errorText(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 export function SubagentWindow({ api, child, live, onClose }: SubagentWindowProps) {
-  const [events, setEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [truncated, setTruncated] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const cursor = useRef(0);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-
   const childId = child.sessionId;
   const title = child.name ?? child.label ?? child.sessionId;
   // The row is a snapshot from the moment the window opened. A one-shot child
   // may settle while the window is reading, so the log's own `session/end` is
   // the authority for "running" — not the snapshot that said `active`.
+  const { events, loading, error, truncated, reload } = useSubagentLog(
+    api,
+    childId,
+    (loaded) => live && !loaded.some((event) => event.type === 'session/end'),
+  );
   const ended = events.some((event) => event.type === 'session/end');
   const running = live && !ended;
-
-  // A different child is a different log. Resetting here also makes the
-  // component safe if a caller ever reuses it without a key.
-  useEffect(() => {
-    cursor.current = 0;
-    setEvents([]);
-    setLoading(true);
-    setError(null);
-    setTruncated(false);
-  }, [childId]);
-
-  useEffect(() => {
-    let alive = true;
-    readSubagentLog(api, childId, cursor.current).then(
-      (batch) => {
-        if (!alive) return;
-        cursor.current = batch.next;
-        if (batch.events.length > 0) {
-          setEvents((previous) => {
-            if (previous.length === 0) return batch.events;
-            const seen = new Set(previous.map((event) => event.seq));
-            const fresh = batch.events.filter((event) => !seen.has(event.seq));
-            return fresh.length === 0 ? previous : [...previous, ...fresh];
-          });
-        }
-        if (batch.truncated) setTruncated(true);
-        setLoading(false);
-        setError(null);
-      },
-      (cause: unknown) => {
-        if (!alive) return;
-        setLoading(false);
-        setError(errorText(cause));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [api, childId, attempt]);
-
-  // Only a running child gets polled. A finished log is a page of history, not
-  // a live feed, and polling it would fold the whole file every few seconds for
-  // an answer that cannot change.
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') setAttempt((value) => value + 1);
-    }, POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [running, childId]);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
 
   // Escape closes the window, matching every other overlay in the app. The
   // parent stays mounted underneath; this listener never touches its state.
@@ -198,7 +139,7 @@ export function SubagentWindow({ api, child, live, onClose }: SubagentWindowProp
               data-testid="subagent-window-refresh"
               disabled={loading}
               onClick={() => {
-                setAttempt((value) => value + 1);
+                reload();
               }}
             >
               {loading ? ui('读取中…') : ui('刷新')}

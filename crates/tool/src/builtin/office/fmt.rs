@@ -1736,6 +1736,9 @@ pub fn edit_replace(path: &Path, find: &str, replace: &str) -> OfficeResult<Edit
         }
     }
     if replacements > 0 {
+        // Close the source archive before replacing it: Windows refuses to
+        // rename a temporary file over a path that still has an open handle.
+        drop(archive);
         write_zip_bytes(path, files)?;
     }
     let bytes = fs::metadata(path)

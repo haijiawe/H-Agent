@@ -12,10 +12,9 @@ import type { Event } from '../../api/core/events';
 import { describeState, modeLabel, receiptOfEvents, type SubagentRow } from '../../api/collaboration/subagents';
 import { compressedBlocks, RowAccumulator } from '../../state/transcript/rows';
 import { Transcript } from '../../components/transcript/Transcript';
-import { SUBAGENT_MAX_EVENTS, readSubagentLog } from '../../components/collaboration/subagentLog';
+import { SUBAGENT_MAX_EVENTS } from '../../components/collaboration/subagentLog';
+import { useSubagentLog } from '../../components/collaboration/useSubagentLog';
 import { t as ui } from '../../i18n';
-
-const POLL_MS = 2500;
 
 /** Whether the log currently has a turn/start without its closing turn/end. */
 function openTurn(events: readonly Event[]): boolean {
@@ -29,6 +28,17 @@ function openTurn(events: readonly Event[]): boolean {
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+function childRunning(
+  events: readonly Event[],
+  prompting: boolean,
+  snapshotActive: boolean,
+): boolean {
+  const last = events[events.length - 1];
+  if (last?.type === 'session/end') return false;
+  const hasClosedTurn = events.some((event) => event.type === 'turn/end');
+  return prompting || openTurn(events) || (snapshotActive && !hasClosedTurn);
 }
 
 export interface MorrowSubagentChatProps {
@@ -49,11 +59,6 @@ export function MorrowSubagentChat({
   const childId = child.sessionId;
   const continuable = child.mode === 'continuable';
 
-  const [events, setEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [truncated, setTruncated] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   const [prompting, setPrompting] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -61,61 +66,27 @@ export function MorrowSubagentChat({
   const [stopping, setStopping] = useState(false);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
-  const cursor = useRef(0);
   const promptBase = useRef<number | null>(null);
-
-  // A different child is a different log.
-  useEffect(() => {
-    cursor.current = 0;
-    setEvents([]);
-    setLoading(true);
-    setError(null);
-    setTruncated(false);
-    setPrompting(false);
-    setDraft('');
-    setSending(false);
-    setSendError(null);
-    setStopping(false);
-    setStopNotice(null);
-    setStopError(null);
-    promptBase.current = null;
-  }, [childId]);
-
-  useEffect(() => {
-    let alive = true;
-    readSubagentLog(client, childId, cursor.current).then(
-      (batch) => {
-        if (!alive) return;
-        cursor.current = batch.next;
-        if (batch.events.length > 0) {
-          setEvents((previous) => {
-            if (previous.length === 0) return batch.events;
-            const seen = new Set(previous.map((event) => event.seq));
-            const fresh = batch.events.filter((event) => !seen.has(event.seq));
-            return fresh.length === 0 ? previous : [...previous, ...fresh];
-          });
-        }
-        if (batch.truncated) setTruncated(true);
-        setLoading(false);
-        setError(null);
-      },
-      (cause: unknown) => {
-        if (!alive) return;
-        setLoading(false);
-        setError(errorText(cause));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [client, childId, attempt]);
+  const snapshotActive = child.timing?.active === true;
+  const { events, loading, error, truncated, cursor, reload } = useSubagentLog(
+    client,
+    childId,
+    (loaded) => childRunning(loaded, prompting, snapshotActive),
+    () => {
+      setPrompting(false);
+      setDraft('');
+      setSending(false);
+      setSendError(null);
+      setStopping(false);
+      setStopNotice(null);
+      setStopError(null);
+      promptBase.current = null;
+    },
+  );
 
   const lastEvent = events[events.length - 1];
   const terminal = lastEvent?.type === 'session/end';
-  const open = openTurn(events);
-  const snapshotActive = child.timing?.active === true;
-  const hasClosedTurn = events.some((event) => event.type === 'turn/end');
-  const running = !terminal && (prompting || open || (snapshotActive && !hasClosedTurn));
+  const running = childRunning(events, prompting, snapshotActive);
 
   // Fresh events after a follow-up: the new turn's `turn/end` (or a terminal
   // `session/end`) settles the child again.
@@ -132,16 +103,6 @@ export function MorrowSubagentChat({
       promptBase.current = null;
     }
   }, [events, prompting]);
-
-  useEffect(() => {
-    if (!running) return undefined;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') setAttempt((value) => value + 1);
-    }, POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [running, childId]);
 
   const projection = useMemo(() => {
     if (events.length === 0) return { rows: [], rowKeys: [] as string[] };
@@ -184,13 +145,13 @@ export function MorrowSubagentChat({
       promptBase.current = cursor.current;
       setPrompting(true);
       setDraft('');
-      setAttempt((value) => value + 1);
+      reload();
     } catch (cause) {
       setSendError(errorText(cause));
     } finally {
       setSending(false);
     }
-  }, [childId, client, continuable, draft, parentSessionId, running, sending]);
+  }, [childId, client, continuable, cursor, draft, parentSessionId, reload, running, sending]);
 
   // Stop a child that is still running. The stop is a request: the server
   // writes the child's cancel marker and its running turn ends at the next
@@ -202,13 +163,13 @@ export function MorrowSubagentChat({
     try {
       await client.interruptSubagent(parentSessionId, childId);
       setStopNotice(ui('已请求停止 {v1}', { v1: child.name ?? childId }));
-      setAttempt((value) => value + 1);
+      reload();
     } catch (cause) {
       setStopError(errorText(cause));
     } finally {
       setStopping(false);
     }
-  }, [child.name, childId, client, parentSessionId, running, stopping]);
+  }, [child.name, childId, client, parentSessionId, reload, running, stopping]);
 
   const onComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -245,7 +206,7 @@ export function MorrowSubagentChat({
           className="bd-link"
           disabled={loading}
           onClick={() => {
-            setAttempt((value) => value + 1);
+            reload();
           }}
         >
           {loading ? ui('读取中…') : ui('刷新')}

@@ -19,6 +19,7 @@ import type {
 } from '../../api/providers/providers';
 import type { ProviderWriter } from './ProviderSection';
 import { ProviderSetupPanel } from './ProviderSetupPanel';
+import { useProviderLoginPolling } from './useProviderLoginPolling';
 import { t as ui } from '../../i18n';
 
 function credentialText(value: string): string {
@@ -106,38 +107,7 @@ export function CustomProviderPanel({
     writer.saveCustomProvider !== undefined &&
     writer.deleteCustomProvider !== undefined;
 
-  // Plugin-managed platforms own their OAuth/account pool; the host only polls
-  // the job started through /api/providers/oauth and shows its instructions.
-  useEffect(() => {
-    if (writer === undefined || login === null) return;
-    if (login.state === 'done' || login.state === 'failed') return;
-    let live = true;
-    const timer = window.setInterval(() => {
-      writer.providerOAuthStatus(login.id).then(
-        (next) => {
-          if (!live) return;
-          setLogin(next);
-          if (next.state === 'done') {
-            setNotice(next.message || ui('settings.provider.oauth.done'));
-            setFailure(null);
-          } else if (next.state === 'failed') {
-            setFailure(next.message || ui('settings.provider.oauth.failed'));
-          }
-        },
-        (pollError: unknown) => {
-          if (!live) return;
-          setFailure(messageOf(pollError, ui('settings.provider.oauth.failed')));
-          setLogin((current) =>
-            current?.id === login.id ? { ...current, state: 'failed' } : current,
-          );
-        },
-      );
-    }, 1200);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [writer, login?.id, login?.state]);
+  useProviderLoginPolling(writer, login, setLogin, setNotice, setFailure);
 
   async function beginLogin(provider: CustomProvider): Promise<void> {
     if (writer === undefined) return;

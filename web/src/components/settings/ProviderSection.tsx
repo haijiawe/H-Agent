@@ -26,6 +26,7 @@ import type {
 import type { ProviderCatalog } from '../../api/providers/models';
 import { CustomProviderPanel } from './CustomProviderPanel';
 import { ProviderSetupPanel } from './ProviderSetupPanel';
+import { useProviderLoginPolling } from './useProviderLoginPolling';
 import { t as ui } from '../../i18n';
 
 /** The write half the settings page needs. `AgentClient` satisfies it. */
@@ -750,39 +751,7 @@ export function ProviderSection({
   const showBuiltin = visibleLines.length > 0;
   const oauthLines = visibleLines.filter(isOAuthLine);
 
-  // Poll only while a login is in flight. A done or failed job stops the timer;
-  // the effect depends on the state, not the whole object, so a repeated
-  // `waiting` answer does not restart it.
-  useEffect(() => {
-    if (writer === undefined || login === null) return;
-    if (login.state === 'done' || login.state === 'failed') return;
-    let live = true;
-    const timer = window.setInterval(() => {
-      writer.providerOAuthStatus(login.id).then(
-        (next) => {
-          if (!live) return;
-          setLogin(next);
-          if (next.state === 'done') {
-            setNotice(next.message || ui('settings.provider.oauth.done'));
-            setFailure(null);
-          } else if (next.state === 'failed') {
-            setFailure(next.message || ui('settings.provider.oauth.failed'));
-          }
-        },
-        (pollError: unknown) => {
-          if (!live) return;
-          setFailure(messageOf(pollError, ui('settings.provider.oauth.failed')));
-          setLogin((current) =>
-            current?.id === login.id ? { ...current, state: 'failed' } : current,
-          );
-        },
-      );
-    }, 1200);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [writer, login?.id, login?.state]);
+  useProviderLoginPolling(writer, login, setLogin, setNotice, setFailure);
 
   if (loading && report === null) {
     return (

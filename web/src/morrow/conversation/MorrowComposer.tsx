@@ -24,8 +24,12 @@ import { formatBytes, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../../state/
 import type { DraftAttachment } from '../../state/composer/attachments';
 import { isSubmitKey, useComposerDraft } from '../../state/composer/composerDraft';
 import { useInboxController } from '../../state/session/useInboxController';
-import { externalCommandDraft, externalSlashCommands, type ExternalSlashCommand } from '../../state/composer/slash';
-import { pluginCatalog } from '../../api/workspace/workbenches';
+import { externalCommandDraft, type ExternalSlashCommand } from '../../state/composer/slash';
+import {
+  cycleSlashIndex,
+  resizeComposerArea,
+  useExternalSlashCommands,
+} from '../../state/composer/composerUi';
 import { t as ui } from '../../i18n';
 import { MorrowModelPicker } from './MorrowModelPicker';
 import { VoiceButton } from '../../components/session/VoiceButton';
@@ -465,21 +469,9 @@ export function MorrowComposer({
   const empty = draft.trim() === '';
 
   // Auto-grow to the content, capped at 14 lines (same rule as DSH and the
-  // classic composer). The cap comes from the live line-height so all three
-  // font-size preferences keep fourteen lines.
-  const resize = useCallback((): void => {
-    const box = area.current;
-    if (box === null) return;
-    box.style.height = 'auto';
-    const style = window.getComputedStyle(box);
-    const lineHeight = Number.parseFloat(style.lineHeight) || 21;
-    const padding =
-      (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
-    const max = lineHeight * 14 + padding;
-    const next = Math.min(box.scrollHeight, max);
-    box.style.height = `${String(Math.max(next, 0))}px`;
-    box.style.overflowY = box.scrollHeight > max ? 'auto' : 'hidden';
-  }, []);
+  // classic composer). The shared helper reads the live line-height so all
+  // three font-size preferences keep fourteen lines.
+  const resize = useCallback((): void => resizeComposerArea(area.current), []);
 
   useLayoutEffect(() => {
     resize();
@@ -610,18 +602,7 @@ export function MorrowComposer({
     }
   }, [blocked]);
 
-  const [externalCommands, setExternalCommands] = useState<readonly ExternalSlashCommand[]>([]);
-  useEffect(() => {
-    let alive = true;
-    void pluginCatalog()
-      .then((catalog) => {
-        if (alive) setExternalCommands(externalSlashCommands(catalog.plugins));
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const externalCommands = useExternalSlashCommands();
   const commands: readonly CommandRow[] = [
     { name: 'model', label: '/model', description: ui('composer.slash.model') },
     { name: 'permission', label: '/permission', description: ui('composer.slash.permission') },
@@ -778,10 +759,7 @@ export function MorrowComposer({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const delta = event.key === 'ArrowDown' ? 1 : -1;
-        setAtIndex((current) => {
-          const count = mentionRows.length;
-          return count === 0 ? 0 : (Math.min(current, count - 1) + delta + count) % count;
-        });
+        setAtIndex((current) => cycleSlashIndex(current, delta, mentionRows.length));
         return;
       }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
@@ -799,10 +777,7 @@ export function MorrowComposer({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const delta = event.key === 'ArrowDown' ? 1 : -1;
-        setSlashIndex((current) => {
-          const count = slashMatches.length;
-          return count === 0 ? 0 : (Math.min(current, count - 1) + delta + count) % count;
-        });
+        setSlashIndex((current) => cycleSlashIndex(current, delta, slashMatches.length));
         return;
       }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {

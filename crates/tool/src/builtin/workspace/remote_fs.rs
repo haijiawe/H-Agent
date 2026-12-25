@@ -42,6 +42,7 @@ use serde_json::json;
 
 use h_agent_exec::{Pipe, Result as ExecResult, Runner};
 
+use crate::builtin::file_schema;
 use crate::builtin::fs::{
     glob_match, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
 };
@@ -1166,16 +1167,7 @@ impl Tool for RemoteFsRead {
         h_agent_llm::ToolSpec {
             name: "fs_read".into(),
             description: "Read a text file from the REMOTE workspace (the SSH host, not the local checkout) and return its raw contents. offset and limit are 1-based inclusive line numbers. Binary files are refused. Example: {\"path\":\"src/main.rs\",\"offset\":200,\"limit\":60}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "path":{"type":"string","description":"File path relative to the remote workspace root."},
-                    "offset":{"type":"integer","minimum":1,"description":"First line, 1-based. Default 1."},
-                    "limit":{"type":"integer","minimum":1,"description":"Number of lines. Default: all remaining."}
-                },
-                "required":["path"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::read("File path relative to the remote workspace root.", None),
         }
     }
 
@@ -1394,27 +1386,15 @@ impl Tool for RemoteFsWrite {
         let description = format!(
             "Create or overwrite a file in the REMOTE workspace with exactly the content given. Parent directories are created. Use fs_edit for a small change. Example: {{\"path\":\"notes/todo.md\",\"content\":\"# TODO\\n\"}}{idempotency_line}"
         );
-        let mut schema = json!({
-            "type":"object",
-            "properties":{
-                "path":{"type":"string"},
-                "content":{"type":"string"}
-            },
-            "required":["path","content"],
-            "additionalProperties":false
-        });
-        if self.receipts.is_some() {
-            if let Some(properties) = schema["properties"].as_object_mut() {
-                properties.insert(
-                    "idempotencyKey".into(),
-                    json!({"type":"string","description":"Stable token for a crash-retried remote write. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
-                );
-            }
-        }
         h_agent_llm::ToolSpec {
             name: "fs_write".into(),
             description,
-            schema,
+            schema: file_schema::write(
+                None,
+                self.receipts
+                    .is_some()
+                    .then_some(file_schema::IDEMPOTENCY_KEY_WRITE_REMOTE),
+            ),
         }
     }
 
@@ -1579,29 +1559,15 @@ impl Tool for RemoteFsEdit {
         let description = format!(
             "Replace exact text inside an existing file in the REMOTE workspace. old is byte-for-byte; pass replaceAll:true when it occurs more than once. Example: {{\"path\":\"src/main.rs\",\"old\":\"return nil\",\"new\":\"return Ok(())\"}}{idempotency_line}"
         );
-        let mut schema = json!({
-            "type":"object",
-            "properties":{
-                "path":{"type":"string"},
-                "old":{"type":"string"},
-                "new":{"type":"string"},
-                "replaceAll":{"type":"boolean"}
-            },
-            "required":["path","old","new"],
-            "additionalProperties":false
-        });
-        if self.receipts.is_some() {
-            if let Some(properties) = schema["properties"].as_object_mut() {
-                properties.insert(
-                    "idempotencyKey".into(),
-                    json!({"type":"string","description":"Stable token for a crash-retried remote edit. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
-                );
-            }
-        }
         h_agent_llm::ToolSpec {
             name: "fs_edit".into(),
             description,
-            schema,
+            schema: file_schema::edit(
+                None,
+                self.receipts
+                    .is_some()
+                    .then_some(file_schema::IDEMPOTENCY_KEY_EDIT_REMOTE),
+            ),
         }
     }
 
@@ -1765,15 +1731,7 @@ impl Tool for RemoteFsGlob {
         h_agent_llm::ToolSpec {
             name: "fs_glob".into(),
             description: "Find files in the REMOTE workspace by name or path pattern. A pattern with no slash matches base names at any depth; ** crosses directories. Sorted, at most 500 matches. Example: {\"pattern\":\"**/*_test.go\",\"path\":\"src\"}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "pattern":{"type":"string"},
-                    "path":{"type":"string"}
-                },
-                "required":["pattern"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::glob(None),
         }
     }
 
@@ -1872,17 +1830,7 @@ impl Tool for RemoteFsGrep {
         h_agent_llm::ToolSpec {
             name: "fs_grep".into(),
             description: "Search file contents in the REMOTE workspace line by line and return matches as path:line: text. The expression is first checked as RE2 and then sent to the remote POSIX `grep -E`; binary files and files over 2 MB are skipped. Example: {\"pattern\":\"func Test\",\"include\":\"*_test.go\"}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "pattern":{"type":"string"},
-                    "path":{"type":"string"},
-                    "include":{"type":"string"},
-                    "maxResults":{"type":"integer","minimum":1}
-                },
-                "required":["pattern"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::grep(None),
         }
     }
 

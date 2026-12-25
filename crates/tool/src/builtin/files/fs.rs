@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::builtin::checkpoint;
+use crate::builtin::file_schema;
 use crate::builtin::lines;
 use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
@@ -262,17 +263,10 @@ impl Tool for FsRead {
         h_agent_llm::ToolSpec {
             name: "fs_read".into(),
             description: "Read a text file from the workspace and return its raw contents. offset and limit are 1-based inclusive line numbers. Binary files are refused. Example: {\"path\":\"src/main.rs\",\"offset\":200,\"limit\":60}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "path":{"type":"string","description":"File path relative to the workspace root."},
-                    "offset":{"type":"integer","minimum":1,"description":"First line, 1-based. Default 1."},
-                    "limit":{"type":"integer","minimum":1,"description":"Number of lines. Default: all remaining."},
-                    "escalate":{"type":"boolean","description":"Set true only when this exact path is outside the workspace and must be read anyway. The operator is asked once; if approved, this one call may read outside. A refusal means nothing is read."}
-                },
-                "required":["path"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::read(
+                "File path relative to the workspace root.",
+                Some(file_schema::ESCALATE_READ),
+            ),
         }
     }
 
@@ -377,28 +371,15 @@ impl Tool for FsWrite {
         let description = format!(
             "Create or overwrite a file with exactly this content; parents are created and identical bytes are a no-op.{idempotency_line}"
         );
-        let mut schema = json!({
-            "type":"object",
-            "properties":{
-                "path":{"type":"string"},
-                "content":{"type":"string"},
-                "escalate":{"type":"boolean","description":"Set true only when this exact path is outside the workspace and must be written anyway. The operator is asked once; if approved, this one call may write outside. A refusal means nothing is written."}
-            },
-            "required":["path","content"],
-            "additionalProperties":false
-        });
-        if self.receipts.is_some() {
-            if let Some(properties) = schema["properties"].as_object_mut() {
-                properties.insert(
-                    "idempotencyKey".into(),
-                    json!({"type":"string","description":"Stable token for a crash-retried write. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
-                );
-            }
-        }
         h_agent_llm::ToolSpec {
             name: "fs_write".into(),
             description,
-            schema,
+            schema: file_schema::write(
+                Some(file_schema::ESCALATE_WRITE),
+                self.receipts
+                    .is_some()
+                    .then_some(file_schema::IDEMPOTENCY_KEY_WRITE_LOCAL),
+            ),
         }
     }
 
@@ -602,30 +583,15 @@ impl Tool for FsEdit {
         let description = format!(
             "Replace exact text inside an existing file. old is byte-for-byte; pass replaceAll:true when it occurs more than once. Example: {{\"path\":\"src/main.rs\",\"old\":\"return nil\",\"new\":\"return Ok(())\"}}{idempotency_line}"
         );
-        let mut schema = json!({
-            "type":"object",
-            "properties":{
-                "path":{"type":"string"},
-                "old":{"type":"string"},
-                "new":{"type":"string"},
-                "replaceAll":{"type":"boolean"},
-                "escalate":{"type":"boolean","description":"Set true only when this exact path is outside the workspace and must be edited anyway. The operator is asked once; if approved, this one call may write outside. A refusal means nothing is changed."}
-            },
-            "required":["path","old","new"],
-            "additionalProperties":false
-        });
-        if self.receipts.is_some() {
-            if let Some(properties) = schema["properties"].as_object_mut() {
-                properties.insert(
-                    "idempotencyKey".into(),
-                    json!({"type":"string","description":"Stable token for a crash-retried edit. Reusing it returns the recorded result, or refuses when the outcome is unknown. 1-128 letters, digits, '.', '_', ':' or '-'."}),
-                );
-            }
-        }
         h_agent_llm::ToolSpec {
             name: "fs_edit".into(),
             description,
-            schema,
+            schema: file_schema::edit(
+                Some(file_schema::ESCALATE_EDIT),
+                self.receipts
+                    .is_some()
+                    .then_some(file_schema::IDEMPOTENCY_KEY_EDIT_LOCAL),
+            ),
         }
     }
 
@@ -826,16 +792,7 @@ impl Tool for FsGlob {
         h_agent_llm::ToolSpec {
             name: "fs_glob".into(),
             description: "Find files by name or path pattern. A pattern with no slash matches base names at any depth; ** crosses directories. Sorted, at most 500 matches. Example: {\"pattern\":\"**/*_test.go\",\"path\":\"src\"}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "pattern":{"type":"string"},
-                    "path":{"type":"string"},
-                    "escalate":{"type":"boolean","description":"Set true only when this exact search root is outside the workspace and must be searched anyway. The operator is asked once; if approved, this one call may read outside. A refusal means nothing is read."}
-                },
-                "required":["pattern"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::glob(Some(file_schema::ESCALATE_SEARCH)),
         }
     }
 
@@ -938,18 +895,7 @@ impl Tool for FsGrep {
         h_agent_llm::ToolSpec {
             name: "fs_grep".into(),
             description: "Search file contents line by line and return matches as path:line: text. RE2 syntax is supported (no lookaround or backreferences). Binary files and files over 2 MB are skipped. Example: {\"pattern\":\"func Test\",\"include\":\"*_test.go\"}".into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "pattern":{"type":"string"},
-                    "path":{"type":"string"},
-                    "include":{"type":"string"},
-                    "maxResults":{"type":"integer","minimum":1},
-                    "escalate":{"type":"boolean","description":"Set true only when this exact search root is outside the workspace and must be searched anyway. The operator is asked once; if approved, this one call may read outside. A refusal means nothing is read."}
-                },
-                "required":["pattern"],
-                "additionalProperties":false
-            }),
+            schema: file_schema::grep(Some(file_schema::ESCALATE_SEARCH)),
         }
     }
 

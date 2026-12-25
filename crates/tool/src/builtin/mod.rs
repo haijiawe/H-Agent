@@ -28,6 +28,8 @@ pub mod session_summary;
 #[path = "session/todo.rs"]
 pub mod todo;
 
+#[path = "files/file_schema.rs"]
+pub(crate) mod file_schema;
 #[path = "files/fs.rs"]
 pub mod fs;
 #[path = "files/lines.rs"]

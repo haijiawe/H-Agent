@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import { captureToken, AgentClient, type SearchReport, type SearchHit } from '../../api/core/client';
 import type { MorrowShellModel } from '../shared/types';
 import { SearchIcon } from '../shared/icons';
+import { Highlighted } from '../shared/Highlighted';
 import { t as ui } from '../../i18n';
 import './morrow-find.css';
 
@@ -46,43 +47,6 @@ type Outcome =
   | { kind: 'loading'; query: string }
   | { kind: 'failed'; query: string; message: string }
   | { kind: 'done'; report: SearchReport };
-
-interface Piece {
-  text: string;
-  hit: boolean;
-}
-
-/**
- * 大小写不敏感地切开 snippet，供高亮使用。
- * 折叠大小写可能改变字符串长度；长度一旦变化就不高亮，宁可少一抹金色，也不要拿
- * 折过的下标去切原文，切出半截字符比不高亮更糟。
- */
-function pieces(text: string, needle: string): Piece[] {
-  const lowered = text.toLowerCase();
-  const target = needle.toLowerCase();
-  if (target === '' || lowered.length !== text.length) return [{ text, hit: false }];
-  const out: Piece[] = [];
-  let cursor = 0;
-  while (cursor < text.length) {
-    const at = lowered.indexOf(target, cursor);
-    if (at < 0) break;
-    if (at > cursor) out.push({ text: text.slice(cursor, at), hit: false });
-    out.push({ text: text.slice(at, at + target.length), hit: true });
-    cursor = at + target.length;
-  }
-  if (cursor < text.length) out.push({ text: text.slice(cursor), hit: false });
-  return out;
-}
-
-function Highlighted({ text, needle }: { text: string; needle: string }): JSX.Element {
-  return (
-    <>
-      {pieces(text, needle).map((piece, index) =>
-        piece.hit ? <mark key={index}>{piece.text}</mark> : <span key={index}>{piece.text}</span>,
-      )}
-    </>
-  );
-}
 
 interface SessionGroup {
   sessionId: string;
