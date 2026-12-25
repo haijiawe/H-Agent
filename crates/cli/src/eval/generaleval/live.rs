@@ -48,25 +48,7 @@ pub fn run_live(options: LiveOptions<'_>, stdout: &mut dyn Write, stderr: &mut d
             return EXIT_USAGE;
         }
     }
-    let cards = match cards_for(suite) {
-        Ok(cards) => cards,
-        Err(message) => {
-            let _ = writeln!(stderr, "h-agent eval: {} cards: {message}", suite.name);
-            return EXIT_FAILURE;
-        }
-    };
-    if list {
-        if task.is_some() {
-            let _ = writeln!(
-                stderr,
-                "h-agent eval: --{} --list cannot be combined with --task",
-                suite.flag
-            );
-            return EXIT_USAGE;
-        }
-        return render_list(&cards, suite, json, stdout, stderr);
-    }
-    let selected = match select(cards, task, suite, stderr) {
+    let selected = match prepare_for_run(suite, json, list, task, stdout, stderr) {
         Ok(selected) => selected,
         Err(code) => return code,
     };

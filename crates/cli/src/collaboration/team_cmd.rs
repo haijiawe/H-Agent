@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::flags::FlagParser;
 use crate::one_line;
 
 const EXIT_OK: i32 = 0;
@@ -135,78 +136,48 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        // Positionals belong to the dispatch arm (`h-agent team run <slug>`); reading
-        // them as flags made every concrete invocation a usage error.
-        if !arg.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        let name = arg.trim_start_matches('-');
-        let (name, inline) = match name.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (name.to_string(), None),
-        };
-        let mut take = |index: &mut usize| -> std::result::Result<String, i32> {
-            match inline.clone() {
-                Some(value) => Ok(value),
-                None => {
-                    *index += 1;
-                    match args.get(*index) {
-                        Some(value) => Ok(value.clone()),
-                        None => {
-                            let _ = writeln!(stderr, "h-agent team: --{name} needs a value");
-                            Err(EXIT_USAGE)
-                        }
-                    }
-                }
-            }
-        };
-        match name.as_str() {
-            "json" if inline.is_none() => opt.json = true,
-            "resume" if inline.is_none() => opt.resume = true,
-            "pull" if inline.is_none() => opt.pull = true,
-            "data-dir" => opt.data_dir = take(&mut i)?,
-            "root" => opt.roots.push(take(&mut i)?),
-            "model" => opt.model = take(&mut i)?,
-            "board" => opt.board = take(&mut i)?,
-            "cancel-file" => opt.cancel_file = take(&mut i)?,
-            "tools" => opt.tools = take(&mut i)?,
+    let mut parser = FlagParser::new(args, "h-agent team", stderr);
+    while let Some(flag) = parser.next_flag()? {
+        match flag.name.as_str() {
+            "json" if flag.inline.is_none() => opt.json = true,
+            "resume" if flag.inline.is_none() => opt.resume = true,
+            "pull" if flag.inline.is_none() => opt.pull = true,
+            "data-dir" => opt.data_dir = parser.value(&flag)?,
+            "root" => opt.roots.push(parser.value(&flag)?),
+            "model" => opt.model = parser.value(&flag)?,
+            "board" => opt.board = parser.value(&flag)?,
+            "cancel-file" => opt.cancel_file = parser.value(&flag)?,
+            "tools" => opt.tools = parser.value(&flag)?,
             "lease-ms" => {
-                let raw = take(&mut i)?;
+                let raw = parser.value(&flag)?;
                 match raw.parse::<u64>() {
                     Ok(value) if value > 0 => opt.lease_ms = Some(value),
                     _ => {
-                        let _ = writeln!(
-                            stderr,
+                        parser.error(&format!(
                             "h-agent team: --lease-ms wants a positive number, got {raw:?}"
-                        );
+                        ));
                         return Err(EXIT_USAGE);
                     }
                 }
             }
             "max-parallel" => {
-                let raw = take(&mut i)?;
+                let raw = parser.value(&flag)?;
                 match raw.parse::<usize>() {
                     Ok(value) if value > 0 => opt.max_parallel = value,
                     _ => {
-                        let _ = writeln!(
-                            stderr,
+                        parser.error(&format!(
                             "h-agent team: --max-parallel wants a positive number, got {raw:?}"
-                        );
+                        ));
                         return Err(EXIT_USAGE);
                     }
                 }
             }
             "" => {}
             other => {
-                let _ = writeln!(stderr, "h-agent team: unknown flag --{other}");
+                parser.unknown(other);
                 return Err(EXIT_USAGE);
             }
         }
-        i += 1;
     }
     Ok(opt)
 }
@@ -352,19 +323,7 @@ fn list(
     if json {
         let entries: Vec<serde_json::Value> = teams
             .iter()
-            .map(|team| {
-                serde_json::json!({
-                    "slug": team.slug,
-                    "name": team.name,
-                    "description": team.description,
-                    "coordinator": team.coordinator,
-                    "members": team.members.iter().map(|member| serde_json::json!({
-                        "expert": member.expert,
-                        "duty": member.duty,
-                    })).collect::<Vec<_>>(),
-                    "path": team.path.to_string_lossy(),
-                })
-            })
+            .map(|team| crate::teamjson::entry(team))
             .collect();
         return crate::write_json(
             stdout,

@@ -69,6 +69,8 @@ pub mod expertcmd;
 pub mod subagentcmd;
 #[path = "collaboration/team_cmd.rs"]
 pub mod teamcmd;
+#[path = "collaboration/team_json.rs"]
+pub(crate) mod teamjson;
 
 // market: plugins, skills, markets and MCP servers
 #[path = "shared/capabilities_epoch.rs"]

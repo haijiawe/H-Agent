@@ -1,10 +1,11 @@
-//! Shared token walker for the three subcommand parsers.
+//! Shared token walker for the CLI subcommand parsers.
 //!
-//! `expert`, `market`, and `plugin` each grew the same loop: skip positionals,
-//! split `--name=value`, borrow the next token for `--name value`, and report
-//! a missing value with the subcommand's own prefix. The flag sets differ, but
-//! the token rules must not. Keeping them here means a fix to `=` handling or
-//! a missing-value message cannot land in one command and miss the other two.
+//! `expert`, `market`, `plugin`, `subagent`, `mcp`, `skill` and `team` each need
+//! the same rules: collect bare words as positionals, split `--name=value`,
+//! borrow the next token for `--name value`, and report a missing value with
+//! the subcommand's own prefix. The flag sets differ, but the token rules must
+//! not. Keeping them here means a fix to `=` handling or a missing-value
+//! message cannot land in one command and miss the others.
 
 use std::io::Write;
 
@@ -18,6 +19,7 @@ pub(crate) struct Flag {
 pub(crate) struct FlagParser<'a> {
     args: &'a [String],
     next: usize,
+    positionals: Vec<String>,
     command: &'static str,
     stderr: &'a mut dyn Write,
 }
@@ -31,19 +33,21 @@ impl<'a> FlagParser<'a> {
         Self {
             args,
             next: 0,
+            positionals: Vec::new(),
             command,
             stderr,
         }
     }
 
-    /// Return the next flag, skipping bare words. The parser has already
-    /// advanced past the flag token; [`value`](Self::value) consumes its
-    /// argument when no `=` was present.
+    /// Return the next flag, collecting bare words as positionals. The parser
+    /// has already advanced past the flag token; [`value`](Self::value)
+    /// consumes its argument when no `=` was present.
     pub(crate) fn next_flag(&mut self) -> std::result::Result<Option<Flag>, i32> {
         while self.next < self.args.len() {
             let arg = &self.args[self.next];
             self.next += 1;
             if !arg.starts_with('-') {
+                self.positionals.push(arg.clone());
                 continue;
             }
             let name = arg.trim_start_matches('-');
@@ -74,6 +78,11 @@ impl<'a> FlagParser<'a> {
                 Err(EXIT_USAGE)
             }
         }
+    }
+
+    /// Bare words collected while walking flags, in argument order.
+    pub(crate) fn positionals(&self) -> &[String] {
+        &self.positionals
     }
 
     /// Report a flag this subcommand does not know. The caller still owns the
@@ -149,6 +158,7 @@ mod tests {
         assert_eq!(root.name, "root");
         assert_eq!(parser.value(&root).expect("inline root"), "/one");
         assert!(parser.next_flag().expect("end").is_none());
+        assert_eq!(parser.positionals(), ["show", "tail"]);
     }
 
     #[test]

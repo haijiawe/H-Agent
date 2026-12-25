@@ -149,19 +149,7 @@ fn list(
             .collect();
         let team_entries: Vec<serde_json::Value> = teams
             .iter()
-            .map(|team| {
-                serde_json::json!({
-                    "slug": team.slug,
-                    "name": team.name,
-                    "description": team.description,
-                    "coordinator": team.coordinator,
-                    "members": team.members.iter().map(|member| serde_json::json!({
-                        "expert": member.expert,
-                        "duty": member.duty,
-                    })).collect::<Vec<_>>(),
-                    "path": team.path.to_string_lossy(),
-                })
-            })
+            .map(|team| crate::teamjson::entry(team))
             .collect();
         return crate::write_json(
             stdout,

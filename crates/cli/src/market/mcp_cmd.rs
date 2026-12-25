@@ -17,6 +17,7 @@ use h_agent_config::MCPServerConfig;
 use serde_json::{json, Value};
 
 use crate::configio::{config_path, patch_root};
+use crate::flags::FlagParser;
 
 use h_agent_server::control_route::{
     McpEntry, McpOAuthStatus, McpProbeReply, McpReport, McpTool, McpUpdateRequest, MutationReply,
@@ -125,60 +126,37 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if !arg.starts_with('-') {
-            opt.positionals.push(arg.clone());
-            i += 1;
-            continue;
-        }
-        let name = arg.trim_start_matches('-');
-        let (name, inline) = match name.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (name.to_string(), None),
-        };
-        let mut take = |index: &mut usize| -> std::result::Result<String, i32> {
-            match inline.clone() {
-                Some(value) => Ok(value),
-                None => {
-                    *index += 1;
-                    match args.get(*index) {
-                        Some(value) => Ok(value.clone()),
-                        None => {
-                            let _ = writeln!(stderr, "h-agent mcp: --{name} needs a value");
-                            Err(EXIT_USAGE)
-                        }
-                    }
-                }
-            }
-        };
-        match name.as_str() {
-            "json" if inline.is_none() => opt.json = true,
-            "name" => opt.name = take(&mut i)?,
-            "new-name" => opt.new_name = take(&mut i)?,
-            "command" => opt.commands.push(take(&mut i)?),
-            "arg" => opt.args.push(take(&mut i)?),
-            "url" => opt.url = take(&mut i)?,
-            "transport" => opt.transport = take(&mut i)?,
-            "env" => opt.env.push(take(&mut i)?),
-            "header" => opt.headers.push(take(&mut i)?),
-            "from" => opt.from.push(take(&mut i)?),
-            "dry-run" if inline.is_none() => opt.dry_run = true,
+    let mut parser = FlagParser::new(args, "h-agent mcp", stderr);
+    while let Some(flag) = parser.next_flag()? {
+        match flag.name.as_str() {
+            "json" if flag.inline.is_none() => opt.json = true,
+            "name" => opt.name = parser.value(&flag)?,
+            "new-name" => opt.new_name = parser.value(&flag)?,
+            "command" => opt.commands.push(parser.value(&flag)?),
+            "arg" => opt.args.push(parser.value(&flag)?),
+            "url" => opt.url = parser.value(&flag)?,
+            "transport" => opt.transport = parser.value(&flag)?,
+            "env" => opt.env.push(parser.value(&flag)?),
+            "header" => opt.headers.push(parser.value(&flag)?),
+            "from" => opt.from.push(parser.value(&flag)?),
+            "dry-run" if flag.inline.is_none() => opt.dry_run = true,
             "timeout-ms" => {
-                let value = take(&mut i)?;
-                opt.timeout_ms = value.parse().map_err(|_| {
-                    let _ = writeln!(stderr, "h-agent mcp: --timeout-ms needs a number");
-                    EXIT_USAGE
-                })?;
+                let value = parser.value(&flag)?;
+                opt.timeout_ms = match value.parse() {
+                    Ok(number) => number,
+                    Err(_) => {
+                        parser.error("h-agent mcp: --timeout-ms needs a number");
+                        return Err(EXIT_USAGE);
+                    }
+                };
             }
             other => {
-                let _ = writeln!(stderr, "h-agent mcp: unknown flag --{other}");
+                parser.unknown(other);
                 return Err(EXIT_USAGE);
             }
         }
-        i += 1;
     }
+    opt.positionals = parser.positionals().to_vec();
     Ok(opt)
 }
 

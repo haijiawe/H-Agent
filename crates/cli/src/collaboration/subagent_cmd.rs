@@ -11,6 +11,8 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
+use crate::flags::FlagParser;
+
 const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
 const EXIT_USAGE: i32 = 2;
@@ -156,56 +158,29 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        // A bare word is a positional (the command, or a child id), never a flag.
-        if !arg.starts_with('-') {
-            opt.positionals.push(arg.clone());
-            i += 1;
-            continue;
-        }
-        let name = arg.trim_start_matches('-');
-        let (name, inline) = match name.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (name.to_string(), None),
-        };
-        let mut take = |index: &mut usize| -> std::result::Result<String, i32> {
-            match inline.clone() {
-                Some(value) => Ok(value),
-                None => {
-                    *index += 1;
-                    match args.get(*index) {
-                        Some(value) => Ok(value.clone()),
-                        None => {
-                            let _ = writeln!(stderr, "h-agent subagent: --{name} needs a value");
-                            Err(EXIT_USAGE)
-                        }
-                    }
-                }
-            }
-        };
-        match name.as_str() {
+    let mut parser = FlagParser::new(args, "h-agent subagent", stderr);
+    while let Some(flag) = parser.next_flag()? {
+        match flag.name.as_str() {
             "json" => opt.json = true,
-            "data-dir" => opt.data_dir = take(&mut i)?,
-            "session" => opt.session = take(&mut i)?,
-            "text" => opt.text = take(&mut i)?,
-            "model" => opt.model = take(&mut i)?,
-            "as" => opt.actor = take(&mut i)?,
-            "child" => opt.child = take(&mut i)?,
-            "name" => opt.name = take(&mut i)?,
-            "mode" => opt.mode = take(&mut i)?,
+            "data-dir" => opt.data_dir = parser.value(&flag)?,
+            "session" => opt.session = parser.value(&flag)?,
+            "text" => opt.text = parser.value(&flag)?,
+            "model" => opt.model = parser.value(&flag)?,
+            "as" => opt.actor = parser.value(&flag)?,
+            "child" => opt.child = parser.value(&flag)?,
+            "name" => opt.name = parser.value(&flag)?,
+            "mode" => opt.mode = parser.value(&flag)?,
             "receipt" => opt.receipt = true,
-            "tools" => opt.tools = take(&mut i)?,
-            "workspace" => opt.workspace = take(&mut i)?,
-            "brief" => opt.brief = take(&mut i)?,
+            "tools" => opt.tools = parser.value(&flag)?,
+            "workspace" => opt.workspace = parser.value(&flag)?,
+            "brief" => opt.brief = parser.value(&flag)?,
             other => {
-                let _ = writeln!(stderr, "h-agent subagent: unknown flag --{other}");
+                parser.unknown(other);
                 return Err(EXIT_USAGE);
             }
         }
-        i += 1;
     }
+    opt.positionals = parser.positionals().to_vec();
     Ok(opt)
 }
 

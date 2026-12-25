@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use h_agent_skill::{Set as SkillSet, Skill};
 
+use crate::flags::FlagParser;
 use crate::one_line;
 
 use h_agent_server::control_route::{
@@ -146,50 +147,21 @@ fn diagnostics(set: &SkillSet, stderr: &mut dyn Write) {
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
     let mut opt = Options::default();
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        // Positionals belong to the dispatch arm: `h-agent skill show <name>` passes
-        // a bare word, and reading it as a flag produced "unknown flag --<name>"
-        // for the most ordinary invocation.
-        if !arg.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        let name = arg.trim_start_matches('-');
-        let (name, inline) = match name.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (name.to_string(), None),
-        };
-        let mut take = |index: &mut usize| -> std::result::Result<String, i32> {
-            match inline.clone() {
-                Some(value) => Ok(value),
-                None => {
-                    *index += 1;
-                    match args.get(*index) {
-                        Some(value) => Ok(value.clone()),
-                        None => {
-                            let _ = writeln!(stderr, "h-agent skill: --{name} needs a value");
-                            Err(EXIT_USAGE)
-                        }
-                    }
-                }
-            }
-        };
-        match name.as_str() {
-            "json" if inline.is_none() => opt.json = true,
-            "data-dir" => opt.data_dir = take(&mut i)?,
-            "root" => opt.roots.push(take(&mut i)?),
-            "from" => opt.from = take(&mut i)?,
-            "as" => opt.rename = take(&mut i)?,
-            "force" if inline.is_none() => opt.force = true,
+    let mut parser = FlagParser::new(args, "h-agent skill", stderr);
+    while let Some(flag) = parser.next_flag()? {
+        match flag.name.as_str() {
+            "json" if flag.inline.is_none() => opt.json = true,
+            "data-dir" => opt.data_dir = parser.value(&flag)?,
+            "root" => opt.roots.push(parser.value(&flag)?),
+            "from" => opt.from = parser.value(&flag)?,
+            "as" => opt.rename = parser.value(&flag)?,
+            "force" if flag.inline.is_none() => opt.force = true,
             "" => {}
             other => {
-                let _ = writeln!(stderr, "h-agent skill: unknown flag --{other}");
+                parser.unknown(other);
                 return Err(EXIT_USAGE);
             }
         }
-        i += 1;
     }
     Ok(opt)
 }

@@ -112,6 +112,37 @@ pub(super) fn select(
     Ok(cards.into_iter().filter(|card| card.id == wanted).collect())
 }
 
+/// Load the suite's cards, handle `--list`, and apply `--task`. `Err(code)` is
+/// the exit code to return; a successful `--list` returns `Err(EXIT_OK)`.
+pub(super) fn prepare_for_run(
+    suite: &Suite,
+    json: bool,
+    list: bool,
+    task: Option<&str>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<Vec<TaskCard>, i32> {
+    let cards = match cards_for(suite) {
+        Ok(cards) => cards,
+        Err(message) => {
+            let _ = writeln!(stderr, "h-agent eval: {} cards: {message}", suite.name);
+            return Err(EXIT_FAILURE);
+        }
+    };
+    if list {
+        if task.is_some() {
+            let _ = writeln!(
+                stderr,
+                "h-agent eval: --{} --list cannot be combined with --task",
+                suite.flag
+            );
+            return Err(EXIT_USAGE);
+        }
+        return Err(render_list(&cards, suite, json, stdout, stderr));
+    }
+    select(cards, task, suite, stderr)
+}
+
 pub(super) fn render_list(
     cards: &[TaskCard],
     suite: &Suite,
