@@ -125,22 +125,12 @@ fn prepare_evolve(options: EvolveOptions, stderr: &mut dyn Write) -> Result<Evol
     };
     let commit = git_text(&repo, &["rev-parse", "HEAD"]).unwrap_or_default();
     let target = repair_eval_target(&repo);
-    let ledger = resolve_ledger(
+    let (ledger, ledger_entries) = load_ledger(
         options.no_ledger,
         options.ledger.as_ref(),
         "h-agent self",
         stderr,
     )?;
-    let ledger_entries = match &ledger {
-        Some(path) => match read_ledger(path) {
-            Ok(entries) => entries,
-            Err(message) => {
-                let _ = writeln!(stderr, "h-agent self: ledger: {message}");
-                return Err(EXIT_FAILURE);
-            }
-        },
-        None => Vec::new(),
-    };
     Ok(EvolvePrep {
         model,
         run_root: absolute(run_root),

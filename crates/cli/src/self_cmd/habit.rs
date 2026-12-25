@@ -337,24 +337,14 @@ pub(super) fn habit_evolve(args: &[String], stdout: &mut dyn Write, stderr: &mut
     };
     let repo_key = repo.display().to_string();
     let baseline_key = format!("habit/v{}:{friction_id}", crate::habit::METRIC_VERSION);
-    let ledger = match resolve_ledger(
+    let (ledger, ledger_entries) = match load_ledger(
         options.no_ledger,
         options.ledger.as_ref(),
         "h-agent self habit --evolve",
         stderr,
     ) {
-        Ok(ledger) => ledger,
+        Ok(loaded) => loaded,
         Err(code) => return code,
-    };
-    let ledger_entries = match &ledger {
-        Some(path) => match read_ledger(path) {
-            Ok(entries) => entries,
-            Err(message) => {
-                let _ = writeln!(stderr, "h-agent self habit --evolve: ledger: {message}");
-                return EXIT_FAILURE;
-            }
-        },
-        None => Vec::new(),
     };
 
     let mut repair_args = vec![

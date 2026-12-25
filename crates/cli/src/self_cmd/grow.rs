@@ -84,22 +84,12 @@ impl GrowCtx {
         let worktree = run_root.join("worktree");
         let branch = format!("agent-grow-{run_id}");
         let session = format!("s_grow_{}", run_id.replace([':', '+'], "-"));
-        let ledger = resolve_ledger(
+        let (ledger, ledger_entries) = load_ledger(
             options.no_ledger,
             options.ledger.as_ref(),
             "h-agent self",
             stderr,
         )?;
-        let ledger_entries = match &ledger {
-            Some(path) => match read_ledger(path) {
-                Ok(entries) => entries,
-                Err(message) => {
-                    let _ = writeln!(stderr, "h-agent self: ledger: {message}");
-                    return Err(EXIT_FAILURE);
-                }
-            },
-            None => Vec::new(),
-        };
         Ok(Self {
             options,
             model,
@@ -615,20 +605,7 @@ fn render_grow(
     stderr: &mut dyn Write,
 ) -> i32 {
     if json {
-        return match serde_json::to_string_pretty(report) {
-            Ok(text) => {
-                let _ = writeln!(stdout, "{text}");
-                if report.ok {
-                    EXIT_OK
-                } else {
-                    EXIT_FAILURE
-                }
-            }
-            Err(err) => {
-                let _ = writeln!(stderr, "h-agent self: json: {err}");
-                EXIT_FAILURE
-            }
-        };
+        return render_json_report(report, report.ok, stdout, stderr);
     }
     let _ = writeln!(
         stdout,

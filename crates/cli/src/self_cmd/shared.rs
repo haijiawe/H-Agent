@@ -42,6 +42,49 @@ pub(super) fn resolve_ledger(
     Ok(Some(absolute(path)))
 }
 
+/// Resolve the ledger path and read its existing entries, reporting failures
+/// under `label` so each self subcommand keeps its own prefix.
+pub(super) fn load_ledger(
+    no_ledger: bool,
+    ledger: Option<&PathBuf>,
+    label: &str,
+    stderr: &mut dyn Write,
+) -> Result<(Option<PathBuf>, Vec<EvolveLedgerEntry>), i32> {
+    let Some(path) = resolve_ledger(no_ledger, ledger, label, stderr)? else {
+        return Ok((None, Vec::new()));
+    };
+    match read_ledger(&path) {
+        Ok(entries) => Ok((Some(path), entries)),
+        Err(message) => {
+            let _ = writeln!(stderr, "{label}: ledger: {message}");
+            Err(EXIT_FAILURE)
+        }
+    }
+}
+
+/// Render a self-command report as pretty JSON, returning the exit code.
+pub(super) fn render_json_report<T: serde::Serialize>(
+    report: &T,
+    ok: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match serde_json::to_string_pretty(report) {
+        Ok(text) => {
+            let _ = writeln!(stdout, "{text}");
+            if ok {
+                EXIT_OK
+            } else {
+                EXIT_FAILURE
+            }
+        }
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent self: json: {err}");
+            EXIT_FAILURE
+        }
+    }
+}
+
 pub(super) fn cycle_repair_args(
     brief: &Path,
     task: &str,

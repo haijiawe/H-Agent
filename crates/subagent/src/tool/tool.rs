@@ -325,27 +325,7 @@ impl Tool for DelegateTool {
             },
         };
 
-        let ctx = crate::runner::CallContext {
-            cancel: Cancel::default(),
-            parent_session_id: String::new(),
-            workspace: if call.workspace.is_empty() {
-                self.runner.options().workspace.clone()
-            } else {
-                call.workspace.clone()
-            },
-            tool_filter: args
-                .tools
-                .clone()
-                .map(|allow| crate::tools::filter(crate::tools::resolve_tool_names(&allow))),
-            persona: if args.persona.trim().is_empty() {
-                None
-            } else {
-                Some(args.persona.trim().to_string())
-            },
-            isolate: args.isolate,
-            inherit,
-            steering: None,
-        };
+        let ctx = self.fresh_context(&args, &call, Cancel::default(), inherit);
 
         // A background delegation returns before the child has said anything.
         // Its result arrives later as a `next-turn` message on the parent log,
@@ -439,27 +419,7 @@ impl Tool for DelegateTool {
             return cancelled_result("");
         }
 
-        let ctx = crate::runner::CallContext {
-            cancel: cancel.clone(),
-            parent_session_id: String::new(),
-            workspace: if call.workspace.is_empty() {
-                self.runner.options().workspace.clone()
-            } else {
-                call.workspace.clone()
-            },
-            tool_filter: args
-                .tools
-                .clone()
-                .map(|allow| crate::tools::filter(crate::tools::resolve_tool_names(&allow))),
-            persona: if args.persona.trim().is_empty() {
-                None
-            } else {
-                Some(args.persona.trim().to_string())
-            },
-            isolate: args.isolate,
-            inherit,
-            steering: None,
-        };
+        let ctx = self.fresh_context(&args, &call, cancel.clone(), inherit);
 
         let mode = if args.continuable {
             crate::descriptor::Mode::Continuable
@@ -494,6 +454,38 @@ impl Tool for DelegateTool {
         drop(release);
         drop(unregister);
         result(out, None, schema.is_some())
+    }
+}
+
+impl DelegateTool {
+    fn fresh_context(
+        &self,
+        args: &DelegateArgs,
+        call: &Call,
+        cancel: Cancel,
+        inherit: crate::descriptor::Inherit,
+    ) -> crate::runner::CallContext {
+        crate::runner::CallContext {
+            cancel,
+            parent_session_id: String::new(),
+            workspace: if call.workspace.is_empty() {
+                self.runner.options().workspace.clone()
+            } else {
+                call.workspace.clone()
+            },
+            tool_filter: args
+                .tools
+                .clone()
+                .map(|allow| crate::tools::filter(crate::tools::resolve_tool_names(&allow))),
+            persona: if args.persona.trim().is_empty() {
+                None
+            } else {
+                Some(args.persona.trim().to_string())
+            },
+            isolate: args.isolate,
+            inherit,
+            steering: None,
+        }
     }
 }
 

@@ -247,20 +247,7 @@ pub(super) fn render(
     stderr: &mut dyn Write,
 ) -> i32 {
     if json {
-        return match serde_json::to_string_pretty(report) {
-            Ok(text) => {
-                let _ = writeln!(stdout, "{text}");
-                if report.ok {
-                    EXIT_OK
-                } else {
-                    EXIT_FAILURE
-                }
-            }
-            Err(err) => {
-                let _ = writeln!(stderr, "h-agent self: json: {err}");
-                EXIT_FAILURE
-            }
-        };
+        return render_json_report(report, report.ok, stdout, stderr);
     }
     let _ = writeln!(
         stdout,

@@ -42,24 +42,14 @@ pub(super) fn codify(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn W
     let worktree = run_root.join("worktree");
     let branch = format!("agent-codify-{run_id}");
     let session = format!("s_skill_{}", run_id.replace([':', '+'], "-"));
-    let ledger = match resolve_ledger(
+    let (ledger, ledger_entries) = match load_ledger(
         options.no_ledger,
         options.ledger.as_ref(),
         "h-agent self",
         stderr,
     ) {
-        Ok(ledger) => ledger,
+        Ok(loaded) => loaded,
         Err(code) => return code,
-    };
-    let ledger_entries = match &ledger {
-        Some(path) => match read_ledger(path) {
-            Ok(entries) => entries,
-            Err(message) => {
-                let _ = writeln!(stderr, "h-agent self: ledger: {message}");
-                return EXIT_FAILURE;
-            }
-        },
-        None => Vec::new(),
     };
     let mut report = CodifyReport {
         ok: false,
@@ -312,20 +302,7 @@ fn render_codify(
     stderr: &mut dyn Write,
 ) -> i32 {
     if json {
-        return match serde_json::to_string_pretty(report) {
-            Ok(text) => {
-                let _ = writeln!(stdout, "{text}");
-                if report.ok {
-                    EXIT_OK
-                } else {
-                    EXIT_FAILURE
-                }
-            }
-            Err(err) => {
-                let _ = writeln!(stderr, "h-agent self: json: {err}");
-                EXIT_FAILURE
-            }
-        };
+        return render_json_report(report, report.ok, stdout, stderr);
     }
     let _ = writeln!(
         stdout,
