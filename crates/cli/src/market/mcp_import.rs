@@ -676,28 +676,46 @@ fn read_codex(text: &str) -> std::result::Result<Vec<Found>, String> {
     Ok(found)
 }
 
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_basic = false;
-    let mut in_literal = false;
-    let mut escaped = false;
-    for (index, ch) in line.char_indices() {
-        if in_basic {
-            if escaped {
-                escaped = false;
+#[derive(Default)]
+struct TomlQuoteState {
+    in_basic: bool,
+    in_literal: bool,
+    escaped: bool,
+}
+
+impl TomlQuoteState {
+    /// Advance over `ch` and report whether it was outside a quoted string.
+    fn step(&mut self, ch: char) -> bool {
+        if self.in_basic {
+            if self.escaped {
+                self.escaped = false;
             } else if ch == '\\' {
-                escaped = true;
+                self.escaped = true;
             } else if ch == '"' {
-                in_basic = false;
+                self.in_basic = false;
             }
-        } else if in_literal {
+            false
+        } else if self.in_literal {
             if ch == '\'' {
-                in_literal = false;
+                self.in_literal = false;
             }
+            false
         } else if ch == '"' {
-            in_basic = true;
+            self.in_basic = true;
+            false
         } else if ch == '\'' {
-            in_literal = true;
-        } else if ch == '#' {
+            self.in_literal = true;
+            false
+        } else {
+            true
+        }
+    }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut state = TomlQuoteState::default();
+    for (index, ch) in line.char_indices() {
+        if state.step(ch) && ch == '#' {
             return &line[..index];
         }
     }
@@ -705,27 +723,9 @@ fn strip_toml_comment(line: &str) -> &str {
 }
 
 fn split_assignment(line: &str) -> Option<(String, &str)> {
-    let mut in_basic = false;
-    let mut in_literal = false;
-    let mut escaped = false;
+    let mut state = TomlQuoteState::default();
     for (index, ch) in line.char_indices() {
-        if in_basic {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_basic = false;
-            }
-        } else if in_literal {
-            if ch == '\'' {
-                in_literal = false;
-            }
-        } else if ch == '"' {
-            in_basic = true;
-        } else if ch == '\'' {
-            in_literal = true;
-        } else if ch == '=' {
+        if state.step(ch) && ch == '=' {
             let key = line[..index]
                 .trim()
                 .trim_matches('"')
@@ -791,33 +791,17 @@ fn split_toml_key(header: &str) -> std::result::Result<Vec<String>, String> {
 
 fn bracket_balance(value: &str) -> std::result::Result<i32, String> {
     let mut depth = 0i32;
-    let mut in_basic = false;
-    let mut in_literal = false;
-    let mut escaped = false;
+    let mut state = TomlQuoteState::default();
     for ch in value.chars() {
-        if in_basic {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_basic = false;
+        if state.step(ch) {
+            match ch {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                _ => {}
             }
-        } else if in_literal {
-            if ch == '\'' {
-                in_literal = false;
-            }
-        } else if ch == '"' {
-            in_basic = true;
-        } else if ch == '\'' {
-            in_literal = true;
-        } else if ch == '[' {
-            depth += 1;
-        } else if ch == ']' {
-            depth -= 1;
         }
     }
-    if in_basic || in_literal {
+    if state.in_basic || state.in_literal {
         return Err("unclosed string in array".to_string());
     }
     Ok(depth)

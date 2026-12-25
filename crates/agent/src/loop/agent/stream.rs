@@ -48,11 +48,11 @@ impl Agent {
                                 attempt,
                                 "cancelled",
                                 &e,
-                                AttemptAccounting {
-                                    usage: attempt_usage,
-                                    duration_ms: (self.opt.clock)() - attempt_started,
-                                    first_token_ms: *first_token_ms,
-                                },
+                                self.attempt_accounting(
+                                    attempt_usage,
+                                    attempt_started,
+                                    *first_token_ms,
+                                ),
                                 &[],
                             );
                         }
@@ -75,11 +75,11 @@ impl Agent {
                             attempt,
                             "retry",
                             &e,
-                            AttemptAccounting {
-                                usage: attempt_usage,
-                                duration_ms: (self.opt.clock)() - attempt_started,
-                                first_token_ms: *first_token_ms,
-                            },
+                            self.attempt_accounting(
+                                attempt_usage,
+                                attempt_started,
+                                *first_token_ms,
+                            ),
                             &[],
                         );
                         self.wait_retry(&e, attempt);
@@ -93,11 +93,11 @@ impl Agent {
                                 attempt,
                                 "retry",
                                 &e,
-                                AttemptAccounting {
-                                    usage: attempt_usage,
-                                    duration_ms: (self.opt.clock)() - attempt_started,
-                                    first_token_ms: *first_token_ms,
-                                },
+                                self.attempt_accounting(
+                                    attempt_usage,
+                                    attempt_started,
+                                    *first_token_ms,
+                                ),
                                 &[],
                             );
                             self.wait_retry(&e, attempt);
@@ -109,11 +109,11 @@ impl Agent {
                                 attempt,
                                 "error",
                                 &e,
-                                AttemptAccounting {
-                                    usage: attempt_usage,
-                                    duration_ms: (self.opt.clock)() - attempt_started,
-                                    first_token_ms: *first_token_ms,
-                                },
+                                self.attempt_accounting(
+                                    attempt_usage,
+                                    attempt_started,
+                                    *first_token_ms,
+                                ),
                                 &[],
                             );
                             self.record_error_from(&hook_err);
@@ -131,11 +131,7 @@ impl Agent {
                         attempt,
                         "error",
                         &e,
-                        AttemptAccounting {
-                            usage: attempt_usage,
-                            duration_ms: (self.opt.clock)() - attempt_started,
-                            first_token_ms: *first_token_ms,
-                        },
+                        self.attempt_accounting(attempt_usage, attempt_started, *first_token_ms),
                         &[],
                     );
                     self.record_error_from(&e);
@@ -171,11 +167,7 @@ impl Agent {
                         attempt,
                         "cancelled",
                         &err,
-                        AttemptAccounting {
-                            usage: attempt_usage,
-                            duration_ms: (self.opt.clock)() - attempt_started,
-                            first_token_ms: *first_token_ms,
-                        },
+                        self.attempt_accounting(attempt_usage, attempt_started, *first_token_ms),
                         &consumed.stream,
                     );
                 }
@@ -201,11 +193,7 @@ impl Agent {
                         attempt,
                         "retry",
                         &e,
-                        AttemptAccounting {
-                            usage: attempt_usage,
-                            duration_ms: (self.opt.clock)() - attempt_started,
-                            first_token_ms: *first_token_ms,
-                        },
+                        self.attempt_accounting(attempt_usage, attempt_started, *first_token_ms),
                         &consumed.stream,
                     );
                     self.wait_retry(&e, attempt);
@@ -220,11 +208,11 @@ impl Agent {
                                 attempt,
                                 "retry",
                                 &e,
-                                AttemptAccounting {
-                                    usage: attempt_usage,
-                                    duration_ms: (self.opt.clock)() - attempt_started,
-                                    first_token_ms: *first_token_ms,
-                                },
+                                self.attempt_accounting(
+                                    attempt_usage,
+                                    attempt_started,
+                                    *first_token_ms,
+                                ),
                                 &consumed.stream,
                             );
                             self.wait_retry(&e, attempt);
@@ -236,11 +224,11 @@ impl Agent {
                                 attempt,
                                 "error",
                                 &e,
-                                AttemptAccounting {
-                                    usage: attempt_usage,
-                                    duration_ms: (self.opt.clock)() - attempt_started,
-                                    first_token_ms: *first_token_ms,
-                                },
+                                self.attempt_accounting(
+                                    attempt_usage,
+                                    attempt_started,
+                                    *first_token_ms,
+                                ),
                                 &consumed.stream,
                             );
                             self.record_error_from(&hook_err);
@@ -260,11 +248,7 @@ impl Agent {
                     attempt,
                     "error",
                     &e,
-                    AttemptAccounting {
-                        usage: attempt_usage,
-                        duration_ms: (self.opt.clock)() - attempt_started,
-                        first_token_ms: *first_token_ms,
-                    },
+                    self.attempt_accounting(attempt_usage, attempt_started, *first_token_ms),
                     &consumed.stream,
                 );
                 self.record_error_from(&e);
@@ -285,11 +269,7 @@ impl Agent {
                         attempt,
                         "error",
                         &e,
-                        AttemptAccounting {
-                            usage: attempt_usage,
-                            duration_ms: (self.opt.clock)() - attempt_started,
-                            first_token_ms: *first_token_ms,
-                        },
+                        self.attempt_accounting(attempt_usage, attempt_started, *first_token_ms),
                         &consumed.stream,
                     );
                     self.record_error_from(&e);
@@ -334,6 +314,19 @@ impl Agent {
     /// `outcome` is `retry` (the loop will try again) or `error` (it will not).
     /// The successful attempt writes no row of this type: it is the single
     /// `assistant/message` the step records.
+    fn attempt_accounting(
+        &self,
+        usage: Usage,
+        attempt_started: i64,
+        first_token_ms: Option<i64>,
+    ) -> AttemptAccounting {
+        AttemptAccounting {
+            usage,
+            duration_ms: (self.opt.clock)() - attempt_started,
+            first_token_ms,
+        }
+    }
+
     pub(super) fn record_attempt(
         &self,
         attempt: usize,
