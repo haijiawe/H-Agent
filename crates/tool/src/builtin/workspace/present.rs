@@ -289,52 +289,97 @@ impl Tool for PresentTool {
             };
         }
 
-        let mut text = String::new();
-        text.push_str(&format!("presented: {displayed}\n"));
-        if !description.is_empty() {
-            text.push_str(&format!("description: {description}\n"));
-        }
-        text.push_str(&format!("size: {} ({size} bytes)\n", human_size(size)));
-        text.push_str(&format!(
-            "registered: one JSON line appended to {:?}; the operator can open the file itself, and nothing was copied or read into the conversation\n",
-            shown(&manifest)
-        ));
-        if size == 0 {
-            text.push_str(
-                "[note] the file is empty (0 bytes); it was registered anyway, but an empty report, image or document usually means the step that wrote it failed — check the file before telling the user it is ready\n",
-            );
-        }
-        if fell_back {
-            text.push_str(&format!(
-                "[note] no data directory is configured, so the manifest fell back to {:?}; an interface that watches the configured data directory will not see this entry\n",
-                shown(&manifest)
-            ));
-        }
-        if description_cut {
-            text.push_str(&format!(
-                "[note] description was longer than {MAX_DESCRIPTION_CHARS} characters and was truncated in the manifest\n"
-            ));
-        }
+        finish_presented(
+            claim,
+            self.limits,
+            Presented {
+                displayed: &displayed,
+                size,
+                description: &description,
+                description_cut,
+                manifest: &manifest,
+                fell_back,
+                remote: None,
+            },
+        )
+    }
+}
 
-        let (output, truncated) = truncate(&text, effective_limits(self.limits));
-        let mut result = Result::ok(output)
-            .with_meta("path", json!(displayed))
-            .with_meta("size", json!(size))
-            .with_meta("manifest", json!(shown(&manifest)));
-        result.truncated = truncated;
-        if fell_back {
-            result = result.with_meta("fallbackToWorkspace", json!(true));
-        }
-        if size == 0 {
-            result = result.with_meta("empty", json!(true));
-        }
-        if !description.is_empty() {
-            result = result.with_meta("description", json!(description));
-        }
-        match claim {
-            Some(claim) => finish_present(claim, result),
-            None => result,
-        }
+struct Presented<'a> {
+    displayed: &'a str,
+    size: u64,
+    description: &'a str,
+    description_cut: bool,
+    manifest: &'a Path,
+    fell_back: bool,
+    remote: Option<(String, String)>,
+}
+
+fn finish_presented(claim: Option<Claim>, limits: Limits, presented: Presented<'_>) -> Result {
+    let Presented {
+        displayed,
+        size,
+        description,
+        description_cut,
+        manifest,
+        fell_back,
+        remote,
+    } = presented;
+    let mut text = String::new();
+    text.push_str(&format!("presented: {displayed}\n"));
+    if !description.is_empty() {
+        text.push_str(&format!("description: {description}\n"));
+    }
+    text.push_str(&format!("size: {} ({size} bytes)\n", human_size(size)));
+    let subject = if remote.is_some() {
+        "the remote file itself"
+    } else {
+        "the file itself"
+    };
+    text.push_str(&format!(
+        "registered: one JSON line appended to {:?}; the operator can open {subject}, and nothing was copied or read into the conversation\n",
+        shown(manifest)
+    ));
+    if size == 0 {
+        text.push_str(
+            "[note] the file is empty (0 bytes); it was registered anyway, but an empty report, image or document usually means the step that wrote it failed — check the file before telling the user it is ready\n",
+        );
+    }
+    if fell_back {
+        text.push_str(&format!(
+            "[note] no data directory is configured, so the manifest fell back to {:?}; an interface that watches the configured data directory will not see this entry\n",
+            shown(manifest)
+        ));
+    }
+    if description_cut {
+        text.push_str(&format!(
+            "[note] description was longer than {MAX_DESCRIPTION_CHARS} characters and was truncated in the manifest\n"
+        ));
+    }
+
+    let (output, truncated) = truncate(&text, effective_limits(limits));
+    let mut result = Result::ok(output)
+        .with_meta("path", json!(displayed))
+        .with_meta("size", json!(size))
+        .with_meta("manifest", json!(shown(manifest)));
+    if let Some((target, workspace)) = remote {
+        result = result
+            .with_meta("remoteTarget", json!(target))
+            .with_meta("remoteWorkspace", json!(workspace));
+    }
+    result.truncated = truncated;
+    if fell_back {
+        result = result.with_meta("fallbackToWorkspace", json!(true));
+    }
+    if size == 0 {
+        result = result.with_meta("empty", json!(true));
+    }
+    if !description.is_empty() {
+        result = result.with_meta("description", json!(description));
+    }
+    match claim {
+        Some(claim) => finish_present(claim, result),
+        None => result,
     }
 }
 
@@ -588,54 +633,22 @@ impl Tool for RemotePresentTool {
             };
         }
 
-        let mut text = String::new();
-        text.push_str(&format!("presented: {displayed}\n"));
-        if !description.is_empty() {
-            text.push_str(&format!("description: {description}\n"));
-        }
-        text.push_str(&format!("size: {} ({size} bytes)\n", human_size(size)));
-        text.push_str(&format!(
-            "registered: one JSON line appended to {:?}; the operator can open the remote file itself, and nothing was copied or read into the conversation\n",
-            shown(&manifest)
-        ));
-        if size == 0 {
-            text.push_str(
-                "[note] the file is empty (0 bytes); it was registered anyway, but an empty report, image or document usually means the step that wrote it failed — check the file before telling the user it is ready\n",
-            );
-        }
-        if fell_back {
-            text.push_str(&format!(
-                "[note] no data directory is configured, so the manifest fell back to {:?}; an interface that watches the configured data directory will not see this entry\n",
-                shown(&manifest)
-            ));
-        }
-        if description_cut {
-            text.push_str(&format!(
-                "[note] description was longer than {MAX_DESCRIPTION_CHARS} characters and was truncated in the manifest\n"
-            ));
-        }
-
-        let (output, truncated) = truncate(&text, effective_limits(self.limits));
-        let mut result = Result::ok(output)
-            .with_meta("path", json!(displayed))
-            .with_meta("size", json!(size))
-            .with_meta("manifest", json!(shown(&manifest)))
-            .with_meta("remoteTarget", json!(self.fs.target()))
-            .with_meta("remoteWorkspace", json!(self.fs.workspace()));
-        result.truncated = truncated;
-        if fell_back {
-            result = result.with_meta("fallbackToWorkspace", json!(true));
-        }
-        if size == 0 {
-            result = result.with_meta("empty", json!(true));
-        }
-        if !description.is_empty() {
-            result = result.with_meta("description", json!(description));
-        }
-        match claim {
-            Some(claim) => finish_present(claim, result),
-            None => result,
-        }
+        finish_presented(
+            claim,
+            self.limits,
+            Presented {
+                displayed: &displayed,
+                size,
+                description: &description,
+                description_cut,
+                manifest: &manifest,
+                fell_back,
+                remote: Some((
+                    self.fs.target().to_string(),
+                    self.fs.workspace().to_string(),
+                )),
+            },
+        )
     }
 }
 

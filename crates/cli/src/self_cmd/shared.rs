@@ -520,7 +520,9 @@ pub(super) fn next_card_id(worktree: &Path) -> Result<(String, usize), String> {
     }
 }
 
-pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: &str) -> String {
+/// Locate the golden evaluation card named by `from` and return its displayed
+/// path (or a placeholder when missing) plus its raw JSON text.
+fn golden_source_card(worktree: &Path, from: &str) -> (String, String) {
     let wanted = from.trim().to_ascii_uppercase();
     let dir = worktree.join("tests").join("golden").join("general");
     let mut source_path = None;
@@ -545,6 +547,11 @@ pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: 
     let source_path = source_path
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| format!("tests/golden/general/<{wanted}>"));
+    (source_path, source_text)
+}
+
+pub(super) fn grow_prompt(worktree: &Path, from: &str, new_id: &str, card_name: &str) -> String {
+    let (source_path, source_text) = golden_source_card(worktree, from);
     let target = format!("tests/golden/general/{card_name}");
     format!(
         "You are adding exactly one evaluation card to the H repository at {}.\n\
@@ -750,30 +757,7 @@ pub(super) fn run_self_repair_child(
 }
 
 pub(super) fn codify_prompt(worktree: &Path, from: &str, name: &str) -> String {
-    let wanted = from.trim().to_ascii_uppercase();
-    let dir = worktree.join("tests").join("golden").join("general");
-    let mut source_path = None;
-    let mut source_text = String::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
-            }
-            if let Ok(text) = fs::read_to_string(&path) {
-                if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                    if value.get("id").and_then(Value::as_str) == Some(wanted.as_str()) {
-                        source_path = Some(path);
-                        source_text = text;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    let source_path = source_path
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|| format!("tests/golden/general/<{wanted}>"));
+    let (source_path, source_text) = golden_source_card(worktree, from);
     format!(
         "You are turning one H evaluation card into a reusable skill at {}.\n\
          \n\

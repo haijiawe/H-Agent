@@ -906,27 +906,7 @@ where
             Ok(value) => value,
             Err(_) => continue,
         };
-        match value.get("v").and_then(serde_json::Value::as_u64) {
-            Some(v) if v == FORMAT_VERSION as u64 => {}
-            Some(v) => {
-                return Err(Error::new(
-                    ErrorKind::UnsupportedVersion,
-                    format!(
-                        "store: unsupported event version v{v} in {}; this build reads v{FORMAT_VERSION}",
-                        path.display()
-                    ),
-                ))
-            }
-            None => {
-                return Err(Error::new(
-                    ErrorKind::UnsupportedVersion,
-                    format!(
-                        "store: record without a version in {}; this build reads v{FORMAT_VERSION}",
-                        path.display()
-                    ),
-                ))
-            }
-        }
+        validate_record_version(&value, Some(path))?;
         visit(value)?;
     }
     Ok(())
@@ -1032,31 +1012,13 @@ impl Tail {
             // A syntactically broken line is skipped: it was never a complete
             // record, and the next full scan will truncate it as a torn tail.
             // A *version* mismatch is different and must refuse the whole file
-            // (see the `v` match below): skipping a newer record would silently
+            // (see `validate_record_version` below): skipping a newer record would silently
             // change what this build believes the session did.
             let value: serde_json::Value = match serde_json::from_str(line.trim()) {
                 Ok(value) => value,
                 Err(_) => continue,
             };
-            match value.get("v").and_then(serde_json::Value::as_u64) {
-                Some(v) if v == FORMAT_VERSION as u64 => {}
-                Some(v) => {
-                    return Err(Error::new(
-                        ErrorKind::UnsupportedVersion,
-                        format!(
-                        "store: unsupported event version v{v}; this build reads v{FORMAT_VERSION}"
-                    ),
-                    ))
-                }
-                None => {
-                    return Err(Error::new(
-                        ErrorKind::UnsupportedVersion,
-                        format!(
-                            "store: record without a version; this build reads v{FORMAT_VERSION}"
-                        ),
-                    ))
-                }
-            }
+            validate_record_version(&value, None)?;
             values.push(value);
         }
         Ok((values, position))
@@ -1168,32 +1130,36 @@ fn scan_tail(path: &Path) -> Result<Option<(u64, u64)>> {
 /// The envelope checks every scan has always made, on one line. `Ok(None)`
 /// means "the valid prefix ends before this line"; an unsupported version is
 /// an error, because it must be refused before anything is truncated.
+/// Refuse a record whose envelope version this build does not read. `path` is
+/// named in the error when the caller has one; tail scans report the offset
+/// only.
+fn validate_record_version(value: &serde_json::Value, path: Option<&Path>) -> Result<()> {
+    let location = path
+        .map(|path| format!(" in {}", path.display()))
+        .unwrap_or_default();
+    match value.get("v").and_then(serde_json::Value::as_u64) {
+        Some(v) if v == FORMAT_VERSION as u64 => Ok(()),
+        Some(v) => Err(Error::new(
+            ErrorKind::UnsupportedVersion,
+            format!(
+                "store: unsupported event version v{v}{location}; this build reads v{FORMAT_VERSION}"
+            ),
+        )),
+        None => Err(Error::new(
+            ErrorKind::UnsupportedVersion,
+            format!(
+                "store: record without a version{location}; this build reads v{FORMAT_VERSION}"
+            ),
+        )),
+    }
+}
+
 fn scan_line(path: &Path, text: &str) -> Result<Option<u64>> {
     let tree: serde_json::Value = match serde_json::from_str(text) {
         Ok(tree) => tree,
         Err(_) => return Ok(None),
     };
-    match tree.get("v").and_then(serde_json::Value::as_u64) {
-        Some(v) if v == FORMAT_VERSION as u64 => {}
-        Some(v) => {
-            return Err(Error::new(
-                ErrorKind::UnsupportedVersion,
-                format!(
-                "store: unsupported event version v{v} in {}; this build reads v{FORMAT_VERSION}",
-                path.display()
-            ),
-            ))
-        }
-        None => {
-            return Err(Error::new(
-                ErrorKind::UnsupportedVersion,
-                format!(
-                    "store: record without a version in {}; this build reads v{FORMAT_VERSION}",
-                    path.display()
-                ),
-            ))
-        }
-    }
+    validate_record_version(&tree, Some(path))?;
 
     // Cheap envelope check: enough to know whether this line is a committed
     // event before trusting its seq. Payload members are deliberately not
