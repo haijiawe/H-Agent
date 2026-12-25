@@ -1,3 +1,7 @@
+//! `h-agent self habit`：阅读最近的会话日志，提出可复用改进，`--evolve` 时选择一个摩擦点在隔离 worktree 中修复。
+//!
+//! 参数解析、报告结构（`HabitEvolveReport`）和可选 `--apply` 都在这里；共享的
+//! 仓库/校验辅助函数来自 `repair`，习惯计数来自 `review`。
 use super::repair::*;
 use super::review::habit_count;
 use super::*;

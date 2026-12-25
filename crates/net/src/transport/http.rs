@@ -135,15 +135,31 @@ pub struct Body<R: Read> {
     inner: R,
     mode: BodyMode,
     closed: Arc<AtomicBool>,
+    abort_message: &'static str,
     finished: bool,
 }
 
 impl<R: Read> Body<R> {
+    /// Wrap a reader with the body framing and cancel flag. A cancelled read
+    /// reports [`ERR_ABORTED`].
     pub fn new(inner: R, mode: BodyMode, closed: Arc<AtomicBool>) -> Self {
+        Self::with_abort_message(inner, mode, closed, ERR_ABORTED)
+    }
+
+    /// Like [`Body::new`], but with the caller's own message for a cancelled
+    /// read. The provider uses this to keep its `llm` error vocabulary while
+    /// sharing the framing implementation.
+    pub fn with_abort_message(
+        inner: R,
+        mode: BodyMode,
+        closed: Arc<AtomicBool>,
+        abort_message: &'static str,
+    ) -> Self {
         Self {
             inner,
             mode,
             closed,
+            abort_message,
             finished: false,
         }
     }
@@ -162,7 +178,7 @@ impl<R: Read> Body<R> {
                     if self.closed.load(Ordering::Acquire) {
                         return Err(io::Error::new(
                             io::ErrorKind::ConnectionAborted,
-                            ERR_ABORTED,
+                            self.abort_message,
                         ));
                     }
                     continue;

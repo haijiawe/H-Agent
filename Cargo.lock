@@ -395,6 +395,7 @@ name = "h-agent-llm"
 version = "1.0.1"
 dependencies = [
  "h-agent-core",
+ "h-agent-net",
  "rustls",
  "rustls-pki-types",
  "serde",

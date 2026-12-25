@@ -1,3 +1,7 @@
+//! `self history` 与习惯审查相关的读数逻辑。
+//!
+//! 读取账本/会话历史，输出人类可读或 JSON 结果，并提供 `habit_count` 供
+//! `habit.rs` 复用；不直接修改仓库或配置。
 use super::repair::*;
 use super::*;
 

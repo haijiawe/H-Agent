@@ -1,3 +1,6 @@
+//! `h-agent-bench` 命令行入口：解析参数、跑十二项基准、写入基线与 gate 比较。
+//!
+//! 输出格式与退出码由 `args`/`gate` 决定；只有 `-strict` 会把回归变成非零退出。
 use std::path::Path;
 use std::process::exit;
 

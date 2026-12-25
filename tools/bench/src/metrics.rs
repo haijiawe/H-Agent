@@ -767,6 +767,9 @@ mod tests {
         assert_eq!(store.last_seq(), 5);
         let events = read_all_count(&path);
         assert_eq!(events, 5);
+        // The sidecar lock file stays open until the last Store for this path
+        // drops; on Windows removing the directory before that fails.
+        drop(store);
         fs::remove_dir_all(dir).unwrap();
     }
 

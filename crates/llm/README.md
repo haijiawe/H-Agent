@@ -3,7 +3,7 @@ dir: crates/llm
 layer: L2
 role: provider contract and SSE clients for OpenAI-compatible, Anthropic Messages, Gemini and Responses APIs
 public: [Provider, Stream, Request, Message, ToolSpec, Delta, Usage, Aggregator, ProviderError, Client, Options, Api, OpenAiStream, Canceller, CacheMode, CacheScope, CachePolicy, policy_for, host_key, tools_fingerprint, GatedProvider, prefix_group_key, GATE_WAIT]
-may_import: [h-agent-core]
+may_import: [h-agent-core, h-agent-net]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -12,7 +12,7 @@ gate: cargo run -q -p archcheck --offline
 
 ## 做什么
 
-模型适配层：一个产出 delta 的 `Provider` trait，以及四个共用同一套 TCP/TLS、HTTP 分帧、取消与 SSE 读取的线格式实现：OpenAI 兼容 `/chat/completions`（`H_AGENT_PROVIDER` 未设时的默认）、Anthropic Messages `/messages`（`H_AGENT_PROVIDER=anthropic`）、Gemini `models/{model}:streamGenerateContent?alt=sse`（`H_AGENT_PROVIDER=gemini`）与 OpenAI Responses `/responses`（`H_AGENT_PROVIDER=responses`）。provider 在调用线程上用阻塞 socket——没有 async 运行时。明文 `http://` 走 `std::net::TcpStream`；`https://` 走工作区的 rustls 栈，配固定的 `webpki-roots` CA 包。
+模型适配层：一个产出 delta 的 `Provider` trait，以及四个共用同一套 TCP/TLS、HTTP 分帧、取消与 SSE 读取的线格式实现：OpenAI 兼容 `/chat/completions`（`H_AGENT_PROVIDER` 未设时的默认）、Anthropic Messages `/messages`（`H_AGENT_PROVIDER=anthropic`）、Gemini `models/{model}:streamGenerateContent?alt=sse`（`H_AGENT_PROVIDER=gemini`）与 OpenAI Responses `/responses`（`H_AGENT_PROVIDER=responses`）。provider 在调用线程上用阻塞 socket——没有 async 运行时。明文 `http://` 走 `std::net::TcpStream`；`https://` 走工作区的 rustls 栈，配固定的 `webpki-roots` CA 包。响应体分帧（`Content-Length`、chunked、取消标志）复用 `h-agent-net` 的 `Body`/`BodyMode`，并保留 provider 自己的关闭文案。
 
 Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool result 合并成一条 user 消息，并解码 `message_start`/`content_block_delta`/`message_delta`/`message_stop`；tool_use 的 `input_json_delta` 仍走同一个 `Aggregator`。Gemini 适配器用 `contents`/`systemInstruction`/`functionDeclarations`，assistant 是 `model` role，工具结果是 user 的 `functionResponse`，终止看 `finishReason`。Responses 适配器把消息、`function_call` 与 `function_call_output` 编成 `input` items，解码 `response.output_text.delta`、`response.output_item.added`、`response.function_call_arguments.delta`，终止看 `response.completed`/`failed`/`incomplete`。四条线路写出的日志字段完全一样。
 

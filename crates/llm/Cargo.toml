@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 h-agent-core = { path = "../core" }
+h-agent-net = { path = "../net" }
 serde.workspace = true
 serde_json.workspace = true
 rustls.workspace = true

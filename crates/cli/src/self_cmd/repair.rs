@@ -1,3 +1,7 @@
+//! `self repair` 子命令与 self_cmd 共用的仓库/简报辅助函数。
+//!
+//! 解析 brief、定位主仓库、要求工作区干净、运行校验命令等 helper 放在这里，
+//! 供 `habit`、`review`、`grow` 等模块复用；本文件只处理 self 命令，不接入常规代理循环。
 use super::*;
 
 pub(super) fn repair(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {

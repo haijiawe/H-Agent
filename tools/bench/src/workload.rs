@@ -1,3 +1,7 @@
+//! `agent_loop_tools` 与 `team_dispatch_four` 两项基准的脚本化负载。
+//!
+//! 每个阶段使用全新的日志目录与 runner，只计循环本身的投影、调度与追加成本；
+//! 不依赖真实模型或网络。
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

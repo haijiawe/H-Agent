@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use h_agent_core::{Error, ErrorKind, Result};
+use h_agent_net::{Body, BodyMode};
 use rustls_pki_types::{pem::PemObject, CertificateDer, ServerName};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -737,7 +738,7 @@ impl Client {
         Ok(Connected {
             status,
             retry_after,
-            body: HttpBody::new(reader, mode, closed),
+            body: Body::with_abort_message(reader, mode, closed, ERR_CLOSED),
             shutdown,
         })
     }
@@ -871,7 +872,7 @@ impl Write for ConnectionStream {
 struct Connected {
     status: u16,
     retry_after: Duration,
-    body: HttpBody<BufReader<ConnectionStream>>,
+    body: Body<BufReader<ConnectionStream>>,
     shutdown: Option<TcpStream>,
 }
 
@@ -999,7 +1000,7 @@ enum Terminal {
 
 /// A blocking OpenAI-compatible response stream.
 pub struct OpenAiStream {
-    reader: SseReader<HttpBody<BufReader<ConnectionStream>>>,
+    reader: SseReader<Body<BufReader<ConnectionStream>>>,
     canceller: Canceller,
     api: Api,
     gemini_tool_index: usize,
@@ -1150,171 +1151,6 @@ impl Stream for OpenAiStream {
 
     fn close(&mut self) {
         self.canceller.close();
-    }
-}
-
-/// How the response body is delimited.
-#[derive(Clone, Copy)]
-pub(crate) enum BodyMode {
-    Chunked { remaining: usize, need_crlf: bool },
-    Length(usize),
-    UntilEof,
-}
-
-/// A `Read` adapter that honours the response framing and cancellation flag.
-///
-/// This is transport machinery, not part of the provider boundary: keeping it
-/// crate-private lets `lib.rs` re-export `Client` without also publishing a
-/// constructor that takes the private `BodyMode`.
-pub(crate) struct HttpBody<R: Read> {
-    inner: R,
-    mode: BodyMode,
-    closed: Arc<AtomicBool>,
-    finished: bool,
-}
-
-impl<R: Read> HttpBody<R> {
-    pub(crate) fn new(inner: R, mode: BodyMode, closed: Arc<AtomicBool>) -> Self {
-        Self {
-            inner,
-            mode,
-            closed,
-            finished: false,
-        }
-    }
-
-    fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match self.inner.read(buf) {
-                Ok(n) => return Ok(n),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                    ) =>
-                {
-                    if self.closed.load(Ordering::Acquire) {
-                        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, ERR_CLOSED));
-                    }
-                    continue;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-    }
-
-    fn read_line_raw(&mut self) -> io::Result<String> {
-        let mut line = Vec::new();
-        let mut byte = [0u8; 1];
-        loop {
-            let read = self.read_some(&mut byte)?;
-            if read == 0 {
-                break;
-            }
-            if byte[0] == b'\n' {
-                break;
-            }
-            line.push(byte[0]);
-        }
-        let end = usize::from(line.last() == Some(&b'\r'));
-        line.truncate(line.len().saturating_sub(end));
-        Ok(String::from_utf8_lossy(&line).into_owned())
-    }
-
-    fn read_exact_two(&mut self) -> io::Result<[u8; 2]> {
-        let mut bytes = [0u8; 2];
-        let mut filled = 0;
-        while filled < 2 {
-            let n = self.read_some(&mut bytes[filled..])?;
-            if n == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "chunked body truncated",
-                ));
-            }
-            filled += n;
-        }
-        Ok(bytes)
-    }
-}
-
-impl<R: Read> Read for HttpBody<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() || self.finished {
-            return Ok(0);
-        }
-        match self.mode {
-            BodyMode::Length(mut remaining) => {
-                if remaining == 0 {
-                    self.finished = true;
-                    return Ok(0);
-                }
-                let take = remaining.min(buf.len());
-                let got = self.read_some(&mut buf[..take])?;
-                remaining -= got;
-                self.mode = BodyMode::Length(remaining);
-                if got == 0 || remaining == 0 {
-                    self.finished = true;
-                }
-                Ok(got)
-            }
-            BodyMode::UntilEof => {
-                let got = self.read_some(buf)?;
-                if got == 0 {
-                    self.finished = true;
-                }
-                Ok(got)
-            }
-            BodyMode::Chunked {
-                mut remaining,
-                mut need_crlf,
-            } => {
-                if need_crlf {
-                    self.read_exact_two()?;
-                    need_crlf = false;
-                }
-                if remaining == 0 {
-                    let line = self.read_line_raw()?;
-                    let size_text = line.split(';').next().unwrap_or("").trim();
-                    let size = usize::from_str_radix(size_text, 16).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "bad chunk size")
-                    })?;
-                    if size == 0 {
-                        loop {
-                            let trailer = self.read_line_raw()?;
-                            if trailer.is_empty() {
-                                break;
-                            }
-                        }
-                        self.mode = BodyMode::Chunked {
-                            remaining: 0,
-                            need_crlf,
-                        };
-                        self.finished = true;
-                        return Ok(0);
-                    }
-                    remaining = size;
-                }
-                let take = remaining.min(buf.len());
-                let got = self.read_some(&mut buf[..take])?;
-                if got == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "chunked body truncated",
-                    ));
-                }
-                remaining -= got;
-                if remaining == 0 {
-                    need_crlf = true;
-                }
-                self.mode = BodyMode::Chunked {
-                    remaining,
-                    need_crlf,
-                };
-                Ok(got)
-            }
-        }
     }
 }
 
