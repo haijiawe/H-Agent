@@ -51,6 +51,11 @@ pub struct Loaded {
 ///
 /// Only interpreter and OS essentials: enough for `node`/`python`/`exec` to
 /// start and find their own installation, never API keys or cloud credentials.
+/// Floor for the `initialize` handshake, independent of the per-call budget:
+/// a cold Node start on a loaded Windows machine can take longer than 10 s,
+/// while tool calls still use `Host::timeout`.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
 const INTERPRETER_ENV_ALLOWLIST: &[&str] = &[
     "PATH",
     "PATHEXT",
@@ -409,7 +414,12 @@ impl Host {
             });
         }
         let id = self.next_id();
-        let reply = connection.call(id, "initialize", Some(params), self.timeout);
+        let reply = connection.call(
+            id,
+            "initialize",
+            Some(params),
+            self.timeout.max(STARTUP_TIMEOUT),
+        );
         let result = match reply {
             Ok(result) => result,
             Err(error) => {
