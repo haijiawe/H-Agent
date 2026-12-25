@@ -338,6 +338,151 @@ impl Agent {
         }
     }
 
+    /// Write one tool call's result rows to the log and build the history
+    /// message the model sees next. Returns the message, any media parts, and
+    /// text entries a tool asked to place in the next-step inbox.
+    fn record_tool_result(
+        &self,
+        turn: u32,
+        step: u32,
+        call: &ToolCall,
+        res: ToolResult,
+        advisory: Option<String>,
+        cancelled: &mut bool,
+    ) -> Result<(Message, Vec<ContentPart>, Vec<String>)> {
+        // One question, two answers. The tool says whether its output can
+        // carry an outsider's instruction, and the executor stamps that onto
+        // the result, so the tool next to the code that reads is the source.
+        // The name list stays as the fallback for a tool that cannot say —
+        // an implementation that predates the method, or a name this crate
+        // only ever sees as a string.
+        let untrusted = res
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("untrusted"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || crate::untrusted::is_untrusted(&call.name);
+        let mut m = Map::new();
+        m.insert("callId".into(), json!(call.id));
+        m.insert("tool".into(), json!(call.name));
+        m.insert("ok".into(), json!(!res.is_error));
+        m.insert("output".into(), json!(res.output));
+        if res.is_error && !res.code.is_empty() {
+            m.insert("code".into(), json!(res.code));
+        }
+        if res.truncated {
+            m.insert("truncated".into(), json!(true));
+        }
+        if let Some(meta) = &res.meta {
+            if meta.as_object().map(|o| !o.is_empty()).unwrap_or(true) {
+                m.insert("meta".into(), meta.clone());
+            }
+        }
+        // Mark the log row so a cold replay can rebuild the same trust
+        // boundary. Without this the live copy was wrapped and the history
+        // rebuilt after a restart was not, which made the boundary depend on
+        // whether the process had restarted.
+        if untrusted {
+            let meta = m.entry("meta").or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(meta) = meta {
+                meta.insert("untrusted".into(), Value::Bool(true));
+            }
+        }
+        // A script's inner calls get their own pairs, and they are written
+        // before the result that carries them: the calls happened first, and
+        // a reader that follows `parent` reaches the script's own row last.
+        // The tool ran them; only the loop may write them down.
+        if let Some(meta) = &res.meta {
+            for (called, done) in script_rows(meta.get(SCRIPT_CALLS_META)) {
+                self.emit(turn, step, (EventType::TOOL_CALL, called))?;
+                self.emit(turn, step, (EventType::TOOL_RESULT, done))?;
+            }
+            // The agents a script started are written before the script's own
+            // result, for the same reason: they happened first, and a reader
+            // following `parent` reaches the call that started them last.
+            for row in agent_rows(meta.get(SCRIPT_AGENTS_META), &call.id) {
+                self.emit(turn, step, (EventType::WORKFLOW_AGENT, row))?;
+            }
+            if let Some(row) = run_row(meta.get(SCRIPT_RUN_META), &call.id) {
+                self.emit(turn, step, (EventType::WORKFLOW_RUN, row))?;
+            }
+        }
+        self.emit(turn, step, (EventType::TOOL_RESULT, Value::Object(m)))?;
+        // A tool may ask the loop to write a record it is not allowed to
+        // write itself. `compress` is the only such tool today: it knows the
+        // range and the summary, and the loop knows how to append.
+        if let Some(meta) = &res.meta {
+            if let Some(block) = meta
+                .get(CONTEXT_BLOCK_META)
+                .filter(|value| value.is_object())
+            {
+                self.emit(turn, step, (EventType::CONTEXT_COMPRESSED, block.clone()))?;
+            }
+            if let Some(row) = meta
+                .get(SUBAGENT_CATALOG_META)
+                .filter(|value| value.is_object())
+            {
+                self.emit(turn, step, (EventType::SUBAGENT_CATALOG, row.clone()))?;
+            }
+            if let Some(row) = meta.get(PROGRESS_META) {
+                for row in progress_rows(row) {
+                    self.emit(turn, step, (EventType::PROGRESS_UPDATE, row))?;
+                }
+            }
+        }
+        if res.code == CODE_CANCELLED {
+            // The tool itself reported cancellation. Keep walking the batch:
+            // the remaining results are already in hand, and returning here
+            // used to leave them out of the log. `cancelled` is raised so the
+            // turn still ends as cancelled once every record is written.
+            *cancelled = true;
+        }
+        // Providers reject an empty tool message, so substitute a marker.
+        let output = if res.output.is_empty() {
+            if res.is_error && !res.code.is_empty() {
+                format!("the tool failed with code {}", res.code)
+            } else {
+                "(no output)".to_string()
+            }
+        } else {
+            res.output
+        };
+        // The log keeps what the tool produced; the model copy also carries
+        // the advisory when this is the 3rd/5th/8th identical call. It was
+        // decided before the call ran, because the guard counts requests, not
+        // results. The next turn rebuilds history from the log and re-derives
+        // the same text.
+        let output = match advisory {
+            Some(note) => format!("{output}\n\n{note}"),
+            None => output,
+        };
+        let output = if untrusted {
+            crate::untrusted::wrap(&call.name, output)
+        } else {
+            output
+        };
+        let message = Message::tool_result(&call.id, output);
+        let parts = res.parts;
+        let mut additional = Vec::new();
+        if let Some(meta) = &res.meta {
+            if let Some(rows) = meta.get("additionalContexts").and_then(Value::as_array) {
+                for row in rows {
+                    if let Some(text) = row
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| row.get("text").and_then(Value::as_str).map(str::to_string))
+                    {
+                        if !text.trim().is_empty() {
+                            additional.push(text);
+                        }
+                    }
+                }
+            }
+        }
+        Ok((message, parts, additional))
+    }
+
     pub(super) fn run_tools(
         &self,
         turn: u32,
@@ -630,137 +775,17 @@ impl Agent {
                     }
                 }
             };
-            // One question, two answers. The tool says whether its output can
-            // carry an outsider's instruction, and the executor stamps that onto
-            // the result, so the tool next to the code that reads is the source.
-            // The name list stays as the fallback for a tool that cannot say —
-            // an implementation that predates the method, or a name this crate
-            // only ever sees as a string.
-            let untrusted = res
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.get("untrusted"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || crate::untrusted::is_untrusted(&call.name);
-            let mut m = Map::new();
-            m.insert("callId".into(), json!(call.id));
-            m.insert("tool".into(), json!(call.name));
-            m.insert("ok".into(), json!(!res.is_error));
-            m.insert("output".into(), json!(res.output));
-            if res.is_error && !res.code.is_empty() {
-                m.insert("code".into(), json!(res.code));
-            }
-            if res.truncated {
-                m.insert("truncated".into(), json!(true));
-            }
-            if let Some(meta) = &res.meta {
-                if meta.as_object().map(|o| !o.is_empty()).unwrap_or(true) {
-                    m.insert("meta".into(), meta.clone());
-                }
-            }
-            // Mark the log row so a cold replay can rebuild the same trust
-            // boundary. Without this the live copy was wrapped and the history
-            // rebuilt after a restart was not, which made the boundary depend on
-            // whether the process had restarted.
-            if untrusted {
-                let meta = m.entry("meta").or_insert_with(|| Value::Object(Map::new()));
-                if let Value::Object(meta) = meta {
-                    meta.insert("untrusted".into(), Value::Bool(true));
-                }
-            }
-            // A script's inner calls get their own pairs, and they are written
-            // before the result that carries them: the calls happened first, and
-            // a reader that follows `parent` reaches the script's own row last.
-            // The tool ran them; only the loop may write them down.
-            if let Some(meta) = &res.meta {
-                for (called, done) in script_rows(meta.get(SCRIPT_CALLS_META)) {
-                    self.emit(turn, step, (EventType::TOOL_CALL, called))?;
-                    self.emit(turn, step, (EventType::TOOL_RESULT, done))?;
-                }
-                // The agents a script started are written before the script's own
-                // result, for the same reason: they happened first, and a reader
-                // following `parent` reaches the call that started them last.
-                for row in agent_rows(meta.get(SCRIPT_AGENTS_META), &call.id) {
-                    self.emit(turn, step, (EventType::WORKFLOW_AGENT, row))?;
-                }
-                if let Some(row) = run_row(meta.get(SCRIPT_RUN_META), &call.id) {
-                    self.emit(turn, step, (EventType::WORKFLOW_RUN, row))?;
-                }
-            }
-            self.emit(turn, step, (EventType::TOOL_RESULT, Value::Object(m)))?;
-            // A tool may ask the loop to write a record it is not allowed to
-            // write itself. `compress` is the only such tool today: it knows the
-            // range and the summary, and the loop knows how to append.
-            if let Some(meta) = &res.meta {
-                if let Some(block) = meta
-                    .get(CONTEXT_BLOCK_META)
-                    .filter(|value| value.is_object())
-                {
-                    self.emit(turn, step, (EventType::CONTEXT_COMPRESSED, block.clone()))?;
-                }
-                if let Some(row) = meta
-                    .get(SUBAGENT_CATALOG_META)
-                    .filter(|value| value.is_object())
-                {
-                    self.emit(turn, step, (EventType::SUBAGENT_CATALOG, row.clone()))?;
-                }
-                if let Some(row) = meta.get(PROGRESS_META) {
-                    for row in progress_rows(row) {
-                        self.emit(turn, step, (EventType::PROGRESS_UPDATE, row))?;
-                    }
-                }
-            }
-            if res.code == CODE_CANCELLED {
-                // The tool itself reported cancellation. Keep walking the batch:
-                // the remaining results are already in hand, and returning here
-                // used to leave them out of the log. `cancelled` is raised so the
-                // turn still ends as cancelled once every record is written.
-                cancelled = true;
-            }
-            // Providers reject an empty tool message, so substitute a marker.
-            let output = if res.output.is_empty() {
-                if res.is_error && !res.code.is_empty() {
-                    format!("the tool failed with code {}", res.code)
-                } else {
-                    "(no output)".to_string()
-                }
-            } else {
-                res.output
-            };
-            // The log keeps what the tool produced; the model copy also carries
-            // the advisory when this is the 3rd/5th/8th identical call. It was
-            // decided before the call ran, because the guard counts requests, not
-            // results. The next turn rebuilds history from the log and re-derives
-            // the same text.
-            let output = match advisories[index].take() {
-                Some(note) => format!("{output}\n\n{note}"),
-                None => output,
-            };
-            let output = if untrusted {
-                crate::untrusted::wrap(&call.name, output)
-            } else {
-                output
-            };
-            msgs.push(Message::tool_result(&call.id, output));
-            if !res.parts.is_empty() {
-                parts.extend(res.parts);
-            }
-            if let Some(meta) = &res.meta {
-                if let Some(rows) = meta.get("additionalContexts").and_then(Value::as_array) {
-                    for row in rows {
-                        if let Some(text) = row
-                            .as_str()
-                            .map(str::to_string)
-                            .or_else(|| row.get("text").and_then(Value::as_str).map(str::to_string))
-                        {
-                            if !text.trim().is_empty() {
-                                additional.push(text);
-                            }
-                        }
-                    }
-                }
-            }
+            let (message, call_parts, call_additional) = self.record_tool_result(
+                turn,
+                step,
+                call,
+                res,
+                advisories[index].take(),
+                &mut cancelled,
+            )?;
+            msgs.push(message);
+            parts.extend(call_parts);
+            additional.extend(call_additional);
         }
         history.extend(msgs);
         // Tool-supplied extra context joins the next-step queue before any

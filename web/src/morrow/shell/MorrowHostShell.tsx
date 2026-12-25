@@ -1753,6 +1753,87 @@ export function MorrowHostShell({
   const titlebarModel = workspaceLabel === '' || model.workspace === workspaceLabel
     ? model
     : { ...model, workspace: workspaceLabel };
+  // The board layout and the workbench layout mount the same conversation and
+  // composer; each adds its own surround (deliveries/dock vs plan strip/dock).
+  const conversationCore = (
+    <>
+      <MorrowConversation
+        model={model}
+        onOpenFile={(target) => openFile(target.path, target.line)}
+        onOpenChanges={openChanges}
+        turnChanges={model.turnChanges ?? []}
+        {...(onFeedback === undefined ? {} : { onFeedback })}
+        {...(onFork === undefined ? {} : {
+          onBranch: (atSeq: number) => onFork(atSeq).then(() => true, () => false),
+        })}
+      />
+      {actionError !== null ? (
+        <div className="mo-host-action-error" data-testid="host-action-error">
+          <ErrorBanner
+            detail={actionError}
+            action={
+              onDismissActionError === undefined
+                ? undefined
+                : { label: ui('close'), onClick: onDismissActionError }
+            }
+          />
+        </div>
+      ) : null}
+      {commandNotice === '' ? null : (
+        <div className="mo-host-command-notice" role="status">
+          <span>{commandNotice}</span>
+          <button
+            type="button"
+            className="mo-host-command-notice-close"
+            aria-label={ui('close')}
+            onClick={() => { setCommandNotice(''); }}
+          >×</button>
+        </div>
+      )}
+      {retryPrompt !== null ? (
+        <div className="mo-host-retry" data-testid="host-retry-turn">
+          <RetryTurnBanner
+            target={retryPrompt.target}
+            busy={retryPrompt.busy}
+            onContinue={retryPrompt.onContinue}
+            onRetry={retryPrompt.onRetry}
+            onAbandon={retryPrompt.onAbandon}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+  const composer = (
+    <MorrowComposer
+      value={draft}
+      onChange={setDraft}
+      onSend={onSend}
+      onSendRich={onSendRich}
+      onQueueMessage={onQueueMessage}
+      inboxApi={inboxApi}
+      inboxSessionId={inboxSessionId}
+      inboxSeq={inboxSeq}
+      onSteer={onSteer}
+      onLoadModels={modelOptions}
+      onSelectModel={onSelectModel}
+      effort={effort}
+      effortSupported={effortSupported}
+      onSelectEffort={onSelectEffort}
+      onStop={onStop}
+      disabled={model.composer.disabled}
+      running={model.composer.running}
+      model={model.composer.model}
+      mode={model.composer.mode}
+      permission={model.composer.permission}
+      permissionValue={model.composer.permissionValue}
+      permissionOptions={model.composer.permissionOptions}
+      onSelectPermission={onSelectPermission}
+      onSearchPaths={searchWorkspacePaths}
+      mentionSessions={model.sessions.map((session) => ({ id: session.id, title: session.title }))}
+      onDownloadLog={activeSessionId === null ? undefined : downloadSessionLogFile}
+      onCompact={activeSessionId === null ? undefined : compactSessionHistory}
+    />
+  );
 
   if (useBoard) {
     const latestTurn = [...model.messages].reverse().find((message) => message.kind === 'turn');
@@ -1910,50 +1991,7 @@ export function MorrowHostShell({
                   />
                 ) : (
                 <div className="mo-host-conversation">
-                  <MorrowConversation
-                    model={model}
-                    onOpenFile={(target) => openFile(target.path, target.line)}
-                    onOpenChanges={openChanges}
-                    turnChanges={model.turnChanges ?? []}
-                    {...(onFeedback === undefined ? {} : { onFeedback })}
-                    {...(onFork === undefined ? {} : {
-                      onBranch: (atSeq: number) => onFork(atSeq).then(() => true, () => false),
-                    })}
-                  />
-                  {actionError !== null ? (
-                    <div className="mo-host-action-error" data-testid="host-action-error">
-                      <ErrorBanner
-                        detail={actionError}
-                        action={
-                          onDismissActionError === undefined
-                            ? undefined
-                            : { label: ui('close'), onClick: onDismissActionError }
-                        }
-                      />
-                    </div>
-                  ) : null}
-                  {commandNotice === '' ? null : (
-                    <div className="mo-host-command-notice" role="status">
-                      <span>{commandNotice}</span>
-                      <button
-                        type="button"
-                        className="mo-host-command-notice-close"
-                        aria-label={ui('close')}
-                        onClick={() => { setCommandNotice(''); }}
-                      >×</button>
-                    </div>
-                  )}
-                  {retryPrompt !== null ? (
-                    <div className="mo-host-retry" data-testid="host-retry-turn">
-                      <RetryTurnBanner
-                        target={retryPrompt.target}
-                        busy={retryPrompt.busy}
-                        onContinue={retryPrompt.onContinue}
-                        onRetry={retryPrompt.onRetry}
-                        onAbandon={retryPrompt.onAbandon}
-                      />
-                    </div>
-                  ) : null}
+                  {conversationCore}
                   {presents.length === 0 ? null : (
                     <div className="bd-deliveries" aria-label={ui('morrow.board.shell.deliveries')}>
                       <span className="bd-mini-label">{ui('morrow.board.shell.deliveries')}</span>
@@ -1976,37 +2014,7 @@ export function MorrowHostShell({
                     </div>
                   )}
                   <div className="bd-composer">
-                    <div className="app-dock">
-                      <MorrowComposer
-                        value={draft}
-                        onChange={setDraft}
-                        onSend={onSend}
-                        onSendRich={onSendRich}
-                        onQueueMessage={onQueueMessage}
-                        inboxApi={inboxApi}
-                        inboxSessionId={inboxSessionId}
-                        inboxSeq={inboxSeq}
-                        onSteer={onSteer}
-                        onLoadModels={modelOptions}
-                        onSelectModel={onSelectModel}
-                        effort={effort}
-                        effortSupported={effortSupported}
-                        onSelectEffort={onSelectEffort}
-                        onStop={onStop}
-                        disabled={model.composer.disabled}
-                        running={model.composer.running}
-                        model={model.composer.model}
-                        mode={model.composer.mode}
-                        permission={model.composer.permission}
-                        permissionValue={model.composer.permissionValue}
-                        permissionOptions={model.composer.permissionOptions}
-                        onSelectPermission={onSelectPermission}
-                        onSearchPaths={searchWorkspacePaths}
-                        mentionSessions={model.sessions.map((session) => ({ id: session.id, title: session.title }))}
-                        onDownloadLog={activeSessionId === null ? undefined : downloadSessionLogFile}
-                        onCompact={activeSessionId === null ? undefined : compactSessionHistory}
-                      />
-                    </div>
+                    <div className="app-dock">{composer}</div>
                   </div>
                 </div>
                 )}
@@ -2364,86 +2372,13 @@ export function MorrowHostShell({
             ) : null}
 
             <div className="mo-host-conversation">
-              <MorrowConversation
-                model={model}
-                onOpenFile={(target) => openFile(target.path, target.line)}
-                onOpenChanges={openChanges}
-                turnChanges={model.turnChanges ?? []}
-                {...(onFeedback === undefined ? {} : { onFeedback })}
-                {...(onFork === undefined ? {} : {
-                  onBranch: (atSeq: number) => onFork(atSeq).then(() => true, () => false),
-                })}
-              />
-              {actionError !== null ? (
-                <div className="mo-host-action-error" data-testid="host-action-error">
-                  <ErrorBanner
-                    detail={actionError}
-                    action={
-                      onDismissActionError === undefined
-                        ? undefined
-                        : { label: ui('close'), onClick: onDismissActionError }
-                    }
-                  />
-                </div>
-              ) : null}
-              {commandNotice === '' ? null : (
-                <div className="mo-host-command-notice" role="status">
-                  <span>{commandNotice}</span>
-                  <button
-                    type="button"
-                    className="mo-host-command-notice-close"
-                    aria-label={ui('close')}
-                    onClick={() => { setCommandNotice(''); }}
-                  >×</button>
-                </div>
-              )}
-              {retryPrompt !== null ? (
-                <div className="mo-host-retry" data-testid="host-retry-turn">
-                  <RetryTurnBanner
-                    target={retryPrompt.target}
-                    busy={retryPrompt.busy}
-                    onContinue={retryPrompt.onContinue}
-                    onRetry={retryPrompt.onRetry}
-                    onAbandon={retryPrompt.onAbandon}
-                  />
-                </div>
-              ) : null}
+              {conversationCore}
               {model.planDetail !== null && model.planDetail !== undefined ? (
                 <div className="mo-host-planstrip">
                   <PlanStrip plan={model.planDetail} onOpen={() => open('plan')} />
                 </div>
               ) : null}
-              <div className="app-dock">
-                <MorrowComposer
-                  value={draft}
-                  onChange={setDraft}
-                  onSend={onSend}
-                  onSendRich={onSendRich}
-                  onQueueMessage={onQueueMessage}
-                  inboxApi={inboxApi}
-                  inboxSessionId={inboxSessionId}
-                  inboxSeq={inboxSeq}
-                  onSteer={onSteer}
-                  onLoadModels={modelOptions}
-                  onSelectModel={onSelectModel}
-                  effort={effort}
-                  effortSupported={effortSupported}
-                  onSelectEffort={onSelectEffort}
-                  onStop={onStop}
-                  disabled={model.composer.disabled}
-                  running={model.composer.running}
-                  model={model.composer.model}
-                  mode={model.composer.mode}
-                  permission={model.composer.permission}
-                  permissionValue={model.composer.permissionValue}
-                  permissionOptions={model.composer.permissionOptions}
-                  onSelectPermission={onSelectPermission}
-                  onSearchPaths={searchWorkspacePaths}
-                  mentionSessions={model.sessions.map((session) => ({ id: session.id, title: session.title }))}
-                  onDownloadLog={activeSessionId === null ? undefined : downloadSessionLogFile}
-                  onCompact={activeSessionId === null ? undefined : compactSessionHistory}
-                />
-              </div>
+              <div className="app-dock">{composer}</div>
             </div>
           </div>
 
