@@ -124,6 +124,40 @@ fn configure_piped(command: &mut Command, dir: &Path) {
         .stderr(Stdio::piped());
 }
 
+/// Turn one spawned self-check process into the `Check` row every caller
+/// reports. When `log_path` is given, stdout and stderr are saved there.
+fn check_from_output(
+    command: String,
+    log_path: Option<&Path>,
+    output: std::io::Result<std::process::Output>,
+) -> Check {
+    match output {
+        Ok(output) => {
+            let tail = tail_text(&output.stdout, &output.stderr);
+            let log = log_path.map(|path| {
+                let _ = fs::write(path, combined_output(&output.stdout, &output.stderr));
+                path.display().to_string()
+            });
+            Check {
+                command,
+                ran: true,
+                passed: output.status.success(),
+                exit_code: output.status.code(),
+                tail,
+                log,
+            }
+        }
+        Err(err) => Check {
+            command,
+            ran: true,
+            passed: false,
+            exit_code: None,
+            tail: format!("spawn failed: {err}"),
+            log: None,
+        },
+    }
+}
+
 pub(super) fn run_full_eval(
     repo: &Path,
     round_root: &Path,
@@ -589,28 +623,7 @@ pub(super) fn run_offline_card(worktree: &Path, target: &Path, task: &str, log: 
     let command = format!("{shown}eval --general --task {task}");
     process.args(["eval", "--general", "--task", task]);
     configure_piped(&mut process, worktree);
-    match process.output() {
-        Ok(output) => {
-            let tail = tail_text(&output.stdout, &output.stderr);
-            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
-            Check {
-                command,
-                ran: true,
-                passed: output.status.success(),
-                exit_code: output.status.code(),
-                tail,
-                log: Some(log.display().to_string()),
-            }
-        }
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
-    }
+    check_from_output(command, Some(log), process.output())
 }
 
 /// Run one self-eval cargo process and turn its output into the `Check`
@@ -624,31 +637,11 @@ pub(super) fn finish_eval_process(
     json_out: Option<&Path>,
 ) -> Check {
     configure_piped(&mut process, worktree);
-    match process.output() {
-        Ok(output) => {
-            if let Some(path) = json_out {
-                let _ = fs::write(path, &output.stdout);
-            }
-            let tail = tail_text(&output.stdout, &output.stderr);
-            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
-            Check {
-                command,
-                ran: true,
-                passed: output.status.success(),
-                exit_code: output.status.code(),
-                tail,
-                log: Some(log.display().to_string()),
-            }
-        }
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
+    let result = process.output();
+    if let (Ok(output), Some(path)) = (&result, json_out) {
+        let _ = fs::write(path, &output.stdout);
     }
+    check_from_output(command, Some(log), result)
 }
 
 pub(super) fn run_eval_card_with_brief(
@@ -800,25 +793,7 @@ pub(super) fn run_skill_install(worktree: &Path, skill_dir: &Path, root: &Path) 
         .arg(root)
         .args(["--force", "--json"]);
     configure_piped(&mut child, worktree);
-    let output = child.output();
-    match output {
-        Ok(output) => Check {
-            command,
-            ran: true,
-            passed: output.status.success(),
-            exit_code: output.status.code(),
-            tail: tail_text(&output.stdout, &output.stderr),
-            log: None,
-        },
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
-    }
+    check_from_output(command, None, child.output())
 }
 
 pub(super) fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
@@ -901,26 +876,5 @@ pub(super) fn run_eval_card_with_home(
     ]);
     configure_piped(&mut process, worktree);
     process.env("H_AGENT_HOME", home);
-    match process.output() {
-        Ok(output) => {
-            let tail = tail_text(&output.stdout, &output.stderr);
-            let _ = fs::write(log, combined_output(&output.stdout, &output.stderr));
-            Check {
-                command,
-                ran: true,
-                passed: output.status.success(),
-                exit_code: output.status.code(),
-                tail,
-                log: Some(log.display().to_string()),
-            }
-        }
-        Err(err) => Check {
-            command,
-            ran: true,
-            passed: false,
-            exit_code: None,
-            tail: format!("spawn failed: {err}"),
-            log: None,
-        },
-    }
+    check_from_output(command, Some(log), process.output())
 }

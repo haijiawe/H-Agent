@@ -398,6 +398,41 @@ struct Plan {
     partial: bool,
 }
 
+impl Plan {
+    /// A plan with only the identity fields filled in; importers append their
+    /// collected skills, tools and runtime entries afterwards.
+    fn empty(
+        kind: SourceKind,
+        name: String,
+        version: String,
+        description: String,
+        homepage: String,
+    ) -> Self {
+        Self {
+            kind,
+            name,
+            version,
+            description,
+            homepage,
+            skills: Vec::new(),
+            experts: Vec::new(),
+            mcp: Vec::new(),
+            hooks: Vec::new(),
+            context: None,
+            generated_context: None,
+            excluded_tools: Vec::new(),
+            mcp_tool_filters: Vec::new(),
+            commands: Vec::new(),
+            dsh_runtime: Vec::new(),
+            dsh_client: None,
+            vendor_runtime: None,
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+            partial: false,
+        }
+    }
+}
+
 /// Import `options.source` and return what was planned or installed.
 ///
 /// `options.source` may be a plugin directory, or a local `.tar` / `.tar.gz` /
@@ -2040,29 +2075,14 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
                 manifest.name
             ));
         }
-        return Ok(Plan {
-            kind: SourceKind::Native,
-            name: manifest.name.clone(),
-            version: manifest.version.clone(),
-            description: manifest.description.clone(),
-            homepage: manifest.homepage.clone(),
-            skills: Vec::new(),
-            experts: Vec::new(),
-            mcp: Vec::new(),
-            hooks: Vec::new(),
-            context: None,
-            generated_context: None,
-            excluded_tools: Vec::new(),
-            mcp_tool_filters: Vec::new(),
-            commands: Vec::new(),
-            dsh_runtime: Vec::new(),
-            dsh_client: None,
-            vendor_runtime: None,
-            skipped: Vec::new(),
-            warnings: Vec::new(),
-            // Native plugins bring their own runtime and need no adapter.
-            partial: false,
-        });
+        // Native plugins bring their own runtime and need no adapter.
+        return Ok(Plan::empty(
+            SourceKind::Native,
+            manifest.name.clone(),
+            manifest.version.clone(),
+            manifest.description.clone(),
+            manifest.homepage.clone(),
+        ));
     }
 
     let gemini = read_json_file(&source.join("gemini-extension.json"))?;
@@ -2254,28 +2274,7 @@ fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan, String> {
         .to_string();
 
     let installed_root = options.plugin_root.join(&name);
-    let mut plan = Plan {
-        kind,
-        name: name.clone(),
-        version,
-        description,
-        homepage,
-        skills: Vec::new(),
-        experts: Vec::new(),
-        mcp: Vec::new(),
-        hooks: Vec::new(),
-        context: None,
-        generated_context: None,
-        excluded_tools: Vec::new(),
-        mcp_tool_filters: Vec::new(),
-        commands: Vec::new(),
-        dsh_runtime: Vec::new(),
-        dsh_client: None,
-        vendor_runtime: None,
-        skipped: Vec::new(),
-        warnings: Vec::new(),
-        partial: false,
-    };
+    let mut plan = Plan::empty(kind, name.clone(), version, description, homepage);
 
     collect_skills(source, kind, manifest, &name, &mut plan)?;
     collect_commands(source, kind, manifest, &name, &installed_root, &mut plan)?;
