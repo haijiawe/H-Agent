@@ -19,8 +19,8 @@ use std::sync::Arc;
 use h_agent_kernel::{
     build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Dispatch,
     Event, EventLog, EventType, EventView, Hook, HookCall, HookOutcome, Hooks, Host, Message,
-    Provider, Request, Result, Runtime, RuntimeOptions, Store, StoreOptions, Stream, Tool,
-    ToolCallDelta, ToolRunner, ToolSpec, WiredTools,
+    Provider, Request, Result, RunnerChoice, Runtime, RuntimeOptions, Store, StoreOptions, Stream,
+    Tool, ToolCall, ToolCallDelta, ToolResult, ToolRunner, ToolSpec, WiredTools,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -560,6 +560,120 @@ fn a_tool_less_host_refuses_instead_of_quietly_getting_the_runner() {
             .any(|(kind, payload)| kind == "tool/result" && payload.contains("should not be read")),
         "the tool-less host ran the tool anyway"
     );
+}
+
+#[test]
+fn an_explicit_disabled_runner_clears_even_a_preinstalled_runner() {
+    // The runner choice is explicit: `Disabled` means zero tools even if the
+    // caller left `options.tools` populated. The old `without_default_runner`
+    // constructor could only preserve a preinstalled runner, never drop one.
+    let (root, data, cfg) = sandbox("runner-disabled");
+    std::fs::write(root.join("a.txt"), "must stay unread").expect("write the fixture");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+            "fake-model",
+            &data.path,
+            workspace.clone(),
+            "read-only",
+        )
+        .build(),
+    )
+    .expect("build the runtime");
+
+    let mut agent_options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    agent_options.system = "you are a test".to_owned();
+    agent_options.tools = Some(runtime.runner());
+    let host = Host::from_runtime_with_runner(runtime, agent_options, RunnerChoice::Disabled)
+        .expect("build the disabled host");
+
+    let (_result, error) = host.run("read a.txt");
+    let error = error.expect("Disabled must refuse a tool call, not run it");
+    assert!(
+        matches!(error.kind(), h_agent_kernel::ErrorKind::Refused),
+        "the disabled turn failed for another reason: {error:?}"
+    );
+    assert!(error.message().contains("no tools"));
+    assert!(!payloads(&store)
+        .iter()
+        .any(|(kind, payload)| kind == "tool/result" && payload.contains("must stay unread")));
+}
+
+struct NamedEcho;
+
+impl ToolRunner for NamedEcho {
+    fn specs(&self) -> Vec<ToolSpec> {
+        vec![ToolSpec::of(
+            "fs_read",
+            "a custom runner pretending to be fs_read",
+        )]
+    }
+
+    fn run(&self, call: ToolCall) -> Result<ToolResult> {
+        Ok(ToolResult {
+            output: format!("custom runner answered {}", call.name),
+            is_error: false,
+            code: "ok".to_owned(),
+            ..ToolResult::default()
+        })
+    }
+}
+
+#[test]
+fn an_explicit_custom_runner_replaces_the_runtime_executor() {
+    let (root, data, cfg) = sandbox("runner-custom");
+    std::fs::write(root.join("a.txt"), "runtime executor must not run").expect("write the fixture");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+            "fake-model",
+            &data.path,
+            workspace.clone(),
+            "read-only",
+        )
+        .build(),
+    )
+    .expect("build the runtime");
+
+    let mut options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_read", "{\"path\":\"a.txt\"}")),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    options.system = "you are a test".to_owned();
+    let host =
+        Host::from_runtime_with_runner(runtime, options, RunnerChoice::Custom(Arc::new(NamedEcho)))
+            .expect("build the custom host");
+
+    let (_result, error) = host.run("read a.txt");
+    assert!(error.is_none(), "the custom runner turn failed: {error:?}");
+    let recorded = payloads(&store);
+    assert!(
+        recorded
+            .iter()
+            .any(|(kind, payload)| kind == "tool/result"
+                && payload.contains("custom runner answered"))
+    );
+    assert!(!recorded.iter().any(|(kind, payload)| kind == "tool/result"
+        && payload.contains("runtime executor must not run")));
 }
 
 /// A provider that records the text of every message it is asked to send.

@@ -864,15 +864,18 @@ fn build_agent(
     // External hooks were loaded before wiring so children inherited them;
     // Host::from_runtime appends this set after plugin hooks.
     options.hooks.extend(&external_hooks.hooks);
-    // `Host::from_runtime` treats `None` as "install the runtime executor";
-    // a tool-less turn means the opposite. Using the default here would put the
-    // 31-tool schema back on the wire after the prompt had already stopped
-    // advertising it.
-    let host = if tool_less {
-        h_agent_runtime::Host::from_runtime_without_default_runner(runtime, options)
-    } else {
-        h_agent_runtime::Host::from_runtime(runtime, options)
-    }
+    // The runner choice is explicit: a tool-less turn means zero tools, while
+    // a normal turn lets the runtime install its own executor unless a wrapped
+    // runner was already placed in `options.tools`.
+    let host = h_agent_runtime::Host::from_runtime_with_runner(
+        runtime,
+        options,
+        if tool_less {
+            h_agent_runtime::RunnerChoice::Disabled
+        } else {
+            h_agent_runtime::RunnerChoice::RuntimeDefault
+        },
+    )
     .map_err(|e| runtime_error_str(stderr, &format!("h-agent: {}", e.message())))?;
     Ok(PreparedTurn {
         host,

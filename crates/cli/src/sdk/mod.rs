@@ -26,8 +26,8 @@ use h_agent_agent::{Cancel, EventLog, EventView, Options as AgentOptions, RunRes
 use h_agent_config::Config;
 use h_agent_llm::Provider;
 use h_agent_runtime::{
-    exec_sandbox::tool_sandbox_with_spec, wiring::system_for_with_tools, Host, Runtime,
-    RuntimeOptions,
+    exec_sandbox::tool_sandbox_with_spec, wiring::system_for_with_tools, Host, RunnerChoice,
+    Runtime, RuntimeOptions,
 };
 use h_agent_sandbox::{Mode, Spec};
 use h_agent_session::Store;
@@ -1252,7 +1252,9 @@ fn build_host(
     });
     options.dispatch = options.dispatch.clone().on_emit(listener);
 
-    let host = Host::from_runtime(runtime, options)
+    // The SDK has no per-turn workbench wrapper; state the runner choice
+    // explicitly instead of relying on `tools == None` having a hidden meaning.
+    let host = Host::from_runtime_with_runner(runtime, options, RunnerChoice::RuntimeDefault)
         .map_err(|error| format!("host: {}", error.message()))?;
     Ok((host, shared, tools))
 }

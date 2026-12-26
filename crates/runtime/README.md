@@ -31,9 +31,10 @@ gate: cargo run -q -p archcheck --offline
 产品接线；这个 crate 只接收已经配置好的 provider、workspace、data dir、approver、
 sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在一起，供其他宿主复用。
 
-当前已经迁入 `bridges`、`context_tools`、`exec_sandbox`、`host` 和 `wiring`。CLI chat 和 Web
-都通过 `Host` 使用这套装配，行为不变；Web 对“无工具工作台”使用
-`Host::from_runtime_without_default_runner`，避免把一个空的 `tools` 误填成执行器。
+当前已经迁入 `bridges`、`context_tools`、`exec_sandbox`、`host` 和 `wiring`。CLI chat、Web 与 SDK
+都通过 `Host` 使用这套装配，并用 `RunnerChoice` 显式声明工具执行器：`RuntimeDefault`、`Disabled`
+或 `Custom`。CLI/Web 的无工具工作台传 `Disabled`，普通回合传 `RuntimeDefault`，SDK 传
+`RuntimeDefault`；旧的无工具构造入口仍保留为转接层。
 `wiring::build`/`BuildOptions`/`WiredTools` 仍然公开，作为迁移窗口内的低层实现。
 
 ## 公开面
@@ -67,8 +68,10 @@ cargo run -p h-agent-runtime --example headless_host -- --check
 
 `RuntimeOptions::builder(cfg, provider, model, data_dir, workspace, sandbox)` 把必填字段
 收成六个，其余用 setter 补；`BuildOptions` 仍可直接构造，给还没迁移的低层调用方。
-`Host::from_runtime_without_default_runner` 用于“空 `tools` 就是真的没有工具”的宿主，
-例如 Web 的无工具工作台；普通宿主用 `from_runtime`。
+`Host::from_runtime_with_runner` 与 `Host::from_options_with_runner` 接收显式的 `RunnerChoice`：
+`RuntimeDefault` 在没有调用方 runner 时安装 `runtime.runner()`，`Disabled` 强制清空 `tools`（即使
+调用方预先放了 runner），`Custom` 使用指定 runner。`from_runtime_without_default_runner` 仅作为旧
+宿主“空 `tools` 就是真的没有工具”的兼容转接保留。
 
 `ExecSandbox` 是 sandbox `Enforcer` 与 exec `Sandbox` 之间的唯一桥；CLI 的同名模块只是转出。
 

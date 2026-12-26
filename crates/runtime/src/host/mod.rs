@@ -11,10 +11,30 @@
 //! for the whole turn. It does not parse CLI flags, open a session log, choose a
 //! provider or decide a sandbox policy; those remain host adapters.
 
-use h_agent_agent::{Agent, Options, RunResult};
+use std::sync::Arc;
+
+use h_agent_agent::{Agent, Options, RunResult, ToolRunner};
 use h_agent_core::Error;
 
 use crate::{Runtime, RuntimeOptions};
+
+/// Which tool runner a host wants for its turns.
+///
+/// `Options::tools == None` used to mean "use the runtime's executor" in
+/// [`Host::from_runtime`] and "no tools at all" in the web runner and the
+/// CLI's tool-less workbenches. The choice is now explicit; the historical
+/// constructors remain as thin adapters so existing callers keep their
+/// previous meaning while new hosts state their intent once.
+#[derive(Clone)]
+pub enum RunnerChoice {
+    /// Use the runtime's executor unless the caller already installed a
+    /// wrapped runner in `Options::tools` (for example a search workbench).
+    RuntimeDefault,
+    /// Offer no tools at all, even if `Options::tools` was left populated.
+    Disabled,
+    /// Use exactly this runner in place of the runtime's executor.
+    Custom(Arc<dyn ToolRunner>),
+}
 
 /// A runtime and the resident loop that uses it.
 ///
@@ -36,10 +56,22 @@ impl Host {
         runtime_options: RuntimeOptions<'_>,
         agent_options: Options,
     ) -> Result<Self, Error> {
+        Self::from_options_with_runner(runtime_options, agent_options, RunnerChoice::RuntimeDefault)
+    }
+
+    /// Build a runtime and a host with an explicit runner choice.
+    ///
+    /// Runtime defaults are applied once here, then the runner choice is
+    /// resolved through [`Host::from_runtime_with_runner`].
+    pub fn from_options_with_runner(
+        runtime_options: RuntimeOptions<'_>,
+        agent_options: Options,
+        runner: RunnerChoice,
+    ) -> Result<Self, Error> {
         let runtime = Runtime::build(runtime_options)?;
         let mut agent_options = agent_options;
         runtime.apply_agent_defaults(&mut agent_options);
-        Self::from_runtime(runtime, agent_options)
+        Self::from_runtime_with_runner(runtime, agent_options, runner)
     }
 
     /// Build a host from an assembled runtime and the caller's loop options.
@@ -54,24 +86,51 @@ impl Host {
     /// an auto-verify adapter) keeps that runner. Plugin hooks are installed
     /// before the caller's hooks; this preserves the CLI order where a plugin's
     /// rewrite is seen before the host's own policy.
-    pub fn from_runtime(runtime: Runtime, mut options: Options) -> Result<Self, Error> {
-        if options.tools.is_none() {
-            options.tools = Some(runtime.runner());
+    pub fn from_runtime(runtime: Runtime, options: Options) -> Result<Self, Error> {
+        Self::from_runtime_with_runner(runtime, options, RunnerChoice::RuntimeDefault)
+    }
+
+    /// Build a host from a runtime with an explicit runner choice.
+    ///
+    /// - `RuntimeDefault` fills an empty `options.tools` with the runtime's
+    ///   executor and keeps a caller-installed runner untouched.
+    /// - `Disabled` clears `options.tools` even if it was populated, so a
+    ///   tool-less turn really has zero tools.
+    /// - `Custom` installs exactly that runner.
+    ///
+    /// Plugin hooks are installed before the caller's hooks; this preserves the
+    /// CLI order where a plugin's rewrite is seen before the host's own policy.
+    pub fn from_runtime_with_runner(
+        runtime: Runtime,
+        mut options: Options,
+        runner: RunnerChoice,
+    ) -> Result<Self, Error> {
+        match runner {
+            RunnerChoice::RuntimeDefault => {
+                if options.tools.is_none() {
+                    options.tools = Some(runtime.runner());
+                }
+            }
+            RunnerChoice::Disabled => options.tools = None,
+            RunnerChoice::Custom(runner) => options.tools = Some(runner),
         }
         Self::assemble(runtime, options)
     }
 
     /// Build a host without filling an empty `options.tools`.
     ///
-    /// `from_runtime` treats `None` as "the caller did not choose a runner" and
-    /// installs the runtime's executor. A tool-less workbench uses `None` to
-    /// mean the opposite — no tool calls at all — so it must use this method
-    /// rather than accidentally re-advertising the executor's batch wrapper.
+    /// Kept as a compatibility adapter: an already installed runner stays
+    /// [`RunnerChoice::Custom`], while an empty slot means
+    /// [`RunnerChoice::Disabled`]. New code should say which choice it means.
     pub fn from_runtime_without_default_runner(
         runtime: Runtime,
-        options: Options,
+        mut options: Options,
     ) -> Result<Self, Error> {
-        Self::assemble(runtime, options)
+        let choice = match options.tools.take() {
+            Some(runner) => RunnerChoice::Custom(runner),
+            None => RunnerChoice::Disabled,
+        };
+        Self::from_runtime_with_runner(runtime, options, choice)
     }
 
     fn assemble(runtime: Runtime, mut options: Options) -> Result<Self, Error> {

@@ -33,7 +33,7 @@ pub mod wiring;
 pub use capability::{CapabilityDescriptor, CapabilitySource};
 pub use defaults::AgentDefaults;
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
-pub use host::Host;
+pub use host::{Host, RunnerChoice};
 pub use scope::{AgentScope, ScopeRegistry, ScopedTool};
 pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
 

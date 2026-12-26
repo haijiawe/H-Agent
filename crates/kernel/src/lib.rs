@@ -55,8 +55,9 @@ pub use h_agent_llm::{
 // which is the one thing this crate exists to prevent.
 pub use h_agent_runtime::{
     build, builtin_workbenches, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder,
-    CapabilityDescriptor, CapabilitySource, Enforcement, Host, McpAuth, Runtime, RuntimeOptions,
-    Sandbox, SandboxPolicy, ScopeRegistry, ScopedTool, WiredTools, Workbench, WorkbenchSet,
+    CapabilityDescriptor, CapabilitySource, Enforcement, Host, McpAuth, RunnerChoice, Runtime,
+    RuntimeOptions, Sandbox, SandboxPolicy, ScopeRegistry, ScopedTool, WiredTools, Workbench,
+    WorkbenchSet,
 };
 pub use h_agent_session::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport,

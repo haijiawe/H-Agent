@@ -1114,13 +1114,6 @@ impl WebRunner {
         // advertise. A hand-written list would keep naming a tool this platform
         // dropped, and the model would search for something that cannot exist.
         let tool_catalog = runtime.catalog();
-        let tools: Option<Arc<dyn h_agent_agent::ToolRunner>> = if tool_less {
-            None
-        } else {
-            // Same runner the CLI builds and the façade hands out: the pack's
-            // `search`/`core` and `verify.after_edit` are already in it.
-            Some(runtime.runner())
-        };
 
         let slot: Arc<Mutex<Option<TurnContext>>> = Arc::new(Mutex::new(None));
         let delta_slot = Arc::clone(&slot);
@@ -1155,7 +1148,7 @@ impl WebRunner {
             self.workspace.clone(),
         );
         opts.prompt_recorded = true; // the HTTP layer wrote turn/start + user/message
-        opts.tools = tools;
+        opts.tools = None; // explicit runner selection happens in Host below
         opts.attachments = Some(crate::attachments::parts_hook_with_remote(
             &self.env.data_dir,
             Some(PathBuf::from(&self.workspace)),
@@ -1190,7 +1183,7 @@ impl WebRunner {
         // prompt below a separator so neither half can be read as the other.
         // A conversation pack has no runner; listing native tools it cannot
         // load would spend prefix on names that can only return an error.
-        let tooling = opts.tools.is_some();
+        let tooling = !tool_less;
         let catalog: &[h_agent_llm::ToolSpec] = if tooling { &tool_catalog } else { &[] };
         opts.system = crate::memory_prompt::system_with_memory_query_and_tools_with(
             Some(&pack),
@@ -1214,7 +1207,15 @@ impl WebRunner {
         // Host::from_runtime appends this set after plugin hooks.
         opts.hooks.extend(&external_hooks.hooks);
 
-        let host = match h_agent_runtime::Host::from_runtime_without_default_runner(runtime, opts) {
+        let host = match h_agent_runtime::Host::from_runtime_with_runner(
+            runtime,
+            opts,
+            if tool_less {
+                h_agent_runtime::RunnerChoice::Disabled
+            } else {
+                h_agent_runtime::RunnerChoice::RuntimeDefault
+            },
+        ) {
             Ok(host) => host,
             Err(e) => {
                 return Err(h_agent_core::Error::new(
