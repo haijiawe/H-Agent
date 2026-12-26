@@ -2,7 +2,7 @@
 dir: crates/context
 layer: L2
 role: compressed blocks that can be named, restored and searched instead of being dropped
-public: [Block, Ledger, Hit, MAX_SUMMARY_BYTES, is_block_id, context_compressed, parse_block, EVENT_TYPE, ERR_BAD_BLOCK, ERR_OVERLAP, ERR_EMPTY_SUMMARY, ERR_BLOCK_TOO_LARGE, is_bad_block, is_overlap, is_empty_summary, is_block_too_large]
+public: [Block, Ledger, Hit, MAX_SUMMARY_BYTES, is_block_id, context_compressed, FidelityContract, FidelityKind, parse_block, EVENT_TYPE, ERR_BAD_BLOCK, ERR_OVERLAP, ERR_EMPTY_SUMMARY, ERR_BLOCK_TOO_LARGE, is_bad_block, is_overlap, is_empty_summary, is_block_too_large]
 may_import: [h-agent-core]
 must_not:
   - read a log, a file or a blob
@@ -31,6 +31,12 @@ gate: cargo test -p h-agent-context --offline
 | `sources/` | 提示侧上下文：当前时间与 `@path` 引用文件（`sources/mod.rs`） |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的 `block`/`wire` 顶层模块名仍由 `lib.rs` 重导出。
+
+`fidelity` 是上下文保真契约（G13 试点）：`FidelityContract::extract` 从待压缩/裁剪/恢复的文本里
+提取必须原样保留的否定项、预算、未决问题和证据引用（可由调用方显式指定类型，也可按标记兜底
+分类），并把已过期指令放进 `expired` 而不是 `required`。`verify` 检查摘要或恢复块是否漏改这些
+必留项、或复活了过期指令；`render` 在字节预算内逐条输出原文，必留项本身超预算时返回明确的
+`OverBudget`，绝不悄悄截断禁止项或预算。
 
 ## 公开面
 

@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compression;
+pub mod fidelity;
 pub mod ledger;
 pub mod prune;
 pub mod sources;
@@ -41,6 +42,10 @@ pub use compression::block::{
 pub use compression::wire::{
     context_compressed, context_compressed_with_surface, decode_surface_op, parse_block,
     parse_record, parse_surface_op, CompressedRecord, SurfaceOp, EVENT_TYPE, SURFACE_REPLACE,
+};
+pub use fidelity::{
+    classify, ExpiredItem, FidelityContract, FidelityError, FidelityFailure, FidelityInput,
+    FidelityItem, FidelityKind,
 };
 pub use ledger::{Hit, Ledger};
 pub use prune::{prune_tool_outputs, ToolOutput, Trim};
