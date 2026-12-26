@@ -91,6 +91,13 @@ pub const DEFAULT_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 pub const DEFAULT_WALL: Duration = Duration::from_secs(20);
 
 /// The one-shot slot the wiring fills once it has an executor.
+///
+/// The registry owns `RunScriptTool`, the tool owns this slot, and the executor
+/// normally owns its registry. [`install`] therefore stores a clone whose
+/// registry handle is weak: the tool keeps the executor alive, but that
+/// executor does not keep the registry — and through it the tool — alive
+/// forever. Calls still hold a strong `Arc` for as long as they need it,
+/// including background jobs.
 pub type Slot = Arc<Mutex<Option<Arc<Executor>>>>;
 
 /// Where the host publishes the cancellation probe for the script currently
@@ -122,9 +129,14 @@ fn installed_cancel(slot: &CancelSlot) -> Option<ptc::CancelProbe> {
 /// workspace, so keeping the first one would run a later turn's scripts in an
 /// earlier turn's directory.
 pub fn install(slot: &Slot, executor: Arc<Executor>) {
+    // Break the registry -> tool -> slot -> executor -> registry cycle at the
+    // last edge. Callers may hand us any executor; storing a strong owner with
+    // a weak registry handle keeps `run_script` usable for as long as the tool
+    // lives without retaining the registry after its real owners drop it.
+    let installed = Arc::new(executor.with_weak_registry());
     match slot.lock() {
-        Ok(mut guard) => *guard = Some(executor),
-        Err(poisoned) => *poisoned.into_inner() = Some(executor),
+        Ok(mut guard) => *guard = Some(installed),
+        Err(poisoned) => *poisoned.into_inner() = Some(installed),
     }
 }
 
@@ -1238,6 +1250,32 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
+    }
+
+    #[test]
+    fn installing_the_script_tool_does_not_keep_the_registry_alive() {
+        let script = RunScriptTool::new(8 * 1024 * 1024, Duration::from_secs(10));
+        let slot = script.slot();
+        let registry = Arc::new(Registry::new(vec![Arc::new(script) as Arc<dyn Tool>]));
+        let weak_registry = Arc::downgrade(&registry);
+        let executor = Arc::new(Executor::new(
+            Arc::clone(&registry),
+            ExecutorOptions {
+                workspace: "/ws".to_string(),
+                ..ExecutorOptions::default()
+            },
+        ));
+        install(&slot, Arc::clone(&executor));
+        assert!(installed(&slot).is_some());
+
+        // The slot still exists here, as the tool's own handle would, but the
+        // executor it stores must not keep the registry alive on its own.
+        drop(executor);
+        drop(registry);
+        assert!(
+            weak_registry.upgrade().is_none(),
+            "registry -> tool -> slot -> executor must not close an Arc cycle back to the registry"
+        );
     }
 
     #[test]

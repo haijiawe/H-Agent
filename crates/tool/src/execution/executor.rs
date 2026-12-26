@@ -299,6 +299,19 @@ impl Executor {
         Self::with_registry(RegistryHandle::Weak(registry), options)
     }
 
+    /// Clone this executor with its registry handle downgraded to a weak
+    /// reference. The clone behaves the same while the registry has another
+    /// strong owner (the outer executor doing the call does), but keeping the
+    /// clone inside a tool stored in that registry no longer closes an `Arc`
+    /// cycle back to the registry's owner.
+    pub fn with_weak_registry(&self) -> Self {
+        let mut cloned = self.clone();
+        if let Some(RegistryHandle::Owned(registry)) = &self.registry {
+            cloned.registry = Some(RegistryHandle::Weak(Arc::downgrade(registry)));
+        }
+        cloned
+    }
+
     pub fn from_registry(registry: Registry, options: ExecutorOptions) -> Self {
         Self::new(Arc::new(registry), options)
     }
