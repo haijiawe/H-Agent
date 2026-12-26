@@ -43,6 +43,53 @@ impl Agent {
                     error: Some(cancelled_error()),
                 };
             }
+            // The shared run budget is acquired before anything else in the
+            // step: a cancelled, expired or exhausted run never opens another
+            // provider request. The lease lives until this iteration ends, so
+            // an unreported step is still charged conservatively.
+            let _budget_lease = if let Some(budget) = &self.opt.run_budget {
+                match budget.try_call(&self.opt.cancel, self.opt.run_budget_step_cost) {
+                    Ok(lease) => Some(lease),
+                    Err(denial) => {
+                        if let crate::run_budget::BudgetDenial::Deadline = denial {
+                            // A deadline is the harness stopping the turn, not
+                            // the operator: record it as a timeout cancellation.
+                            self.opt.cancel.cancel_with(crate::cancel::Cause::Timeout);
+                            return StepsOut {
+                                count: index,
+                                stop: STOP_CANCELLED,
+                                text,
+                                last_text,
+                                final_answer: None,
+                                error: Some(cancelled_error()),
+                            };
+                        }
+                        if denial.is_cancelled() {
+                            return StepsOut {
+                                count: index,
+                                stop: STOP_CANCELLED,
+                                text,
+                                last_text,
+                                final_answer: None,
+                                error: Some(cancelled_error()),
+                            };
+                        }
+                        let msg = denial.message();
+                        let code = denial.code();
+                        self.record_error(&msg, code, false);
+                        return StepsOut {
+                            count: index,
+                            stop: STOP_ERROR,
+                            text,
+                            last_text,
+                            final_answer: None,
+                            error: Some(refusal_error(msg, code)),
+                        };
+                    }
+                }
+            } else {
+                None
+            };
             // Pre-step barrier: every record the preceding step committed must
             // survive a crash before the next request is derived from it.
             if let Err(err) = self.durability_checkpoint("step") {

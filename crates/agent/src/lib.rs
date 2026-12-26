@@ -18,6 +18,8 @@ pub mod ptc_root;
 pub mod registry;
 #[path = "loop/repeat.rs"]
 pub mod repeat;
+#[path = "loop/run_budget.rs"]
+pub mod run_budget;
 #[path = "loop/run_coordinator.rs"]
 pub mod run_coordinator;
 #[path = "loop/search.rs"]
@@ -88,6 +90,9 @@ pub use payload::{
     TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
 };
 pub use registry::{AgentData, AgentFactory, AgentHandle, AgentRegistry, CreateMode};
+pub use run_budget::{
+    BudgetDenial, BudgetLease, BudgetSnapshot, CostEstimate, RunBudget, RunLimits,
+};
 pub use run_coordinator::RunCoordinator;
 pub use summarizer::{
     clip_summary, strip_thinking, ProviderSummarizer, Summary, DEFAULT_SUMMARY_BYTES,

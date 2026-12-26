@@ -18,7 +18,7 @@ gate: cargo run -q -p archcheck --offline
 
 | 目录 | 负责什么 |
 | --- | --- |
-| `src/loop/` | `Agent` 主循环、token 预算、取消、重复调用防护、`ToolRunner` 钩子、`AgentRegistry`/`AgentFactory` 与 `RunCoordinator` |
+| `src/loop/` | `Agent` 主循环、token 预算、共享运行预算（`RunBudget`）、取消、重复调用防护、`ToolRunner` 钩子、`AgentRegistry`/`AgentFactory` 与 `RunCoordinator` |
 | `src/context/` | 历史重建、wire payload、turn facts、摘要器和不可信输出包装 |
 | `src/events/` | `Dispatch` 观察者、`Hooks` 改写、持久 inbox 与跨进程 sidecar、`ConsumedWork` 轮次消费投影和错误元数据 |
 
@@ -27,6 +27,14 @@ gate: cargo run -q -p archcheck --offline
 ## 公开面
 
 `Agent`、`Options`、`RunResult`、`Cancel`，`ToolRunner` 与 `EventLog` 两个 trait 和 `ToolResult` 形状（这就是那个刻意收窄、由消费方提供的工具钩子，如今由 `h-agent-tool` 实现），计划模式的 `PLAN_TOOLS`/`plan_allows`/`EXIT_PLAN_TOOL`/`PlanReview`/`PlanDecision`（`exit_plan_mode` 由循环自己处理：宿主通过 `Options::plan_review` 提供人工审核，批准后同一回合关掉计划模式并写 `plan_mode` 行；没装审核器时 fail closed），payload 常量与 stop/reason 助手，`history` 助手，`err` 元数据助手，两个扩展面——`Hooks`/`Hook`/`HookCall`/`HookOutcome`/`HOOK_PHASES`（六个相位：`pre-step`/`request`/`post-tool` 改写、`request-error` 决定重试、`pre-tool` 否决、`turn-stopping` 在自然结束前 steer，见 `docs/decisions/11-adr-agent-hooks.md`；装了任一 hook 时 `batch` 被拒，`CODE_BATCH_WITH_HOOKS`）与 `Dispatch`/`EventView`/`Listener`/`Problem`（纯观察：每追加一行就 `emit`、在轮次边界 `serial`），常驻面——`Agent::pending`/`enqueue`/`kick`/`when_idle`/`run_maintenance`/`phase` 建在 `inbox` 里的持久队列上（`Inbox`/`Msg`/`Target`，其行是 `agent/inbox`，其维护窗口是 `agent/status`）——以及 `ProviderSummarizer` / `Summary` / 摘要器的错误常量，`ConsumedWork`/`TurnConsumption`/`TurnWork`/`fold_consumed_work`/`is_empty_completion` 消费投影（区分有步骤或认领过输入、空转完成与未完成轮次，并列出被取消且从未运行的 inbox 输入），`AgentRegistry` 与它上面的 owner 作用域工厂 `AgentFactory`/`AgentHandle`/`AgentData`/`CreateMode`（装配完成才发布、初始化失败或取消不留下半成品、句柄只释放自己 owner 的会话；`Restore` 从日志找回模型/provider 选择且不重复写 `model/selection`），和 `RunCoordinator<T>`——按 id 登记、取消和移除在途运行的共享活跃表，供子代理取消器与 HTTP 服务端共用。
+
+## 运行预算与取消（G08 试点）
+
+`loop/run_budget.rs` 提供一个线程安全的共享账本 `RunBudget`（`RunLimits` 限定调用次数、费用微元与截止时间）。`Options::run_budget` 显式设置后，循环在每个模型步骤开始前先取一份 `BudgetLease`：取消、过期或额度耗尽的运行不会打开下一次 provider 请求；耗尽记录 `budget_calls` / `budget_cost` / `budget_unknown_cost`，截止时间按 `timeout` 取消处理。未设置 `run_budget` 时行为与原来完全一致（仅 `max_steps` 与 `cancel`）。
+
+- 嵌套调用持有同一个 `RunBudget` 的克隆即共享总账；`narrow(limits)` 派生一个不超过父级当前剩余的更严格子预算，子预算每次 `try_call` 同时扣除子账本与父账本。两个并发子任务争抢最后一个额度只会有一个成交。
+- 价格未知（`CostEstimate::Unknown`）在设有费用上限时直接拒绝，绝不当成 0；未设费用上限时仍记为一次未知价格调用。未上报就丢弃的 `BudgetLease` 保守按未知价格结算，不把预留额度当没花过。
+- `Options::run_budget_step_cost` 由宿主声明单步模型费用，默认 `Unknown`。当前尚未接入 CLI 配置与真实计费表，属于显式启用的试点 API。
 
 ## 依赖与边界
 

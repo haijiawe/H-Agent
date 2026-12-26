@@ -323,6 +323,17 @@ pub struct Options {
     /// claim boundary. `None` means this agent has no cross-process sender;
     /// in-process callers enqueue directly on the log.
     pub external_inbox: Option<std::path::PathBuf>,
+    /// Shared run budget for this turn and anything it delegates to. `None`
+    /// keeps the old behaviour (only `max_steps` and `cancel` bound the turn).
+    ///
+    /// Each model step acquires one call from the budget before the provider
+    /// is opened. Nested work given a clone of the same budget spends the same
+    /// calls, cost and deadline; see [`crate::run_budget`].
+    pub run_budget: Option<crate::run_budget::RunBudget>,
+    /// What one model step is expected to cost, stated by the caller. Defaults
+    /// to [`crate::run_budget::CostEstimate::Unknown`]: a budget with a cost
+    /// limit then refuses the step instead of treating its price as zero.
+    pub run_budget_step_cost: crate::run_budget::CostEstimate,
 }
 
 impl Options {
@@ -384,6 +395,8 @@ impl Options {
             session_reader: None,
             remind_latest_after: None,
             external_inbox: None,
+            run_budget: None,
+            run_budget_step_cost: crate::run_budget::CostEstimate::Unknown,
         }
     }
 }
