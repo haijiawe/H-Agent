@@ -29,101 +29,77 @@
 //! wait happens on a worker thread and the window is built back on the main
 //! thread through `run_on_main_thread`.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
+use h_agent_desktop::server::{spawn_server, wait_for_url, ServerProcess};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-
-/// How long to wait for the server to print the URL it is serving.
-///
-/// Starting the server is milliseconds of work; this bound exists so a wedged
-/// start ends with a sentence instead of a process that never shows anything.
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The line `h-agent web` writes once it is listening. The prefix, not the whole
-/// line, because the URL after it is what the shell needs and the server owns
-/// its own spelling of the rest.
-const READY_PREFIX: &str = "h-agent web: open ";
-
-/// When stderr is a pipe, `h-agent web` keeps the token out of the log and
-/// prints the path to a 0600 file holding the URL instead.
-const READY_FILE_PREFIX: &str = "h-agent web: open-url-file ";
-
-/// Holds the server child so it can be stopped when the window closes.
-struct ServerProcess(Mutex<Option<Child>>);
-
-/// Put the running server where the exit handler can find it.
-///
-/// A free function rather than an inline `lock()`: the borrow checker is right
-/// that a guard taken from a temporary `State` in the same block as the
-/// temporary's drop is a use-after-free waiting to happen, and keeping the lock
-/// inside one function makes that impossible to reintroduce.
-fn remember_child(state: &ServerProcess, child: Child) {
-    if let Ok(mut slot) = state.0.lock() {
-        *slot = Some(child);
-    }
-}
-
-/// Take the server out, so it is stopped exactly once.
-fn take_child(state: &ServerProcess) -> Option<Child> {
-    state.0.lock().ok().and_then(|mut slot| slot.take())
-}
 
 fn main() {
     tauri::Builder::default()
         .runtime(tauri_runtime_wry::Wry::default())
-        .manage(ServerProcess(Mutex::new(None)))
+        .manage(ServerProcess::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let args: Vec<String> = std::env::args().skip(1).collect();
-            std::thread::spawn(move || {
-                let (outcome, child) = start_server(&args);
-                if let Some(child) = child {
-                    remember_child(&handle.state::<ServerProcess>(), child);
+            match spawn_server(&args) {
+                Ok(spawned) => {
+                    // Register the child before waiting for the URL. If the
+                    // shell exits while the server is still starting, the exit
+                    // handler can still stop and reap it instead of leaving an
+                    // orphan on a loopback port.
+                    let lines = spawned.lines;
+                    handle.state::<ServerProcess>().remember(spawned.child);
+                    std::thread::spawn(move || match wait_for_url(&lines) {
+                        Ok(url) => match url.parse::<tauri::Url>() {
+                            Ok(target) => {
+                                let mut logged = target.clone();
+                                if logged.query_pairs().any(|(key, _)| key == "token") {
+                                    logged.set_query(Some("token=redacted"));
+                                }
+                                eprintln!("h-agent-desktop: serving {logged}");
+                                show(&handle, target);
+                            }
+                            Err(error) => {
+                                // A URL the server itself printed that will not
+                                // parse is a defect worth showing, not swallowing.
+                                let problem = format!(
+                                    "the server said it was serving {url}, which is not a URL: {error}"
+                                );
+                                fail_start(&handle, problem);
+                            }
+                        },
+                        Err(problem) => fail_start(&handle, problem),
+                    });
                 }
-                let target = match outcome {
-                    Ok(url) => match url.parse::<tauri::Url>() {
-                        Ok(parsed) => parsed,
-                        Err(error) => {
-                            // A URL the server itself printed that will not parse
-                            // is a defect worth showing, not swallowing.
-                            let problem = format!("the server said it was serving {url}, which is not a URL: {error}");
-                            eprintln!("h-agent-desktop: {problem}");
-                            show_error(&handle, &problem);
-                            return;
-                        }
-                    },
-                    Err(problem) => {
+                Err(problem) => {
+                    let handle = handle.clone();
+                    std::thread::spawn(move || {
                         eprintln!("h-agent-desktop: {problem}");
                         show_error(&handle, &problem);
-                        return;
-                    }
-                };
-                let mut logged = target.clone();
-                if logged.query_pairs().any(|(key, _)| key == "token") {
-                    logged.set_query(Some("token=redacted"));
+                    });
                 }
-                eprintln!("h-agent-desktop: serving {logged}");
-                show(&handle, target);
-            });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("build the H-Agent window")
         .run(|app, event| {
             if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
-                if let Some(mut child) = take_child(&app.state::<ServerProcess>()) {
-                    // The server is a child of this process; killing it here is
-                    // what keeps a closed window from leaving a listener behind
-                    // on a loopback port.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+                // The server is a child of this process; stopping it here is
+                // what keeps a closed window from leaving a listener behind on
+                // a loopback port. Idempotent with a failed-start cleanup.
+                app.state::<ServerProcess>().stop();
             }
         });
+}
+
+/// Report a startup failure after stopping the child. If the exit handler has
+/// already taken the child, the app is shutting down and no error window is
+/// needed.
+fn fail_start(handle: &tauri::AppHandle, problem: String) {
+    if !handle.state::<ServerProcess>().stop() {
+        return;
+    }
+    eprintln!("h-agent-desktop: {problem}");
+    show_error(handle, &problem);
 }
 
 /// Open the single window of this process, from the main thread.
@@ -145,7 +121,6 @@ fn show(handle: &tauri::AppHandle, url: tauri::Url) {
     }
 }
 
-/// 校验 web UI 给出的 URL：只接受带域名的绝对 http/https URL。
 /// Build the window. Main thread only.
 fn open_window(handle: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> {
     WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url))
@@ -154,163 +129,6 @@ fn open_window(handle: &tauri::AppHandle, url: tauri::Url) -> tauri::Result<()> 
         .min_inner_size(900.0, 600.0)
         .build()?;
     Ok(())
-}
-
-/// Start `h-agent web`, forwarding the shell's own arguments, and return the URL
-/// it printed.
-///
-/// `--no-browser` is appended rather than left to the caller: the whole point of
-/// the shell is that the window is the browser.
-fn start_server(args: &[String]) -> (Result<String, String>, Option<Child>) {
-    let program = server_program();
-    let mut command = Command::new(&program);
-    command
-        .arg("web")
-        .args(args)
-        .arg("--no-browser")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            return (
-                Err(format!(
-                    "could not start {program}: {error}. Set H_AGENT_BIN to the path of the H-Agent binary."
-                )),
-                None,
-            )
-        }
-    };
-
-    let stderr = child.stderr.take();
-    let lines = match stderr {
-        Some(stderr) => {
-            let (sender, receiver) = channel();
-            std::thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if sender.send(line).is_err() {
-                        break;
-                    }
-                }
-            });
-            receiver
-        }
-        None => {
-            let (_sender, receiver) = channel::<String>();
-            receiver
-        }
-    };
-
-    match wait_for_url(&lines) {
-        Ok(url) => (Ok(url), Some(child)),
-        Err(problem) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            (Err(problem), None)
-        }
-    }
-}
-
-/// Read the server's stderr until it says where it is serving.
-fn wait_for_url(lines: &Receiver<String>) -> Result<String, String> {
-    let deadline = Instant::now() + START_TIMEOUT;
-    let mut seen: Vec<String> = Vec::new();
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(format!(
-                "the server did not say where it was serving within {} seconds{}{}",
-                START_TIMEOUT.as_secs(),
-                if seen.is_empty() { "" } else { "; it said: " },
-                seen.join("; ")
-            ));
-        }
-        match lines.recv_timeout(left) {
-            Ok(line) => {
-                if let Some(result) = ready_url_from_line(&line) {
-                    return result;
-                }
-                // Kept for the failure message: a server that refuses to start
-                // prints why on the same stream, and that sentence is the whole
-                // diagnosis.
-                if seen.len() < 8 {
-                    seen.push(line.trim().to_string());
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(format!(
-                    "the server exited before saying where it was serving{}",
-                    if seen.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", seen.join("; "))
-                    }
-                ))
-            }
-        }
-    }
-}
-
-/// Read the URL from either credential handoff the server can emit.
-///
-/// `open <url>` is used on an interactive terminal; a piped stderr gets
-/// `open-url-file <path>` so the bearer token never lands in a captured log.
-fn ready_url_from_line(line: &str) -> Option<Result<String, String>> {
-    if let Some(url) = line.strip_prefix(READY_PREFIX) {
-        let url = url.trim();
-        return Some(if url.is_empty() {
-            Err("the server printed an empty URL".to_string())
-        } else {
-            Ok(url.to_string())
-        });
-    }
-    let path = line.strip_prefix(READY_FILE_PREFIX)?.trim();
-    if path.is_empty() {
-        return Some(Err("the server printed an empty URL file path".to_string()));
-    }
-    Some(
-        std::fs::read_to_string(path)
-            .map(|url| url.trim().to_string())
-            .map_err(|error| format!("could not read the server URL file {path}: {error}"))
-            .and_then(|url| {
-                if url.is_empty() {
-                    Err(format!("the server URL file {path} is empty"))
-                } else {
-                    Ok(url)
-                }
-            }),
-    )
-}
-
-/// Where the H-Agent binary is.
-///
-/// `H_AGENT_BIN` wins, then a sibling of this executable (the layout the
-/// installer scripts produce), then whatever is on `PATH`. A shell that guessed wrong
-/// silently would start a *different* build than the one beside it, which is the
-/// kind of bug that makes a fixed defect look unfixed.
-fn server_program() -> String {
-    if let Ok(explicit) = std::env::var("H_AGENT_BIN") {
-        if !explicit.trim().is_empty() {
-            return explicit;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let name = if cfg!(windows) {
-                "h-agent.exe"
-            } else {
-                "h-agent"
-            };
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return sibling.to_string_lossy().into_owned();
-            }
-        }
-    }
-    "h-agent".to_string()
 }
 
 /// Show why the server could not be started, in a window that explains it.

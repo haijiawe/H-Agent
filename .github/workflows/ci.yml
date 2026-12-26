@@ -317,6 +317,9 @@ jobs:
       - name: cargo check
         run: cargo check --locked
 
+      - name: cargo test (server lifecycle)
+        run: cargo test --lib --locked
+
   # Runtime evidence for the macOS enforcer, kept out of the `test` matrix so a
   # failure names sandbox-exec instead of an unrelated workspace test. The crate
   # is compiled for every host by `test`; this job actually runs the profile on

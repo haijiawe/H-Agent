@@ -55,16 +55,21 @@ Edge 不会在后面再开一个。
 
 ## 窗口做了什么，以及顺序
 
-1. `setup` 起一个工作线程。主线程从不被阻塞，因为它才是泵窗口消息的那个。
-2. 工作线程起服务器（stdin 置空、stderr 接管），然后读 stderr 直到出现以
-   `h-agent web: open ` 开头的一行（交互终端），或以 `h-agent web: open-url-file `
-   开头的一行（管道接管 stderr 时，服务器把 URL 写进 0600 文件，token 不进日志）。
-   端口是服务器自己挑的，所以壳没法替它选；那个 URL 就是服务器自己声明的「我在监听了」。
-3. 回到**主线程**（经 `run_on_main_thread`），窗口直接在那个 URL 上创建，
-   1440×900，最小 900×600。
-4. 如果服务器没起来，窗口打开在**打包进来的兜底页**上，由一段 initialization
-   script 把失败原因写进去。错误页是一份自己的文档，而不是往一个还在加载的页面上
-   打补丁。
+1. `setup` 在主线程上 spawn `h-agent web`（很快，不等待就绪），立刻把子进程登记进
+   `ServerProcess`，再起工作线程等 URL；主线程继续泵窗口消息。这样壳在启动握手期间
+   退出时，退出处理已经拿得到子进程，不会留下孤儿监听者。
+2. 子进程的 stdin 与 stdout 都置空；stdout 不是握手通道，不读的管道写满后会把服务器
+   卡死。stderr 由专用线程持续读到 EOF：握手用 `mpsc` 把行送给等待线程；握手结束后
+   receiver 被丢弃，泵线程仍继续排空管道，后面的日志不会产生背压。
+3. 工作线程读到以 `h-agent web: open ` 开头的一行（交互终端），或以
+   `h-agent web: open-url-file ` 开头的一行（管道接管 stderr 时，服务器把 URL 写进
+   0600 文件，token 不进日志）后，回到**主线程**（经 `run_on_main_thread`）在 1440×900
+   （最小 900×600）窗口里打开那个 URL。端口由服务器自己挑，那个 URL 就是它声明的
+   「我在监听了」。
+4. 等待失败、子进程提前退出或 URL 无法解析时，先走幂等的 `ServerProcess::stop()`
+   （kill + wait）收掉子进程，再打开**打包进来的兜底页**，由 initialization script
+   写出失败原因。如果退出处理已经先拿走了子进程（壳正在退出），这次失败清理直接结束，
+   不再弹错误窗。
 
 最后三条细节都是硬吃下来的：
 
@@ -84,37 +89,51 @@ Edge 不会在后面再开一个。
 `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:`——因为 Tauri
 自己服务的唯一文档就是 `ui/` 里的兜底页。
 
-## 第二个 WebView 浏览器窗口
+## 子进程故障矩阵（T01）
 
-web UI 可以调用三个 Tauri command：`browser_open(url)`、`browser_close()` 和
-`browser_navigate(url)`。前者在主线程建一个标签为 `browser` 的真 WebView 窗口；
-窗口已存在时改为聚焦并导航，所以不会堆出多个标签页。它接受绝对的 http/https URL，
-拒绝 file:、data:、javascript: 等 scheme 和无 host 的 URL，并把拒绝原因写到 stderr。
+`src/server.rs` 只依赖 std，测试用 PowerShell 假子进程搭出以下故障，不连接模型、
+不使用真实凭据；`cargo test --lib --locked` 在 Windows 上运行：
 
-这个浏览器窗口是独立于主窗口的第二个 WebView，可以打开外站。它与主窗口隔离，
-**不共享主窗口的 token 注入与 cookie 注入**；外站页面不能借用主会话的身份。
-用户关掉 browser 不影响主会话，主窗口继续与本地服务器通信；关掉主窗口仍会按退出
-处理停掉服务器子进程。
+| 场景 | 断言 |
+| --- | --- |
+| 就绪前退出（非零退出码 + stderr 诊断） | 握手返回包含 stderr 的失败原因；子进程被 `wait` 回收，PID 不再出现在 `tasklist` |
+| 启动中收到退出（壳还没拿到 URL） | `ServerProcess::stop()` kill + wait；再次 stop 是 no-op；握手 channel 断开；PID 不在 `tasklist` |
+| 就绪后持续 stdout/stderr 流量 | stdout 20 KB + 就绪后 800 行 stderr（约 200 KB）不阻塞假子进程；receiver 已丢弃后仍持续排空；stop 后 PID 消失 |
+| 两种 URL 交接 | `open <url>` 直接读取；`open-url-file <path>` 读取文件；空 URL/缺失文件有明确错误 |
 
-信任边界因此变了：主窗口仍只服务 `ui/` 的兜底页并受原 CSP 约束；第二个 WebView
-故意不做这些注入，也不获得服务器的任何权限。它唯一被授予的能力是这三个命令本身，
-所以一个恶意外站不能反过来打开更多窗口或读写主会话。
+## Tauri alpha 与本地 glib 补丁
+
+`Cargo.lock` 里 Tauri 3.0.0-alpha.7 / tauri-runtime-wry 3.0.0-alpha.7 仍是 alpha
+依赖；Linux 侧的 wry/GTK 栈锁着 gtk 0.18 -> glib ^0.18，因此 `Cargo.toml` 的
+`[patch.crates-io]` 把 glib 指到 `vendor/glib`（0.18.5 + VariantStrIter 修复，
+对应 GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429）。这是有期限的补丁，撤销条件：
+
+1. `cargo tree --target x86_64-unknown-linux-gnu -i glib` 不再经由 gtk 0.18 解析到
+   glib 0.18（Tauri/wry 已放开这一代）；
+2. 去掉 `[patch.crates-io]` 后同一棵树自动选到 glib >= 0.20.0，且不再有
+   `VariantStrIter` 漏洞告警；
+3. Windows 上 `cargo check --locked` 与 `cargo test --lib --locked` 通过，Linux GTK
+   环境 `cargo check --locked` 在删除 `vendor/glib` 后通过。
+
+满足后同时删除 `[patch.crates-io]` 与 `vendor/glib/`，并更新本条记录。
 
 ## 关闭
 
-服务器是子进程，退出处理里会 kill 并 wait 它，所以关掉窗口不会在回环端口上留下
-一个监听者。这是实测的，不是假设：窗口关掉后，对旧端口的
-`GET /api/control/capabilities.ts` 返回 `000`（没有东西在监听），`h-agent.exe` 进程也没了。
+服务器是子进程，`RunEvent::ExitRequested | RunEvent::Exit` 里调用幂等的
+`ServerProcess::stop()`（kill + wait），启动失败清理和退出处理共用这一处所有权，
+所以关掉窗口不会在回环端口上留下监听者，也不会重复 wait 同一个子进程。这是实测的，
+不是假设：窗口关掉后，对旧端口的 `GET /api/control/capabilities.ts` 返回 `000`
+（没有东西在监听），`h-agent.exe` 进程也没了。
 
 ## 这个 crate 不做什么
 
 * 它不打包模型、token 或配置。第一次运行还是需要 `--model` 或一份 `config.json`。
-* 它不替用户选要浏览的网站，也没有自己的「退出」菜单项：关主窗就是退出。web UI
-  通过 IPC 请求的第二个 WebView 只做导航，不做标签页、下载管理或凭据共享。
+* 它不替用户选要浏览的网站，也没有自己的「退出」菜单项：关主窗就是退出。当前壳没有
+  第二个 WebView，也没有注册 Tauri IPC command；预览面板由 web UI 自己负责。
 * 它不在这里构建安装包。`cargo build` 产出
   `target/{debug,release}/h-agent-desktop.exe`；`tauri.conf.json` 里有打包元数据，
   但这台机器上没装 `tauri` CLI，构建也不需要它。
 * 它是独立的 cargo workspace，不在根 `check.ps1` 的覆盖范围内（根工作区每个 Linux
   作业不必为它安装 webkit2gtk）。CI 的 `desktop shell (windows)` 作业会在 `apps/desktop/**`
-  改动时跑 `cargo fmt --check` 与 `cargo check --locked`，保证这个壳不会悄悄烂掉；壳本身
-  仍没有自己的测试。
+  改动时跑 `cargo fmt --check`、`cargo check --locked` 与
+  `cargo test --lib --locked`（子进程生命周期矩阵）。

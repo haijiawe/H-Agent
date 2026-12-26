@@ -36,7 +36,14 @@ collapsible_if = "allow"
 # VariantStrIter soundness fix (GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429)
 # landed only in glib 0.20.0. Keep the compatible 0.18.5 API and carry the
 # one-line upstream fix (gtk-rs-core PR #1343) locally until Tauri's GTK stack
-# moves to glib >= 0.20; remove this patch and the vendor directory when that
-# happens.
+# moves to glib >= 0.20.
+#
+# Removal checklist (T01):
+# 1. `cargo tree --target x86_64-unknown-linux-gnu -i glib` no longer resolves
+#    glib 0.18 through gtk 0.18 (Tauri/wry no longer locks that generation).
+# 2. The same graph selects glib >= 0.20.0 with `[patch.crates-io]` removed.
+# 3. `cargo check --locked` and `cargo test --lib --locked` pass on Windows;
+#    a Linux GTK check (`cargo check --locked`) passes with `vendor/glib`
+#    deleted. Only then remove this patch and the vendor directory.
 [patch.crates-io]
 glib = { path = "vendor/glib" }
