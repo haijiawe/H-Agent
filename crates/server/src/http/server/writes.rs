@@ -1593,6 +1593,7 @@ impl Server {
         // left behind would write into a path that no longer exists.
         lock_writers(&self.shared.writers).remove(id);
         lock_states(&self.shared.states).remove(id);
+        lock_event_indexes(&self.shared.event_indexes).remove(id);
         fs::remove_file(&path).map_err(|error| {
             ApiFailure::new(
                 500,

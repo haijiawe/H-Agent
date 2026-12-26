@@ -1122,7 +1122,10 @@ fn scan_tail(path: &Path) -> Result<Option<(u64, u64)>> {
 /// Refuse a record whose envelope version this build does not read. `path` is
 /// named in the error when the caller has one; tail scans report the offset
 /// only.
-fn validate_record_version(value: &serde_json::Value, path: Option<&Path>) -> Result<()> {
+pub(super) fn validate_record_version(
+    value: &serde_json::Value,
+    path: Option<&Path>,
+) -> Result<()> {
     let location = path
         .map(|path| format!(" in {}", path.display()))
         .unwrap_or_default();

@@ -942,6 +942,7 @@ impl Server {
             }
         };
         let filter = EventFilter { kind, query: q };
+        let index = self.event_index(id);
         let mut page = EventsPage {
             session_id: id.to_string(),
             from: 0,
@@ -955,7 +956,7 @@ impl Server {
             // 向前读：取 before 之前最后 limit 条匹配事件，按 seq 升序，让客户端能
             // prepend 到已有事件前面。`from > 1` 就是可能还有更早一页的判据。
             let (records, types) =
-                read_event_window(&state.path, None, Some(before), limit, &filter)
+                read_event_window(&index, &state.path, None, Some(before), limit, &filter)
                     .map_err(|_| fold_failure(FoldError::Read))?;
             page.types = Some(types);
             if records.is_empty() {
@@ -969,13 +970,14 @@ impl Server {
             return Ok(Response::json(200, &page));
         }
         if after >= state.last_seq {
-            let (_, types) = read_event_window(&state.path, Some(after), None, 0, &filter)
+            let (_, types) = read_event_window(&index, &state.path, Some(after), None, 0, &filter)
                 .map_err(|_| fold_failure(FoldError::Read))?;
             page.types = Some(types);
             return Ok(Response::json(200, &page));
         }
-        let (records, types) = read_event_window(&state.path, Some(after), None, limit, &filter)
-            .map_err(|_| fold_failure(FoldError::Read))?;
+        let (records, types) =
+            read_event_window(&index, &state.path, Some(after), None, limit, &filter)
+                .map_err(|_| fold_failure(FoldError::Read))?;
         page.types = Some(types);
         if records.is_empty() {
             page.next_after = state.last_seq;

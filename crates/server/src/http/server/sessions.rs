@@ -193,6 +193,16 @@ impl Server {
         Ok(state)
     }
 
+    /// The per-session event-window index, created on first page read.
+    pub(super) fn event_index(&self, id: &str) -> Arc<Mutex<EventLogIndex>> {
+        let mut indexes = lock_event_indexes(&self.shared.event_indexes);
+        Arc::clone(
+            indexes
+                .entry(id.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(EventLogIndex::new()))),
+        )
+    }
+
     pub(super) fn fold_session(&self, id: &str) -> std::result::Result<SessionState, FoldError> {
         if !valid_session_id(id) {
             return Err(FoldError::NotFound);

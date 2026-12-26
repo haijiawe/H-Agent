@@ -75,6 +75,7 @@ impl Server {
                 approval_timers: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
                 states: Mutex::new(HashMap::new()),
+                event_indexes: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
                 assets,
                 active_connections: AtomicUsize::new(0),

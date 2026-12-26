@@ -3,6 +3,7 @@
 pub mod blobs;
 pub mod compact;
 pub mod fork;
+pub mod index;
 pub mod lease;
 pub mod migrate;
 pub mod repair;

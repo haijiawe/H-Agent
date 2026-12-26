@@ -28,7 +28,7 @@ gate: make arch
 
 | 目录 | 放什么 |
 | --- | --- |
-| `log/` | 唯一事实来源的写入侧：`store`、附件块 `blobs`、`fork`、压缩计划与追加 `compact`、坏尾修复 `repair`、跨进程会话租约 `lease` |
+| `log/` | 唯一事实来源的写入侧：`store`、可重建分页索引 `index`、附件块 `blobs`、`fork`、压缩计划与追加 `compact`、坏尾修复 `repair`、跨进程会话租约 `lease` |
 | `history/` | 从日志前缀导出的只读视图：`projection`、`view`、共享会话元数据折叠 `meta`、共享事件解码与独立轮次/审批/usage 投影 `fold`、统一分发与隔离的投影注册表 `registry`、审批跟踪 `decision` |
 
 `src/lib.rs` 只放模块清单和 re-export；旧的平面模块名仍由 `lib.rs` 重导出，外部路径不变。
@@ -46,6 +46,10 @@ gate: make arch
   增量读取，只消费完整行；WebSocket 轮询用它避免每帧重读整份日志。
   `visit_values(path, f)` 逐条回放完整记录，`read_values_after` / `read_values_before`
   只保留调用方要的窗口；三者都会扫描到文件尾，未知 `v` 会拒绝整个文件。
+- `log::index::EventLogIndex`：为分页读取保存一份**可重建**的已验证前缀：记录已验证到的字节偏移、
+  首尾锚点、每条带 `seq` 记录的字节区间与全量事件类型。文件缩短或锚点不匹配时从零重建；
+  追加只扫描新增尾部；未知版本仍按整份文件拒绝；`window(...)` 与全量 `visit_values`
+  语义一致。缓存可随时丢弃，真相始终是日志文件本身。
 - `Options { sync_every, no_fsync }`：`sync_every` 为 0 或 1 表示每次追加都 fsync。
 - `SessionLease`：`acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
   上取 OS 文件锁并递增持久 epoch；`ensure_current()` 在每次写前复核 epoch，

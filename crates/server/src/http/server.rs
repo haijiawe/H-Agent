@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 use h_agent_core::codec::{base64_decode, base64_encode, base64_encode_padded, base64_url_decode};
 use h_agent_core::{now_millis, Error, ErrorKind, Event, EventType, Result};
 use h_agent_protocol::*;
+use h_agent_session::log::index::EventLogIndex;
 use h_agent_session::{read_values_after, title_from_text, visit_values, Blobs, Store, Tail};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -453,6 +454,11 @@ struct Shared {
     /// process changes at least the length. The cache is an accelerator, not a
     /// second truth: a metadata mismatch always falls back to `visit_values`.
     states: Mutex<HashMap<String, CachedSession>>,
+    /// Rebuildable event-window indexes keyed by session id. Each entry keeps
+    /// the verified byte prefix and record offsets of its log; a metadata or
+    /// anchor mismatch rebuilds it from the file, so it is only an accelerator
+    /// for `GET /api/sessions/{id}/events` and never a second truth.
+    event_indexes: Mutex<HashMap<String, Arc<Mutex<EventLogIndex>>>>,
     stopping: AtomicBool,
     assets: StaticAssets,
     /// Live socket handlers, including idle unauthenticated connections. The

@@ -167,56 +167,22 @@ impl EventFilter {
 
 /// One filtered window plus the distinct event types across the whole log.
 ///
-/// The log is scanned once either way (`visit_values` must see every record so
-/// an unknown version cannot hide behind a filtered page), so collecting the
-/// type list here costs no extra file pass.
+/// [`EventLogIndex`] validates a prefix of the log once and caches record byte
+/// offsets, then seeks to only the records a page needs. Unknown versions are
+/// still refused anywhere in the file: appending a future record invalidates
+/// the call until the bad tail is gone, matching the full `visit_values` scan.
 pub(super) fn read_event_window(
+    index: &Mutex<EventLogIndex>,
     path: &Path,
     after: Option<u64>,
     before: Option<u64>,
     limit: usize,
     filter: &EventFilter,
 ) -> Result<(Vec<(u64, Value)>, Vec<String>)> {
-    let mut types = std::collections::BTreeSet::new();
-    if let Some(before) = before {
-        let mut out: std::collections::VecDeque<(u64, Value)> =
-            std::collections::VecDeque::with_capacity(limit.min(1024));
-        visit_values(path, |value| {
-            if let Some(kind) = value.get("type").and_then(Value::as_str) {
-                types.insert(kind.to_string());
-            }
-            let Some(seq) = value.get("seq").and_then(Value::as_u64) else {
-                return Ok(());
-            };
-            if limit == 0 || seq >= before || !filter.matches(&value) {
-                return Ok(());
-            }
-            if out.len() == limit {
-                out.pop_front();
-            }
-            out.push_back((seq, value));
-            Ok(())
-        })?;
-        return Ok((out.into(), types.into_iter().collect()));
-    }
-    let after = after.unwrap_or(0);
-    let mut out = Vec::new();
-    visit_values(path, |value| {
-        if let Some(kind) = value.get("type").and_then(Value::as_str) {
-            types.insert(kind.to_string());
-        }
-        if out.len() >= limit {
-            return Ok(());
-        }
-        let Some(seq) = value.get("seq").and_then(Value::as_u64) else {
-            return Ok(());
-        };
-        if seq > after && filter.matches(&value) {
-            out.push((seq, value));
-        }
-        Ok(())
-    })?;
-    Ok((out, types.into_iter().collect()))
+    let mut index = index
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    index.window(path, after, before, limit, |value| filter.matches(value))
 }
 
 pub(super) fn read_raw_events(path: &Path, after: u64, limit: usize) -> Result<Vec<(u64, Value)>> {
@@ -306,6 +272,12 @@ pub(super) fn lock_writers(
 pub(super) fn lock_states(
     lock: &Mutex<HashMap<String, CachedSession>>,
 ) -> std::sync::MutexGuard<'_, HashMap<String, CachedSession>> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(super) fn lock_event_indexes(
+    lock: &Mutex<HashMap<String, Arc<Mutex<EventLogIndex>>>>,
+) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Mutex<EventLogIndex>>>> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 

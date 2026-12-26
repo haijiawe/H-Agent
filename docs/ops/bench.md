@@ -463,4 +463,18 @@ Unregister-ScheduledTask -TaskName 'AgentVersionBench' -Confirm:$false
 
 结论：差异都在轮次波动内，且方向不一致；没有可测提升，也没有回退证据。`session_append_fsync` 与 `session_append_shipped` 受磁盘刷盘状态影响最大，三轮回合范围互相重叠；`session_open_10k` 的 +3.0% 是延迟，仍在 0.37/0.38 ms 的舍入范围内。两套 release 的冷构建各只测了一次（76 s vs 65 s），不能当稳定结论。当前执行环境的 sandbox DLL 注入会把 `version_startup` 量成 pre-main 等待，因此本轮没有把启动时间放进对照，也没有改 `scripts/bench/baseline.json`。原始数据在 `C:\agent-target\perf-results\metrics.jsonl` 与 `event-roundtrip.jsonl`，构建分别在 `C:\agent-target\perf-11000`、`perf-11001`。
 
+## S06：事件分页的可重建偏移与已验证前缀（2026-12-27）
+
+上面的 2026-12-01 取舍保留为历史记录；`GET /api/sessions/{id}/events` 现在改用 `h_agent_session::log::index::EventLogIndex`。它仍要求整份日志通过版本校验，但把「已验证到什么字节、每条带 `seq` 记录的字节区间、全量事件类型」保存在 server 按会话持有的索引里：冷读全量校验一次，热读只比较首尾 64 字节锚点并按偏移取当前页记录；追加只扫新增尾部；文件被重写或截断时锚点不匹配，索引从零重建。索引只是加速器，可随时丢弃，日志文件仍是唯一真相。
+
+在 `cargo test -p h-agent-session --offline log::index -- --nocapture`（debug 构建）中，100 条合成记录（每行约 53 字节）的分页读取实测：
+
+| 日志事件数 | 文件字节 | 冷读扫描字节 | 热读 `after` 页 | 热读 `before` 页 | 尾部探测 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 万 | 532,894 | 538,154 | 5,468 | 5,468 | 128 |
+| 10 万 | 5,428,895 | 5,434,155 | 5,568 | 5,568 | 128 |
+| 100 万 | 55,288,896 | 55,294,156 | 5,668 | 5,668 | 128 |
+
+冷读 = 全量校验一遍 + 取 100 条当前页；热读 = 128 字节锚点 + 100 条目标记录（约 5.5 KB，不再随日志长度增长）；尾部探测只读锚点。`windows_match_a_full_scan_for_pages_and_filters` 用旧的全量扫描参考实现逐项对照页、过滤、坏行、撕裂尾和缺失字段；`unknown_versions_are_refused_even_after_a_cached_prefix` 钉住缓存后的未来版本仍整份拒绝；`appends_extend_the_prefix_and_rewrites_rebuild_it` 钉住追加、同长度重写与截断后的重建。上述数字是 debug 字节计数，不是 release 吞吐基准，未改 `scripts/bench/baseline.json`。
+
 
