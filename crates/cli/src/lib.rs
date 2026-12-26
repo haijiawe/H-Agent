@@ -612,6 +612,71 @@ pub fn reorder_flags(args: &[String], value_flags: &[&str]) -> Vec<String> {
     flags
 }
 
+/// One flag token from [`FlagParser`]: `raw` is the original argument, `name`
+/// is the part before `=`, and `inline` is the value after `=` if present.
+pub(crate) struct FlagToken {
+    pub(crate) raw: String,
+    pub(crate) name: String,
+    pub(crate) inline: Option<String>,
+}
+
+/// Walks `args` in the order [`reorder_flags`] produces, collecting positionals
+/// separately so every command's parser only has to handle its own flags.
+pub(crate) struct FlagParser {
+    ordered: Vec<String>,
+    index: usize,
+}
+
+impl FlagParser {
+    pub(crate) fn new(args: &[String], value_flags: &[&str]) -> Self {
+        Self {
+            ordered: reorder_flags(args, value_flags),
+            index: 0,
+        }
+    }
+
+    /// The next flag, pushing positionals and anything after `--` into `rest`.
+    pub(crate) fn next(&mut self, rest: &mut Vec<String>) -> Option<FlagToken> {
+        while self.index < self.ordered.len() {
+            let arg = self.ordered[self.index].clone();
+            self.index += 1;
+            if arg == "--" {
+                rest.extend(self.ordered[self.index..].iter().cloned());
+                self.index = self.ordered.len();
+                return None;
+            }
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) => (name.to_string(), Some(value.to_string())),
+                None => (arg.clone(), None),
+            };
+            // Anything that is not a flag is a positional argument. Matching flags
+            // by name alone would report every positional as an unknown flag.
+            if !name.starts_with('-') {
+                rest.push(arg);
+                continue;
+            }
+            return Some(FlagToken {
+                raw: arg,
+                name,
+                inline,
+            });
+        }
+        None
+    }
+
+    /// The value of the flag just returned: inline, or the following token.
+    pub(crate) fn value(&mut self, inline: Option<String>) -> Option<String> {
+        match inline {
+            Some(value) => Some(value),
+            None => {
+                let next = self.ordered.get(self.index)?.clone();
+                self.index += 1;
+                Some(next)
+            }
+        }
+    }
+}
+
 /// The first token that is a positional rather than a flag *or a flag's value*.
 ///
 /// `reorder_flags` moves flags to the front, so the first token without a dash

@@ -313,14 +313,11 @@ pub(super) struct BaselineCard {
     pub(super) current_total: usize,
 }
 
-#[derive(Debug, Serialize)]
+/// Execution, token and timing counters produced by one task attempt and
+/// summed into [`KernelMetrics`]. Flattened into both JSON objects.
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct LiveTaskReport {
-    pub(super) id: String,
-    pub(super) title: String,
-    pub(super) attempt: usize,
-    pub(super) passed: bool,
-    pub(super) checks: usize,
+pub(super) struct RunMetrics {
     pub(super) steps: usize,
     pub(super) model_calls: usize,
     pub(super) tool_calls: usize,
@@ -344,6 +341,18 @@ pub(super) struct LiveTaskReport {
     pub(super) tool_ms: i64,
     /// Elapsed time not attributable to a model call or a tool call.
     pub(super) other_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LiveTaskReport {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) attempt: usize,
+    pub(super) passed: bool,
+    pub(super) checks: usize,
+    #[serde(flatten)]
+    pub(super) metrics: RunMetrics,
     pub(super) elapsed_ms: u64,
     pub(super) final_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -351,6 +360,20 @@ pub(super) struct LiveTaskReport {
     pub(super) failures: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) kept_dir: Option<String>,
+}
+
+impl std::ops::Deref for LiveTaskReport {
+    type Target = RunMetrics;
+
+    fn deref(&self) -> &RunMetrics {
+        &self.metrics
+    }
+}
+
+impl std::ops::DerefMut for LiveTaskReport {
+    fn deref_mut(&mut self) -> &mut RunMetrics {
+        &mut self.metrics
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -368,23 +391,16 @@ pub(super) struct KernelMetrics {
     pub(super) passed: usize,
     pub(super) total: usize,
     pub(super) success_rate: f64,
-    pub(super) steps: usize,
-    pub(super) model_calls: usize,
-    pub(super) tool_calls: usize,
-    pub(super) tool_errors: usize,
-    pub(super) input_tokens: i64,
-    pub(super) output_tokens: i64,
-    pub(super) cache_read_tokens: i64,
-    pub(super) cache_write_tokens: i64,
-    pub(super) cache_read_calls: usize,
-    pub(super) uncached_input_tokens: i64,
-    pub(super) first_token_ms: i64,
-    pub(super) total_first_token_ms: i64,
-    pub(super) first_token_calls: usize,
-    pub(super) human_interventions: usize,
-    pub(super) model_ms: i64,
-    pub(super) tool_ms: i64,
-    pub(super) other_ms: i64,
+    #[serde(flatten)]
+    pub(super) metrics: RunMetrics,
     pub(super) latency_p50_ms: u64,
     pub(super) latency_p95_ms: u64,
+}
+
+impl std::ops::Deref for KernelMetrics {
+    type Target = RunMetrics;
+
+    fn deref(&self) -> &RunMetrics {
+        &self.metrics
+    }
 }

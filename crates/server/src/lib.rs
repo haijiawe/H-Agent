@@ -89,6 +89,9 @@ mod present_route;
 pub mod providers_route;
 #[path = "http/ratelimit.rs"]
 pub mod ratelimit;
+/// The failure vocabulary shared by the control and maintenance routes.
+#[path = "route_problem.rs"]
+mod route_problem;
 /// The HTTP surface as a table, so `capabilities` can print it and a test can
 /// walk it. Public: a client that wants to know what this build serves should
 /// not have to read `server.rs`.

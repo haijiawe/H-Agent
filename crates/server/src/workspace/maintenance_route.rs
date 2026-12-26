@@ -93,41 +93,8 @@ pub struct WorktreeRequest {
     pub name: String,
 }
 
-/// Why a maintenance action could not answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Problem {
-    /// This process has no CLI behind it, or `git` itself is unavailable.
-    Unavailable(String),
-    NotFound,
-    /// The action would discard or hide uncommitted work, or the name is taken.
-    Conflict(String),
-    /// The request itself is malformed.
-    Invalid(String),
-    /// The action was attempted and failed at the filesystem or git layer.
-    Io(String),
-}
-
-impl Problem {
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Unavailable(_) => 501,
-            Self::NotFound => 404,
-            Self::Conflict(_) => 409,
-            Self::Invalid(_) => 422,
-            Self::Io(_) => 500,
-        }
-    }
-
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Unavailable(message)
-            | Self::Conflict(message)
-            | Self::Invalid(message)
-            | Self::Io(message) => message,
-            Self::NotFound => "no such item in this workspace",
-        }
-    }
-}
+/// Why a maintenance action could not answer. Not found means "no such item in this workspace".
+pub use crate::route_problem::Problem;
 
 /// The write and list half of the maintenance panel. Implemented by
 /// `h-agent-cli`, which owns the process runner and the sandbox. The server

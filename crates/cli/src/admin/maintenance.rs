@@ -214,7 +214,7 @@ fn map_checkpoint_error(error: &checkpoint::CheckpointError) -> Problem {
     };
     let text = error.to_string();
     match error.code() {
-        CHECKPOINT_NOT_FOUND => Problem::NotFound,
+        CHECKPOINT_NOT_FOUND => Problem::NotFound("no such item in this workspace"),
         CHECKPOINT_BAD_ID | CHECKPOINT_OUTSIDE | CHECKPOINT_TOO_LARGE => Problem::Invalid(text),
         CHECKPOINT_DUPLICATE => Problem::Conflict(text),
         CHECKPOINT_BAD_MANIFEST | CHECKPOINT_CORRUPT | CHECKPOINT_FAILED | CHECKPOINT_PARTIAL => {

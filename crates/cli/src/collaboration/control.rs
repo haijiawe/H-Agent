@@ -29,6 +29,8 @@ use h_agent_server::control_route::{
     TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
 };
 
+const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
+
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
 /// is what started this server; a library embedder that points at another
 /// binary gets a 500 rather than a silently different program.
@@ -85,7 +87,7 @@ fn map_capability_error(message: String) -> Problem {
         || lower.contains("no enabled skill")
         || lower.contains("no disabled skill")
     {
-        Problem::NotFound
+        NOT_FOUND
     } else if lower.contains("needs")
         || lower.contains("invalid")
         || lower.contains("must")
@@ -144,7 +146,7 @@ fn mode_plugin_entry_is_empty(plugin: &WorkbenchPluginConfigDraft) -> bool {
 fn map_workbench_error(error: h_agent_workbench::Error) -> Problem {
     let message = error.message().to_string();
     if message.contains("no user pack named") {
-        Problem::NotFound
+        NOT_FOUND
     } else {
         Problem::Invalid(message)
     }
@@ -155,7 +157,7 @@ fn map_workbench_error(error: h_agent_workbench::Error) -> Problem {
 fn map_market_error(message: String) -> Problem {
     let lower = message.to_ascii_lowercase();
     if lower.contains("no such") || lower.contains("not installed") {
-        Problem::NotFound
+        NOT_FOUND
     } else if lower.contains("refus")
         || lower.contains("edited")
         || lower.contains("already")
@@ -719,7 +721,7 @@ impl Admin for Control {
             return Err(Problem::Invalid("a retry needs a team".into()));
         }
         if !self.data_dir.join("teams").join(board).is_dir() {
-            return Err(Problem::NotFound);
+            return Err(NOT_FOUND);
         }
         let (log_path, log) = self.log_file("teams", board)?;
         self.launch_team(team, board, request.max_parallel, true, &log_path, log)
@@ -741,7 +743,7 @@ impl Admin for Control {
             Problem::Io("agent definitions are not available in this process".to_string())
         })?;
         let set = packs.set();
-        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        let pack = set.get(slug).ok_or(NOT_FOUND)?;
         let catalog = self.plugin_catalog();
         Ok(crate::plugin_catalog::detail_with_catalog(
             pack,
@@ -800,7 +802,7 @@ impl Admin for Control {
             Problem::Io("mode plugin configuration is not available in this process".to_string())
         })?;
         let set = packs.set();
-        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        let pack = set.get(slug).ok_or(NOT_FOUND)?;
         self.mode_plugins_view(pack)
     }
 
@@ -813,7 +815,7 @@ impl Admin for Control {
             Problem::Io("mode plugin configuration is not available in this process".to_string())
         })?;
         let set = packs.set();
-        let pack = set.get(slug).ok_or(Problem::NotFound)?;
+        let pack = set.get(slug).ok_or(NOT_FOUND)?;
         let mut entries: BTreeMap<
             String,
             h_agent_runtime::wiring::plugin_support::ModePluginEntry,
@@ -892,7 +894,7 @@ impl Admin for Control {
             .plugins
             .iter()
             .find(|plugin| plugin.id == name)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(NOT_FOUND)?;
         match plugin.source.as_str() {
             "process" | "market" => {}
             "builtin" => {
@@ -977,7 +979,7 @@ impl Admin for Control {
             .plugins
             .iter()
             .find(|plugin| plugin.id == name)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(NOT_FOUND)?;
         let message = match plugin.source.as_str() {
             "market" => {
                 // Market bundles are deleted through the market command so the
@@ -1106,7 +1108,7 @@ impl Admin for Control {
             .plugins
             .iter()
             .find(|plugin| plugin.id == name)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(NOT_FOUND)?;
         if plugin.source != "process" {
             return Err(Problem::Invalid(format!(
                 "plugin {name:?} comes from {:?}; only packages installed by `h-agent plugin import` can be updated from their recorded source",
@@ -1170,7 +1172,7 @@ impl Admin for Control {
             .plugins
             .iter()
             .find(|plugin| plugin.id == name)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(NOT_FOUND)?;
         if !matches!(plugin.source.as_str(), "process" | "market") {
             return Err(Problem::Invalid(format!(
                 "plugin {name:?} is a {} plugin and has no process to call",
@@ -1216,7 +1218,7 @@ impl Admin for Control {
             .plugins
             .iter()
             .find(|plugin| plugin.id == name)
-            .ok_or(Problem::NotFound)?;
+            .ok_or(NOT_FOUND)?;
         if !plugin.enabled {
             return Err(Problem::Conflict(format!("plugin {name:?} is disabled")));
         }
@@ -1669,7 +1671,7 @@ impl Control {
             // runner polls a cancellation file, so writing it is safe and
             // honest: `requested:true`, `stopped:false`.
             if !self.data_dir.join("teams").join(board).is_dir() {
-                return Err(Problem::NotFound);
+                return Err(NOT_FOUND);
             }
             let marker = self
                 .data_dir
@@ -1873,7 +1875,7 @@ mod tests {
         ));
         assert!(matches!(
             control.set_plugin_enabled("ghost", true),
-            Err(Problem::NotFound)
+            Err(NOT_FOUND)
         ));
         let _ = fs::remove_dir_all(&root);
     }
@@ -1960,10 +1962,7 @@ mod tests {
             control.remove_plugin("files"),
             Err(Problem::Invalid(_))
         ));
-        assert!(matches!(
-            control.remove_plugin("ghost"),
-            Err(Problem::NotFound)
-        ));
+        assert!(matches!(control.remove_plugin("ghost"), Err(NOT_FOUND)));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2091,10 +2090,7 @@ mod tests {
             control.update_plugin("files"),
             Err(Problem::Invalid(_))
         ));
-        assert!(matches!(
-            control.update_plugin("ghost"),
-            Err(Problem::NotFound)
-        ));
+        assert!(matches!(control.update_plugin("ghost"), Err(NOT_FOUND)));
         assert!(matches!(
             control.import_plugin(&PluginImportRequest {
                 path: "  ".into(),
@@ -2451,7 +2447,7 @@ process.stdin.on('data', (chunk) => {
                     arguments: serde_json::json!({}),
                 },
             ),
-            Err(Problem::NotFound)
+            Err(NOT_FOUND)
         ));
         assert!(matches!(
             control.call_plugin(

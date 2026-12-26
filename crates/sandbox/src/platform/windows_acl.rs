@@ -33,9 +33,13 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use super::windows_ffi::{
-    access_entry, wide, Acl, ExplicitAccessW, Handle, ProcessInformation, Sid, SidAndAttributes,
-    StartupInfoW, TokenMandatoryLabel, DACL_SECURITY_INFORMATION, DENY_ACCESS, GRANT_ACCESS,
-    NO_INHERITANCE, SE_FILE_OBJECT, TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY, TRUSTEE_IS_SID,
+    access_entry, named_dacl, wide, Acl, ConvertStringSidToSidW, EqualSid, ExplicitAccessW,
+    GetCurrentProcess, GetExitCodeProcess, GetExplicitEntriesFromAclW, GetHandleInformation,
+    GetLastError, GetStdHandle, GetTokenInformation, Handle, LocalFree, OpenProcessToken,
+    ProcessInformation, SetEntriesInAclW, SetHandleInformation, SetNamedSecurityInfoW, Sid,
+    SidAndAttributes, StartupInfoW, TokenMandatoryLabel, WaitForSingleObject,
+    DACL_SECURITY_INFORMATION, DENY_ACCESS, GRANT_ACCESS, NO_INHERITANCE, SE_FILE_OBJECT,
+    TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY, TRUSTEE_IS_SID,
 };
 use crate::job_windows::close_handle;
 #[cfg(test)]
@@ -88,27 +92,7 @@ const LPTR: u32 = 0x0040;
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn ConvertStringSidToSidW(text: *const u16, sid: *mut Sid) -> i32;
     fn ConvertSidToStringSidW(sid: Sid, text: *mut *mut u16) -> i32;
-    fn GetNamedSecurityInfoW(
-        object: *mut u16,
-        object_type: u32,
-        security_info: u32,
-        owner: *mut Sid,
-        group: *mut Sid,
-        dacl: *mut Acl,
-        sacl: *mut Acl,
-        descriptor: *mut *mut c_void,
-    ) -> u32;
-    fn SetNamedSecurityInfoW(
-        object: *mut u16,
-        object_type: u32,
-        security_info: u32,
-        owner: Sid,
-        group: Sid,
-        dacl: Acl,
-        sacl: Acl,
-    ) -> u32;
     fn TreeSetNamedSecurityInfoW(
         object: *mut u16,
         object_type: u32,
@@ -122,22 +106,10 @@ unsafe extern "system" {
         invoke: u32,
         args: *mut c_void,
     ) -> u32;
-    fn SetEntriesInAclW(
-        count: u32,
-        entries: *const ExplicitAccessW,
-        old_acl: Acl,
-        new_acl: *mut Acl,
-    ) -> u32;
-    fn GetExplicitEntriesFromAclW(
-        acl: Acl,
-        count: *mut u32,
-        entries: *mut *mut ExplicitAccessW,
-    ) -> u32;
     fn InitializeAcl(acl: Acl, length: u32, revision: u32) -> i32;
     fn AddMandatoryAce(acl: Acl, revision: u32, flags: u32, mask: u32, sid: Sid) -> i32;
     fn GetLengthSid(sid: Sid) -> u32;
     fn CopySid(length: u32, destination: Sid, source: Sid) -> i32;
-    fn EqualSid(left: Sid, right: Sid) -> i32;
     fn CreateRestrictedToken(
         existing_token: Handle,
         flags: u32,
@@ -151,14 +123,6 @@ unsafe extern "system" {
     ) -> i32;
     fn SetTokenInformation(token: Handle, class: u32, information: *mut c_void, length: u32)
         -> i32;
-    fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
-    fn GetTokenInformation(
-        token: Handle,
-        class: u32,
-        information: *mut c_void,
-        length: u32,
-        returned: *mut u32,
-    ) -> i32;
     fn GetSidSubAuthorityCount(sid: Sid) -> *mut u8;
     fn GetSidSubAuthority(sid: Sid, index: u32) -> *mut u32;
     fn CreateProcessAsUserW(
@@ -178,15 +142,7 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetCurrentProcess() -> Handle;
-    fn GetStdHandle(which: u32) -> Handle;
-    fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
-    fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
-    fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
-    fn GetExitCodeProcess(handle: Handle, code: *mut u32) -> i32;
-    fn GetLastError() -> u32;
     fn LocalAlloc(flags: u32, bytes: usize) -> *mut c_void;
-    fn LocalFree(memory: *mut c_void) -> *mut c_void;
 }
 
 /// Everything one wrapped execution needs. Mirrors `linux.rs`'s payload and the
@@ -653,27 +609,12 @@ fn set_default_dacl(token: Handle, sid: Sid) -> CoreResult<()> {
 }
 
 fn grant_state(path: &Path, sid: Sid, world: Sid, user: Sid, is_dir: bool) -> (bool, bool, bool) {
-    let mut object = wide(path.as_os_str());
-    let mut dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let code = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if code != 0 {
+    let Ok(acl) = named_dacl(path) else {
         return (false, false, false);
-    }
+    };
     let mut count = 0u32;
     let mut entries: *mut ExplicitAccessW = std::ptr::null_mut();
-    let code = unsafe { GetExplicitEntriesFromAclW(dacl, &mut count, &mut entries) };
+    let code = unsafe { GetExplicitEntriesFromAclW(acl.dacl, &mut count, &mut entries) };
     let mut granted = false;
     let mut denied = false;
     let mut user_full = false;
@@ -705,7 +646,6 @@ fn grant_state(path: &Path, sid: Sid, world: Sid, user: Sid, is_dir: bool) -> (b
         }
         free(entries.cast());
     }
-    free(descriptor);
     (granted, denied || !is_dir, user_full)
 }
 
@@ -731,27 +671,10 @@ fn sid_to_string(sid: Sid) -> Option<String> {
 /// and refuse with the exact removal command instead of surfacing a bare
 /// `Access is denied` from the child process.
 fn legacy_package_sid(path: &Path) -> Option<String> {
-    let mut object = wide(path.as_os_str());
-    let mut dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let code = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if code != 0 {
-        return None;
-    }
+    let acl = named_dacl(path).ok()?;
     let mut count = 0u32;
     let mut entries: *mut ExplicitAccessW = std::ptr::null_mut();
-    let code = unsafe { GetExplicitEntriesFromAclW(dacl, &mut count, &mut entries) };
+    let code = unsafe { GetExplicitEntriesFromAclW(acl.dacl, &mut count, &mut entries) };
     let mut found = None;
     if code == 0 && !entries.is_null() {
         for index in 0..count as usize {
@@ -769,7 +692,6 @@ fn legacy_package_sid(path: &Path) -> Option<String> {
         }
         free(entries.cast());
     }
-    free(descriptor);
     found
 }
 
@@ -997,23 +919,8 @@ fn add_user_full_control(
         0
     };
     let mut object = wide(path.as_os_str());
-    let mut old_dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let code = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut old_dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if code != 0 {
-        return Err(win32_error("GetNamedSecurityInfoW(user FullControl)", code));
-    }
+    let old_acl = named_dacl(path)
+        .map_err(|code| win32_error("GetNamedSecurityInfoW(user FullControl)", code))?;
     let mut entries = Vec::with_capacity(3);
     if is_dir {
         entries.push(access_entry(
@@ -1035,11 +942,10 @@ fn add_user_full_control(
         SetEntriesInAclW(
             entries.len() as u32,
             entries.as_ptr(),
-            old_dacl,
+            old_acl.dacl,
             &mut new_acl,
         )
     };
-    free(descriptor);
     if code != 0 {
         return Err(win32_error("SetEntriesInAclW(user FullControl)", code));
     }
@@ -1081,23 +987,7 @@ fn grant_write_with_user(
         return Ok(());
     }
     let mut object = wide(path.as_os_str());
-    let mut old_dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let code = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut old_dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if code != 0 {
-        return Err(win32_error("GetNamedSecurityInfoW", code));
-    }
+    let old_acl = named_dacl(path).map_err(|code| win32_error("GetNamedSecurityInfoW", code))?;
     let mut entries = Vec::with_capacity(2);
     if is_dir {
         entries.push(access_entry(
@@ -1117,23 +1007,16 @@ fn grant_write_with_user(
         },
         sid,
     ));
-    let label = match low_label_acl(low, is_dir) {
-        Ok(label) => label,
-        Err(error) => {
-            free(descriptor);
-            return Err(error);
-        }
-    };
+    let label = low_label_acl(low, is_dir)?;
     let mut new_acl: Acl = std::ptr::null_mut();
     let code = unsafe {
         SetEntriesInAclW(
             entries.len() as u32,
             entries.as_ptr(),
-            old_dacl,
+            old_acl.dacl,
             &mut new_acl,
         )
     };
-    free(descriptor);
     if code != 0 {
         free(label);
         return Err(win32_error("SetEntriesInAclW", code));
@@ -1599,28 +1482,11 @@ mod tests {
         );
 
         let mut object = wide(dir.as_os_str());
-        let mut old_dacl: Acl = std::ptr::null_mut();
-        let mut descriptor: *mut c_void = std::ptr::null_mut();
-        assert_eq!(
-            unsafe {
-                GetNamedSecurityInfoW(
-                    object.as_mut_ptr(),
-                    SE_FILE_OBJECT,
-                    DACL_SECURITY_INFORMATION,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    &mut old_dacl,
-                    std::ptr::null_mut(),
-                    &mut descriptor,
-                )
-            },
-            0,
-            "read the test directory DACL"
-        );
+        let old_acl = named_dacl(&dir).expect("read the test directory DACL");
         let entry = access_entry(FILE_ALL_ACCESS, GRANT_ACCESS, 0, sid);
         let mut new_acl: Acl = std::ptr::null_mut();
         assert_eq!(
-            unsafe { SetEntriesInAclW(1, &entry, old_dacl, &mut new_acl) },
+            unsafe { SetEntriesInAclW(1, &entry, old_acl.dacl, &mut new_acl) },
             0,
             "build the package ACE"
         );
@@ -1640,7 +1506,6 @@ mod tests {
             "write the package ACE"
         );
         free(new_acl.cast());
-        free(descriptor);
         free(sid.cast());
 
         assert_eq!(legacy_package_sid(&dir).as_deref(), Some(package));

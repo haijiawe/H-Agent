@@ -33,10 +33,13 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
 use super::windows_ffi::{
-    access_entry, trustee, wide, Acl, ExplicitAccessW, ProcessInformation, Sid, SidAndAttributes,
-    StartupInfoW, TokenMandatoryLabel, TrusteeW, DACL_SECURITY_INFORMATION, DENY_ACCESS,
-    GRANT_ACCESS, NO_INHERITANCE, SE_FILE_OBJECT, TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY,
-    TRUSTEE_IS_SID,
+    access_entry, named_dacl, trustee, wide, Acl, ConvertStringSidToSidW, EqualSid,
+    ExplicitAccessW, GetCurrentProcess, GetExitCodeProcess, GetExplicitEntriesFromAclW,
+    GetHandleInformation, GetLastError, GetStdHandle, GetTokenInformation, LocalFree,
+    OpenProcessToken, ProcessInformation, SetEntriesInAclW, SetHandleInformation,
+    SetNamedSecurityInfoW, Sid, SidAndAttributes, StartupInfoW, TokenMandatoryLabel, TrusteeW,
+    WaitForSingleObject, DACL_SECURITY_INFORMATION, DENY_ACCESS, GRANT_ACCESS, NO_INHERITANCE,
+    SE_FILE_OBJECT, TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY, TRUSTEE_IS_SID,
 };
 use crate::job_windows::close_handle;
 #[cfg(test)]
@@ -206,47 +209,10 @@ unsafe extern "system" {
     ) -> i32;
     fn DeriveAppContainerSidFromAppContainerName(name: *const u16, sid: *mut Sid) -> i32;
     fn DeleteAppContainerProfile(name: *const u16) -> i32;
-    fn ConvertStringSidToSidW(text: *const u16, sid: *mut Sid) -> i32;
-    fn GetNamedSecurityInfoW(
-        object: *mut u16,
-        object_type: u32,
-        security_info: u32,
-        owner: *mut Sid,
-        group: *mut Sid,
-        dacl: *mut Acl,
-        sacl: *mut Acl,
-        descriptor: *mut *mut c_void,
-    ) -> u32;
-    fn SetNamedSecurityInfoW(
-        object: *mut u16,
-        object_type: u32,
-        security_info: u32,
-        owner: Sid,
-        group: Sid,
-        dacl: Acl,
-        sacl: Acl,
-    ) -> u32;
-    fn SetEntriesInAclW(
-        count: u32,
-        entries: *const ExplicitAccessW,
-        old_acl: Acl,
-        new_acl: *mut Acl,
-    ) -> u32;
-    /// Returns the explicit ACEs in an ACL. Unlike `GetEffectiveRightsFromAclW`, this
-    /// does not let a broad `Everyone` allow ACE stand in for a grant to an unknown
-    /// AppContainer capability SID: Windows' access check does not treat that SID as
-    /// a member of `Everyone`, so "effective rights" would answer yes while the child
-    /// is still denied.
-    fn GetExplicitEntriesFromAclW(
-        acl: Acl,
-        count: *mut u32,
-        entries: *mut *mut ExplicitAccessW,
-    ) -> u32;
     /// Answers "what does this DACL already allow *this* trustee" for the package and
     /// traverse identities, where the answer can come from an inherited or broad ACE.
     /// The read-set capability is checked with `GetExplicitEntriesFromAclW` instead.
     fn GetEffectiveRightsFromAclW(acl: Acl, trustee: *const TrusteeW, rights: *mut u32) -> u32;
-    fn EqualSid(sid1: Sid, sid2: Sid) -> i32;
     fn InitializeProcThreadAttributeList(
         list: *mut c_void,
         count: u32,
@@ -274,22 +240,6 @@ unsafe extern "system" {
         current_directory: *const u16,
         startup: *mut StartupInfoExW,
         process: *mut ProcessInformation,
-    ) -> i32;
-    fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
-    fn GetExitCodeProcess(handle: isize, code: *mut u32) -> i32;
-    fn GetStdHandle(which: u32) -> isize;
-    fn GetHandleInformation(handle: isize, flags: *mut u32) -> i32;
-    fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
-    fn LocalFree(memory: *mut c_void) -> *mut c_void;
-    fn GetLastError() -> u32;
-    fn GetCurrentProcess() -> isize;
-    fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
-    fn GetTokenInformation(
-        token: isize,
-        class: u32,
-        information: *mut c_void,
-        length: u32,
-        returned: *mut u32,
     ) -> i32;
 }
 
@@ -700,30 +650,12 @@ fn grant_read_set(path: &Path, sid: Sid) -> CoreResult<()> {
 /// view. This is the cheap check used for the package and traverse identities, whose
 /// access can legitimately come from an inherited or broad ACE.
 fn already_granted(path: &Path, sid: Sid, access: u32) -> bool {
-    let mut object = wide(path.as_os_str());
-    let mut dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let read = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if read != 0 {
+    let Ok(acl) = named_dacl(path) else {
         return false;
-    }
+    };
     let trustee = trustee(sid);
     let mut rights: u32 = 0;
-    let status = unsafe { GetEffectiveRightsFromAclW(dacl, &trustee, &mut rights) };
-    if !descriptor.is_null() {
-        unsafe { LocalFree(descriptor) };
-    }
+    let status = unsafe { GetEffectiveRightsFromAclW(acl.dacl, &trustee, &mut rights) };
     status == 0 && (rights & access) == access
 }
 
@@ -734,28 +666,12 @@ fn already_granted(path: &Path, sid: Sid, access: u32) -> bool {
 /// access. Treating the first as the second is exactly how the read-set grant was
 /// skipped and the child was denied while the ACL still "looked fine" on paper.
 fn explicitly_granted(path: &Path, sid: Sid, access: u32) -> bool {
-    let mut object = wide(path.as_os_str());
-    let mut dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let read = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if read != 0 {
+    let Ok(acl) = named_dacl(path) else {
         return false;
-    }
-
+    };
     let mut count: u32 = 0;
     let mut entries: *mut ExplicitAccessW = std::ptr::null_mut();
-    let status = unsafe { GetExplicitEntriesFromAclW(dacl, &mut count, &mut entries) };
+    let status = unsafe { GetExplicitEntriesFromAclW(acl.dacl, &mut count, &mut entries) };
     let mut found = false;
     if status == 0 && !entries.is_null() {
         for index in 0..count as usize {
@@ -776,9 +692,6 @@ fn explicitly_granted(path: &Path, sid: Sid, access: u32) -> bool {
             }
         }
         unsafe { LocalFree(entries.cast::<c_void>()) };
-    }
-    if !descriptor.is_null() {
-        unsafe { LocalFree(descriptor) };
     }
     found
 }
@@ -802,30 +715,16 @@ fn grant_entry(
         return Ok(());
     }
     let mut object = wide(path.as_os_str());
-    let mut old_dacl: Acl = std::ptr::null_mut();
-    let mut descriptor: *mut c_void = std::ptr::null_mut();
-    let read = unsafe {
-        GetNamedSecurityInfoW(
-            object.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut old_dacl,
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if read != 0 {
-        return Err(Error::new(
+    let old_acl = named_dacl(path).map_err(|read| {
+        Error::new(
             ErrorKind::Io,
             format!(
                 "sandbox: windows appcontainer: cannot read the DACL of {}: {}",
                 path.display(),
                 io::Error::from_raw_os_error(read as i32)
             ),
-        ));
-    }
+        )
+    })?;
 
     let entry = access_entry(
         access,
@@ -839,7 +738,7 @@ fn grant_entry(
     );
 
     let mut new_dacl: Acl = std::ptr::null_mut();
-    let merged = unsafe { SetEntriesInAclW(1, &entry, old_dacl, &mut new_dacl) };
+    let merged = unsafe { SetEntriesInAclW(1, &entry, old_acl.dacl, &mut new_dacl) };
     let result = if merged != 0 {
         Err(Error::new(
             ErrorKind::Io,
@@ -881,9 +780,6 @@ fn grant_entry(
     };
     if !new_dacl.is_null() {
         unsafe { LocalFree(new_dacl) };
-    }
-    if !descriptor.is_null() {
-        unsafe { LocalFree(descriptor) };
     }
     result
 }

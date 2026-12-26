@@ -187,42 +187,8 @@ pub struct PluginRouteReply {
     pub body: String,
 }
 
-/// Why a control action could not answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Problem {
-    /// No CLI behind this server, or no process runner.
-    Unavailable(String),
-    NotFound,
-    /// The action is not legal in the current state (already finished, wrong
-    /// child mode, or two prompts racing).
-    Conflict(String),
-    /// The request itself is malformed.
-    Invalid(String),
-    /// The action was attempted and failed at the process or log layer.
-    Io(String),
-}
-
-impl Problem {
-    pub fn status(&self) -> u16 {
-        match self {
-            Self::Unavailable(_) => 501,
-            Self::NotFound => 404,
-            Self::Conflict(_) => 409,
-            Self::Invalid(_) => 422,
-            Self::Io(_) => 500,
-        }
-    }
-
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Unavailable(message)
-            | Self::Conflict(message)
-            | Self::Invalid(message)
-            | Self::Io(message) => message,
-            Self::NotFound => "no such child or board",
-        }
-    }
-}
+/// Why a control action could not answer. Not found means "no such child or board".
+pub use crate::route_problem::Problem;
 
 /// `POST /api/sessions/{id}/pr/publish`: start `h-agent pr --publish` in the
 /// background. An empty `token` means "use the one saved in the system

@@ -28,6 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
+
 struct TempGuard(PathBuf);
 
 impl Drop for TempGuard {
@@ -146,7 +148,7 @@ impl Admin for FakeAdmin {
             "files" => Err(Problem::Invalid(
                 "built-in plugin is composed by a mode".into(),
             )),
-            _ => Err(Problem::NotFound),
+            _ => Err(NOT_FOUND),
         }
     }
 
@@ -166,7 +168,7 @@ impl Admin for FakeAdmin {
             "files" => Err(Problem::Invalid(
                 "built-in plugin is composed by a mode".into(),
             )),
-            _ => Err(Problem::NotFound),
+            _ => Err(NOT_FOUND),
         }
     }
 
@@ -211,7 +213,7 @@ impl Admin for FakeAdmin {
             "files" => Err(Problem::Invalid(
                 "built-in plugin is composed by a mode".into(),
             )),
-            _ => Err(Problem::NotFound),
+            _ => Err(NOT_FOUND),
         }
     }
 
@@ -542,7 +544,7 @@ impl Admin for FakeAdmin {
             .expect("dispatches")
             .push(request.clone());
         if board == "missing-20261203-120000" {
-            return Err(Problem::NotFound);
+            return Err(NOT_FOUND);
         }
         Ok(TeamDispatchReply {
             team: request.team.clone(),

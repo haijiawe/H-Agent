@@ -48,21 +48,9 @@ const DEFAULT_HOLD_SECS: u64 = 30;
 
 /// A Node plugin that can describe its own memory. `process.memoryUsage()` is the
 /// only self-report any of the three runtimes offers in one call.
-const NODE_ENTRY: &str = r#"
-const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
-let buffer = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (part) => {
-  buffer += part;
-  let cut;
-  while ((cut = buffer.indexOf('\n')) >= 0) {
-    const line = buffer.slice(0, cut);
-    buffer = buffer.slice(cut + 1);
-    if (line.trim()) handle(JSON.parse(line));
-  }
-});
-function handle(req) {
-  const id = req.id;
+const NODE_ENTRY: &str = concat!(
+    include_str!("node_prelude.js"),
+    r#"
   switch (req.method) {
     case 'initialize':
       return send({ jsonrpc: '2.0', id, result: {
@@ -87,7 +75,8 @@ function handle(req) {
       }
   }
 }
-"#;
+"#
+);
 
 /// A Python plugin that does nothing but stay alive. Its memory is the interpreter's
 /// floor, which is exactly the number being asked for.

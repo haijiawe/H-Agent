@@ -15,7 +15,7 @@ use h_agent_config::Config;
 use h_agent_core::{Error, ErrorKind};
 use h_agent_store::{Hit, Index, Query, Session, Stats, Store};
 
-use crate::{one_line, reorder_flags, write_json};
+use crate::{one_line, write_json, FlagParser, FlagToken};
 
 const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
@@ -229,50 +229,24 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 /// Validates every flag before the store is opened, so a usage mistake never
 /// creates or touches an index file.
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
-    let ordered = reorder_flags(args, VALUE_FLAGS);
+    let mut parser = FlagParser::new(args, VALUE_FLAGS);
     let mut opt = Options::default();
     let mut rest: Vec<String> = Vec::new();
-    let mut i = 0;
 
-    while i < ordered.len() {
-        let arg = ordered[i].clone();
-        i += 1;
-        if arg == "--" {
-            rest.extend(ordered[i..].iter().cloned());
-            break;
-        }
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (arg.clone(), None),
-        };
-        // Anything that is not a flag is a positional argument. Matching flags by
-        // name alone would report every positional as an unknown flag.
-        if !name.starts_with('-') {
-            rest.push(arg);
-            continue;
-        }
+    while let Some(flag) = parser.next(&mut rest) {
+        let FlagToken { raw, name, inline } = flag;
         match name.as_str() {
             "-h" | "--help" => {
                 // Handled by the caller; reaching here means it came after `--`.
-                rest.push(arg);
+                rest.push(raw);
             }
             "--rebuild" => opt.rebuild = true,
             "--stats" => opt.stats = true,
             "--json" => opt.json = true,
             "--search" | "--db" => {
-                let value = match inline {
-                    Some(value) => value,
-                    None => match ordered.get(i) {
-                        Some(next) => {
-                            i += 1;
-                            next.clone()
-                        }
-                        None => {
-                            let _ =
-                                writeln!(stderr, "h-agent index: {name} needs a value\n\n{USAGE}");
-                            return Err(EXIT_USAGE);
-                        }
-                    },
+                let Some(value) = parser.value(inline) else {
+                    let _ = writeln!(stderr, "h-agent index: {name} needs a value\n\n{USAGE}");
+                    return Err(EXIT_USAGE);
                 };
                 if name == "--search" {
                     opt.search = value;

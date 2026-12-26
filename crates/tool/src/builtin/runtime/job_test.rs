@@ -19,6 +19,16 @@ fn call(workspace: &Path, args: Value) -> Call {
     }
 }
 
+/// A command that reliably stays alive for 30 seconds on either platform.
+/// `shell` picks the Windows PowerShell executable the caller expects on PATH.
+fn sleep_command(shell: &str) -> String {
+    if cfg!(windows) {
+        format!("{shell} -NoProfile -Command \"Start-Sleep -Seconds 30\"")
+    } else {
+        "sleep 30".to_string()
+    }
+}
+
 fn wait_for(tool: &JobTool, workspace: &Path, id: &str) -> String {
     // A loaded CI box can take more than two seconds to start and reap a
     // child. Five seconds is still bounded, but it does not turn scheduling
@@ -742,11 +752,7 @@ fn an_orphaned_job_can_be_rerun_as_a_new_job_without_rewriting_the_old_one() {
 fn a_running_job_cannot_be_rerun_until_it_is_stopped() {
     let dir = scratch("rerun-running");
     let tool = JobTool::new(Limits::default(), None);
-    let command = if cfg!(windows) {
-        "powershell -NoProfile -Command \"Start-Sleep -Seconds 30\""
-    } else {
-        "sleep 30"
-    };
+    let command = sleep_command("powershell");
     let started = tool.call(call(
         &dir,
         json!({"action":"start","command":command,"timeout_ms":60000}),
@@ -797,11 +803,7 @@ fn a_later_process_can_ask_the_daemon_to_kill_a_job() {
     // Use the shell already on PATH; `ping` lives in System32 and this
     // harness may run with a PATH that intentionally omits it. The point
     // is a child that stays alive long enough to be killed.
-    let command = if cfg!(windows) {
-        "pwsh -NoProfile -Command \"Start-Sleep -Seconds 30\""
-    } else {
-        "sleep 30"
-    };
+    let command = sleep_command("pwsh");
     let first = JobTool::new(Limits::default(), None);
     let started = first.call(call(
         &dir,
@@ -867,11 +869,7 @@ fn kill_is_observable_and_does_not_claim_instant_death() {
 #[test]
 fn another_instance_cancels_a_running_job_through_the_run_record() {
     let dir = scratch("cross-cancel");
-    let command = if cfg!(windows) {
-        "pwsh -NoProfile -Command \"Start-Sleep -Seconds 30\""
-    } else {
-        "sleep 30"
-    };
+    let command = sleep_command("pwsh");
     let first = JobTool::new(Limits::default(), None);
     let started = first.call(call(
         &dir,

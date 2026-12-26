@@ -15,32 +15,34 @@ pub(super) fn kernel_metrics(reports: &[LiveTaskReport]) -> KernelMetrics {
         } else {
             passed as f64 / total as f64
         },
-        steps: reports.iter().map(|report| report.steps).sum(),
-        model_calls: reports.iter().map(|report| report.model_calls).sum(),
-        tool_calls: reports.iter().map(|report| report.tool_calls).sum(),
-        tool_errors: reports.iter().map(|report| report.tool_errors).sum(),
-        input_tokens: reports.iter().map(|report| report.input_tokens).sum(),
-        output_tokens: reports.iter().map(|report| report.output_tokens).sum(),
-        cache_read_tokens: reports.iter().map(|report| report.cache_read_tokens).sum(),
-        cache_write_tokens: reports.iter().map(|report| report.cache_write_tokens).sum(),
-        cache_read_calls: reports.iter().map(|report| report.cache_read_calls).sum(),
-        uncached_input_tokens: reports
-            .iter()
-            .map(|report| report.uncached_input_tokens)
-            .sum(),
-        first_token_ms: reports.iter().map(|report| report.first_token_ms).sum(),
-        total_first_token_ms: reports
-            .iter()
-            .map(|report| report.total_first_token_ms)
-            .sum(),
-        first_token_calls: reports.iter().map(|report| report.first_token_calls).sum(),
-        human_interventions: reports
-            .iter()
-            .map(|report| report.human_interventions)
-            .sum(),
-        model_ms: reports.iter().map(|report| report.model_ms).sum(),
-        tool_ms: reports.iter().map(|report| report.tool_ms).sum(),
-        other_ms: reports.iter().map(|report| report.other_ms).sum(),
+        metrics: RunMetrics {
+            steps: reports.iter().map(|report| report.steps).sum(),
+            model_calls: reports.iter().map(|report| report.model_calls).sum(),
+            tool_calls: reports.iter().map(|report| report.tool_calls).sum(),
+            tool_errors: reports.iter().map(|report| report.tool_errors).sum(),
+            input_tokens: reports.iter().map(|report| report.input_tokens).sum(),
+            output_tokens: reports.iter().map(|report| report.output_tokens).sum(),
+            cache_read_tokens: reports.iter().map(|report| report.cache_read_tokens).sum(),
+            cache_write_tokens: reports.iter().map(|report| report.cache_write_tokens).sum(),
+            cache_read_calls: reports.iter().map(|report| report.cache_read_calls).sum(),
+            uncached_input_tokens: reports
+                .iter()
+                .map(|report| report.uncached_input_tokens)
+                .sum(),
+            first_token_ms: reports.iter().map(|report| report.first_token_ms).sum(),
+            total_first_token_ms: reports
+                .iter()
+                .map(|report| report.total_first_token_ms)
+                .sum(),
+            first_token_calls: reports.iter().map(|report| report.first_token_calls).sum(),
+            human_interventions: reports
+                .iter()
+                .map(|report| report.human_interventions)
+                .sum(),
+            model_ms: reports.iter().map(|report| report.model_ms).sum(),
+            tool_ms: reports.iter().map(|report| report.tool_ms).sum(),
+            other_ms: reports.iter().map(|report| report.other_ms).sum(),
+        },
         latency_p50_ms: percentile(&latencies, 50),
         latency_p95_ms: percentile(&latencies, 95),
     }

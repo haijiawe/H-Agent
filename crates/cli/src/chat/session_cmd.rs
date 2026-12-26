@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, EventType, SessionId};
 use h_agent_session::{Projection, SessionView, Snapshot};
 
-use crate::{one_line, reorder_flags};
+use crate::{one_line, FlagParser, FlagToken};
 
 const EXIT_OK: i32 = 0;
 const EXIT_FAILURE: i32 = 1;
@@ -1189,47 +1189,22 @@ fn run_fork(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
 }
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<(Options, String), i32> {
-    let ordered = reorder_flags(args, VALUE_FLAGS);
+    let mut parser = FlagParser::new(args, VALUE_FLAGS);
     let mut opt = Options::default();
     let mut rest: Vec<String> = Vec::new();
-    let mut i = 0;
 
-    while i < ordered.len() {
-        let arg = ordered[i].clone();
-        i += 1;
-        if arg == "--" {
-            rest.extend(ordered[i..].iter().cloned());
-            break;
-        }
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name.to_string(), Some(value.to_string())),
-            None => (arg.clone(), None),
-        };
-        // Anything that is not a flag is a positional argument. Matching flags by
-        // name alone would report every positional as an unknown flag.
-        if !name.starts_with('-') {
-            rest.push(arg);
-            continue;
-        }
+    while let Some(flag) = parser.next(&mut rest) {
+        let FlagToken { raw, name, inline } = flag;
         match name.as_str() {
-            "-h" | "--help" => rest.push(arg),
+            "-h" | "--help" => rest.push(raw),
             "--json" => opt.json = true,
             "--at" | "--id" => {
-                let value = match inline {
-                    Some(value) => value,
-                    None => match ordered.get(i) {
-                        Some(next) => {
-                            i += 1;
-                            next.clone()
-                        }
-                        None => {
-                            let _ = writeln!(
-                                stderr,
-                                "h-agent session fork: {name} needs a value\n\n{USAGE}"
-                            );
-                            return Err(EXIT_USAGE);
-                        }
-                    },
+                let Some(value) = parser.value(inline) else {
+                    let _ = writeln!(
+                        stderr,
+                        "h-agent session fork: {name} needs a value\n\n{USAGE}"
+                    );
+                    return Err(EXIT_USAGE);
                 };
                 if name == "--at" {
                     match value.trim().parse::<u64>() {

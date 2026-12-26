@@ -6,6 +6,7 @@
 
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 
 pub(crate) type Sid = *mut c_void;
 pub(crate) type Acl = *mut c_void;
@@ -115,4 +116,106 @@ pub(crate) fn access_entry(
         inheritance,
         trustee: trustee(sid),
     }
+}
+
+/// A path's DACL handed out by `GetNamedSecurityInfoW`, together with the
+/// owning security descriptor that must outlive it.
+pub(crate) struct NamedDacl {
+    pub(crate) dacl: Acl,
+    descriptor: *mut c_void,
+}
+
+impl Drop for NamedDacl {
+    fn drop(&mut self) {
+        if !self.descriptor.is_null() {
+            unsafe { LocalFree(self.descriptor) };
+        }
+    }
+}
+
+/// Read `path`'s DACL. The returned handle frees its security descriptor on
+/// drop; `dacl` stays valid for as long as the handle lives.
+pub(crate) fn named_dacl(path: &Path) -> Result<NamedDacl, u32> {
+    let mut object = wide(path.as_os_str());
+    let mut dacl: Acl = std::ptr::null_mut();
+    let mut descriptor: *mut c_void = std::ptr::null_mut();
+    let code = unsafe {
+        GetNamedSecurityInfoW(
+            object.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 {
+        return Err(code);
+    }
+    Ok(NamedDacl { dacl, descriptor })
+}
+
+// `advapi32` is not in rustc's default Windows import set; `kernel32` is, but
+// naming it here keeps the shared declarations independent of `std`.
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    pub(crate) fn ConvertStringSidToSidW(text: *const u16, sid: *mut Sid) -> i32;
+    pub(crate) fn GetNamedSecurityInfoW(
+        object: *mut u16,
+        object_type: u32,
+        security_info: u32,
+        owner: *mut Sid,
+        group: *mut Sid,
+        dacl: *mut Acl,
+        sacl: *mut Acl,
+        descriptor: *mut *mut c_void,
+    ) -> u32;
+    pub(crate) fn SetNamedSecurityInfoW(
+        object: *mut u16,
+        object_type: u32,
+        security_info: u32,
+        owner: Sid,
+        group: Sid,
+        dacl: Acl,
+        sacl: Acl,
+    ) -> u32;
+    pub(crate) fn SetEntriesInAclW(
+        count: u32,
+        entries: *const ExplicitAccessW,
+        old_acl: Acl,
+        new_acl: *mut Acl,
+    ) -> u32;
+    /// Returns the explicit ACEs in an ACL. Unlike `GetEffectiveRightsFromAclW`, this
+    /// does not let a broad `Everyone` allow ACE stand in for a grant to an unknown
+    /// AppContainer capability SID: Windows' access check does not treat that SID as
+    /// a member of `Everyone`, so "effective rights" would answer yes while the child
+    /// is still denied.
+    pub(crate) fn GetExplicitEntriesFromAclW(
+        acl: Acl,
+        count: *mut u32,
+        entries: *mut *mut ExplicitAccessW,
+    ) -> u32;
+    pub(crate) fn EqualSid(left: Sid, right: Sid) -> i32;
+    pub(crate) fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+    pub(crate) fn GetTokenInformation(
+        token: Handle,
+        class: u32,
+        information: *mut c_void,
+        length: u32,
+        returned: *mut u32,
+    ) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    pub(crate) fn GetCurrentProcess() -> Handle;
+    pub(crate) fn GetStdHandle(which: u32) -> Handle;
+    pub(crate) fn GetHandleInformation(handle: Handle, flags: *mut u32) -> i32;
+    pub(crate) fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+    pub(crate) fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+    pub(crate) fn GetExitCodeProcess(handle: Handle, code: *mut u32) -> i32;
+    pub(crate) fn GetLastError() -> u32;
+    pub(crate) fn LocalFree(memory: *mut c_void) -> *mut c_void;
 }
