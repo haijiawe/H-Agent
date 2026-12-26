@@ -1032,14 +1032,15 @@ fn sniff_binary(path: &Path) -> io::Result<(u64, bool)> {
     Ok((size, buffer[..read].contains(&0)))
 }
 
-fn read_range(
-    path: &Path,
+/// Page `first..=last` out of a stream of lines, trimming the last included line
+/// to `budget` bytes on a UTF-8 boundary. Shared by local and remote `fs_read`
+/// so both obey the same line contract.
+pub(crate) fn page_lines<E>(
+    mut read_line: impl FnMut(&mut Vec<u8>) -> std::result::Result<usize, E>,
     first: usize,
     last: usize,
     budget: usize,
-) -> io::Result<(String, usize, bool, usize)> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
+) -> std::result::Result<(String, usize, bool, usize), E> {
     let mut line = Vec::new();
     let mut out = String::new();
     let mut total = 0usize;
@@ -1047,7 +1048,7 @@ fn read_range(
     let mut cut_at = 0usize;
     loop {
         line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 {
+        if read_line(&mut line)? == 0 {
             break;
         }
         total += 1;
@@ -1077,6 +1078,17 @@ fn read_range(
         out.push_str(&String::from_utf8_lossy(&line));
     }
     Ok((out, total, cut, cut_at))
+}
+
+fn read_range(
+    path: &Path,
+    first: usize,
+    last: usize,
+    budget: usize,
+) -> io::Result<(String, usize, bool, usize)> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::new(file);
+    page_lines(|line| reader.read_until(b'\n', line), first, last, budget)
 }
 
 fn read_text_file(path: &Path, _size: u64) -> Option<String> {

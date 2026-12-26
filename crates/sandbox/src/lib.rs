@@ -38,6 +38,9 @@ mod windows;
 #[cfg(target_os = "windows")]
 #[path = "platform/windows_acl.rs"]
 mod windows_acl;
+#[cfg(target_os = "windows")]
+#[path = "platform/windows_ffi.rs"]
+mod windows_ffi;
 
 #[cfg(target_os = "macos")]
 #[path = "platform/darwin.rs"]

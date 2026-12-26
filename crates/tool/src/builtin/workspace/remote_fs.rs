@@ -1841,43 +1841,17 @@ fn read_range_bytes(
     budget: usize,
 ) -> (String, usize, bool, usize) {
     let mut reader = BufReader::new(Cursor::new(raw));
-    let mut line = Vec::new();
-    let mut out = String::new();
-    let mut total = 0usize;
-    let mut cut = false;
-    let mut cut_at = 0usize;
-    loop {
-        line.clear();
-        if reader.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
-            break;
-        }
-        total += 1;
-        if total < first || total > last {
-            continue;
-        }
-        let room = budget.saturating_sub(out.len());
-        if room == 0 {
-            if !cut {
-                cut = true;
-                cut_at = total;
-            }
-            continue;
-        }
-        if line.len() > room {
-            let mut size = room;
-            while size > 0 && std::str::from_utf8(&line[..size]).is_err() {
-                size -= 1;
-            }
-            out.push_str(std::str::from_utf8(&line[..size]).unwrap_or(""));
-            if !cut {
-                cut = true;
-                cut_at = total;
-            }
-            continue;
-        }
-        out.push_str(&String::from_utf8_lossy(&line));
+    // An in-memory `Cursor` cannot fail to read; the `Infallible` error type says
+    // so to the shared pager instead of inventing a fallback page.
+    match super::fs::page_lines(
+        |line| Ok::<usize, std::convert::Infallible>(reader.read_until(b'\n', line).unwrap_or(0)),
+        first,
+        last,
+        budget,
+    ) {
+        Ok(page) => page,
+        Err(never) => match never {},
     }
-    (out, total, cut, cut_at)
 }
 
 #[cfg(test)]

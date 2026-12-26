@@ -27,12 +27,16 @@
 
 use std::ffi::{c_void, OsStr};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
+use super::windows_ffi::{
+    access_entry, wide, Acl, ExplicitAccessW, Handle, ProcessInformation, Sid, SidAndAttributes,
+    StartupInfoW, TokenMandatoryLabel, DACL_SECURITY_INFORMATION, DENY_ACCESS, GRANT_ACCESS,
+    NO_INHERITANCE, SE_FILE_OBJECT, TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY, TRUSTEE_IS_SID,
+};
 use crate::job_windows::close_handle;
 #[cfg(test)]
 use crate::windows::quote_argument;
@@ -41,12 +45,6 @@ use crate::windows::{child_command_line, is_temp_dir};
 /// The channel the harness uses to tell its own re-executed self what to confine.
 pub(crate) const HELPER_ENV: &str = "H_AGENT_SANDBOX_ACL_SPEC";
 
-type Sid = *mut c_void;
-type Acl = *mut c_void;
-type Handle = isize;
-
-const SE_FILE_OBJECT: u32 = 1;
-const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
 const LABEL_SECURITY_INFORMATION: u32 = 0x0000_0010;
 /// Tell `SetNamedSecurityInfoW` the DACL is not protected, so inheritable ACEs
 /// are propagated to existing children instead of only to future ones.
@@ -58,11 +56,6 @@ const ACL_REVISION: u32 = 2;
 const SYSTEM_MANDATORY_LABEL_NO_WRITE_UP: u32 = 0x0000_0001;
 const CONTAINER_INHERIT_ACE: u32 = 0x0000_0002;
 const OBJECT_INHERIT_ACE: u32 = 0x0000_0001;
-const NO_INHERITANCE: u32 = 0;
-const GRANT_ACCESS: u32 = 1;
-const DENY_ACCESS: u32 = 3;
-const TRUSTEE_IS_SID: u32 = 0;
-const TRUSTEE_IS_UNKNOWN: u32 = 0;
 
 /// Write data, append data, write attributes/EA, delete, delete child, and
 /// synchronize. `STANDARD_RIGHTS_WRITE` is stripped so this does not smuggle
@@ -71,14 +64,12 @@ const GRANT_MASK: u32 = 0x0011_0156;
 const FILE_DELETE_CHILD: u32 = 0x0000_0040;
 const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
 
-const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_DUPLICATE: u32 = 0x0002;
 const TOKEN_ADJUST_DEFAULT: u32 = 0x0080;
 const TOKEN_ASSIGN_PRIMARY: u32 = 0x0001;
 const TOKEN_GROUPS_CLASS: u32 = 2;
 const TOKEN_USER_CLASS: u32 = 1;
 const TOKEN_DEFAULT_DACL_CLASS: u32 = 6;
-const TOKEN_INTEGRITY_LEVEL_CLASS: u32 = 25;
 const SE_GROUP_LOGON_ID: u32 = 0xC000_0000;
 const SE_GROUP_INTEGRITY: u32 = 0x0000_0020;
 const DISABLE_MAX_PRIVILEGE: u32 = 0x0000_0001;
@@ -94,85 +85,6 @@ const INVALID_HANDLE_VALUE: isize = -1;
 const INFINITE: u32 = 0xFFFF_FFFF;
 const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
 const LPTR: u32 = 0x0040;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct SidAndAttributes {
-    sid: Sid,
-    attributes: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct TokenMandatoryLabel {
-    label: SidAndAttributes,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct TrusteeW {
-    multiple_trustee: *mut c_void,
-    multiple_trustee_operation: u32,
-    trustee_form: u32,
-    trustee_type: u32,
-    name: *mut u16,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ExplicitAccessW {
-    access_permissions: u32,
-    access_mode: u32,
-    inheritance: u32,
-    trustee: TrusteeW,
-}
-
-fn access_entry(permissions: u32, mode: u32, inheritance: u32, sid: Sid) -> ExplicitAccessW {
-    ExplicitAccessW {
-        access_permissions: permissions,
-        access_mode: mode,
-        inheritance,
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: sid.cast::<u16>(),
-        },
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct StartupInfoW {
-    cb: u32,
-    reserved: *mut u16,
-    desktop: *mut u16,
-    title: *mut u16,
-    x: u32,
-    y: u32,
-    x_size: u32,
-    y_size: u32,
-    x_count_chars: u32,
-    y_count_chars: u32,
-    fill_attribute: u32,
-    flags: u32,
-    show_window: u16,
-    reserved2_size: u16,
-    reserved2: *mut u8,
-    std_input: isize,
-    std_output: isize,
-    std_error: isize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ProcessInformation {
-    process: isize,
-    thread: isize,
-    process_id: u32,
-    thread_id: u32,
-}
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
@@ -292,10 +204,6 @@ pub struct WrapperSpec {
     pub allow_net: bool,
     #[serde(default)]
     pub raw_cmd_line: Option<String>,
-}
-
-fn wide(text: &OsStr) -> Vec<u16> {
-    text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 fn last_error(what: &str) -> Error {
@@ -633,7 +541,7 @@ fn set_low_integrity(token: Handle, low: Sid) -> CoreResult<()> {
     let ok = unsafe {
         SetTokenInformation(
             token,
-            TOKEN_INTEGRITY_LEVEL_CLASS,
+            TOKEN_INTEGRITY_LEVEL,
             &label as *const _ as *mut c_void,
             std::mem::size_of::<TokenMandatoryLabel>() as u32,
         )
@@ -649,7 +557,7 @@ fn token_integrity_level(token: Handle) -> Option<u32> {
     unsafe {
         GetTokenInformation(
             token,
-            TOKEN_INTEGRITY_LEVEL_CLASS,
+            TOKEN_INTEGRITY_LEVEL,
             std::ptr::null_mut(),
             0,
             &mut needed,
@@ -662,7 +570,7 @@ fn token_integrity_level(token: Handle) -> Option<u32> {
     let ok = unsafe {
         GetTokenInformation(
             token,
-            TOKEN_INTEGRITY_LEVEL_CLASS,
+            TOKEN_INTEGRITY_LEVEL,
             buffer.as_mut_ptr().cast(),
             needed,
             &mut needed,

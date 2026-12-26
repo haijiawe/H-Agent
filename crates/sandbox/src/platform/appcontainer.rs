@@ -32,6 +32,12 @@ use std::path::{Path, PathBuf};
 
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
+use super::windows_ffi::{
+    access_entry, trustee, wide, Acl, ExplicitAccessW, ProcessInformation, Sid, SidAndAttributes,
+    StartupInfoW, TokenMandatoryLabel, TrusteeW, DACL_SECURITY_INFORMATION, DENY_ACCESS,
+    GRANT_ACCESS, NO_INHERITANCE, SE_FILE_OBJECT, TOKEN_INTEGRITY_LEVEL, TOKEN_QUERY,
+    TRUSTEE_IS_SID,
+};
 use crate::job_windows::close_handle;
 #[cfg(test)]
 use crate::windows::quote_argument;
@@ -42,16 +48,7 @@ use crate::windows::{child_command_line, is_temp_dir};
 /// survives a spawn without a second binary.
 pub(crate) const HELPER_ENV: &str = "H_AGENT_SANDBOX_APPCONTAINER_SPEC";
 
-type Sid = *mut c_void;
-type Acl = *mut c_void;
-
-const SE_FILE_OBJECT: u32 = 1;
-const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
-
-const GRANT_ACCESS: u32 = 1;
 const SUB_CONTAINERS_AND_OBJECTS_INHERIT: u32 = 0x3;
-const TRUSTEE_IS_SID: u32 = 0;
-const TRUSTEE_IS_UNKNOWN: u32 = 0;
 
 /// Read and traverse only.
 const ACCESS_READ: u32 = 0x0012_0089 | 0x0012_00A0; // FILE_GENERIC_READ | EXECUTE
@@ -60,9 +57,6 @@ const ACCESS_WRITE: u32 = 0x0013_01FF; // +  FILE_GENERIC_WRITE | DELETE | FILE_
 /// FILE_TRAVERSE | FILE_READ_ATTRIBUTES: enough to walk *through* a directory and
 /// stat it, not enough to list it. Granted on the ancestors of every allowed path.
 const ACCESS_TRAVERSE: u32 = 0x0000_0020 | 0x0000_0080;
-const NO_INHERITANCE: u32 = 0x0;
-/// `EXPLICIT_ACCESS_W.AccessMode` values: 1 grant, 2 set, 3 deny.
-const DENY_ACCESS: u32 = 3;
 
 const STARTF_USESTDHANDLES: u32 = 0x0000_0100;
 const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
@@ -168,10 +162,6 @@ fn read_capability_text(extra_read: &[String]) -> Option<String> {
 // `run_in_container` instead redirects `TEMP`/`TMP` to a per-workspace scratch
 // directory and grants only that directory to the workspace's package SID.
 
-/// `OpenProcessToken` access for a read-only query.
-const TOKEN_QUERY: u32 = 0x0008;
-/// `TOKEN_INFORMATION_CLASS::TokenIntegrityLevel`.
-const TOKEN_INTEGRITY_LEVEL: u32 = 25;
 /// `SECURITY_MANDATORY_MEDIUM_RID`: anything below this (Low is exactly 0x1000,
 /// Untrusted 0x0000) cannot write to the profile directories the profile service
 /// needs. The comparison is `< medium`, not `< low`, because Low *is* 0x1000.
@@ -187,17 +177,6 @@ struct SidHeader {
 }
 
 #[repr(C)]
-struct TokenMandatoryLabel {
-    label: SidAndAttributes,
-}
-
-#[repr(C)]
-struct SidAndAttributes {
-    sid: Sid,
-    attributes: u32,
-}
-
-#[repr(C)]
 struct SecurityCapabilities {
     app_container_sid: Sid,
     capabilities: *mut SidAndAttributes,
@@ -206,59 +185,10 @@ struct SecurityCapabilities {
 }
 
 #[repr(C)]
-struct TrusteeW {
-    multiple_trustee: *mut c_void,
-    multiple_trustee_operation: u32,
-    trustee_form: u32,
-    trustee_type: u32,
-    name: *mut u16,
-}
-
-#[repr(C)]
-struct ExplicitAccessW {
-    access_permissions: u32,
-    access_mode: u32,
-    inheritance: u32,
-    trustee: TrusteeW,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct StartupInfoW {
-    cb: u32,
-    reserved: *mut u16,
-    desktop: *mut u16,
-    title: *mut u16,
-    x: u32,
-    y: u32,
-    x_size: u32,
-    y_size: u32,
-    x_count_chars: u32,
-    y_count_chars: u32,
-    fill_attribute: u32,
-    flags: u32,
-    show_window: u16,
-    reserved2_size: u16,
-    reserved2: *mut u8,
-    std_input: isize,
-    std_output: isize,
-    std_error: isize,
-}
-
-#[repr(C)]
 #[derive(Default)]
 struct StartupInfoExW {
     startup_info: StartupInfoW,
     attribute_list: *mut c_void,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct ProcessInformation {
-    process: isize,
-    thread: isize,
-    process_id: u32,
-    thread_id: u32,
 }
 
 // `userenv` and `advapi32` are not in rustc's default Windows import set; the rest
@@ -400,10 +330,6 @@ impl Inheritable {
             unsafe { SetHandleInformation(self.handle, HANDLE_FLAG_INHERIT, 0) };
         }
     }
-}
-
-fn wide(text: &OsStr) -> Vec<u16> {
-    text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 fn last_error(what: &str) -> Error {
@@ -792,13 +718,7 @@ fn already_granted(path: &Path, sid: Sid, access: u32) -> bool {
     if read != 0 {
         return false;
     }
-    let trustee = TrusteeW {
-        multiple_trustee: std::ptr::null_mut(),
-        multiple_trustee_operation: 0,
-        trustee_form: TRUSTEE_IS_SID,
-        trustee_type: TRUSTEE_IS_UNKNOWN,
-        name: sid.cast::<u16>(),
-    };
+    let trustee = trustee(sid);
     let mut rights: u32 = 0;
     let status = unsafe { GetEffectiveRightsFromAclW(dacl, &trustee, &mut rights) };
     if !descriptor.is_null() {
@@ -907,22 +827,16 @@ fn grant_entry(
         ));
     }
 
-    let entry = ExplicitAccessW {
-        access_permissions: access,
-        access_mode: GRANT_ACCESS,
-        inheritance: if inheritable {
+    let entry = access_entry(
+        access,
+        GRANT_ACCESS,
+        if inheritable {
             SUB_CONTAINERS_AND_OBJECTS_INHERIT
         } else {
             NO_INHERITANCE
         },
-        trustee: TrusteeW {
-            multiple_trustee: std::ptr::null_mut(),
-            multiple_trustee_operation: 0,
-            trustee_form: TRUSTEE_IS_SID,
-            trustee_type: TRUSTEE_IS_UNKNOWN,
-            name: sid.cast::<u16>(),
-        },
-    };
+        sid,
+    );
 
     let mut new_dacl: Acl = std::ptr::null_mut();
     let merged = unsafe { SetEntriesInAclW(1, &entry, old_dacl, &mut new_dacl) };
