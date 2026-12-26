@@ -14,6 +14,8 @@ pub mod budget;
 pub mod cancel;
 #[path = "loop/ptc_root.rs"]
 pub mod ptc_root;
+#[path = "loop/recovery.rs"]
+pub mod recovery;
 #[path = "loop/registry.rs"]
 pub mod registry;
 #[path = "loop/repeat.rs"]
@@ -88,6 +90,10 @@ pub use payload::{
     user_message, CODE_CANCELLED, CODE_SKIPPED, CONCLUDE_META, FINAL_ANSWER_META, MAX_SYSTEM_BYTES,
     STOP_CANCELLED, STOP_END_TURN, STOP_ERROR, STOP_MAX_TOKENS, STOP_TOOL_USE, TURN_BLOCKED,
     TURN_CANCELLED, TURN_COMPLETED, TURN_ERROR, TURN_INTERRUPTED,
+};
+pub use recovery::{
+    recovery_preview, AcceptanceEvidence, EvidenceState, ReceiptEvidence, RecoveryPoint,
+    RecoveryPreview, RecoveryStage, RecoveryState,
 };
 pub use registry::{AgentData, AgentFactory, AgentHandle, AgentRegistry, CreateMode};
 pub use run_budget::{

@@ -36,6 +36,14 @@ gate: cargo run -q -p archcheck --offline
 - 价格未知（`CostEstimate::Unknown`）在设有费用上限时直接拒绝，绝不当成 0；未设费用上限时仍记为一次未知价格调用。未上报就丢弃的 `BudgetLease` 保守按未知价格结算，不把预留额度当没花过。
 - `Options::run_budget_step_cost` 由宿主声明单步模型费用，默认 `Unknown`。当前尚未接入 CLI 配置与真实计费表，属于显式启用的试点 API。
 
+## 长任务恢复预览（G09 试点）
+
+`loop/recovery.rs` 把日志（以及宿主提供的外部回执、验收结果）折叠成只读的 `RecoveryPreview`，用于重启后先展示再决定如何继续。它区分 `can_continue`（可以向前推进：续跑计划中的步骤、核对未知结果、修复验收）与 `can_redo`（可以重做同一副作用），已确认或结果未知的工具调用永远 `can_redo == false`，列入 `forbidden_redo()`。
+
+- 可恢复点覆盖四类中断位置：`Planning`（step 已开、未发出工具）、`ToolDispatched`（tool/call 已落盘但无结果，或结果异常）、`Receipt`（调用方适配后的外部回执：confirmed/pending/rejected/unknown）、`Acceptance`（验收失败可修可重验，但不会解锁已确认写入）。
+- 预览不追加任何日志、不调用工具、不复制工具参数或正文；摘要只含调用 id、工具名、状态与调用方给的 digest。
+- 当前是纯函数试点 API，尚未接 CLI/Web 的恢复入口；调用方负责把 `h_agent_tool::ExternalActions` 账本适配为 `ReceiptEvidence`。
+
 ## 依赖与边界
 
 只依赖 h-agent-core（事件与错误）、h-agent-llm（冻结的 provider 契约）、h-agent-session（store 与投影）、h-agent-context（工具结果修剪的纯函数）、serde（把带时刻的流记录序列化为 wire JSON）和 serde_json。绝不导入 h-agent-tool 或任何更高层；工具由 `ToolRunner` 提供。历史永远从日志重建——本 crate 不保存会话真相的第二份副本。没有 async 运行时，没有 unsafe；serde 只服务于 events-v1 的 wire 形状，不引入第二套序列化模型。
