@@ -1201,3 +1201,324 @@ fn compatibility_report_explains_native_and_declarative_packages() {
         .any(|item| item == "assets:skills(1)"));
     let _ = fs::remove_dir_all(&root);
 }
+
+fn detection_outcome(
+    label: &str,
+    files: &[(&str, &str)],
+) -> (SourceKind, &'static str, Vec<String>) {
+    use super::detect::{detect_source, matching_rules, DetectionProbe};
+
+    let root = scratch(label);
+    let source = root.join("source");
+    for (relative, content) in files {
+        write(&source.join(relative), content);
+    }
+    let root_manifest = read_json_file(&source.join("plugin.json")).expect("root manifest");
+    let probe = DetectionProbe::scan(&source, root_manifest).expect("scan detection probe");
+    let detected = detect_source(&probe).expect("fixture must match a source layout");
+    let outcome = (
+        detected.kind,
+        detected.rule.id,
+        matching_rules(&probe)
+            .into_iter()
+            .map(|rule| rule.id.to_string())
+            .collect(),
+    );
+    let _ = fs::remove_dir_all(&root);
+    outcome
+}
+
+#[test]
+fn detection_rule_table_preserves_priority_for_multi_marker_packages() {
+    let qwen = ("qwen-extension.json", r#"{"name":"qwen"}"#);
+    let gemini = ("gemini-extension.json", r#"{"name":"gemini"}"#);
+    let kimi = ("kimi.plugin.json", r#"{"name":"kimi"}"#);
+    let claude = (".claude-plugin/plugin.json", r#"{"name":"claude"}"#);
+    let cursor = (".cursor-plugin/plugin.json", r#"{"name":"cursor"}"#);
+    let root_plugin = ("plugin.json", r#"{"name":"portable"}"#);
+    let codex = (".codex-plugin/plugin.json", r#"{"name":"codex"}"#);
+    let copilot = (".github/plugin/plugin.json", r#"{"name":"copilot"}"#);
+    let opencode = ("opencode.json", r#"{"name":"opencode"}"#);
+    let cline = (".clinerules", "always review diff\n");
+
+    let (kind, rule, matched) = detection_outcome(
+        "detect-qwen-priority",
+        &[
+            qwen,
+            gemini,
+            kimi,
+            claude,
+            cursor,
+            root_plugin,
+            codex,
+            copilot,
+            opencode,
+            cline,
+        ],
+    );
+    assert_eq!(kind, SourceKind::QwenCode);
+    assert_eq!(rule, "qwen-extension");
+    for id in [
+        "qwen-extension",
+        "gemini-extension",
+        "kimi-extension",
+        "claude-plugin",
+        "cursor-plugin",
+        "agent-plugin",
+        "codex-plugin",
+        "copilot-plugin",
+        "opencode-config",
+        "cline-package",
+    ] {
+        assert!(
+            matched.iter().any(|item| item == id),
+            "missing {id}: {matched:?}"
+        );
+    }
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-gemini-priority",
+        &[
+            gemini,
+            kimi,
+            claude,
+            cursor,
+            root_plugin,
+            codex,
+            copilot,
+            opencode,
+            cline,
+        ],
+    );
+    assert_eq!((kind, rule), (SourceKind::GeminiCli, "gemini-extension"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-kimi-priority",
+        &[
+            kimi,
+            claude,
+            cursor,
+            root_plugin,
+            codex,
+            copilot,
+            opencode,
+            cline,
+        ],
+    );
+    assert_eq!((kind, rule), (SourceKind::KimiCode, "kimi-extension"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-claude-priority",
+        &[claude, cursor, root_plugin, codex, copilot, opencode, cline],
+    );
+    assert_eq!((kind, rule), (SourceKind::ClaudeCode, "claude-plugin"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-cursor-priority",
+        &[cursor, root_plugin, codex, copilot, opencode, cline],
+    );
+    assert_eq!((kind, rule), (SourceKind::Cursor, "cursor-plugin"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-dsh-priority",
+        &[
+            (
+                "package.json",
+                r#"{"name":"bundle","dsh":{"bundle":{"ignored":true}}}"#,
+            ),
+            root_plugin,
+            codex,
+            copilot,
+            opencode,
+            cline,
+        ],
+    );
+    assert_eq!((kind, rule), (SourceKind::Dsh, "dsh-bundle"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-agent-plugin-priority",
+        &[root_plugin, codex, copilot, opencode, cline],
+    );
+    assert_eq!((kind, rule), (SourceKind::AgentPlugins, "agent-plugin"));
+
+    let (kind, rule, _) =
+        detection_outcome("detect-codex-priority", &[codex, copilot, opencode, cline]);
+    assert_eq!((kind, rule), (SourceKind::Codex, "codex-plugin"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-copilot-plugin-priority",
+        &[copilot, opencode, cline],
+    );
+    assert_eq!((kind, rule), (SourceKind::Copilot, "copilot-plugin"));
+
+    let (kind, rule, _) = detection_outcome("detect-opencode-priority", &[opencode, cline]);
+    assert_eq!((kind, rule), (SourceKind::OpenCode, "opencode-config"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-cline-priority",
+        &[cline, (".kiro/steering/review.md", "review rules\n")],
+    );
+    assert_eq!((kind, rule), (SourceKind::Cline, "cline-package"));
+}
+
+#[test]
+fn detection_rule_table_keeps_autodiscovery_and_document_precedence() {
+    let windsurf = (".windsurfrules", "Use small diffs\n");
+    let continue_cfg = (".continue/config.yaml", "name: demo\n");
+    let roo = (".roomodes", "{}\n");
+    let copilot = (".github/copilot-instructions.md", "Review carefully\n");
+    let opencode = (".opencode/commands/review.md", "Review $ARGUMENTS\n");
+    let claude = ("commands/review.md", "Review $ARGUMENTS\n");
+
+    let (kind, rule, matched) = detection_outcome(
+        "detect-autodiscovery-order",
+        &[windsurf, continue_cfg, roo, copilot, opencode, claude],
+    );
+    assert_eq!(
+        (kind, rule),
+        (SourceKind::Windsurf, "windsurf-autodiscovery")
+    );
+    for id in [
+        "windsurf-autodiscovery",
+        "continue-autodiscovery",
+        "roo-autodiscovery",
+        "copilot-autodiscovery",
+        "opencode-autodiscovery",
+        "claude-autodiscovery",
+    ] {
+        assert!(
+            matched.iter().any(|item| item == id),
+            "missing {id}: {matched:?}"
+        );
+    }
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-continue-order",
+        &[continue_cfg, roo, copilot, opencode, claude],
+    );
+    assert_eq!(
+        (kind, rule),
+        (SourceKind::Continue, "continue-autodiscovery")
+    );
+
+    let (kind, rule, _) = detection_outcome("detect-roo-order", &[roo, copilot, opencode, claude]);
+    assert_eq!((kind, rule), (SourceKind::RooCode, "roo-autodiscovery"));
+
+    let (kind, rule, _) =
+        detection_outcome("detect-copilot-auto-order", &[copilot, opencode, claude]);
+    assert_eq!((kind, rule), (SourceKind::Copilot, "copilot-autodiscovery"));
+
+    let (kind, rule, _) = detection_outcome("detect-opencode-auto-order", &[opencode, claude]);
+    assert_eq!(
+        (kind, rule),
+        (SourceKind::OpenCode, "opencode-autodiscovery")
+    );
+
+    let (kind, rule, _) = detection_outcome("detect-claude-auto-order", &[claude]);
+    assert_eq!(
+        (kind, rule),
+        (SourceKind::ClaudeCode, "claude-autodiscovery")
+    );
+
+    let vscode = (
+        "package.json",
+        r#"{"name":"vscode-demo","contributes":{"languageModelTools":[{"name":"demo"}]}}"#,
+    );
+    let (kind, rule, _) = detection_outcome("detect-vscode-before-windsurf", &[vscode, windsurf]);
+    assert_eq!((kind, rule), (SourceKind::Vscode, "vscode-extension"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-kiro-before-windsurf",
+        &[(".kiro/steering/review.md", "review rules\n"), windsurf],
+    );
+    assert_eq!((kind, rule), (SourceKind::Kiro, "kiro-source"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-goose-before-windsurf",
+        &[(".goosehints", "Use the repo style\n"), windsurf],
+    );
+    assert_eq!((kind, rule), (SourceKind::Goose, "goose-source"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-openhands-before-windsurf",
+        &[(".microagents/review.md", "Review diffs\n"), windsurf],
+    );
+    assert_eq!((kind, rule), (SourceKind::OpenHands, "openhands-source"));
+
+    let (kind, rule, _) = detection_outcome(
+        "detect-dify-before-coze-and-generic",
+        &[
+            ("app.yaml", "kind: app\nname: demo\n"),
+            ("bot.json", r#"{"bot_id":"demo"}"#),
+            ("AGENTS.md", "Follow conventions\n"),
+        ],
+    );
+    assert_eq!((kind, rule), (SourceKind::Dify, "dify-app"));
+}
+
+#[test]
+fn compatibility_report_records_detected_rule_and_lower_priority_matches() {
+    let root = scratch("compat-multi-marker");
+    let source = root.join("source");
+    write(
+        &source.join("qwen-extension.json"),
+        r#"{
+              "name": "combo",
+              "version": "1.2.3",
+              "channels": [{"name": "preview"}]
+            }"#,
+    );
+    write(
+        &source.join("gemini-extension.json"),
+        r#"{"name":"combo","version":"0.1.0"}"#,
+    );
+    write(
+        &source.join(".claude-plugin/plugin.json"),
+        r#"{"name":"combo","version":"0.2.0"}"#,
+    );
+    write(
+        &source.join("skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Review code\n---\n\nReview the diff.\n",
+    );
+
+    let mut preview = options(&source, &root);
+    preview.dry_run = true;
+    let report = import_plugin(&preview).expect("multi-marker dry-run plan");
+    assert_eq!(report.source, "qwen-code");
+    assert_eq!(report.name, "combo");
+    assert_eq!(report.version, "1.2.3");
+    assert_eq!(report.skills, vec!["combo-review"]);
+    assert!(
+        report.partial,
+        "Qwen channels are a documented partial import"
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("channels are not migrated")),
+        "Qwen adaptation diagnostics must stay visible: {:?}",
+        report.warnings
+    );
+    let compatibility = &report.compatibility;
+    assert!(compatibility
+        .evidence
+        .iter()
+        .any(|item| item.starts_with("rule:qwen-extension (")));
+    let also = compatibility
+        .evidence
+        .iter()
+        .find(|item| item.starts_with("rule:also-matches("))
+        .expect("lower-priority matches should be recorded");
+    assert!(also.contains("gemini-extension"), "{also}");
+    assert!(also.contains("claude-plugin"), "{also}");
+    assert!(
+        !also.contains("qwen-extension"),
+        "selected rule is not repeated in also-matches: {also}"
+    );
+    assert!(compatibility
+        .gaps
+        .iter()
+        .any(|gap| gap.contains("channels are not migrated")));
+    let _ = fs::remove_dir_all(&root);
+}

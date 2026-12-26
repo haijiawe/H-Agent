@@ -739,6 +739,7 @@ fn extract_vsix_to(bytes: &[u8], destination: &Path) -> Result<(), String> {
 
 mod collect_assets;
 mod collect_dsh;
+mod detect;
 mod documents;
 mod hooks;
 mod mcp;
@@ -752,6 +753,7 @@ mod yaml;
 
 use collect_assets::*;
 use collect_dsh::*;
+use detect::*;
 use documents::*;
 use hooks::*;
 use mcp::*;

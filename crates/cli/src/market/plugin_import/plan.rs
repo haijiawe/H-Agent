@@ -40,138 +40,19 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
         plan.push_detection("layout:h-agent");
         plan.push_detection("manifest:plugin.json");
         plan.push_detection("native:v1 runtime manifest");
+        plan.push_detection("rule:native-v1 (plugin.json declares runtime plus entry or command)");
         return Ok(plan);
     }
 
-    let gemini = read_json_file(&source.join("gemini-extension.json"))?;
-    let qwen_manifest = read_json_file(&source.join("qwen-extension.json"))?;
-    let claude_manifest = read_json_file(&source.join(".claude-plugin").join("plugin.json"))?;
-    let codex_manifest = read_json_file(&source.join(".codex-plugin").join("plugin.json"))?;
-    let cursor_manifest = read_json_file(&source.join(".cursor-plugin").join("plugin.json"))?;
-    let copilot_manifest =
-        read_json_file(&source.join(".github").join("plugin").join("plugin.json"))?;
-    let kimi_manifest = read_json_file(&source.join("kimi.plugin.json"))?.or(read_json_file(
-        &source.join(".kimi-plugin").join("plugin.json"),
-    )?);
-    let goose_document = find_goose_document(source);
-    let kiro_agent_document = find_kiro_agent_document(source);
-    let kiro_owned = kiro_source_manifest(source);
-    let goose_owned = goose_source_manifest(source, goose_document.as_ref());
-    let openhands_owned = openhands_source_manifest(source);
-    let generic_owned = generic_agent_source_manifest(source);
-    let package_json = read_json_file(&source.join("package.json"))?;
-    let opencode_config = read_jsonc_file(&source.join("opencode.json"))?
-        .or(read_jsonc_file(&source.join("opencode.jsonc"))?)
-        .or(read_json_file(
-            &source.join(".opencode").join("opencode.json"),
-        )?)
-        .or(read_json_file(
-            &source.join(".opencode").join("opencode.jsonc"),
-        )?);
-    let dsh_bundle = package_json
-        .as_ref()
-        .and_then(Value::as_object)
-        .and_then(|package| package.get("dsh"))
-        .is_some_and(|dsh| {
-            dsh.get("bundle").is_some()
-                || dsh.get("client").is_some()
-                || dsh.get("server").is_some()
-        });
-    let cline_package = package_json
-        .as_ref()
-        .and_then(Value::as_object)
-        .is_some_and(|package| package.get("cline").is_some())
-        || source.join(".cline").exists()
-        || source.join(".clinerules").exists();
-    let package_map = package_json.as_ref().and_then(Value::as_object);
-    let opencode_manifest = opencode_config
-        .as_ref()
-        .and_then(Value::as_object)
-        .map(|map| {
-            let mut merged = package_map.cloned().unwrap_or_default();
-            for (key, value) in map {
-                merged.insert(key.clone(), value.clone());
-            }
-            merged
-        });
-    let auto_map: Option<Map<String, Value>> = package_map.cloned();
-    let vscode_manifest = package_map.filter(|map| is_vscode_ai_extension(map));
-    let jetbrains_xml = find_jetbrains_plugin_xml(source);
-    let jetbrains_owned = jetbrains_xml
-        .as_ref()
-        .map(|(_, xml)| jetbrains_plugin_manifest(xml));
-    let dify_document = find_dify_document(source);
-    let dify_owned = dify_document
-        .as_ref()
-        .map(|(_, document)| dify_app_manifest(document));
-    let coze_document = find_coze_document(source);
-    let coze_owned = coze_document
-        .as_ref()
-        .map(|(_, document)| coze_app_manifest(document));
-    let qwen_owned = qwen_manifest.as_ref().and_then(Value::as_object);
-    let kimi_owned = kimi_manifest.as_ref().and_then(Value::as_object);
-    let kiro_agent_owned = kiro_agent_document
-        .as_ref()
-        .map(|(_, document)| kiro_agent_manifest(document));
-
-    let (kind, manifest): (SourceKind, Option<&Map<String, Value>>) = if let Some(map) = qwen_owned
-    {
-        (SourceKind::QwenCode, Some(map))
-    } else if let Some(map) = gemini.as_ref().and_then(Value::as_object) {
-        (SourceKind::GeminiCli, Some(map))
-    } else if let Some(map) = kimi_owned {
-        (SourceKind::KimiCode, Some(map))
-    } else if let Some(map) = claude_manifest.as_ref().and_then(Value::as_object) {
-        (SourceKind::ClaudeCode, Some(map))
-    } else if let Some(map) = cursor_manifest.as_ref().and_then(Value::as_object) {
-        (SourceKind::Cursor, Some(map))
-    } else if dsh_bundle {
-        (
-            SourceKind::Dsh,
-            package_json.as_ref().and_then(Value::as_object),
-        )
-    } else if let Some(map) = root_plugin {
-        (SourceKind::AgentPlugins, Some(map))
-    } else if let Some(map) = codex_manifest.as_ref().and_then(Value::as_object) {
-        (SourceKind::Codex, Some(map))
-    } else if let Some(map) = copilot_manifest.as_ref().and_then(Value::as_object) {
-        (SourceKind::Copilot, Some(map))
-    } else if let Some(map) = opencode_manifest.as_ref() {
-        (SourceKind::OpenCode, Some(map))
-    } else if cline_package {
-        (SourceKind::Cline, package_map)
-    } else if let Some(map) = kiro_owned.as_ref() {
-        (SourceKind::Kiro, Some(map))
-    } else if let Some(map) = goose_owned.as_ref() {
-        (SourceKind::Goose, Some(map))
-    } else if let Some(map) = openhands_owned.as_ref() {
-        (SourceKind::OpenHands, Some(map))
-    } else if let Some(map) = kiro_agent_owned.as_ref() {
-        (SourceKind::Kiro, Some(map))
-    } else if let Some(map) = vscode_manifest {
-        (SourceKind::Vscode, Some(map))
-    } else if looks_like_windsurf_autodiscovery(source) {
-        (SourceKind::Windsurf, auto_map.as_ref())
-    } else if looks_like_continue_autodiscovery(source) {
-        (SourceKind::Continue, auto_map.as_ref())
-    } else if looks_like_roo_autodiscovery(source) {
-        (SourceKind::RooCode, auto_map.as_ref())
-    } else if looks_like_copilot_autodiscovery(source) {
-        (SourceKind::Copilot, auto_map.as_ref())
-    } else if looks_like_opencode_autodiscovery(source) {
-        (SourceKind::OpenCode, auto_map.as_ref())
-    } else if looks_like_claude_autodiscovery(source) {
-        (SourceKind::ClaudeCode, package_map)
-    } else if let Some(map) = jetbrains_owned.as_ref() {
-        (SourceKind::JetBrains, Some(map))
-    } else if let Some(map) = dify_owned.as_ref() {
-        (SourceKind::Dify, Some(map))
-    } else if let Some(map) = coze_owned.as_ref() {
-        (SourceKind::Coze, Some(map))
-    } else if let Some(map) = generic_owned.as_ref() {
-        (SourceKind::GenericAgent, Some(map))
-    } else {
-        return Err(format!(
+    // All other layouts are selected through the declarative priority table in
+    // `detect.rs`, so overlapping markers have one inspectable source of truth.
+    let probe = DetectionProbe::scan(source, root_manifest)?;
+    let DetectedSource {
+        kind,
+        manifest,
+        rule,
+    } = detect_source(&probe).ok_or_else(|| {
+        format!(
             "{} is not a recognized plugin package (looked for native plugin.json, \
              qwen-extension.json, gemini-extension.json, kimi.plugin.json, \
              .claude-plugin/plugin.json, .codex-plugin/plugin.json, \
@@ -182,8 +63,8 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
              Coze bot/workflow JSON, and Cursor, OpenCode, Windsurf, Continue, Roo Code, \
              Copilot, Qwen Code, Kimi Code, Kiro, Goose, OpenHands or Claude component folders)",
             source.display()
-        ));
-    };
+        )
+    })?;
 
     let dir_name = source
         .file_name()
@@ -235,7 +116,22 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
     let version_source = manifest_version_source(kind, source, manifest);
     let mut plan = Plan::empty(kind, name.clone(), version, description, homepage);
     plan.version_source = version_source;
-    record_layout_evidence(kind, source, package_json.as_ref(), manifest, &mut plan);
+    plan.push_detection(format!("rule:{} ({})", rule.id, rule.criterion));
+    let also_matches: Vec<&str> = matching_rules(&probe)
+        .into_iter()
+        .filter(|candidate| candidate.id != rule.id)
+        .map(|candidate| candidate.id)
+        .collect();
+    if !also_matches.is_empty() {
+        plan.push_detection(format!("rule:also-matches({})", also_matches.join(", ")));
+    }
+    record_layout_evidence(
+        kind,
+        source,
+        probe.package_json.as_ref(),
+        manifest,
+        &mut plan,
+    );
 
     collect_skills(source, kind, manifest, &name, &mut plan)?;
     collect_commands(source, kind, manifest, &name, &installed_root, &mut plan)?;
@@ -247,14 +143,14 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
         collect_gemini_filters(manifest, &mut plan);
     }
     if kind == SourceKind::Dsh {
-        collect_dsh_runtime(source, package_json.as_ref(), &mut plan)?;
+        collect_dsh_runtime(source, probe.package_json.as_ref(), &mut plan)?;
     }
     if kind == SourceKind::OpenCode {
         collect_opencode_config(manifest, &installed_root, &mut plan)?;
         collect_opencode_runtime(source, manifest, &mut plan)?;
     }
     if kind == SourceKind::Cline {
-        collect_cline_runtime(source, package_json.as_ref(), &mut plan)?;
+        collect_cline_runtime(source, probe.package_json.as_ref(), &mut plan)?;
     }
     if kind == SourceKind::RooCode {
         collect_roomodes(source, &mut plan)?;
@@ -264,26 +160,59 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
     }
     match kind {
         SourceKind::Kiro => {
-            collect_kiro_source(source, kiro_agent_document.as_ref(), &mut plan)?;
+            collect_kiro_source(source, probe.kiro_agent_document.as_ref(), &mut plan)?;
         }
         SourceKind::Goose => {
-            collect_goose_source(source, goose_document.as_ref(), &mut plan)?;
+            collect_goose_source(source, probe.goose_document.as_ref(), &mut plan)?;
         }
         SourceKind::OpenHands => collect_openhands_source(source, &mut plan)?,
         SourceKind::Vscode => collect_vscode_extension(source, manifest, &mut plan)?,
-        SourceKind::JetBrains => collect_jetbrains_plugin(&jetbrains_xml, &mut plan),
+        SourceKind::JetBrains => {
+            collect_jetbrains_plugin(&probe.jetbrains_xml, &mut plan);
+        }
         SourceKind::Dify => {
-            if let Some((_, document)) = dify_document.as_ref() {
+            if let Some((_, document)) = probe.dify_document.as_ref() {
                 collect_dify_app(document, &mut plan);
             }
         }
         SourceKind::Coze => {
-            if let Some((_, document)) = coze_document.as_ref() {
+            if let Some((_, document)) = probe.coze_document.as_ref() {
                 collect_coze_app(document, &mut plan);
             }
         }
         _ => {}
     }
+    record_adaptation_diagnostics(kind, manifest, &mut plan);
+
+    if plan.skills.is_empty()
+        && plan.experts.is_empty()
+        && plan.mcp.is_empty()
+        && plan.hooks.is_empty()
+        && plan.context.is_none()
+        && plan.commands.is_empty()
+        && plan.dsh_runtime.is_empty()
+        && plan.dsh_client.is_none()
+        && plan.vendor_runtime.is_none()
+        && plan.generated_context.is_none()
+    {
+        return Err(format!(
+            "{} declares the {} layout but has no importable skills, commands, agents, context, hooks, MCP servers or runtime modules",
+            source.display(),
+            kind.id()
+        ));
+    }
+    plan.record_surface_evidence();
+    Ok(plan)
+}
+
+/// Adapter-specific degradation notes that explain what was intentionally not
+/// migrated. Kept in one place so the diagnostics stay separate from layout
+/// detection and can be reviewed per source kind.
+fn record_adaptation_diagnostics(
+    kind: SourceKind,
+    manifest: Option<&Map<String, Value>>,
+    plan: &mut Plan,
+) {
     if kind == SourceKind::KimiCode {
         plan.partial = true;
         plan.warnings.push(
@@ -329,26 +258,6 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
         plan.warnings
             .push("plugin `apps` references already-registered external MCP apps; those are not copied automatically".to_string());
     }
-
-    if plan.skills.is_empty()
-        && plan.experts.is_empty()
-        && plan.mcp.is_empty()
-        && plan.hooks.is_empty()
-        && plan.context.is_none()
-        && plan.commands.is_empty()
-        && plan.dsh_runtime.is_empty()
-        && plan.dsh_client.is_none()
-        && plan.vendor_runtime.is_none()
-        && plan.generated_context.is_none()
-    {
-        return Err(format!(
-            "{} declares the {} layout but has no importable skills, commands, agents, context, hooks, MCP servers or runtime modules",
-            source.display(),
-            kind.id()
-        ));
-    }
-    plan.record_surface_evidence();
-    Ok(plan)
 }
 
 const EVIDENCE_FILES: &[&str] = &[

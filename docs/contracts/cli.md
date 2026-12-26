@@ -2987,7 +2987,10 @@ native extension directories. Nothing in the source package is executed during
 import. Every import report includes an explainable `compatibility` object
 (`{level,evidence,gaps,versionSource,partial}`): `level` is `native`,
 `declarative`, `compatible`, `subset` or `reference`; `evidence` lists matched
-layout, manifest and runtime markers; `gaps` lists unimplemented or partial
+layout, manifest and runtime markers plus the selected detection rule
+(`rule:<id> (<criterion>)`; multi-marker packages add
+`rule:also-matches(...)` for lower-priority rules that also matched); `gaps`
+lists unimplemented or partial
 capabilities (DSH/Cordis runtime stays a subset and unknown services degrade to
 inert proxies; mixed DSH bundles name both parts); and `versionSource` records
 the manifest that supplied the version. Plain output prints the level, version
