@@ -53,6 +53,8 @@ pub mod journal;
 pub(crate) mod lease;
 #[path = "board/mailbox.rs"]
 pub mod mailbox;
+#[path = "execution/review.rs"]
+pub mod review;
 #[path = "execution/run.rs"]
 pub mod run;
 #[path = "board/task_graph.rs"]
@@ -73,6 +75,10 @@ pub use h_agent_run::{
 };
 pub use journal::{Entry, Journal, JournalRead, LeadTxn, JOURNAL_DIR};
 pub use mailbox::{Drain, Mailbox, Message, INBOX_DIR};
+pub use review::{
+    Claim, ClaimSubmission, Evidence, IndependentReview, OutcomeReview, OutcomeStatus, RecordKind,
+    RejectReason, RejectedRecord, ReviewedClaim, ValueSupport,
+};
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
 pub use task_graph::{
     validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
