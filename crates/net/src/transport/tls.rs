@@ -30,7 +30,7 @@ const READ_POLL: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Certificate roots: the pinned public bundle, optionally extended.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Roots(rustls::RootCertStore);
 
 impl Roots {
@@ -82,6 +82,16 @@ impl Roots {
 
     fn store(&self) -> rustls::RootCertStore {
         self.0.clone()
+    }
+
+    /// Number of trust anchors in the store.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the store holds no trust anchors.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -189,13 +199,17 @@ pub fn connect_via(
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
     let inner = if url.scheme.eq_ignore_ascii_case("https") {
-        Inner::Tls(Box::new(TlsStream::new(
-            stream,
-            &url.host,
-            closed.clone(),
-            roots.store(),
-            deadline,
-        )?))
+        Inner::Tls(Box::new(
+            TlsStream::new(
+                stream,
+                &url.host,
+                roots,
+                closed.clone(),
+                ERR_ABORTED,
+                deadline,
+            )
+            .map_err(|e| transport(&e.to_string()))?,
+        ))
     } else {
         Inner::Plain(stream)
     };
@@ -291,40 +305,53 @@ fn transport(message: &str) -> Error {
     Error::new(h_agent_core::ErrorKind::Io, format!("net: {message}"))
 }
 
-/// The TLS half of a connection.
-struct TlsStream {
+/// A TLS-wrapped socket over an already connected TCP stream.
+///
+/// Shared by the HTTP client and the provider client so both use one rustls
+/// handshake, polling and shutdown path. `Read`/`Write` block; socket timeouts
+/// wake the loop to check `closed` and `deadline`.
+pub struct TlsStream {
     tcp: TcpStream,
     tls: rustls::ClientConnection,
     closed: Arc<AtomicBool>,
+    abort_message: &'static str,
     deadline: Option<Instant>,
 }
 
 impl TlsStream {
-    fn new(
+    /// Perform the TLS handshake over `tcp` for `host`.
+    ///
+    /// `abort_message` is returned once `closed` is set; `deadline` bounds the
+    /// handshake and later reads when present. Errors are plain `io::Error` so
+    /// each caller can keep its own error vocabulary.
+    pub fn new(
         tcp: TcpStream,
         host: &str,
+        roots: &Roots,
         closed: Arc<AtomicBool>,
-        roots: rustls::RootCertStore,
+        abort_message: &'static str,
         deadline: Option<Instant>,
-    ) -> Result<Self> {
+    ) -> io::Result<Self> {
         let name = ServerName::try_from(host.to_string())
-            .map_err(|_| transport("invalid TLS server name"))?;
-        // See crates/llm/src/providers/openai.rs: *ring* is deprecated for
-        // lacking post-quantum key exchange, but it remains the project's
-        // explicit crypto provider.
+            .map_err(|_| io::Error::new(IoErrorKind::InvalidInput, "invalid TLS server name"))?;
+        // rustls 0.23.48+ marks the *ring* provider deprecated for lacking
+        // post-quantum key exchange, but this project deliberately stays on
+        // *ring* (no C/asm build dependency). Keep the explicit provider until
+        // switching providers is a deliberate dependency decision.
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
-            .map_err(|e| transport(&format!("TLS setup: {e}")))?
-            .with_root_certificates(roots)
+            .map_err(|e| io::Error::new(IoErrorKind::InvalidData, format!("TLS setup: {e}")))?
+            .with_root_certificates(roots.store())
             .with_no_client_auth();
         let tls = rustls::ClientConnection::new(Arc::new(config), name)
-            .map_err(|e| transport(&format!("TLS setup: {e}")))?;
+            .map_err(|e| io::Error::new(IoErrorKind::InvalidData, format!("TLS setup: {e}")))?;
         let mut stream = Self {
             tcp,
             tls,
             closed,
+            abort_message,
             deadline,
         };
         while stream.tls.is_handshaking() {
@@ -339,7 +366,10 @@ impl TlsStream {
     /// the deadline and the cancel flag.
     fn pump(&mut self) -> io::Result<()> {
         if self.closed.load(Ordering::Relaxed) {
-            return Err(io::Error::new(IoErrorKind::ConnectionAborted, ERR_ABORTED));
+            return Err(io::Error::new(
+                IoErrorKind::ConnectionAborted,
+                self.abort_message,
+            ));
         }
         if let Some(deadline) = self.deadline {
             if Instant::now() >= deadline {
@@ -355,11 +385,11 @@ impl TlsStream {
                 return Err(io::Error::new(
                     IoErrorKind::UnexpectedEof,
                     "TLS peer closed",
-                ))
+                ));
             }
             Ok(_) => {}
             Err(e) if matches!(e.kind(), IoErrorKind::WouldBlock | IoErrorKind::TimedOut) => {
-                return Ok(())
+                return Ok(());
             }
             Err(e) => return Err(e),
         }
@@ -374,7 +404,10 @@ impl Read for TlsStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             if self.closed.load(Ordering::Relaxed) {
-                return Err(io::Error::new(IoErrorKind::ConnectionAborted, ERR_ABORTED));
+                return Err(io::Error::new(
+                    IoErrorKind::ConnectionAborted,
+                    self.abort_message,
+                ));
             }
             match self.tls.reader().read(buf) {
                 Ok(n) if n > 0 => return Ok(n),

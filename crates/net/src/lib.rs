@@ -31,6 +31,6 @@ pub use transport::client::{
 pub use transport::http::{parse_status, read_head, status_slug, Body, BodyMode, Head};
 pub use transport::proxy::Proxy;
 pub use transport::tls::{
-    connect, connect_via, parse_pem_certificates, Connection, Roots, ERR_ABORTED,
+    connect, connect_via, parse_pem_certificates, Connection, Roots, TlsStream, ERR_ABORTED,
 };
 pub use transport::url::{host_without_port, port_from_authority, Url};

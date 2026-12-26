@@ -2,7 +2,7 @@
 dir: crates/net
 layer: L1
 role: blocking HTTP and HTTPS client, plus HTML to text
-public: [Client, ClientOptions, Response, Url, Roots, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
+public: [Client, ClientOptions, Response, Url, Roots, TlsStream, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
 may_import: [h-agent-core]
 must_not:
   - import any crate above L1
@@ -28,11 +28,11 @@ gate: cargo test -p h-agent-net --offline
 
 ## 公开面
 
-`Client` 的 `get`/`post`/`post_json`/`post_json_with_headers`；`ClientOptions`（`timeout`、`max_bytes`、`user_agent`、`max_redirects`、`ca_file`、`proxy`）；`Proxy`（`parse`、`address`、`authorization`）；`Response`（`status`、`headers`、`url`、`body`、`truncated`、`text()`、`header()`、`is_success()`、`error_summary()`）；`Url`（`parse`、`join`、`origin`、`request_target`、`absolute_target`）；信任根 `Roots`；`to_text`；`status_slug`；以及给需要直接讲线格式的测试用的底层 `connect`/`connect_via`/`read_head`/`Body`。
+`Client` 的 `get`/`post`/`post_json`/`post_json_with_headers`；`ClientOptions`（`timeout`、`max_bytes`、`user_agent`、`max_redirects`、`ca_file`、`proxy`）；`Proxy`（`parse`、`address`、`authorization`）；`Response`（`status`、`headers`、`url`、`body`、`truncated`、`text()`、`header()`、`is_success()`、`error_summary()`）；`Url`（`parse`、`join`、`origin`、`request_target`、`absolute_target`）；信任根 `Roots` 与共享 TLS 流 `TlsStream`（`new`，由 `read`/`write` 驱动同一套握手与取消轮询）；`to_text`；`status_slug`；以及给需要直接讲线格式的测试用的底层 `connect`/`connect_via`/`read_head`/`Body`。
 
 ## 依赖与边界
 
-依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。这正是 `h-agent-llm` 用的那套栈，所以二进制里只有一份 TLS 实现，而不是两份。
+依赖预算是有意为之的：`rustls` + `rustls-pki-types` + `webpki-roots`，别的一概不要。`h-agent-llm` 的 provider 传输直接复用这里的 `Roots` 与 `TlsStream`，所以二进制里只有一份 TLS 实现，而不是两份；两边只在错误措辞、截止时间与 HTTP 分帧上保留各自边界。
 
 非 2xx 状态码是**数据**，不是错误：响应带着状态码返回，由调用方决定。只有传输层失败——DNS、TLS、连接、deadline——才是 `Err`。已经到达一些字节后在传输中途断掉的响应体，以 `truncated` 返回而不是被丢弃，因为一个「大体成功了」的 200 比什么都没有更有用。
 

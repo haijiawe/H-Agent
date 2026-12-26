@@ -12,13 +12,13 @@ gate: cargo run -q -p archcheck --offline
 
 ## 做什么
 
-模型适配层：一个产出 delta 的 `Provider` trait，以及四个共用同一套 TCP/TLS、HTTP 分帧、取消与 SSE 读取的线格式实现：OpenAI 兼容 `/chat/completions`（`H_AGENT_PROVIDER` 未设时的默认）、Anthropic Messages `/messages`（`H_AGENT_PROVIDER=anthropic`）、Gemini `models/{model}:streamGenerateContent?alt=sse`（`H_AGENT_PROVIDER=gemini`）与 OpenAI Responses `/responses`（`H_AGENT_PROVIDER=responses`）。provider 在调用线程上用阻塞 socket——没有 async 运行时。明文 `http://` 走 `std::net::TcpStream`；`https://` 走工作区的 rustls 栈，配固定的 `webpki-roots` CA 包。响应体分帧（`Content-Length`、chunked、取消标志）复用 `h-agent-net` 的 `Body`/`BodyMode`，并保留 provider 自己的关闭文案。
+模型适配层：一个产出 delta 的 `Provider` trait，以及四个共用同一套 TCP/TLS、HTTP 分帧、取消与 SSE 读取的线格式实现：OpenAI 兼容 `/chat/completions`（`H_AGENT_PROVIDER` 未设时的默认）、Anthropic Messages `/messages`（`H_AGENT_PROVIDER=anthropic`）、Gemini `models/{model}:streamGenerateContent?alt=sse`（`H_AGENT_PROVIDER=gemini`）与 OpenAI Responses `/responses`（`H_AGENT_PROVIDER=responses`）。provider 在调用线程上用阻塞 socket——没有 async 运行时。明文 `http://` 走 `std::net::TcpStream`；`https://` 复用 `h-agent-net` 的共享 `TlsStream` 与 `Roots`（固定的 `webpki-roots` CA 包），provider 只保留自己的错误措辞与关闭文案。响应体分帧（`Content-Length`、chunked、取消标志）复用 `h-agent-net` 的 `Body`/`BodyMode`，并保留 provider 自己的关闭文案。
 
 Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool result 合并成一条 user 消息，并解码 `message_start`/`content_block_delta`/`message_delta`/`message_stop`；tool_use 的 `input_json_delta` 仍走同一个 `Aggregator`。Gemini 适配器用 `contents`/`systemInstruction`/`functionDeclarations`，assistant 是 `model` role，工具结果是 user 的 `functionResponse`，终止看 `finishReason`。Responses 适配器把消息、`function_call` 与 `function_call_output` 编成 `input` items，解码 `response.output_text.delta`、`response.output_item.added`、`response.function_call_arguments.delta`，终止看 `response.completed`/`failed`/`incomplete`。四条线路写出的日志字段完全一样。
 
 ### 私有 CA
 
-`Options { ca_file: Some(path), .. }` 把 PEM 文件里的证书加进那份固定包，于是由私有 CA 前置的端点无需关闭公共信任就能通过校验。私有根是**叠加在** `webpki-roots` 之上的；公共包从不被替换。CA 文件缺失、不可读或格式损坏，都会作为一个带类型的 `ProviderError` 报出，其消息点名该文件，但绝不打印文件内容（一个证书包可能和私钥放在一起）。配置文件用可选的 `caFile` 键暴露同一个开关。
+`Options { ca_file: Some(path), .. }` 把 PEM 文件里的证书加进那份固定包，于是由私有 CA 前置的端点无需关闭公共信任就能通过校验。私有根是**叠加在** `webpki-roots` 之上的；公共包从不被替换。CA 文件缺失、不可读或格式损坏，都会作为一个带类型的 `ProviderError` 报出，其消息点名该文件，但绝不打印文件内容（一个证书包可能和私钥放在一起）。配置文件用可选的 `caFile` 键暴露同一个开关。证书读取、PEM 解析与 TLS 握手都走 `h-agent-net::Roots` / `TlsStream`，provider 只在最外层把错误映射回 `ProviderError`。
 
 ### 短期 token
 

@@ -5,7 +5,7 @@
 //! TLS is provided by the workspace rustls stack; plain HTTP uses TCP only.
 
 use std::collections::VecDeque;
-use std::io::{self, BufReader, ErrorKind as IoErrorKind, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,8 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use h_agent_core::{Error, ErrorKind, Result};
-use h_agent_net::{Body, BodyMode};
-use rustls_pki_types::{pem::PemObject, CertificateDer, ServerName};
+use h_agent_net::{Body, BodyMode, Roots, TlsStream};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -64,63 +63,12 @@ pub(crate) fn transport_for_scheme(scheme: &str) -> Transport {
 
 /// Build the root store used to verify TLS peers.
 ///
-/// The store always starts from the pinned `webpki-roots` bundle, so public
-/// endpoints keep verifying exactly as before. When `ca_file` is set, the
-/// certificates in that PEM file are **added** to the bundle: a private CA
-/// extends the public roots, it never replaces them.
-pub(crate) fn build_root_store(ca_file: Option<&Path>) -> Result<rustls::RootCertStore> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let Some(path) = ca_file else {
-        return Ok(roots);
-    };
-    let bytes = std::fs::read(path).map_err(|e| {
-        ca_error(
-            ErrorKind::Io,
-            format!("llm openai: cannot read CA file {}: {e}", path.display()),
-        )
-    })?;
-    let certs = parse_ca_pem(&bytes, path)?;
-    let (valid, invalid) = roots.add_parsable_certificates(certs);
-    if valid == 0 {
-        return Err(ca_error(
-            ErrorKind::Invalid,
-            format!(
-                "llm openai: no usable certificates in CA file {} ({invalid} rejected)",
-                path.display()
-            ),
-        ));
-    }
-    Ok(roots)
-}
-
-/// Decode every `CERTIFICATE` section of a PEM blob.
-///
-/// The error names the file but never echoes its body: a CA bundle can sit
-/// next to a private key, and a message must not leak it.
-fn parse_ca_pem(bytes: &[u8], path: &Path) -> Result<Vec<CertificateDer<'static>>> {
-    let mut certs = Vec::new();
-    for item in CertificateDer::pem_slice_iter(bytes) {
-        match item {
-            Ok(cert) => certs.push(cert),
-            Err(e) => {
-                return Err(ca_error(
-                    ErrorKind::Invalid,
-                    format!("llm openai: invalid CA PEM in {}: {e}", path.display()),
-                ));
-            }
-        }
-    }
-    if certs.is_empty() {
-        return Err(ca_error(
-            ErrorKind::Invalid,
-            format!(
-                "llm openai: no certificates found in CA file {}",
-                path.display()
-            ),
-        ));
-    }
-    Ok(certs)
+/// The shared [`Roots`] helper always starts from the pinned `webpki-roots`
+/// bundle, so public endpoints keep verifying exactly as before. When
+/// `ca_file` is set, the certificates in that PEM file are **added** to the
+/// bundle: a private CA extends the public roots, it never replaces them.
+pub(crate) fn build_root_store(ca_file: Option<&Path>) -> Result<Roots> {
+    Roots::from_option(ca_file).map_err(|err| ca_error(err.kind(), err.message().to_string()))
 }
 
 /// A typed provider failure for CA configuration, with no file contents in it.
@@ -312,7 +260,7 @@ pub struct Client {
     extra_headers: Vec<(String, String)>,
     api: Api,
     endpoint: ParsedUrl,
-    tls_roots: rustls::RootCertStore,
+    tls_roots: Roots,
     cache: CachePolicy,
 }
 
@@ -592,12 +540,17 @@ impl Client {
         let shutdown = stream.try_clone().ok();
         let mut stream = match transport {
             Transport::Plain => ConnectionStream::Plain(stream),
-            Transport::Tls => ConnectionStream::Tls(Box::new(TlsStream::new(
-                stream,
-                &host,
-                closed.clone(),
-                self.tls_roots.clone(),
-            )?)),
+            Transport::Tls => ConnectionStream::Tls(Box::new(
+                TlsStream::new(
+                    stream,
+                    &host,
+                    &self.tls_roots,
+                    closed.clone(),
+                    ERR_CLOSED,
+                    None,
+                )
+                .map_err(|e| transport_error(&e.to_string()))?,
+            )),
         };
 
         let length = payload.map_or(0, <[u8]>::len);
@@ -749,99 +702,6 @@ impl Client {
 enum ConnectionStream {
     Plain(TcpStream),
     Tls(Box<TlsStream>),
-}
-
-struct TlsStream {
-    tcp: TcpStream,
-    tls: rustls::ClientConnection,
-    closed: Arc<AtomicBool>,
-}
-
-impl TlsStream {
-    fn new(
-        tcp: TcpStream,
-        host: &str,
-        closed: Arc<AtomicBool>,
-        roots: rustls::RootCertStore,
-    ) -> Result<Self> {
-        let name = ServerName::try_from(host.to_string())
-            .map_err(|_| transport_error("invalid TLS server name"))?;
-        // rustls 0.23.48+ marks the *ring* provider deprecated for lacking
-        // post-quantum key exchange, but this project deliberately stays on
-        // *ring* (no C/asm build dependency). Keep the explicit provider until
-        // switching providers is a deliberate dependency decision.
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| transport_error(&format!("TLS setup: {e}")))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let tls = rustls::ClientConnection::new(Arc::new(config), name)
-            .map_err(|e| transport_error(&format!("TLS setup: {e}")))?;
-        let mut stream = Self { tcp, tls, closed };
-        while stream.tls.is_handshaking() {
-            stream.pump()?;
-        }
-        Ok(stream)
-    }
-
-    /// Flush pending TLS records, read what is available, and feed it to rustls.
-    /// A socket timeout is not a failure: `read()` retries until data arrives or
-    /// the caller's `Canceller` is closed.
-    fn pump(&mut self) -> io::Result<()> {
-        if self.closed.load(Ordering::Relaxed) {
-            return Err(io::Error::new(IoErrorKind::ConnectionAborted, ERR_CLOSED));
-        }
-        self.tls.write_tls(&mut self.tcp)?;
-        match self.tls.read_tls(&mut self.tcp) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    IoErrorKind::UnexpectedEof,
-                    "TLS peer closed",
-                ));
-            }
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), IoErrorKind::WouldBlock | IoErrorKind::TimedOut) => {
-                return Ok(());
-            }
-            Err(e) => return Err(e),
-        }
-        self.tls
-            .process_new_packets()
-            .map_err(|e| io::Error::new(IoErrorKind::InvalidData, e))?;
-        Ok(())
-    }
-}
-
-impl Read for TlsStream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            if self.closed.load(Ordering::Relaxed) {
-                return Err(io::Error::new(IoErrorKind::ConnectionAborted, ERR_CLOSED));
-            }
-            match self.tls.reader().read(buf) {
-                Ok(n) if n > 0 => return Ok(n),
-                Ok(_) => {}
-                Err(e) if e.kind() == IoErrorKind::WouldBlock => {}
-                Err(e) => return Err(e),
-            }
-            self.pump()?;
-        }
-    }
-}
-
-impl Write for TlsStream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let written = self.tls.writer().write(buf)?;
-        self.tls.write_tls(&mut self.tcp)?;
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.tls.write_tls(&mut self.tcp)?;
-        self.tcp.flush()
-    }
 }
 
 impl Read for ConnectionStream {

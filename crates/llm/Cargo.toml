@@ -11,8 +11,8 @@ h-agent-core = { path = "../core" }
 h-agent-net = { path = "../net" }
 serde.workspace = true
 serde_json.workspace = true
-rustls.workspace = true
-rustls-pki-types.workspace = true
+
+[dev-dependencies]
 webpki-roots.workspace = true
 
 [lints]
