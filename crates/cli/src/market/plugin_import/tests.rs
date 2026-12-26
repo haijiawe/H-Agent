@@ -777,6 +777,70 @@ fn skill_ownership_and_path_escapes_are_refused_without_side_effects() {
 }
 
 #[test]
+fn dry_run_is_strictly_read_only_and_refuses_sources_that_need_unpacking() {
+    let root = scratch("dry-readonly");
+    let source = root.join("export.json");
+    write(&source, r#"{"name":"x","version":"1.0.0"}"#);
+    let mut opts = options(&source, &root);
+    opts.dry_run = true;
+    let err = import_plugin(&opts).expect_err("a file source cannot be previewed read-only");
+    assert!(err.contains("dry run is read-only"), "{err}");
+    assert!(
+        !root.join("data").exists(),
+        "dry run must not create the data dir just to stage an export file"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn uninstall_note_names_retained_assets_and_alias_reinstall_leaves_them_alone() {
+    let root = scratch("retained-assets");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{"name":"keep-kit","version":"1.0.0","description":"Keeps assets"}"#,
+    );
+    write(
+        &source.join("commands/hello.md"),
+        "---\ndescription: Hello\n---\nBody.\n",
+    );
+    let report = import_plugin(&options(&source, &root)).expect("first import");
+    let target = root.join("plugins/keep-kit");
+    let skill = root.join("data/skills/keep-kit-cmd-hello/SKILL.md");
+    assert_eq!(report.skills, vec!["keep-kit-cmd-hello"]);
+    assert!(skill.is_file());
+
+    let note = retained_assets_note(&target).expect("import marker names external assets");
+    assert!(note.contains("keep-kit-cmd-hello"), "{note}");
+    assert!(note.contains("--as"), "{note}");
+
+    // Simulating the contract-preserving uninstall: only the package directory
+    // goes away; the skill and its content stay.
+    fs::remove_dir_all(&target).expect("remove plugin directory");
+    assert!(skill.is_file());
+    let err = import_plugin(&options(&source, &root))
+        .expect_err("same-name reinstall must not silently claim the retained skill");
+    assert!(err.contains("not installed by an earlier import"), "{err}");
+
+    // A same-name alias install is the documented way to coexist.
+    let mut alias = options(&source, &root);
+    alias.name_override = "keep-kit-alt".to_string();
+    let alt = import_plugin(&alias).expect("alias install");
+    assert_eq!(alt.name, "keep-kit-alt");
+    assert!(alt
+        .skills
+        .iter()
+        .all(|name| name.starts_with("keep-kit-alt")));
+    assert!(
+        fs::read_to_string(&skill)
+            .expect("retained skill")
+            .contains("description: Hello"),
+        "the retained skill must not be overwritten or deleted"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn dsh_client_bundle_becomes_native_ui_adapter_and_preserves_dynamic_disabled() {
     let root = scratch("dsh-client");
     let source = root.join("source");

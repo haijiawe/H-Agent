@@ -15,23 +15,25 @@
 但「在设备上」是另一个时刻。出厂策略把落盘攒到一轮结束——所以一轮被报告为完成时它
 已经持久，而掉电只能拿走**还没完成**的那一轮（`store.fsync` 可改回每条一落）。
 
-当前构建认识 40 种事件（契约 [contracts/events-v1.md](../contracts/events-v1.md)）：
+当前构建认识 53 种事件（权威清单 [contracts/events-v1.md](../contracts/events-v1.md) 与 `EventType::ALL`）：
 
 | 用途 | 事件 |
 | --- | --- |
-| 会话 | `session/start`、`session/system`、`session/end`、`session/archived`、`session/renamed` |
-| 轮与步 | `turn/start`、`turn/end`、`step/start`、`step/end` |
-| 消息 | `user/message`、`assistant/message`、`assistant/attempt` |
-| 模型调用 | `llm/call`、`request/header`、`request/context` |
-| 工具与文件 | `tool/call`、`tool/result`、`file/write`、`file/revert` |
-| 审批 | `approval/request`、`approval/decision` |
-| 压缩 | `compaction/start`、`compaction/end`、`compaction/summary`、`compaction/summary-error`、`context/compressed` |
+| 会话 | `session/start`、`session/system`、`session/end`、`session/archived`、`session/renamed`、`session/titled`、`session/approve` |
+| 轮与步 | `turn/start`、`turn/end`、`turn/outline`、`step/start`、`step/end` |
+| 消息 | `user/message`、`assistant/message`、`assistant/attempt`、`system/message`、`developer/message` |
+| 模型调用 | `llm/call`、`request/header`、`request/context`、`model/selection` |
+| 工具与文件 | `tool/call`、`tool/result`、`file/write`、`file/revert`、`image/offload` |
+| 审批与计划 | `approval/request`、`approval/decision`、`plan/mode` |
+| 压缩 | `compaction/start`、`compaction/end`、`compaction/summary`、`compaction/summary-error`、`compaction/prune`、`context/compressed` |
 | 钩子 | `hook/rewrite` |
 | 目标 | `goal/created`、`goal/continued`、`goal/ended` |
-| 子代理与收件箱 | `subagent/catalog`、`subagent/descriptor`、`agent/inbox`、`agent/status` |
-| 终端 | `terminal/run`、`terminal/end` |
+| 子代理与工作流 | `subagent/catalog`、`subagent/descriptor`、`workflow/agent`、`workflow/run` |
+| 收件箱与状态 | `agent/inbox`、`agent/status` |
+| 终端与沙箱 | `terminal/run`、`terminal/end`、`sandbox/mode` |
 | 工作台 | `workbench/switch` |
 | 命令与进展 | `command/run`、`progress/update` |
+| 反馈 | `feedback/record` |
 | 其它 | `error` |
 
 加一个事件类型要同时改五处（`EventType::ALL`、契约的目录行与 §4 小节、一致性用例、
@@ -133,7 +135,7 @@
 ### 8.4 契约与语料
 
 冻结的东西在 [contracts/](../contracts/README.md)：v1 事件格式、CLI 文本、HTTP/WS 协议、
-M4–M6 的 crate 接口面。守约的证明是 `tests/` 下的语料：39 个事件用例、57 个 HTTP 用例、
+M4–M6 的 crate 接口面。守约的证明是 `tests/` 下的语料：43 个事件用例、57 个 HTTP 用例、
 8 个 WS 用例、5 份 fixture 日志、3 个 golden，全部语言中立。
 
 ## 9. 安全模型

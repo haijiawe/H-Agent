@@ -413,7 +413,10 @@ impl Store {
             && *pending > 0
             && last_sync.elapsed() >= Duration::from_millis(SYNC_INTERVAL_MS);
         if !options.no_fsync && (due_by_count || due_by_time) {
-            file.sync_data()?;
+            if let Err(error) = confirm_sync(file, &path, cursor) {
+                *broken = true;
+                return Err(error);
+            }
             *pending = 0;
             *last_sync = Instant::now();
         }
@@ -502,7 +505,10 @@ impl Store {
             && *pending > 0
             && last_sync.elapsed() >= Duration::from_millis(SYNC_INTERVAL_MS);
         if !options.no_fsync && (due_by_count || due_by_time) {
-            file.sync_data()?;
+            if let Err(error) = confirm_sync(file, &path, record.seq) {
+                *broken = true;
+                return Err(error);
+            }
             *pending = 0;
             *last_sync = Instant::now();
         }
@@ -745,25 +751,21 @@ impl Store {
     /// to a user or another process should sync first.
     pub fn sync(&self) -> Result<()> {
         let mut inner = self.lock();
-        let Inner {
-            file,
-            pending,
-            options,
-            last_sync,
-            ..
-        } = &mut *inner;
-        let file = match file.as_mut() {
+        let seq = inner.seq;
+        let path = inner.path.clone();
+        let pending = inner.pending;
+        let no_fsync = inner.options.no_fsync;
+        let Some(file) = inner.file.as_mut() else {
             // Closing is a flush point; a later sync has nothing to do and
             // should not turn ordinary teardown into an error.
-            None => return Ok(()),
-            Some(file) => file,
+            return Ok(());
         };
-        if *pending == 0 && !options.no_fsync {
+        if pending == 0 && !no_fsync {
             return Ok(());
         }
-        file.sync_data()?;
-        *pending = 0;
-        *last_sync = Instant::now();
+        confirm_sync(file, &path, seq)?;
+        inner.pending = 0;
+        inner.last_sync = Instant::now();
         Ok(())
     }
 
@@ -771,21 +773,22 @@ impl Store {
     /// may close defensively without carrying a flag.
     pub fn close(&self) -> Result<()> {
         let mut inner = self.lock();
-        let Inner {
-            file,
-            pending,
-            options,
-            last_sync,
-            ..
-        } = &mut *inner;
-        let Some(handle) = file.take() else {
+        let seq = inner.seq;
+        let path = inner.path.clone();
+        let Some(handle) = inner.file.take() else {
             return Ok(());
         };
-        if !options.no_fsync {
-            handle.sync_data()?;
-            *last_sync = Instant::now();
+        if !inner.options.no_fsync {
+            if let Err(error) = confirm_sync(&handle, &path, seq) {
+                // Keep the handle so a caller that verified the record and
+                // chose to retry the flush still can; the error itself says
+                // the durability of `seq` is not yet confirmed.
+                inner.file = Some(handle);
+                return Err(error);
+            }
+            inner.last_sync = Instant::now();
         }
-        *pending = 0;
+        inner.pending = 0;
         Ok(())
     }
 
@@ -797,6 +800,40 @@ impl Store {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
+}
+
+/// A flush failed after bytes were written. The record exists in the file, so
+/// the outcome is not "nothing happened"; say which seq is uncertain and tell
+/// the caller to verify before retrying instead of inviting a duplicate write.
+fn sync_uncertain(path: &Path, seq: u64, error: std::io::Error) -> Error {
+    Error::new(
+        ErrorKind::Io,
+        format!(
+            "store: records through seq {seq} were written to {} but their durability could not be confirmed: {error}; do not retry blindly — reopen the log and verify seq {seq} before writing or re-sending anything",
+            path.display()
+        ),
+    )
+    .with_source(error)
+}
+
+fn confirm_sync(file: &File, path: &Path, seq: u64) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_SYNC.with(|flag| flag.replace(false)) {
+        return Err(sync_uncertain(
+            path,
+            seq,
+            std::io::Error::other("injected sync failure"),
+        ));
+    }
+    file.sync_data()
+        .map_err(|error| sync_uncertain(path, seq, error))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Lets a unit test turn the next durability flush into a failure without
+    /// changing the production API or the on-disk format.
+    static FAIL_NEXT_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Parse one complete log line (newline already removed), skipping blank lines.
@@ -1545,6 +1582,95 @@ mod tests {
         assert_eq!(rows[1]["seq"], 2);
         assert_eq!(rows[1]["payload"]["target"], "next-step");
         assert_eq!(rows[2]["seq"], 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_append_sync_reports_the_written_seq_as_uncertain() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-store-sync-append-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let writer = Store::open(&path, Options::every_append()).expect("open writer");
+
+        FAIL_NEXT_SYNC.with(|flag| flag.set(true));
+        let error = writer
+            .append(&Event::new(
+                "s1",
+                h_agent_core::EventType::SESSION_START,
+                Some(serde_json::json!({})),
+            ))
+            .expect_err("a failed flush must not report success");
+        assert_eq!(error.kind(), ErrorKind::Io);
+        assert!(error.to_string().contains("seq 1"), "{error}");
+        assert!(
+            error.to_string().contains("do not retry blindly"),
+            "{error}"
+        );
+
+        // The complete line is already in the file; that is exactly why the
+        // result is uncertain rather than retryable as "nothing happened".
+        let rows = std::fs::read_to_string(&path).expect("log exists");
+        assert_eq!(rows.lines().count(), 1, "the record was written once");
+        let next = writer.append(&Event::new("s1", h_agent_core::EventType::TURN_START, None));
+        let error = next.expect_err("a handle with an unconfirmed flush must not append behind it");
+        assert_eq!(error.kind(), ErrorKind::Conflict);
+        drop(writer);
+
+        let reopened = Store::open(&path, Options::default()).expect("reopen");
+        let mut seen = Vec::new();
+        reopened
+            .read_from(0, |event| {
+                seen.push(event.seq);
+                Ok(())
+            })
+            .expect("verify log");
+        assert_eq!(
+            seen,
+            vec![1],
+            "verification finds the uncertain record once"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_close_sync_names_the_seq_and_keeps_the_handle_for_verified_retry() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-store-sync-close-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let writer = Store::open(&path, Options::default()).expect("open writer");
+        let seq = writer
+            .append(&Event::new(
+                "s1",
+                h_agent_core::EventType::SESSION_START,
+                Some(serde_json::json!({})),
+            ))
+            .expect("batched append");
+        assert_eq!(seq, 1);
+
+        FAIL_NEXT_SYNC.with(|flag| flag.set(true));
+        let error = writer
+            .close()
+            .expect_err("a failed close flush must not look like success");
+        assert_eq!(error.kind(), ErrorKind::Io);
+        assert!(error.to_string().contains("seq 1"), "{error}");
+        assert!(
+            error.to_string().contains("could not be confirmed"),
+            "{error}"
+        );
+
+        // The handle is still usable for a deliberate retry after the caller
+        // verified what was written; a successful close finishes the flush.
+        writer.close().expect("retry close");
+        let rows = std::fs::read_to_string(&path).expect("log exists");
+        assert_eq!(rows.lines().count(), 1, "retry must not duplicate the row");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

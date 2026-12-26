@@ -30,7 +30,7 @@
 //! order is the order in `build`: a workbench may select experts and narrow
 //! skills, and it must narrow the registry before a child is handed a copy.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -258,6 +258,10 @@ pub struct WiredTools {
     /// `tools.spillBytes` / `tools.spillPreviewBytes` resolved at build time.
     spill_bytes: usize,
     spill_preview_bytes: usize,
+    /// Policy classes of host-injected (`BuildOptions::extra`) tools, keyed by
+    /// name. Kept so `capabilities()` reports the same class execution gates on
+    /// instead of looking only at the builtin table.
+    host_classes: BTreeMap<String, h_agent_tool::Class>,
 }
 
 impl WiredTools {
@@ -411,9 +415,17 @@ impl WiredTools {
     pub fn capabilities(&self) -> Vec<crate::capability::CapabilityDescriptor> {
         if self.ptc_root {
             let visible = [h_agent_agent::ptc_root::ROOT_TOOL.to_string()];
-            return crate::capability::describe_all(&self.registry.names(), Some(&visible));
+            return crate::capability::describe_all_with_classes(
+                &self.registry.names(),
+                Some(&visible),
+                |name| self.host_classes.get(name).copied(),
+            );
         }
-        crate::capability::describe_all(&self.registry.names(), self.search_core.as_deref())
+        crate::capability::describe_all_with_classes(
+            &self.registry.names(),
+            self.search_core.as_deref(),
+            |name| self.host_classes.get(name).copied(),
+        )
     }
 
     /// Every advertised tool with its description, sorted by name.
@@ -925,12 +937,25 @@ fn register_plugins(
                 .join("bundles"),
         );
         let host = Arc::new(host);
-        let discovered: std::collections::BTreeMap<String, h_agent_plugin::Manifest> = host
-            .discover()
-            .0
-            .into_iter()
-            .map(|manifest| (manifest.name.clone(), manifest))
-            .collect();
+        let (discovered_manifests, broken_manifests) = host.discover();
+        for (path, error) in &broken_manifests {
+            let dir_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if active.iter().any(|(name, _)| *name == dir_name) {
+                notes.push(format!(
+                    "plugin {dir_name} manifest broken ({}): {}",
+                    error.code(),
+                    error.message()
+                ));
+            }
+        }
+        let discovered: std::collections::BTreeMap<String, h_agent_plugin::Manifest> =
+            discovered_manifests
+                .into_iter()
+                .map(|manifest| (manifest.name.clone(), manifest))
+                .collect();
         let mut prompt_sections: Vec<String> = Vec::new();
         for (name, required_by_mode) in &active {
             let name = name.as_str();
@@ -1052,7 +1077,15 @@ fn register_plugins(
         if !prompt_sections.is_empty() {
             plugin_prompt = prompt_sections.join("\n\n");
         }
-        for (plugin, spec) in host.all_tools() {
+        let (plugin_tools, plugin_failures) = host.all_tools_with_errors();
+        for (plugin, error) in &plugin_failures {
+            notes.push(format!(
+                "plugin {plugin} tools unavailable ({}): {}",
+                error.code(),
+                error.message()
+            ));
+        }
+        for (plugin, spec) in plugin_tools {
             let remote = spec.name.clone();
             let name = format!("{plugin}{}{remote}", bridges::PLUGIN_NAME_SEPARATOR);
             if !contributed.insert(name.clone()) {
@@ -2046,6 +2079,11 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
     // treated exactly like a builtin: a pack that does not name it removes it,
     // and its rule comes from the same class table. This is the seam that lets
     // a fork add a tool without editing this function.
+    let host_classes: BTreeMap<String, h_agent_tool::Class> = options
+        .extra
+        .iter()
+        .map(|(tool, class)| (tool.spec().name, *class))
+        .collect();
     register_extra_tools(&options, &registry, &mut bridge_rules);
     let mut clients: Vec<Arc<Mutex<Box<dyn Client>>>> = Vec::new();
     // The live half of the policy. MCP refresh tools append a rule here when a
@@ -2238,6 +2276,7 @@ pub fn build(options: BuildOptions<'_>) -> h_agent_core::Result<WiredTools> {
         ptc_only,
         spill_bytes: options.cfg.tools.spill_bytes,
         spill_preview_bytes: options.cfg.tools.spill_preview_bytes,
+        host_classes,
     })
 }
 

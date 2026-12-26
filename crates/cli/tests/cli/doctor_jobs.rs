@@ -70,6 +70,84 @@ fn session_list_reads_the_index_and_refreshes_it_when_a_log_appears() {
     );
 }
 
+/// A cold build and a warm refresh must fail the same way when one log cannot
+/// be indexed: the readable session is still listed, the bad log is diagnosed,
+/// and the exit code is non-zero in all three paths.
+#[test]
+fn session_list_reports_unreadable_logs_consistently_cold_warm_and_without_index() {
+    let home = TempDir::new("list-cold-damage");
+    let data_dir = home.path.join("data");
+    let sessions = data_dir.join("sessions");
+    fs::create_dir_all(&sessions).expect("sessions dir");
+    let data_dir_json = data_dir.to_string_lossy().replace('\\', "\\\\");
+    home.write(
+        "config.json",
+        &format!("{{\"model\":\"list-damage-test\",\"dataDir\":\"{data_dir_json}\"}}"),
+    );
+    fs::write(
+        sessions.join("s1.jsonl"),
+        "{\"v\":1,\"seq\":1,\"id\":\"s1-e1\",\"ts\":1700000000000,\"session\":\"s1\",\
+         \"type\":\"session/start\",\"payload\":{}}\n",
+    )
+    .expect("good log");
+    fs::write(
+        sessions.join("s2.jsonl"),
+        "{\"v\":99,\"seq\":1,\"id\":\"s2-e1\",\"ts\":1700000000000,\"session\":\"s2\",\
+         \"type\":\"session/start\",\"payload\":{}}\n",
+    )
+    .expect("future log");
+
+    let exe = env!("CARGO_BIN_EXE_h-agent");
+    let run = |extra: &[&str]| {
+        Command::new(exe)
+            .args(["session", "list", "--json"])
+            .args(extra)
+            .env("H_AGENT_HOME", &home.path)
+            .output()
+            .expect("run session list")
+    };
+    let ids = |output: &std::process::Output| -> Vec<String> {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&output.stdout).expect("list json");
+        rows.into_iter()
+            .map(|row| row["id"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+
+    let cold = run(&[]);
+    assert!(
+        data_dir.join("index.db").exists(),
+        "the first list still builds the index before reporting the gap"
+    );
+    assert_eq!(
+        cold.status.code(),
+        Some(1),
+        "cold stderr: {}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    assert_eq!(ids(&cold), vec!["s1".to_string()]);
+    let cold_err = String::from_utf8_lossy(&cold.stderr);
+    assert!(cold_err.contains("skipping session log"), "{cold_err}");
+
+    let warm = run(&[]);
+    assert_eq!(
+        warm.status.code(),
+        Some(1),
+        "warm stderr: {}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    assert_eq!(ids(&warm), ids(&cold));
+
+    let direct = run(&["--no-index"]);
+    assert_eq!(
+        direct.status.code(),
+        Some(1),
+        "no-index stderr: {}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    assert_eq!(ids(&direct), ids(&cold));
+}
+
 #[test]
 fn daemon_start_status_and_stop_manage_a_real_host() {
     let home = TempDir::new("daemon-home");

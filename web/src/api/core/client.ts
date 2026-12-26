@@ -532,7 +532,7 @@ export interface AgentApi {
    * fakes that only exercise allow/deny keep compiling; a surface without it
    * simply never holds a card.
    */
-  holdApproval?(id: string, approvalId: string): Promise<void>;
+  holdApproval?(id: string, approvalId: string): Promise<boolean>;
   /** What this process was configured with; one GET, no session involved. */
   capabilities(): Promise<CapabilityReport>;
   /**
@@ -1031,11 +1031,11 @@ export class AgentClient implements AgentApi {
     );
   }
 
-  holdApproval(id: string, approvalId: string): Promise<void> {
+  holdApproval(id: string, approvalId: string): Promise<boolean> {
     return this.request<{ approvalId: string; held: boolean }>(
       `/api/sessions/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`,
       { method: 'POST', body: JSON.stringify({ decision: 'hold' }) },
-    ).then(() => undefined);
+    ).then((reply) => reply.held !== false);
   }
 
   /**

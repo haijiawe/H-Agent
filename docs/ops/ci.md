@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | `changes` | ubuntu-latest | 对 diff 分类，好让下面的作业只在改动可能触达它们时才开（见*每个作业什么时候跑*） |
 | `browser-syntax` | ubuntu-latest | `node --check tests/browser/check.mjs`：门禁脚本本身先过语法，重命名/拼写错误不再等到可选的浏览器作业才发现 |
-| `markdown` | ubuntu-latest | 只跑 `check-links.cjs` 与 `check-translations.cjs`，让纯文档改动也能用最小代价验证链接和译文结构 |
-| `test` | ubuntu-latest、windows-latest | 在最低支持的 rustc（1.100.1；依赖树旧下限是 1.89）上构建并跑全部测试 |
+| `gates` | ubuntu-latest | 无需 Rust 构建与 npm 安装的契约门禁：`check-links`、`check-translations`、`check-doc-counts`、`check-protocol` 及自测、`check-plugin-example`、`check-quality` 及自测；文档、Rust、Web、桌面壳与门禁脚本改动都会触发 |
+| `test` | ubuntu-latest、windows-latest | 在最低支持的 rustc（1.100.1；依赖树旧下限是 1.89）上跑架构契约、全部测试；Linux 额外跑离线 `eval` |
 | `sandbox-macos` | macos-latest | 在真实内核上跑 `crates/sandbox/tests/macos.rs`：模式矩阵、写范围、`read-only`、`extra_write`、网络两个方向 |
-| `lint` | ubuntu-latest | 在当前 stable 上跑 `cargo fmt --check` 和 `cargo clippy --workspace --all-targets -- -D warnings` |
+| `lint` | ubuntu-latest | 在当前 stable 上跑 `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `RUSTDOCFLAGS=-D warnings cargo doc --workspace --no-deps` |
 | `web` | ubuntu-latest | Node 26.15.1：`npm ci`、`tsc --noEmit`、`vitest run`、`vite build`，以及 `web/scripts/bundle-budget.cjs` 的 JS/CSS 预算（JS 首屏 600 KiB gzip / 2,006,851 字节 raw，JS 总量 1600 KiB gzip，CSS 960,000 raw / 204,800 gzip） |
 | `browser` | windows-latest | Node 26.15.1 构建 `web/dist`，Rust 1.100.1 构建 CLI，再跑真实 Chrome 的 `tests/browser/check.mjs`；只在 `web/` 或 Rust 改动时开 |
 | `desktop` | windows-latest | 对独立的 `apps/desktop` 桌面壳（Tauri）跑 `cargo fmt --check` 与 `cargo check --locked`；只在 `apps/desktop/**` 改动时开，让它不再游离在所有门禁之外 |
@@ -32,7 +32,9 @@
 | 改动 | 效果 |
 | --- | --- |
 | 对 `**/*.md`、`docs/**`、`LICENSE` 加 `paths-ignore` | 纯文档提交什么都不跑。它能弄坏的源码文件一个都没变。 |
-| 一个 `changes` 作业给 diff 分类，其余作业据此开启 | `test` 和 `lint` 需要 Rust 改动；`web` 需要 `web/` 改动；`sandbox-macos` 只需要 `crates/{sandbox,exec}/**` 或 `Cargo.*`；`desktop` 只在 `apps/desktop/**` 改动时开（它是独立 workspace，根工作区的 `test` 不再兼管它） |
+| 一个 `changes` 作业给 diff 分类，其余作业据此开启 | `test` 和 `lint` 需要 Rust 改动；`web` 需要 `web/` 改动；`gates` 在文档、Rust、Web、桌面壳或门禁脚本改动时都跑；`sandbox-macos` 只需要 `crates/{sandbox,exec}/**` 或 `Cargo.*`；`desktop` 只在 `apps/desktop/**` 改动时开（它是独立 workspace，根工作区的 `test` 不再兼管它） |
+
+`gates` 覆盖了 `check.ps1` 中全部 Node 契约门禁与两组自测；`eval` 并入 Linux `test`，`doc` 并入 `lint`，Web 六步仍在 `web`。`-Browser`、`-Bench`、`-EvalGate` 仍只在本机按需执行：前两者依赖真实浏览器或空闲机器，最后一项需要已配置模型并消耗 token。
 
 `sandbox-macos` 是这一切存在的原因。按 Linux 十倍的费率，它比其他常规作业加起来还贵，而它只可能在它测的那两个 crate 内部失败。`release.yml` 没动：打标签照样构建一切。
 

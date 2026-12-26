@@ -545,6 +545,107 @@ fn a_call_past_the_deadline_is_killed_and_the_next_call_says_the_child_is_gone()
 }
 
 #[test]
+fn a_failing_tools_list_is_reported_while_healthy_plugins_keep_their_tools() {
+    if !node_available() {
+        skip("node is not on PATH, so no plugin can fail tools/list");
+        return;
+    }
+    let scratch = Scratch::new("tools-diagnostics");
+    scratch.install(
+        "reference",
+        r#"{"name":"reference","version":"1.0.0","description":"reference plugin","runtime":"node","entry":"index.js","permissions":["read_prompt","read_tool"]}"#,
+        &[("index.js", include_str!("reference-node/index.js"))],
+    );
+    scratch.install(
+        "slow",
+        r#"{"name":"slow","version":"1.0.0","description":"never answers tools/list","runtime":"node","entry":"slow.js"}"#,
+        &[("slow.js", include_str!("reference-node/slow.js"))],
+    );
+
+    let mut host = scratch.host();
+    host.load("reference").expect("reference loads");
+    host.load("slow").expect("slow answers initialize");
+    host.set_timeout(Duration::from_millis(200));
+
+    let (tools, failures) = host.all_tools_with_errors();
+    assert!(
+        tools
+            .iter()
+            .any(|(plugin, tool)| plugin == "reference" && tool.name == "echo"),
+        "healthy plugin tools must stay registered: {tools:?}"
+    );
+    let failed = failures
+        .iter()
+        .find(|(plugin, _)| plugin == "slow")
+        .expect("the broken plugin must be visible");
+    assert_eq!(failed.1.code(), "timeout", "{}", failed.1.message());
+    assert!(
+        !failures.iter().any(|(plugin, _)| plugin == "reference"),
+        "the healthy plugin must not be reported as failed: {failures:?}"
+    );
+    host.unload_all();
+}
+
+#[test]
+fn a_plugin_that_stops_reading_stdin_cannot_block_a_call_or_close() {
+    if !node_available() {
+        skip("node is not on PATH, so no plugin can stall its pipe");
+        return;
+    }
+    let scratch = Scratch::new("stalled-stdin");
+    let stalled = include_str!("reference-node/stalled.js");
+    scratch.install(
+        "stalled",
+        r#"{"name":"stalled","version":"1.0.0","description":"stops reading stdin after initialize","runtime":"node","entry":"stalled.js"}"#,
+        &[("stalled.js", stalled)],
+    );
+
+    let mut host = scratch.host();
+    host.load("stalled")
+        .expect("the plugin answers initialize before stalling");
+    host.set_timeout(Duration::from_millis(400));
+    host.set_max_bytes(2 << 20);
+
+    // Larger than any OS pipe buffer, smaller than the per-frame cap. The old
+    // blocking write_all sat here forever before the deadline even started.
+    let payload = "x".repeat(512 << 10);
+    let started = std::time::Instant::now();
+    let error = host
+        .call_tool("stalled", "anything", json!({ "blob": payload }))
+        .expect_err("a full pipe must time out, not block");
+    assert_eq!(error.kind(), Kind::Timeout, "{}", error.message());
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "a stalled stdin pipe exceeded the deadline: {:?}",
+        started.elapsed()
+    );
+
+    // The timed-out call killed the child and stopped the writer thread, so
+    // unloading cannot hang joining either one.
+    let unload_started = std::time::Instant::now();
+    let stopped = host
+        .unload("stalled")
+        .expect("unload after a stalled write")
+        .expect("was loaded");
+    assert!(!stopped.clean);
+    assert!(
+        unload_started.elapsed() < Duration::from_secs(3),
+        "unload waited on a stalled writer: {:?}",
+        unload_started.elapsed()
+    );
+
+    // A fresh connection still works: the bounded write path did not break the
+    // normal reply path.
+    host.load("stalled").expect("reload answers initialize");
+    host.set_timeout(Duration::from_secs(2));
+    let error = host
+        .call_tool("stalled", "anything", json!({ "small": true }))
+        .expect_err("still never answers");
+    assert_eq!(error.kind(), Kind::Timeout, "{}", error.message());
+    let _ = host.unload("stalled");
+}
+
+#[test]
 fn three_broken_manifests_produce_three_different_codes() {
     let scratch = Scratch::new("manifests");
     scratch.install(

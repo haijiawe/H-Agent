@@ -115,11 +115,13 @@ jobs:
               # what counts as a broken link is exactly the change that most needs
               # to run it, and a `.cjs` file would otherwise be classified as Rust
               # and leave the markdown job skipped.
-              docs/*|*.md|scripts/checks/check-links.cjs|scripts/checks/check-translations.cjs) markdown=true; continue ;;
+              docs/*|*.md|scripts/checks/*) markdown=true; continue ;;
               LICENSE) continue ;;
               web/*) web=true ;;
               crates/sandbox/*|crates/exec/*) rust=true; sandbox=true ;;
-              Cargo.toml|Cargo.lock|.github/*|rust-toolchain*|Makefile|check.ps1) rust=true ;;
+              # A dependency re-resolution can change the sandbox crate graph too.
+              Cargo.toml|Cargo.lock) rust=true; sandbox=true ;;
+              .github/*|rust-toolchain*|Makefile|check.ps1) rust=true ;;
               *) rust=true ;;
             esac
           done <<< "$changed"
@@ -151,23 +153,42 @@ jobs:
       - name: Parse the browser gate
         run: node --check tests/browser/check.mjs
 
-  # Markdown-only changes now cost a job, so it has to be a cheap one: no
-  # toolchain, no npm, no cache to restore. `check-links.cjs` reads the index
-  # with `git ls-files`, so nothing but a checkout is needed.
-  markdown:
-    name: markdown links
+  # The contract gates from check.ps1 / Makefile that need no Rust build and no
+  # npm install. They run for docs, Rust, Web and gate-script changes alike so a
+  # commit that passes locally does not owe a missing remote proof. The
+  # toolchain-dependent gates stay in `test` (eval), `lint` (doc) and `web`.
+  gates:
+    name: contract gates
     needs: changes
-    if: needs.changes.outputs.markdown == 'true'
+    if: >-
+      needs.changes.outputs.rust == 'true' ||
+      needs.changes.outputs.web == 'true' ||
+      needs.changes.outputs.desktop == 'true' ||
+      needs.changes.outputs.markdown == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: relative links resolve
-        run: node scripts/checks/check-links.cjs
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
 
-      - name: translations still match their originals
-        run: node scripts/checks/check-translations.cjs
+      - name: links and translations
+        run: node scripts/checks/check-links.cjs && node scripts/checks/check-translations.cjs
+
+      - name: doc counts
+        run: node scripts/checks/check-doc-counts.cjs
+
+      - name: protocol and self-test
+        run: node scripts/checks/check-protocol.cjs && node --test scripts/checks/check-protocol.test.cjs
+
+      - name: plugin example
+        run: node scripts/checks/check-plugin-example.cjs
+
+      - name: quality and self-test
+        run: node scripts/checks/check-quality.cjs && node --test scripts/checks/check-quality.test.cjs
 
   test:
     name: test ${{ matrix.os }}
@@ -201,6 +222,10 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace
+
+      - name: offline eval
+        if: runner.os == 'Linux'
+        run: cargo run --quiet -p h-agent-cli -- eval
 
   # The real-browser gate used to be opt-in on a developer machine, which let
   # the details-panel rewrite break every selector without turning CI red. This
@@ -355,6 +380,11 @@ jobs:
 
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
 
   web:
     name: web bundle

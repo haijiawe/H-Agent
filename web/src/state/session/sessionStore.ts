@@ -820,8 +820,8 @@ export class SessionStore {
     const hold = this.options.api.holdApproval;
     if (hold === undefined) return false;
     try {
-      await hold.call(this.options.api, this.options.sessionId, approvalId);
-      return true;
+      const held = await hold.call(this.options.api, this.options.sessionId, approvalId);
+      return held !== false;
     } catch {
       return false;
     }

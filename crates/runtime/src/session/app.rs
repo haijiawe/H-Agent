@@ -27,8 +27,24 @@ pub fn append_event(path: &Path, event: &Event) -> Result<u64> {
     }
     let store = h_agent_session::Store::open(path, h_agent_session::store::configured())?;
     let seq = store.append(event)?;
-    let _ = store.close();
+    store
+        .close()
+        .map_err(|error| durability_unknown(path, seq, error))?;
     Ok(seq)
+}
+
+/// The record is already in the log when the final flush fails. Say which seq
+/// was written and keep the original failure, so a host can verify before
+/// retrying instead of treating the write as "did not happen".
+fn durability_unknown(path: &Path, seq: u64, error: h_agent_core::Error) -> h_agent_core::Error {
+    h_agent_core::Error::new(
+        error.kind(),
+        format!(
+            "session record seq {seq} was written to {} but could not be confirmed durable: {error}; verify the log before retrying",
+            path.display()
+        ),
+    )
+    .with_source(error)
 }
 
 /// The newest turn of one session, but only while it still has no ending row.
@@ -114,7 +130,9 @@ fn append_repair_events(path: &Path, events: &[Event]) -> Result<u64> {
     for event in events {
         last = store.append(event)?;
     }
-    let _ = store.close();
+    store
+        .close()
+        .map_err(|error| durability_unknown(path, last, error))?;
     Ok(last)
 }
 

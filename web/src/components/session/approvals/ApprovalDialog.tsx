@@ -90,40 +90,55 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
     if (pending.timeoutMs === undefined || pending.timeoutMs <= 0) return null;
     return pending.requestedAt + pending.timeoutMs;
   }, [pending.requestedAt, pending.timeoutMs]);
-  const [held, setHeld] = useState(false);
-  const heldRef = useRef(false);
+  // Holding is a network round trip, not a local toggle: the countdown stays
+  // visible until the host confirms the hold. `false` and rejected promises
+  // leave the real deadline in place. The state carries its approvalId so a
+  // late answer for an earlier card cannot hide the next card's countdown.
+  const [hold, setHold] = useState<{ approvalId: string; status: 'pending' | 'confirmed' | 'failed' } | null>(null);
+  const holdFor = hold !== null && hold.approvalId === pending.approvalId ? hold : null;
+  const holdConfirmed = holdFor?.status === 'confirmed';
   const [remainingMs, setRemainingMs] = useState<number | null>(() => remainingUntilDeadline(pending));
   // A new request starts a fresh deadline even when the dialog stays mounted
   // across two consecutive approvals.
   useEffect(() => {
-    heldRef.current = false;
-    setHeld(false);
     setRemainingMs(deadline === null ? null : Math.max(0, deadline - Date.now()));
   }, [deadline, pending.approvalId]);
   useEffect(() => {
-    if (deadline === null || held) return undefined;
+    if (deadline === null || holdConfirmed) return undefined;
     const tick = (): void => {
       setRemainingMs(Math.max(0, deadline - Date.now()));
     };
     tick();
     const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [deadline, held]);
+  }, [deadline, holdConfirmed]);
   // Any pointer, key or focus landing on the card is a person showing up: hold
   // the host deadline once. The server stops its timer; the card stays open
   // until someone actually allows, denies or cancels the turn.
-  const hold = (): void => {
-    if (deadline === null || heldRef.current) return;
-    heldRef.current = true;
-    setHeld(true);
+  const holdDeadline = (): void => {
+    if (deadline === null || holdFor !== null || onHold === undefined) return;
+    const approvalId = pending.approvalId;
+    setHold({ approvalId, status: 'pending' });
+    let pendingHold: Promise<unknown>;
     try {
-      void Promise.resolve(onHold?.(pending.approvalId)).catch(() => undefined);
-    } catch {
-      // Holding is best-effort: a failed hold leaves the server deadline alone
-      // and the person can still answer before it fires.
+      pendingHold = Promise.resolve(onHold(approvalId));
+    } catch (cause) {
+      pendingHold = Promise.reject(cause);
     }
+    void pendingHold.then(
+      (result) => {
+        setHold((current) => current?.approvalId === approvalId
+          ? { approvalId, status: result === false ? 'failed' : 'confirmed' }
+          : current);
+      },
+      () => {
+        setHold((current) => current?.approvalId === approvalId
+          ? { approvalId, status: 'failed' }
+          : current);
+      },
+    );
   };
-  const showCountdown = deadline !== null && !held;
+  const showCountdown = deadline !== null && !holdConfirmed;
   const countdownSeconds = remainingMs === null ? 0 : Math.ceil(remainingMs / 1000);
   const args = useMemo(() => formatArgs(pending.args), [pending.args]);
   const disabled = submitting || busy || inFlight.current;
@@ -179,11 +194,11 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
         role="dialog"
         aria-modal="true"
         aria-labelledby="approval-title"
-        onPointerMove={hold}
-        onPointerDownCapture={hold}
-        onMouseMove={hold}
-        onFocusCapture={hold}
-        onKeyDownCapture={hold}
+        onPointerMove={holdDeadline}
+        onPointerDownCapture={holdDeadline}
+        onMouseMove={holdDeadline}
+        onFocusCapture={holdDeadline}
+        onKeyDownCapture={holdDeadline}
       >
         <h2 id="approval-title">{question ? ui("dyn.490fe2010f") : ui("dyn.36dcca9ad5")}</h2>
         <p className="approval-reason">

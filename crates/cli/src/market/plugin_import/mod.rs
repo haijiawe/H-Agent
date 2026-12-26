@@ -439,10 +439,47 @@ impl Plan {
 /// `.tgz` archive. Archives are unpacked into a temporary directory under the
 /// data dir; the import record still points at the archive so `update` re-reads
 /// the same local artifact.
+///
+/// A dry run is strictly read-only: only directory sources are accepted,
+/// because archives, VSIX files, single export files and remote sources all
+/// need an unpacked scratch directory before they can be planned. Those forms
+/// are refused with a clear message instead of writing a temporary file and
+/// deleting it afterwards.
 pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
+    if options.dry_run && !options.source.is_dir() {
+        return Err(format!(
+            "dry run is read-only and can preview only a directory source; {} needs unpacking or downloading first, so run without --dry-run to import it",
+            options.source.display()
+        ));
+    }
+    // Real imports serialize planning, conflict checks and the commit under one
+    // lock, so two same-name imports cannot both pass the pre-check and then
+    // overwrite each other. A dry run takes no lock file because it must not
+    // create anything.
+    let _lock = if options.dry_run {
+        None
+    } else {
+        Some(lock_import(&options.data_dir)?)
+    };
     let (source, recorded_source, scratch) = prepare_import_source(options)?;
     let _scratch = scratch.map(ScratchArchive);
     import_plugin_from(options, &source, &recorded_source)
+}
+
+fn lock_import(data_dir: &Path) -> Result<std::fs::File, String> {
+    fs::create_dir_all(data_dir)
+        .map_err(|error| format!("create {}: {error}", data_dir.display()))?;
+    let path = data_dir.join(".plugin-import.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("open {}: {error}", path.display()))?;
+    file.lock()
+        .map_err(|error| format!("lock {}: {error}", path.display()))?;
+    Ok(file)
 }
 
 struct ScratchArchive(PathBuf);
@@ -603,6 +640,32 @@ use yaml::*;
 fn read_record(target: &Path) -> Option<ImportRecord> {
     let raw = fs::read(target.join(MARKER)).ok()?;
     serde_json::from_slice(&raw).ok()
+}
+
+/// One line naming the external assets an imported package owns outside its
+/// own directory. Uninstalling the package keeps those assets (the contract
+/// forbids deleting user data), but the marker that recorded ownership goes
+/// with the package directory, so the operator must be told what stayed behind
+/// and what to do about a same-name reinstall.
+pub(crate) fn retained_assets_note(plugin_dir: &Path) -> Option<String> {
+    let record = read_record(plugin_dir)?;
+    let mut groups: Vec<String> = Vec::new();
+    if !record.skills.is_empty() {
+        groups.push(format!("skills=[{}]", record.skills.join(", ")));
+    }
+    if !record.experts.is_empty() {
+        groups.push(format!("experts=[{}]", record.experts.join(", ")));
+    }
+    if !record.mcp_servers.is_empty() {
+        groups.push(format!("mcpServers=[{}]", record.mcp_servers.join(", ")));
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "保留的导入资产未删除：{}；这些资产不会再被自动认领或删除，同名重装前请先移动/移除冲突资产，或用 --as <name> 以别名安装",
+        groups.join(", ")
+    ))
 }
 
 /// Local directory an import record says `plugin_dir` was installed from.

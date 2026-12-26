@@ -371,9 +371,16 @@ export function App({ baseUrl }: AppProps) {
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const loadSeq = useRef(0);
   const reloadSessions = useCallback(() => {
     const mine = (loadSeq.current += 1);
+    // A refresh invalidates an in-flight older page: its callback will be
+    // ignored, so this generation owns the loading flag from scratch. Without
+    // resetting it the "load more" button would stay disabled forever after a
+    // poll or navigation beat the slower page home.
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     setSessionsLoading(true);
     api.listSessions({ limit: 50 }).then(
       (page) => {
@@ -391,8 +398,9 @@ export function App({ baseUrl }: AppProps) {
     );
   }, [api]);
   const loadMoreSessions = useCallback(() => {
-    if (nextCursor === null || loadingMore) return;
+    if (nextCursor === null || loadingMoreRef.current) return;
     const mine = loadSeq.current;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     api.listSessions({ cursor: nextCursor, limit: 50 }).then(
       (page) => {
@@ -402,15 +410,17 @@ export function App({ baseUrl }: AppProps) {
           return [...current, ...page.sessions.filter((session) => !seen.has(session.id))];
         });
         setNextCursor(page.nextCursor === undefined || page.nextCursor === '' ? null : page.nextCursor);
+        loadingMoreRef.current = false;
         setLoadingMore(false);
       },
       (error: unknown) => {
         if (mine !== loadSeq.current) return;
         setSessionsError(error instanceof Error ? error.message : String(error));
+        loadingMoreRef.current = false;
         setLoadingMore(false);
       },
     );
-  }, [api, nextCursor, loadingMore]);
+  }, [api, nextCursor]);
 
   useEffect(() => {
     reloadSessions();

@@ -118,9 +118,34 @@ pub fn late_tool_names(team_wanted: bool, subagent_enabled: bool) -> Vec<&'stati
 
 /// Descriptors for every registered tool in name order.
 pub fn describe_all(names: &[String], search_core: Option<&[String]>) -> Vec<CapabilityDescriptor> {
+    describe_all_with_classes(names, search_core, |_| None)
+}
+
+/// Descriptors for every registered tool, with the class the host supplied
+/// when it injected the tool through `BuildOptions::extra`.
+///
+/// The builtin table cannot know a host-added tool's name, so without this
+/// lookup its descriptor would report `policy_class: None` while execution
+/// already gates it by the class it was registered with. Only names still
+/// present in `names` are described, so a tool filtered out by the workbench
+/// disappears from the list as well.
+pub fn describe_all_with_classes<F>(
+    names: &[String],
+    search_core: Option<&[String]>,
+    class_of: F,
+) -> Vec<CapabilityDescriptor>
+where
+    F: Fn(&str) -> Option<h_agent_tool::Class>,
+{
     let mut out: Vec<CapabilityDescriptor> = names
         .iter()
-        .map(|name| describe(name, search_core))
+        .map(|name| {
+            let mut descriptor = describe(name, search_core);
+            if let Some(class) = class_of(name) {
+                descriptor.policy_class = Some(class);
+            }
+            descriptor
+        })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out

@@ -148,8 +148,13 @@ describe('ApprovalDialog', () => {
     view.unmount();
   });
 
-  it('counts down a host deadline and holds it once on the first interaction', () => {
-    const onHold = vi.fn();
+  it('keeps the countdown while the hold is pending and hides it only after confirmation', async () => {
+    let resolveHold: ((held: boolean) => void) | undefined;
+    const onHold = vi.fn(
+      () => new Promise<boolean>((resolve) => {
+        resolveHold = resolve;
+      }),
+    );
     const timed: PendingApproval = {
       ...pending,
       timeoutMs: 30_000,
@@ -164,6 +169,15 @@ describe('ApprovalDialog', () => {
     });
     expect(onHold).toHaveBeenCalledTimes(1);
     expect(onHold).toHaveBeenCalledWith('apr-1');
+    // The request is in flight: do not pretend the host deadline is paused.
+    expect(view.container.textContent).toMatch(/拒绝（\d+s）/);
+    interact(() => {
+      dialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    expect(onHold).toHaveBeenCalledTimes(1);
+
+    interact(() => resolveHold?.(true));
+    await flush();
     // The countdown is gone for the rest of this card's life: showing up once
     // holds the timer, and moving again or typing must not keep posting.
     const label = Array.from(view.container.querySelectorAll('button')).find(
@@ -175,6 +189,88 @@ describe('ApprovalDialog', () => {
       dialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
     });
     expect(onHold).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('keeps the countdown when the host answers held=false or rejects the hold', async () => {
+    const timed: PendingApproval = {
+      ...pending,
+      timeoutMs: 30_000,
+      requestedAt: Date.now(),
+    };
+    const refused = vi.fn(async () => false);
+    const view = mount(<ApprovalDialog pending={timed} onDecide={() => undefined} onHold={refused} />);
+    const dialog = view.container.querySelector('.approval-dialog');
+    if (dialog === null) throw new Error('no approval dialog');
+    interact(() => {
+      dialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await flush();
+    expect(view.container.textContent).toMatch(/拒绝（\d+s）/);
+    view.unmount();
+
+    const rejected = vi.fn(async () => {
+      throw new Error('host unreachable');
+    });
+    const second = mount(<ApprovalDialog pending={timed} onDecide={() => undefined} onHold={rejected} />);
+    const secondDialog = second.container.querySelector('.approval-dialog');
+    if (secondDialog === null) throw new Error('no approval dialog');
+    interact(() => {
+      secondDialog.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await flush();
+    expect(second.container.textContent).toMatch(/拒绝（\d+s）/);
+    second.unmount();
+  });
+
+  it('ignores a late hold result from a previous approval card', async () => {
+    let resolveFirst: ((held: boolean) => void) | undefined;
+    const calls: string[] = [];
+    const onHold = vi.fn((approvalId: string) => {
+      calls.push(approvalId);
+      if (approvalId === 'apr-1') {
+        return new Promise<boolean>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(true);
+    });
+    const first: PendingApproval = {
+      ...pending,
+      approvalId: 'apr-1',
+      timeoutMs: 30_000,
+      requestedAt: Date.now(),
+    };
+    const second: PendingApproval = {
+      ...pending,
+      approvalId: 'apr-2',
+      timeoutMs: 30_000,
+      requestedAt: Date.now(),
+    };
+    const view = mount(<ApprovalDialog pending={first} onDecide={() => undefined} onHold={onHold} />);
+    const dialog = () => {
+      const found = view.container.querySelector('.approval-dialog');
+      if (found === null) throw new Error('no approval dialog');
+      return found;
+    };
+    interact(() => {
+      dialog().dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    expect(calls).toEqual(['apr-1']);
+
+    view.rerender(<ApprovalDialog pending={second} onDecide={() => undefined} onHold={onHold} />);
+    expect(view.container.textContent).toMatch(/拒绝（\d+s）/);
+    // The first card's hold lands after the second card is on screen.
+    interact(() => resolveFirst?.(true));
+    await flush();
+    expect(view.container.textContent).toMatch(/拒绝（\d+s）/);
+
+    interact(() => {
+      dialog().dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    });
+    await flush();
+    expect(calls).toEqual(['apr-1', 'apr-2']);
+    expect(view.container.textContent).not.toMatch(/拒绝（\d+s）/);
     view.unmount();
   });
 

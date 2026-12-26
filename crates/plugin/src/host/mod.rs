@@ -1223,7 +1223,23 @@ impl Host {
 
     /// Every tool from every loaded plugin, in load-name order.
     pub fn all_tools(&self) -> Vec<(String, ToolSpec)> {
+        let (all, failures) = self.all_tools_with_errors();
+        for (name, error) in failures {
+            // A broken plugin must not hide the healthy ones; callers that
+            // surface diagnostics should use `all_tools_with_errors` instead
+            // of relying on this log line.
+            self.logger.warn(&format!("plugin {name}: {}", error));
+        }
+        all
+    }
+
+    /// Every loaded plugin's tools plus one error per plugin whose `tools/list`
+    /// failed. The healthy tools stay in the first list so one broken plugin
+    /// cannot remove another plugin's capabilities; the second list keeps the
+    /// failure code and message available to the host's diagnostics.
+    pub fn all_tools_with_errors(&self) -> ToolsWithFailures {
         let mut all = Vec::new();
+        let mut failures = Vec::new();
         for name in self.loaded_names() {
             match self.tools(&name) {
                 Ok(tools) => {
@@ -1231,14 +1247,10 @@ impl Host {
                         all.push((name.clone(), tool));
                     }
                 }
-                Err(error) => {
-                    // A broken plugin must not hide the healthy ones; the caller
-                    // can list the failures separately and report them.
-                    self.logger.warn(&format!("plugin {name}: {}", error));
-                }
+                Err(error) => failures.push((name, error)),
             }
         }
-        all
+        (all, failures)
     }
 
     /// The runtime command a manifest implies, for the CLI's dry-run output.
@@ -1252,6 +1264,9 @@ impl Drop for Host {
         self.unload_all();
     }
 }
+
+/// Healthy tools paired with one failure per plugin whose `tools/list` failed.
+pub type ToolsWithFailures = (Vec<(String, ToolSpec)>, Vec<(String, Error)>);
 
 /// Append the child's own diagnosis to a failure.
 ///

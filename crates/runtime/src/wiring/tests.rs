@@ -3037,6 +3037,7 @@ fn a_host_can_add_a_tool_without_editing_build() {
         }),
         h_agent_tool::Class::Read,
     ));
+    let sandbox = options.sandbox.clone();
     let wired = build(options).expect("the extra tool must not break the build");
 
     let names = wired.names();
@@ -3057,6 +3058,23 @@ fn a_host_can_add_a_tool_without_editing_build() {
         outcome.output
     );
     assert!(outcome.output.contains("the host tool ran"));
+
+    // The descriptor must report the class execution actually gated on, not
+    // `None` because the name is absent from the builtin table.
+    let descriptor = wired
+        .capabilities()
+        .into_iter()
+        .find(|row| row.name == "host_tool")
+        .expect("host_tool descriptor");
+    assert_eq!(
+        descriptor.policy_class,
+        Some(h_agent_tool::Class::Read),
+        "host-injected Read class must survive into the capability list"
+    );
+    assert_eq!(
+        descriptor.default_action(&sandbox),
+        Some(h_agent_tool::ACTION_ALLOW)
+    );
 }
 
 #[test]
@@ -3087,6 +3105,17 @@ fn an_extra_tool_is_denied_where_the_mode_gives_its_class_no_rule() {
         outcome.output
     );
     assert_eq!(outcome.code, "denied");
+    let descriptor = wired
+        .capabilities()
+        .into_iter()
+        .find(|row| row.name == "host_tool")
+        .expect("host_tool descriptor");
+    assert_eq!(descriptor.policy_class, Some(h_agent_tool::Class::Write));
+    assert_eq!(
+        descriptor.default_action("read-only"),
+        None,
+        "the descriptor must mirror the missing read-only Write rule"
+    );
 }
 
 fn search_fixture() -> h_agent_workbench::Set {

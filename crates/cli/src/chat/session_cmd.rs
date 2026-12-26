@@ -235,38 +235,37 @@ fn list_from_index(data_dir: &Path) -> Result<Vec<SessionView>, String> {
     use h_agent_store::Store;
 
     let db = data_dir.join("index.db");
-    if !db.exists() {
-        // Build it once, here, rather than making the operator remember a second
-        // command before the first one gets fast.
-        let store = Store::open(h_agent_store::Options {
-            path: db.clone(),
-            now: None,
-        })
-        .map_err(|err| format!("cannot open {}: {err}", db.display()))?;
-        store
-            .rebuild(data_dir)
-            .map_err(|err| format!("cannot build {}: {err}", db.display()))?;
-        return page_through(&store);
-    }
-
+    let had_index = db.exists();
     let store = Store::open(h_agent_store::Options {
         path: db.clone(),
         now: None,
     })
-    .map_err(|err| format!("{} is not a usable index ({err})", db.display()))?;
-    if store
-        .is_stale(data_dir)
-        .map_err(|err| format!("cannot compare {} with the logs: {err}", db.display()))?
+    .map_err(|err| {
+        if had_index {
+            format!("{} is not a usable index ({err})", db.display())
+        } else {
+            format!("cannot open {}: {err}", db.display())
+        }
+    })?;
+    if !had_index
+        || store
+            .is_stale(data_dir)
+            .map_err(|err| format!("cannot compare {} with the logs: {err}", db.display()))?
     {
-        store
-            .rebuild(data_dir)
-            .map_err(|err| format!("cannot refresh {}: {err}", db.display()))?;
+        store.rebuild(data_dir).map_err(|err| {
+            if had_index {
+                format!("cannot refresh {}: {err}", db.display())
+            } else {
+                format!("cannot build {}: {err}", db.display())
+            }
+        })?;
     }
     let rows = page_through(&store)?;
     // A rebuild skips a log it cannot read instead of failing the whole index.
     // The fingerprint still counted that log, so "rows < logs" is exactly the
     // signal that this index is hiding a session — and a list is the wrong place
-    // to be quiet about one.
+    // to be quiet about one. This runs after a first build as well as a refresh:
+    // cold and warm lists must agree on both rows and exit code.
     let expected = store
         .recorded()
         .map_err(|err| format!("cannot read what {} was built from: {err}", db.display()))?

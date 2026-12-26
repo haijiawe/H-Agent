@@ -58,7 +58,7 @@ pub struct Control {
     /// Long-lived plugin hosts for calls made by plugin UI panels. Reusing a
     /// host keeps OAuth device-code flows and in-memory plugin caches alive
     /// across the start/poll/complete calls of one sign-in.
-    plugin_hosts: Mutex<HashMap<String, Host>>,
+    plugin_hosts: Mutex<HashMap<String, Arc<Mutex<Option<Host>>>>>,
     /// Whether plugin hosts opened here apply OS confinement. Unit tests clear
     /// it because the libtest harness binary has no sandbox re-exec helper; the
     /// production constructor leaves it true.
@@ -454,12 +454,27 @@ impl Control {
         .map_err(Problem::Io)
     }
 
-    fn ensure_plugin_host(
-        &self,
-        hosts: &mut std::collections::HashMap<String, Host>,
-        name: &str,
-    ) -> Result<(), Problem> {
-        if hosts.contains_key(name) {
+    /// Look up (or create) the independent slot for one plugin. The collection
+    /// lock is held only for this map lookup, never across spawning a child or
+    /// calling a plugin; two different plugins therefore proceed in parallel
+    /// while calls to the same plugin stay serialized by its own slot.
+    fn plugin_host_slot(&self, name: &str) -> Result<Arc<Mutex<Option<Host>>>, Problem> {
+        let mut hosts = self
+            .plugin_hosts
+            .lock()
+            .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
+        Ok(Arc::clone(
+            hosts
+                .entry(name.to_string())
+                .or_insert_with(|| Arc::new(Mutex::new(None))),
+        ))
+    }
+
+    fn ensure_plugin_host(&self, slot: &Mutex<Option<Host>>, name: &str) -> Result<(), Problem> {
+        let mut guard = slot
+            .lock()
+            .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
+        if guard.is_some() {
             return Ok(());
         }
         let mut host = Host::start(&self.plugin_root);
@@ -491,7 +506,7 @@ impl Control {
                 ))
             })?;
         }
-        hosts.insert(name.to_string(), host);
+        *guard = Some(host);
         Ok(())
     }
 }
@@ -1019,16 +1034,25 @@ impl Admin for Control {
                 }
                 // Drop the cached host first so its child cannot keep using a
                 // directory that is about to disappear.
-                {
+                let removed = {
                     let mut hosts = self
                         .plugin_hosts
                         .lock()
                         .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
-                    hosts.remove(name);
+                    hosts.remove(name)
+                };
+                if let Some(slot) = removed {
+                    if let Ok(mut guard) = slot.lock() {
+                        guard.take();
+                    }
                 }
+                let retained_note = crate::pluginimport::retained_assets_note(&dir);
                 fs::remove_dir_all(&dir)
                     .map_err(|error| Problem::Io(format!("remove {}: {error}", dir.display())))?;
-                format!("已卸载插件 {name:?}；下一轮对话自动生效")
+                match retained_note {
+                    Some(note) => format!("已卸载插件 {name:?}；下一轮对话自动生效。{note}"),
+                    None => format!("已卸载插件 {name:?}；下一轮对话自动生效"),
+                }
             }
             "builtin" => {
                 return Err(Problem::Invalid(format!(
@@ -1180,14 +1204,16 @@ impl Admin for Control {
             )));
         }
 
-        let mut hosts = self
-            .plugin_hosts
-            .lock()
-            .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
-        self.ensure_plugin_host(&mut hosts, name)?;
-        let result = match hosts.get(name) {
-            Some(host) => host.call_tool(name, tool, request.arguments.clone()),
-            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+        let slot = self.plugin_host_slot(name)?;
+        self.ensure_plugin_host(&slot, name)?;
+        let result = {
+            let guard = slot
+                .lock()
+                .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
+            match guard.as_ref() {
+                Some(host) => host.call_tool(name, tool, request.arguments.clone()),
+                None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+            }
         };
         match result {
             Ok(output) => Ok(PluginCallReply {
@@ -1195,7 +1221,9 @@ impl Admin for Control {
                 is_error: output.is_error,
             }),
             Err(error) => {
-                hosts.remove(name);
+                if let Ok(mut guard) = slot.lock() {
+                    guard.take();
+                }
                 Err(Problem::Io(format!(
                     "plugin {name:?} tool call failed: {}",
                     error.message()
@@ -1228,11 +1256,8 @@ impl Admin for Control {
                 plugin.source
             )));
         }
-        let mut hosts = self
-            .plugin_hosts
-            .lock()
-            .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
-        self.ensure_plugin_host(&mut hosts, name)?;
+        let slot = self.plugin_host_slot(name)?;
+        self.ensure_plugin_host(&slot, name)?;
         let outgoing = h_agent_plugin::PluginHttpRequest {
             method: request.method.clone(),
             path: request.path.clone(),
@@ -1240,9 +1265,14 @@ impl Admin for Control {
             headers: request.headers.clone(),
             body: request.body.clone(),
         };
-        let result = match hosts.get(name) {
-            Some(host) => host.plugin_http(name, &outgoing),
-            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+        let result = {
+            let guard = slot
+                .lock()
+                .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
+            match guard.as_ref() {
+                Some(host) => host.plugin_http(name, &outgoing),
+                None => return Err(Problem::Io("plugin host vanished after start".to_string())),
+            }
         };
         match result {
             Ok(response) => Ok(PluginRouteReply {
@@ -1251,7 +1281,9 @@ impl Admin for Control {
                 body: response.body,
             }),
             Err(error) => {
-                hosts.remove(name);
+                if let Ok(mut guard) = slot.lock() {
+                    guard.take();
+                }
                 Err(Problem::Io(format!(
                     "plugin {name:?} HTTP route failed: {}",
                     error.message()

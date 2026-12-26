@@ -252,28 +252,71 @@ pub(super) fn import_plugin_from(
     })();
 
     if let Err(err) = commit_result {
+        let mut rollback_failures: Vec<String> = Vec::new();
+        let mut note_failure = |action: &str, path: &Path, error: std::io::Error| {
+            rollback_failures.push(format!("{action} {}: {error}", path.display()));
+        };
         for dir in installed_skills.iter().rev() {
-            let _ = fs::remove_dir_all(dir);
+            if let Err(error) = fs::remove_dir_all(dir) {
+                note_failure("remove installed skill", dir, error);
+            }
         }
         for (final_dir, backup) in skill_backups.iter().rev() {
-            let _ = fs::remove_dir_all(final_dir);
-            let _ = fs::rename(backup, final_dir);
+            if final_dir.exists() {
+                if let Err(error) = fs::remove_dir_all(final_dir) {
+                    note_failure("clear skill target", final_dir, error);
+                    continue;
+                }
+            }
+            if let Err(error) = fs::rename(backup, final_dir) {
+                note_failure("restore skill backup", backup, error);
+            }
         }
         for file in installed_experts.iter().rev() {
-            let _ = fs::remove_file(file);
+            if let Err(error) = fs::remove_file(file) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    note_failure("remove installed expert", file, error);
+                }
+            }
         }
         for (final_file, backup) in expert_backups.iter().rev() {
-            let _ = fs::remove_file(final_file);
-            let _ = fs::rename(backup, final_file);
+            if final_file.exists() {
+                if let Err(error) = fs::remove_file(final_file) {
+                    note_failure("clear expert target", final_file, error);
+                    continue;
+                }
+            }
+            if let Err(error) = fs::rename(backup, final_file) {
+                note_failure("restore expert backup", backup, error);
+            }
         }
         if plugin_installed {
-            let _ = fs::remove_dir_all(&target);
+            if let Err(error) = fs::remove_dir_all(&target) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    note_failure("remove new plugin directory", &target, error);
+                }
+            }
         }
         if plugin_had_backup {
-            let _ = fs::rename(&plugin_backup, &target);
+            if target.exists() {
+                rollback_failures.push(format!(
+                    "plugin backup preserved at {} because {} still exists",
+                    plugin_backup.display(),
+                    target.display()
+                ));
+            } else if let Err(error) = fs::rename(&plugin_backup, &target) {
+                note_failure("restore plugin backup", &plugin_backup, error);
+            }
         }
         cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
-        return Err(err);
+        if rollback_failures.is_empty() {
+            return Err(err);
+        }
+        return Err(format!(
+            "{err}; rollback was incomplete — backups and partial installs were left in place \
+             for recovery: {}",
+            rollback_failures.join("; ")
+        ));
     }
 
     if plugin_had_backup {

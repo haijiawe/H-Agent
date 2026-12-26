@@ -221,11 +221,15 @@ describe('AgentClient', () => {
   it('posts a hold to the same approval route without writing a decision', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ approvalId: 'a1', held: true }));
     const client = new AgentClient({ token: 'tok', fetchImpl });
-    await client.holdApproval('s 1', 'a 1');
+    await expect(client.holdApproval('s 1', 'a 1')).resolves.toBe(true);
     const [url, init] = fetchImpl.mock.calls[0] ?? [];
     expect(String(url)).toContain('/api/sessions/s%201/approvals/a%201');
     expect(init?.method).toBe('POST');
     expect(init?.body).toBe(JSON.stringify({ decision: 'hold' }));
+
+    const refused = vi.fn<typeof fetch>(async () => jsonResponse({ approvalId: 'a1', held: false }));
+    const second = new AgentClient({ token: 'tok', fetchImpl: refused });
+    await expect(second.holdApproval('s 1', 'a 1')).resolves.toBe(false);
   });
 
   it('builds the stream URL with the last applied seq', () => {

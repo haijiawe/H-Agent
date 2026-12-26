@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use h_agent_config::{Config, CustomProviderConfig};
 use h_agent_llm::{
@@ -19,6 +19,11 @@ use h_agent_plugin::{Host, ProviderFailureRequest, ProviderModelSpec};
 
 const ADVISOR_BODY_MAX: usize = 16_384;
 const ADVISOR_MESSAGE_MAX: usize = 1_000;
+/// One failed model request must not wait on a chain of slow plugins. The
+/// budget covers loading (after the first time) and every advice call together;
+/// a plugin that misses it is skipped for this error and the host keeps its
+/// original upstream error.
+const ADVISOR_TOTAL_BUDGET: Duration = Duration::from_secs(2);
 
 fn clip_utf8(value: &str, max_bytes: usize) -> String {
     if value.len() <= max_bytes {
@@ -214,13 +219,18 @@ impl PluginProviderRuntime {
     }
 }
 
+type AdvisorSlot = Arc<Mutex<Option<Host>>>;
+
 struct GlobalAdvisorState {
     plugin_root: PathBuf,
     bundles: Option<PathBuf>,
     data_dir: PathBuf,
     plugins: Vec<String>,
     provider: String,
-    hosts: Mutex<std::collections::HashMap<String, Option<Host>>>,
+    /// One slot per plugin. The map lock only hands out a slot; loading and
+    /// calling happen under that plugin's own lock, so a slow plugin A cannot
+    /// hold up the attempt for plugin B.
+    hosts: Mutex<std::collections::HashMap<String, AdvisorSlot>>,
 }
 
 /// Ask every enabled plugin that claims `providerRetry` to classify a failed
@@ -271,9 +281,24 @@ impl PluginFailureAdvisor {
             body: clip_utf8(&error.body, ADVISOR_BODY_MAX),
             message: clip_utf8(&error.message, ADVISOR_MESSAGE_MAX),
         };
-        let mut hosts = self.state.hosts.lock().ok()?;
+        let deadline = Instant::now() + ADVISOR_TOTAL_BUDGET;
         for plugin in &self.state.plugins {
-            if !hosts.contains_key(plugin) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let slot = {
+                let mut hosts = self.state.hosts.lock().ok()?;
+                Arc::clone(
+                    hosts
+                        .entry(plugin.clone())
+                        .or_insert_with(|| Arc::new(Mutex::new(None))),
+                )
+            };
+            let Ok(mut guard) = slot.lock() else {
+                continue;
+            };
+            if guard.is_none() {
                 let loaded = (|| -> Result<Host, String> {
                     let mut host = Host::start(&self.state.plugin_root);
                     if let Some(bundles) = &self.state.bundles {
@@ -289,9 +314,9 @@ impl PluginFailureAdvisor {
                 })();
                 // `None` remembers "tried and unavailable" so a broken plugin
                 // is not respawned on every failed model request.
-                hosts.insert(plugin.clone(), loaded.ok());
+                *guard = loaded.ok();
             }
-            let Some(host) = hosts.get(plugin).and_then(Option::as_ref) else {
+            let Some(host) = guard.as_mut() else {
                 continue;
             };
             if !host
@@ -300,6 +325,11 @@ impl PluginFailureAdvisor {
             {
                 continue;
             }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            host.set_timeout(remaining);
             let Ok(advice) =
                 host.provider_request_failure_global(plugin, &self.state.provider, &request)
             else {

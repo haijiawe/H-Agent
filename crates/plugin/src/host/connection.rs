@@ -21,7 +21,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -53,8 +54,36 @@ pub struct SpawnPolicy {
 const READ_BUFFER: usize = 32 << 10;
 const STDERR_LINE_CAP: usize = 4 << 10;
 const STDERR_TAIL: usize = 200;
+/// Frames that may wait for the writer thread before `round_trip` reports the
+/// pipe as backed up. Each frame is also bounded by the per-frame byte cap.
+const WRITE_QUEUE_FRAMES: usize = 8;
+/// Default ceiling for a request's total queued bytes; a connection raises it
+/// to twice `max_bytes` when a single legal frame is larger than this.
+const WRITE_QUEUE_BYTES: usize = 1 << 20;
+/// Bound for a notification or a host-side error reply, which has no caller
+/// deadline of its own. A wedged child must not hold the caller forever.
+const NOTIFY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `close` waits for the child to exit on its own before killing it.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(2);
+
+/// One framed write handed to the writer thread.
+struct Frame {
+    bytes: Vec<u8>,
+    len: usize,
+    done: Sender<std::io::Result<()>>,
+}
+
+/// Bounded writer thread state: callers queue frames with a deadline and wait
+/// for the frame's own completion, so a child that stops reading stdin can
+/// only block the writer thread, which killing the child then unblocks.
+struct Writer {
+    queue: Option<SyncSender<Frame>>,
+    join: Option<JoinHandle<()>>,
+    stopping: Arc<AtomicBool>,
+    writing: Arc<AtomicBool>,
+    pending_bytes: Arc<AtomicUsize>,
+    budget_bytes: usize,
+}
 
 /// How long a spawn keeps retrying while the kernel says the binary is busy.
 ///
@@ -149,9 +178,9 @@ pub struct Stopped {
 pub struct Connection {
     child: Child,
     pid: u32,
-    /// `None` once the pipe has been closed on purpose; a closed pipe is how a
-    /// plugin is told to exit, so the state has to be representable.
-    stdin: Option<ChildStdin>,
+    /// `None` once the writer has been stopped on purpose; a closed pipe is how
+    /// a plugin is told to exit, so the state has to be representable.
+    writer: Option<Writer>,
     events: Receiver<Event>,
     stderr_log: Arc<Mutex<Vec<String>>>,
     logger: Arc<dyn Logger>,
@@ -270,11 +299,40 @@ impl Connection {
         let stderr = child.stderr.take();
 
         let max_bytes = max_bytes.max(1);
+        let (queue, frames) = mpsc::sync_channel::<Frame>(WRITE_QUEUE_FRAMES);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let writing = Arc::new(AtomicBool::new(false));
+        let pending_bytes = Arc::new(AtomicUsize::new(0));
+        let writer_name = manifest.name.clone();
+        let writer_stopping = Arc::clone(&stopping);
+        let writer_writing = Arc::clone(&writing);
+        let writer_pending = Arc::clone(&pending_bytes);
+        let writer = std::thread::Builder::new()
+            .name(format!("plugin-{writer_name}-in"))
+            .spawn(move || {
+                write_frames(
+                    stdin,
+                    frames,
+                    writer_stopping,
+                    writer_writing,
+                    writer_pending,
+                )
+            })
+            .map_err(|error| {
+                let _ = child.kill();
+                let _ = child.wait();
+                Error::new(
+                    Kind::SpawnFailed,
+                    format!("{}: cannot start the writer thread: {error}", manifest.name),
+                )
+            })?;
         let (sender, events) = mpsc::channel::<Event>();
         let reader = std::thread::Builder::new()
             .name(format!("plugin-{}-out", manifest.name))
             .spawn(move || read_events(stdout, max_bytes, sender))
             .map_err(|error| {
+                let _ = child.kill();
+                let _ = child.wait();
                 Error::new(
                     Kind::SpawnFailed,
                     format!("{}: cannot start the reader thread: {error}", manifest.name),
@@ -295,7 +353,14 @@ impl Connection {
         Ok(Connection {
             child,
             pid,
-            stdin: Some(stdin),
+            writer: Some(Writer {
+                queue: Some(queue),
+                join: Some(writer),
+                stopping,
+                writing,
+                pending_bytes,
+                budget_bytes: (max_bytes.saturating_mul(2)).max(WRITE_QUEUE_BYTES),
+            }),
             events,
             stderr_log,
             logger,
@@ -340,16 +405,16 @@ impl Connection {
                 ),
             ));
         }
-        self.write_frame(line)?;
-
         let deadline = Instant::now() + timeout;
+        self.write_frame_until(line, deadline, timeout)?;
+
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(self.timed_out(timeout));
             }
             match self.events.recv_timeout(remaining) {
-                Ok(Event::Line(bytes)) => match self.accept(id, &bytes) {
+                Ok(Event::Line(bytes)) => match self.accept(id, &bytes, deadline) {
                     Accepted::Reply(message) => return Ok(message),
                     Accepted::Skip => continue,
                     Accepted::Reject(error) => return Err(error),
@@ -430,7 +495,7 @@ impl Connection {
         self.write_frame(&line)
     }
 
-    fn accept(&mut self, id: u64, bytes: &[u8]) -> Accepted {
+    fn accept(&mut self, id: u64, bytes: &[u8], deadline: Instant) -> Accepted {
         let message = match protocol::parse_message(bytes) {
             Ok(message) => message,
             Err(reason) => {
@@ -456,7 +521,7 @@ impl Connection {
                         self.name,
                         message.method.as_deref().unwrap_or("?")
                     ));
-                    let _ = self.answer_method_not_found(their_id);
+                    let _ = self.answer_method_not_found(their_id, deadline);
                 }
                 None => {
                     self.logger.debug(&format!(
@@ -488,7 +553,7 @@ impl Connection {
         }
     }
 
-    fn answer_method_not_found(&mut self, their_id: u64) -> Result<()> {
+    fn answer_method_not_found(&mut self, their_id: u64, deadline: Instant) -> Result<()> {
         let mut map = serde_json::Map::new();
         map.insert("jsonrpc".to_string(), serde_json::Value::from("2.0"));
         map.insert("id".to_string(), serde_json::Value::from(their_id));
@@ -509,25 +574,129 @@ impl Connection {
             )
         })?;
         line.push(b'\n');
-        self.write_frame(&line)
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        self.write_frame_until(&line, deadline, timeout)
     }
 
     fn write_frame(&mut self, line: &[u8]) -> Result<()> {
-        let stdin = match self.stdin.as_mut() {
-            Some(stdin) => stdin,
-            None => {
-                let reason = "stdin was closed".to_string();
-                self.gone = Some(reason.clone());
-                return Err(self.exited_error(&reason));
-            }
-        };
-        let result = stdin.write_all(line).and_then(|()| stdin.flush());
-        if let Err(error) = result {
-            let reason = format!("writing to the child failed: {error}");
-            self.gone = Some(reason.clone());
+        let deadline = Instant::now() + NOTIFY_WRITE_TIMEOUT;
+        self.write_frame_until(line, deadline, NOTIFY_WRITE_TIMEOUT)
+    }
+
+    /// Queue one frame and wait until the writer thread has flushed it, all
+    /// inside `deadline`. A full frame is rejected by `max_bytes`; a full queue
+    /// or stalled pipe is bounded by `deadline` instead of blocking the caller,
+    /// and killing the child is what unblocks the writer thread.
+    fn write_frame_until(
+        &mut self,
+        line: &[u8],
+        deadline: Instant,
+        timeout: Duration,
+    ) -> Result<()> {
+        if let Some(reason) = self.gone.clone() {
             return Err(self.exited_error(&reason));
         }
-        Ok(())
+        if line.len() > self.max_bytes {
+            return Err(Error::new(
+                Kind::TooLarge,
+                format!(
+                    "{}: the request is {} bytes, over the {}-byte cap",
+                    self.name,
+                    line.len(),
+                    self.max_bytes
+                ),
+            ));
+        }
+        let Some(writer) = self.writer.as_ref() else {
+            let reason = "stdin was closed".to_string();
+            self.gone = Some(reason.clone());
+            return Err(self.exited_error(&reason));
+        };
+        let budget = writer.budget_bytes;
+        let pending = Arc::clone(&writer.pending_bytes);
+        let mut reserved = pending.load(Ordering::SeqCst);
+        loop {
+            let next = reserved.saturating_add(line.len());
+            if next > budget {
+                return Err(Error::new(
+                    Kind::TooLarge,
+                    format!(
+                        "{}: write backlog would reach {next} bytes, over the {budget}-byte queue budget",
+                        self.name
+                    ),
+                ));
+            }
+            match pending.compare_exchange_weak(reserved, next, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break,
+                Err(actual) => reserved = actual,
+            }
+        }
+        let (done_sender, done) = mpsc::channel();
+        let mut frame = Some(Frame {
+            bytes: line.to_vec(),
+            len: line.len(),
+            done: done_sender,
+        });
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                pending.fetch_sub(line.len(), Ordering::SeqCst);
+                let detail = format!(
+                    "could not queue the request within {} ms; the child was killed",
+                    timeout.as_millis()
+                );
+                self.kill(&detail);
+                return Err(Error::new(
+                    Kind::Timeout,
+                    format!("{}: {detail}", self.name),
+                ));
+            }
+            let queue = match self
+                .writer
+                .as_ref()
+                .and_then(|writer| writer.queue.as_ref())
+            {
+                Some(queue) => queue,
+                None => {
+                    pending.fetch_sub(line.len(), Ordering::SeqCst);
+                    let reason = "stdin was closed".to_string();
+                    self.gone = Some(reason.clone());
+                    return Err(self.exited_error(&reason));
+                }
+            };
+            let Some(next_frame) = frame.take() else {
+                break;
+            };
+            match queue.try_send(next_frame) {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Full(returned)) => {
+                    frame = Some(returned);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    pending.fetch_sub(line.len(), Ordering::SeqCst);
+                    let reason = "the writer thread is gone".to_string();
+                    self.gone = Some(reason.clone());
+                    return Err(self.exited_error(&reason));
+                }
+            }
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match done.recv_timeout(remaining) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => {
+                let reason = format!("writing to the child failed: {error}");
+                self.gone = Some(reason.clone());
+                Err(self.exited_error(&reason))
+            }
+            Err(RecvTimeoutError::Timeout) => Err(self.timed_out(timeout)),
+            Err(RecvTimeoutError::Disconnected) => {
+                let reason = "the writer thread is gone".to_string();
+                self.gone = Some(reason.clone());
+                Err(self.exited_error(&reason))
+            }
+        }
     }
 
     /// Set the sticky "gone" flag if the child has already exited.
@@ -562,6 +731,23 @@ impl Connection {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.stop_writer();
+    }
+
+    /// Stop the writer thread and close the child's stdin.
+    ///
+    /// Callers either killed the child first or know no write is in flight;
+    /// dropping the queue wakes an idle writer and `stopping` makes it skip
+    /// any frames still queued instead of draining them into a dead child.
+    fn stop_writer(&mut self) {
+        let Some(mut writer) = self.writer.take() else {
+            return;
+        };
+        writer.stopping.store(true, Ordering::SeqCst);
+        writer.queue.take();
+        if let Some(join) = writer.join.take() {
+            let _ = join.join();
+        }
     }
 
     /// Whether the child has already exited, without blocking for a timeout.
@@ -589,6 +775,7 @@ impl Connection {
     /// stop being polite. A host that killed first would lose whatever the
     /// plugin was in the middle of writing.
     pub fn close(&mut self) -> Stopped {
+        let mut killed = false;
         if self.gone.is_none() {
             // A `shutdown` *request* with a reply, not a notification: a plugin
             // that has to flush a file needs a moment and wants to say whether
@@ -597,19 +784,34 @@ impl Connection {
             // report from `close`.
             let request = Request::new(SHUTDOWN_ID, "shutdown", None);
             if let Ok(line) = request.to_line() {
-                if self.write_frame(&line).is_ok() {
+                let deadline = Instant::now() + SHUTDOWN_REPLY_WAIT;
+                if self
+                    .write_frame_until(&line, deadline, SHUTDOWN_REPLY_WAIT)
+                    .is_ok()
+                {
                     // One wait, not a loop: the first reply or the first end of
                     // stream settles it either way, and a bounded single wait is
                     // what keeps `close` from blocking on a plugin that answers
                     // nothing at all.
-                    let deadline = Instant::now() + SHUTDOWN_REPLY_WAIT;
                     if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
                         let _ = self.events.recv_timeout(remaining);
                     }
                 }
             }
         }
-        drop(self.stdin.take());
+        // A writer blocked on a full pipe cannot observe `stopping` until the
+        // read end closes. Kill the child first so joining the writer is bounded,
+        // instead of waiting for the close grace period while the queue is stuck.
+        let writer_blocked = self
+            .writer
+            .as_ref()
+            .is_some_and(|writer| writer.writing.load(Ordering::SeqCst));
+        if writer_blocked {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            killed = true;
+        }
+        self.stop_writer();
 
         let deadline = Instant::now() + CLOSE_GRACE;
         let mut status: Option<ExitStatus> = None;
@@ -628,8 +830,8 @@ impl Connection {
                 Err(_) => break,
             }
         }
-        let killed = status.is_none();
-        if killed {
+        let killed = killed || status.is_none();
+        if status.is_none() {
             let _ = self.child.kill();
             status = self.child.wait().ok();
             if self.gone.is_none() {
@@ -690,6 +892,39 @@ fn describe_status(status: &ExitStatus) -> String {
     match status.code() {
         Some(code) => format!("exited with status {code}"),
         None => "terminated by a signal".to_string(),
+    }
+}
+
+/// The writer thread: takes bounded frames from `queue`, writes and flushes
+/// each one, then reports completion on the frame's own channel. A frame is
+/// dropped without writing once `stopping` is set, and killing the child
+/// unblocks a write that is already in progress.
+fn write_frames(
+    mut stdin: ChildStdin,
+    queue: Receiver<Frame>,
+    stopping: Arc<AtomicBool>,
+    writing: Arc<AtomicBool>,
+    pending_bytes: Arc<AtomicUsize>,
+) {
+    while let Ok(frame) = queue.recv() {
+        if stopping.load(Ordering::SeqCst) {
+            pending_bytes.fetch_sub(frame.len, Ordering::SeqCst);
+            return;
+        }
+        writing.store(true, Ordering::SeqCst);
+        if stopping.load(Ordering::SeqCst) {
+            writing.store(false, Ordering::SeqCst);
+            pending_bytes.fetch_sub(frame.len, Ordering::SeqCst);
+            return;
+        }
+        let result = stdin.write_all(&frame.bytes).and_then(|()| stdin.flush());
+        writing.store(false, Ordering::SeqCst);
+        pending_bytes.fetch_sub(frame.len, Ordering::SeqCst);
+        let failed = result.is_err();
+        let _ = frame.done.send(result);
+        if failed {
+            return;
+        }
     }
 }
 

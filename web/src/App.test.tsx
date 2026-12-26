@@ -6,7 +6,7 @@
 // Transcript/AppFrame tests).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { interact, mount, waitFor } from './test/render';
+import { flush, interact, mount, waitFor } from './test/render';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -306,5 +306,117 @@ describe('App', () => {
     const stored = JSON.parse(localStorage.getItem('h-agent.ui-preferences') ?? '{}');
     expect(stored.workspaceFolders).toContain('C:\\work\\picked');
     view.unmount();
+  });
+
+  it('keeps load-more usable when a poll or navigation supersedes an in-flight page', async () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<T>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      });
+      return { promise, resolve, reject };
+    };
+    const row = (id: string) => ({ ...session, id });
+    const page = (ids: string[], nextCursor?: string) =>
+      jsonResponse({
+        sessions: ids.map(row),
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      });
+    const baseFetch = vi.mocked(globalThis.fetch);
+    const oldC1 = deferred<Response>();
+    const oldC2 = deferred<Response>();
+    const newC1 = deferred<Response>();
+    let firstPages = 0;
+    let c1Calls = 0;
+    let c2Calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith('/api/sessions?') || url.includes('/api/sessions?')) {
+          const parsed = new URL(url, 'http://test.local');
+          if (!parsed.pathname.endsWith('/api/sessions')) {
+            return baseFetch(input as RequestInfo, init);
+          }
+          const cursor = parsed.searchParams.get('cursor');
+          if (cursor === null) {
+            firstPages += 1;
+            return page(['s-base'], 'c1');
+          }
+          if (cursor === 'c1') {
+            c1Calls += 1;
+            if (c1Calls === 1) return oldC1.promise;
+            if (c1Calls === 2) return page(['s-page2'], 'c2');
+            return newC1.promise;
+          }
+          if (cursor === 'c2') {
+            c2Calls += 1;
+            return oldC2.promise;
+          }
+        }
+        return baseFetch(input as RequestInfo, init);
+      }),
+    );
+
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const view = mount(<App baseUrl="" />);
+      const more = () => view.container.querySelector<HTMLButtonElement>('.nav-more');
+      await waitFor(() => more() !== null && more()?.disabled === false);
+      expect(view.container.querySelector('[data-session-id="s-base"]')).not.toBeNull();
+
+      // First generation: a slow second page starts, then the 20 s poll
+      // refreshes the first page before that request answers.
+      interact(() => more()?.click());
+      await waitFor(() => c1Calls === 1 && more()?.disabled === true);
+      interact(() => {
+        vi.advanceTimersByTime(20_000);
+      });
+      await waitFor(() => firstPages >= 2 && more()?.disabled === false);
+
+      // Its late success must neither append stale rows nor leave the button busy.
+      interact(() => oldC1.resolve(page(['s-old'], 'c2')));
+      await flush();
+      expect(view.container.querySelector('[data-session-id="s-old"]')).toBeNull();
+      expect(more()?.disabled).toBe(false);
+
+      // The new generation can page normally.
+      interact(() => more()?.click());
+      await waitFor(
+        () =>
+          c1Calls === 2 &&
+          view.container.querySelector('[data-session-id="s-page2"]') !== null &&
+          more()?.disabled === false,
+      );
+
+      // Second generation: another page is in flight, then navigation refreshes
+      // the list and a new page starts before the older one fails.
+      interact(() => more()?.click());
+      await waitFor(() => c2Calls === 1 && more()?.disabled === true);
+      const pagesBeforeNavigation = firstPages;
+      window.location.hash = '#/classic/sess-1';
+      interact(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
+      await waitFor(
+        () => firstPages > pagesBeforeNavigation && more()?.disabled === false,
+      );
+
+      interact(() => more()?.click());
+      await waitFor(() => c1Calls === 3 && more()?.disabled === true);
+      interact(() => oldC2.reject(new Error('old page failed')));
+      await flush();
+      // The old failure cannot clear the new request's loading flag or paint
+      // its error into the refreshed list.
+      expect(more()?.disabled).toBe(true);
+      expect(view.container.textContent).not.toContain('old page failed');
+
+      interact(() => newC1.resolve(page(['s-new'])));
+      await waitFor(() => view.container.querySelector('[data-session-id="s-new"]') !== null);
+      expect(more()).toBeNull();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

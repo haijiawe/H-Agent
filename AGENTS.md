@@ -21,7 +21,7 @@
 
 ```
 crates/             L0–L3 产品 crate（权威：architecture.yaml；总览：crates/README.md）
-  core/ config/     L0 事件信封、id、规范 JSON；配置、默认值、校验
+  core/ config/ markdown/  L0 事件信封、id、规范 JSON；配置、默认值、校验；Markdown 共享底座
   exec/ sandbox/ mcp/ skill/ net/ experts/ workbench/  L1 进程/沙箱/MCP/技能/网络/专家/工作台
   session/ llm/ tool/ protocol/ agent/ store/ subagent/ goal/ schedule/ market/ plugin/ team/ run/ context/  L2 领域与运行时
   server/ runtime/ kernel/ cli/  L3 HTTP+WebSocket / 装配 / 门面 / h-agent 二进制

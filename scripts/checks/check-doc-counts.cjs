@@ -323,6 +323,83 @@ if (!webIgnore.split('\n').some((line) => line.trim() === 'pnpm-lock.yaml')) {
   problems.push('web/.gitignore: pnpm-lock.yaml must stay ignored (npm is the only lockfile)');
 }
 
+// --- architecture manual event table and conformance counts ----------------
+function eventTypeNames() {
+  const source = read('crates/core/src/contract/event.rs');
+  const constants = new Map();
+  for (const match of source.matchAll(/pub const ([A-Z0-9_]+): EventType = EventType\("([^"]+)"\);/g)) {
+    constants.set(match[1], match[2]);
+  }
+  const block = source.match(/pub const ALL:\s*&'static \[EventType\]\s*=\s*&\[([\s\S]*?)\];/);
+  if (!block) throw new Error('EventType::ALL not found');
+  return [...block[1].matchAll(/EventType::([A-Z0-9_]+)/g)].map((match) => {
+    const name = constants.get(match[1]);
+    if (!name) throw new Error(`event constant ${match[1]} has no EventType value`);
+    return name;
+  });
+}
+
+const architectureEvents = architecture.match(/## 3\.[^\n]*\n([\s\S]*?)(?=\n## 4\.)/);
+if (!architectureEvents) {
+  problems.push('docs/manual/architecture.md: no section 3 event model');
+} else {
+  const section = architectureEvents[1];
+  const eventNames = eventTypeNames();
+  const stated = section.match(/当前构建认识 (\d+) 种事件/);
+  if (!stated) {
+    problems.push('docs/manual/architecture.md: no 当前构建认识 N 种事件 statement');
+  } else if (Number(stated[1]) !== eventNames.length) {
+    problems.push(
+      `docs/manual/architecture.md: says ${stated[1]} event types, EventType::ALL has ${eventNames.length}`,
+    );
+  }
+  for (const name of eventNames) {
+    if (!section.includes('`' + name + '`')) {
+      problems.push(`docs/manual/architecture.md: event table is missing ${name}`);
+    }
+  }
+  const cases = architecture.match(/(\d+) 个事件用例、(\d+) 个 HTTP 用例、\s*(\d+) 个 WS 用例/);
+  if (!cases) {
+    problems.push('docs/manual/architecture.md: no conformance case count statement');
+  } else {
+    if (Number(cases[1]) !== eventCases) {
+      problems.push(`docs/manual/architecture.md: says ${cases[1]} event cases, tree has ${eventCases}`);
+    }
+    if (Number(cases[2]) !== httpCases) {
+      problems.push(`docs/manual/architecture.md: says ${cases[2]} HTTP cases, tree has ${httpCases}`);
+    }
+    if (Number(cases[3]) !== wsCases) {
+      problems.push(`docs/manual/architecture.md: says ${cases[3]} WS cases, tree has ${wsCases}`);
+    }
+  }
+}
+
+// --- root AGENTS.md map and quality budget mirror --------------------------
+const agents = read('AGENTS.md');
+if (!agents.includes('markdown/')) {
+  problems.push('AGENTS.md: L0 map is missing markdown/');
+}
+const budgetsBlock = read('scripts/checks/check-quality.cjs').match(/const BUDGETS = \{([\s\S]*?)\};/);
+if (!budgetsBlock) {
+  problems.push('scripts/checks/check-quality.cjs: no BUDGETS block');
+} else {
+  const budget = (key) => {
+    const match = budgetsBlock[1].match(new RegExp(`\\b${key}:\\s*(\\d+)`));
+    return match ? match[1] : null;
+  };
+  for (const key of ['expects', 'panics', 'allows', 'unsafeBlocks', 'eslintDisables']) {
+    const actual = budget(key);
+    if (actual === null) {
+      problems.push(`scripts/checks/check-quality.cjs: BUDGETS.${key} not found`);
+      continue;
+    }
+    const pattern = new RegExp(`\\b${key} ${actual}/${actual}\\b`);
+    if (!pattern.test(agents)) {
+      problems.push(`AGENTS.md: quality budget row does not state ${key} ${actual}/${actual}`);
+    }
+  }
+}
+
 if (problems.length > 0) {
   for (const problem of problems) console.error(`check-doc-counts: ${problem}`);
   process.exit(1);
