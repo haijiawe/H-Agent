@@ -309,16 +309,19 @@ impl RunStore {
     ///
     /// Writers replace `run.json` with temp + rename. On Windows a reader can
     /// briefly observe the file as missing or unreadable while the replacement
-    /// is in flight, so retry a few times before believing the record is gone.
+    /// is in flight or the directory is busy with another process, so retry
+    /// before believing the record is gone. A short retry window was not enough
+    /// when the machine was under heavy parallel test or build load; a loaded
+    /// reader waits up to ~200 ms before reporting `Ok(None)`.
     pub fn load(&self, id: &str) -> Result<Option<RunRecord>> {
         let mut last = Ok(None);
-        for attempt in 0..5 {
+        for attempt in 0..40 {
             match self.load_unlocked(id) {
                 Ok(Some(record)) => return Ok(Some(record)),
                 other => last = other,
             }
-            if attempt < 4 {
-                std::thread::sleep(std::time::Duration::from_millis(2));
+            if attempt < 39 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
         last
