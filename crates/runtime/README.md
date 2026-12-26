@@ -2,7 +2,7 @@
 dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
-public: [app, artifacts, bridges, capability, context_tools, defaults, exec_sandbox, host, run, session, wiring, AgentDefaults, ArtifactManifest, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
+public: [app, artifacts, bridges, capability, context_tools, defaults, exec_sandbox, fact_trace, host, run, session, wiring, AgentDefaults, ArtifactManifest, FactTrace, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
 may_import: [h-agent-agent, h-agent-config, h-agent-context, h-agent-core, h-agent-exec, h-agent-experts, h-agent-llm, h-agent-mcp, h-agent-net, h-agent-plugin, h-agent-sandbox, h-agent-session, h-agent-skill, h-agent-subagent, h-agent-team, h-agent-tool, h-agent-workbench]
 must_not:
   - import h-agent-cli or h-agent-server
@@ -62,6 +62,15 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 变为 `Changed`，旧验收状态变为 `Stale`；路径消失为 `Missing`，读不到（如未提供 blob 存储）为
 `Unknown`。`locator()` / `find_locator()` 用 `引用@digest` 定位具体版本，旧摘要不会被当成当前版本。
 它不做写盘、不重放工具，也不接入默认回合；调用方按需用它检查交付物状态。
+
+`fact_trace` 是研究交付的引用与事实追踪（G11 试点）：`SourceDocument` 保存来源路径、原文、时间标签
+和内容摘要（`from_file` 只读工作区内 UTF-8 文件）；`FactClaim::from_json` 从 `brief.json` 的
+`facts` 元素解析值、单位、时期、范围、来源与引用标记。`FactTrace::with_citation` 维护 `[1]`→文件的
+映射，`trace` 逐条给出 `Supported` / `Misattributed` / `Unsupported` / `Uncertain`：数字只在引用
+来源的对应行出现才算支持；引用标记正确但数字来自另一来源、或标记与来源归属不一致都判为错引；
+没有引用、标记无映射或引用来源未提供时如实标为不确定，不补写事实。每个证据 `SourceSpan` 带来源、
+行号、字节区间、原文片段、快照摘要、来源时间与已核实的时期。报告还会比较已支持事实：同口径不同值
+标为 `Contradiction`，单位/时期/范围不同标为 `ScopeMismatch` 并说明为何不能直接比较。
 
 `workflow` 工具默认同步返回报告，并把这次运行也写入 `<workflows>/<jobId>/run.json`（返回 `jobId`，状态与报告可查询、可续跑）；也支持 `{"background": true}` 在后台线程运行、由独立心跳线程续租 `leaseUntil`，随后用 `{"job": "<jobId>"}` 轮询 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`
 和最终步骤报告（包含步骤输出文本）；用 `{"list": true}` 列出工作区下记录的后台作业（按开始时间倒序）。用 `{"cancel": "<jobId>"}` 请求后台作业停止：取消请求先持久化到该运行的 `run.json`，本进程持有令牌时立即翻转，其他进程的持有者会在下一次心跳读取到并翻转令牌，令牌再传给正在执行的层级与 worker。对已结束的作业可用 `{"path": "...", "resume": "<jobId>"}` 在原有任务板上同步续跑：已完成步骤直接复用，失败或被跳过的步骤重新执行，并把运行记录更新为终态。

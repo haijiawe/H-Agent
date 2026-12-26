@@ -24,6 +24,8 @@ pub mod context_tools;
 pub mod defaults;
 #[path = "bridges/exec_sandbox.rs"]
 pub mod exec_sandbox;
+#[path = "fact_trace.rs"]
+pub mod fact_trace;
 #[path = "host/mod.rs"]
 pub mod host;
 #[path = "host/run.rs"]
@@ -45,6 +47,10 @@ pub use artifacts::{
 pub use capability::{CapabilityDescriptor, CapabilitySource};
 pub use defaults::AgentDefaults;
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};
+pub use fact_trace::{
+    ClaimTrace, ClaimVerdict, ConflictKind, FactClaim, FactConflict, FactTrace, FactTraceReport,
+    SourceDocument, SourceSpan,
+};
 pub use host::{Host, RunnerChoice};
 pub use scope::{AgentScope, ScopeRegistry, ScopedTool};
 pub use wiring::{build, BuildOptions, BuildOptionsBuilder, McpAuth, WiredTools};
