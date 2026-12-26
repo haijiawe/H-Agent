@@ -8,6 +8,7 @@
 | 目录 | 是什么 | 怎么跑 |
 | --- | --- | --- |
 | [`plugins/hello/`](plugins/hello/README.md) | 最小的插件：一个 `plugin.json` 加一个 `index.js`，讲 stdio JSON-RPC | 见它自己的 README |
+| [`workbenches/`](workbenches/README.md) | 研究/财务工作台模板：只写 `WORKBENCH.md` 组合现有工具与验收要求 | 复制到 `<dataDir>/workbenches/<slug>/` |
 
 工具与页面的样例分别放在它们自己的 crate/界面目录，见
 [`docs/guides/30-extension-recipes.md`](../docs/guides/30-extension-recipes.md)：

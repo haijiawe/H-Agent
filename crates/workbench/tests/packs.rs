@@ -515,3 +515,81 @@ fn a_ptc_root_pack_must_allow_run_script() {
     assert_eq!(pack.plugin_descriptors().len(), 2);
     assert_eq!(pack.full_prompt(), "body\n");
 }
+
+#[test]
+fn research_and_finance_templates_compose_existing_tools_without_loop_changes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/workbenches");
+    let set = scan(&root).expect("the example templates must scan");
+    let slugs: Vec<&str> = set.workbenches().iter().map(|p| p.slug.as_str()).collect();
+    assert_eq!(slugs, ["finance", "research"]);
+
+    let available: Vec<String> = [
+        "skill",
+        "fs_read",
+        "fs_glob",
+        "fs_grep",
+        "fs_write",
+        "fs_edit",
+        "fs_apply_patch",
+        "web_search",
+        "web_fetch",
+        "read_pdf",
+        "read_image",
+        "data_inspect",
+        "data_query",
+        "chart",
+        "todo_write",
+        "progress",
+        "ask_user_question",
+        "present",
+        "shell",
+        "worktree",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+
+    let research = set.get("research").expect("research");
+    assert!(missing_tools(research, &available).is_empty());
+    let allowed = effective_tools(research, &available);
+    assert!(allowed.iter().any(|name| name == "web_search"));
+    assert!(allowed.iter().any(|name| name == "present"));
+    // A denied tool has no entry in the effective list, so an attempted
+    // forbidden call cannot be dispatched: count is zero.
+    let denied_calls = ["shell", "worktree", "fs_write", "fs_edit"]
+        .iter()
+        .filter(|name| allowed.iter().any(|tool| tool == *name))
+        .count();
+    assert_eq!(denied_calls, 0);
+
+    let finance = set.get("finance").expect("finance");
+    assert!(missing_tools(finance, &available).is_empty());
+    let allowed = effective_tools(finance, &available);
+    assert!(allowed.iter().any(|name| name == "data_query"));
+    assert!(allowed.iter().any(|name| name == "chart"));
+    assert!(allowed.iter().any(|name| name == "present"));
+    let denied_calls = ["shell", "worktree"]
+        .iter()
+        .filter(|name| allowed.iter().any(|tool| tool == *name))
+        .count();
+    assert_eq!(denied_calls, 0);
+
+    // A tool the build lacks is reported by name rather than silently left out.
+    let partial = ["fs_read".to_string(), "present".to_string()];
+    let missing = missing_tools(research, &partial);
+    assert!(missing.contains(&"web_search".to_string()), "{missing:?}");
+    assert_eq!(effective_tools(research, &partial), ["fs_read", "present"]);
+
+    // A new workbench is data only: create the pack and scan it, no code path.
+    let temp = Temp::new("template-only");
+    temp.pack(
+        "synthesis",
+        "---\nslug: synthesis\nname: S\ntools: [fs_read, present]\ndeny: [shell]\n---\nbody\n",
+    );
+    let added = scan(temp.root()).expect("scan a new pack");
+    let pack = added.get("synthesis").expect("new slug is live");
+    assert_eq!(
+        effective_tools(pack, &available),
+        ["fs_read".to_string(), "present".to_string()]
+    );
+}
