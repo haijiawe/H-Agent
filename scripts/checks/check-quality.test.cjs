@@ -77,6 +77,50 @@ test('a cfg(test) use item does not hide later production code', (t) => {
   assert.match(result.stdout, /budget expects/);
 });
 
+test('a real TypeScript suppression comment fails the gate', (t) => {
+  for (const [name, line, needle] of [
+    ['line ignore', '// @ts-ignore', 'TypeScript suppression'],
+    ['line expect-error', '// @ts-expect-error - legacy', 'TypeScript suppression'],
+    ['block nocheck', '/* @ts-nocheck */', 'TypeScript suppression'],
+    ['inline after code', 'export const x = 1; // @ts-ignore', 'TypeScript suppression'],
+  ]) {
+    const root = fixture(t, {
+      'web/src/demo.ts': `export const value: string = "demo";\n${line}\n`,
+    });
+    const result = run(root);
+    assert.equal(result.status, 1, name);
+    assert.match(result.stdout, new RegExp(needle), name);
+  }
+});
+
+test('strings and regex literals that look like suppressions do not fail', (t) => {
+  const root = fixture(t, {
+    'web/src/demo.ts': [
+      'export const a = "// @ts-ignore not a comment";',
+      "export const b = '/* @ts-nocheck */';",
+      'export const c = `// @ts-expect-error inside template`;',
+      'export const d = /\\/\\/ @ts-ignore/;',
+      'export const e = "/* not a block comment";',
+      '',
+    ].join('\n'),
+  });
+  const result = run(root);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /"findings": \[\]/);
+});
+
+test('a real suppression after a string with comment markers is still found', (t) => {
+  const root = fixture(t, {
+    'web/src/demo.ts': [
+      'export const value = "/* just a string */"; // @ts-ignore',
+      '',
+    ].join('\n'),
+  });
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /TypeScript suppression/);
+});
+
 test('production code after an inline cfg(test) item is still scanned', (t) => {
   const root = fixture(t, {
     'crates/demo/src/lib.rs': [

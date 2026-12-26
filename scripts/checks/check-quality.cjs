@@ -317,20 +317,31 @@ function scanRust() {
   });
 }
 
-function stripTsComments(lines) {
-  const cleaned = [];
+/**
+ * Split TypeScript source into code with comments/strings blanked and comment
+ * text with string contents blanked. Suppressions live in comments, so the
+ * scan must read comments; strings that merely look like comments must not
+ * count as suppressions.
+ */
+function scanTsLines(lines) {
+  const code = [];
+  const comments = [];
   let block = false;
   let quote = null;
   let escaped = false;
   for (const line of lines) {
-    let out = '';
+    let codeOut = '';
+    let commentOut = '';
     for (let i = 0; i < line.length; i += 1) {
       const char = line[i];
       const next = line[i + 1];
       if (block) {
         if (char === '*' && next === '/') {
           block = false;
+          commentOut += '*/';
           i += 1;
+        } else {
+          commentOut += char;
         }
         continue;
       }
@@ -338,25 +349,30 @@ function stripTsComments(lines) {
         if (escaped) escaped = false;
         else if (char === '\\') escaped = true;
         else if (char === quote) quote = null;
-        out += ' ';
+        codeOut += ' ';
         continue;
       }
       if (char === '/' && next === '*') {
         block = true;
+        commentOut += '/*';
         i += 1;
         continue;
       }
-      if (char === '/' && next === '/') break;
+      if (char === '/' && next === '/') {
+        commentOut += line.slice(i);
+        break;
+      }
       if (char === '"' || char === "'" || char === '`') {
         quote = char;
-        out += ' ';
+        codeOut += ' ';
         continue;
       }
-      out += char;
+      codeOut += char;
     }
-    cleaned.push(out);
+    code.push(codeOut);
+    comments.push(commentOut);
   }
-  return cleaned;
+  return { code, comments };
 }
 
 function scanWeb() {
@@ -367,15 +383,17 @@ function scanWeb() {
     const rel = relative(full);
     if (/\/(?:vendor|test)\//.test(rel) || rel.endsWith('.d.ts')) return;
     const lines = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
-    const code = stripTsComments(lines);
+    const { code, comments } = scanTsLines(lines);
     stats.webFiles += 1;
     stats.webLines += lines.length;
     for (let i = 0; i < code.length; i += 1) {
       const line = code[i];
       if (/:\s*any\b|\bas\s+any\b|<any>/.test(line)) findings.push(`${rel}:${i + 1}: any type escape`);
-      if (/@ts-(?:ignore|expect-error|nocheck)/.test(line)) findings.push(`${rel}:${i + 1}: TypeScript suppression`);
+      if (/@ts-(?:ignore|expect-error|nocheck)/.test(comments[i])) {
+        findings.push(`${rel}:${i + 1}: TypeScript suppression`);
+      }
       if (/\bconsole\.(?:log|debug)\s*\(/.test(line)) findings.push(`${rel}:${i + 1}: console output left in source`);
-      if (/eslint-disable/.test(lines[i])) stats.eslintDisables += 1;
+      if (/eslint-disable/.test(comments[i])) stats.eslintDisables += 1;
     }
   });
 }
