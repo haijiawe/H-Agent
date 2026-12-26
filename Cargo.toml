@@ -70,6 +70,10 @@ windows-sys = { version = "0.101", features = [
     "Win32_Security_Credentials",
 ] }
 
+# Release aborts the process on the first panic (panic = "abort"). Do not treat
+# in-process catch_unwind/thread::join recovery as containment in release:
+# untrusted extensions must run in their own process (plugins, MCP, DSH/vendor
+# runtimes). See docs/decisions/37-adr-release-panic-boundary.md.
 [profile.release]
 opt-level = 3
 lto = "thin"

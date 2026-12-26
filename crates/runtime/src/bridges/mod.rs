@@ -1770,6 +1770,8 @@ impl WorkflowTool {
         }
         let cancel = register_active(&self.root, &job_id);
         let board_root = self.root.join(&job_id);
+        // Unwind-only diagnostics (debug/tests); release uses panic = "abort"
+        // and terminates the host on a workflow panic. See ADR-37.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
             || -> h_agent_core::Result<h_agent_team::WorkflowReport> {
                 let board = h_agent_team::Board::open(&board_root)?;

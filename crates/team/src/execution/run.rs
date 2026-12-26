@@ -404,6 +404,8 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
             let dispatch = &dispatch;
             let handle = scope.spawn(move || {
                 permits.acquire();
+                // Unwind-only diagnostics (debug/tests); release uses
+                // panic = "abort" and terminates the host. See ADR-37.
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if dispatch.stop.load(Ordering::SeqCst) {
                         cancelled(worker, claim.as_ref(), board, dispatch.workers_dir)

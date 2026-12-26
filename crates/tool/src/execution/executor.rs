@@ -716,6 +716,10 @@ impl Executor {
         if let Some(budget) = tool.timeout() {
             bounded.deadline = Some(Instant::now() + budget);
         }
+        // Best-effort diagnostics only under unwinding builds (debug/tests).
+        // Release sets panic = "abort", so a panicking built-in aborts the host;
+        // untrusted extensions are isolated by the process boundary instead
+        // (docs/decisions/37-adr-release-panic-boundary.md).
         let mut result = match panic::catch_unwind(AssertUnwindSafe(|| tool.call(bounded))) {
             Ok(result) => result,
             Err(payload) => Result::error(

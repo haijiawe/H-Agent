@@ -147,6 +147,9 @@ M4–M6 的 crate 接口面。守约的证明是 `tests/` 下的语料：43 个�
 - **危险清单**：删盘、格盘、关机、下载并执行、换 shell 之类的命令会被转成待批，而不是直接跑。
 - **审批**：每个需要裁决的动作先写 `approval/request`，再等人；`never` 下直接拒绝。
 - **收窄只减不加**：工作台只能减工具，不能授权；沙箱与审批是进程级的。
+- **进程故障边界**：release 构建使用 `panic = "abort"`，进程内 `catch_unwind`/线程 `join`
+  只在 unwind 构建（debug/测试）下兜底；不受信扩展必须在独立子进程运行，崩溃只报
+  `child_exited` 或超时。见 ADR-37。
 - **loopback + token**：服务只监听本机，API 要 bearer token，部分端点还要协议头与同源 Origin。
 - **日志即审计**：`tool/call`、`tool/result`、`approval/decision`、`file/write` 全在日志里，
   重启后仍在。

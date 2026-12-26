@@ -389,7 +389,9 @@ pub trait ToolExecutor: Send + Sync {
                         Ok(result) => result,
                         // Unwinding out of the batch would lose the other calls'
                         // results and leave the step half-recorded; one broken
-                        // tool is one broken call, not a dead session.
+                        // tool is one broken call, not a dead session. This is
+                        // unwind-only (debug/tests): release uses panic = "abort"
+                        // and aborts the host instead; see ADR-37.
                         Err(_) => Err(Error::new(
                             ErrorKind::Refused,
                             "tool panicked while running in parallel",

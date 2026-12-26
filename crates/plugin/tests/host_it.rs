@@ -816,6 +816,64 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 }
 
 #[test]
+fn a_plugin_that_aborts_its_process_does_not_take_the_host_down() {
+    if !node_available() {
+        skip("node is not on PATH, so no plugin can abort its process");
+        return;
+    }
+    let scratch = Scratch::new("aborts");
+    scratch.install_reference();
+    // Answers initialize, then aborts the whole plugin process when asked for
+    // its tools. Release builds of the host use panic="abort", so this is the
+    // same failure shape as an untrusted extension crashing its own process:
+    // the process boundary must absorb it.
+    let aborting = r#"
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (line.trim() === '') return;
+  const request = JSON.parse(line);
+  if (request.method === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0', id: request.id,
+      result: { protocolVersion: 1, name: 'aborting', version: '1.0.0', capabilities: { tools: true } },
+    }) + '\n');
+    return;
+  }
+  process.abort();
+});
+"#;
+    scratch.install(
+        "aborting",
+        r#"{"name":"aborting","version":"1.0.0","description":"aborts on tools/list","runtime":"node","entry":"aborting.js"}"#,
+        &[("aborting.js", aborting)],
+    );
+
+    let host = scratch.host();
+    host.load("reference").expect("the healthy plugin loads");
+    host.load("aborting")
+        .expect("the aborting plugin answers initialize");
+
+    let error = host.tools("aborting").expect_err("the child aborted");
+    assert_eq!(error.kind(), Kind::ChildExited, "{}", error.message());
+    assert_eq!(error.code(), "child_exited");
+    assert!(
+        error.message().contains("stderr") || error.message().contains("stdout"),
+        "{}",
+        error.message()
+    );
+
+    // The host and the healthy plugin are still usable: an extension crash
+    // stays at the process boundary.
+    let echo = host
+        .call_tool("reference", "echo", json!({ "text": "still alive" }))
+        .expect("the healthy plugin survives another plugin's abort");
+    assert_eq!(echo.output, "still alive");
+    host.unload("aborting")
+        .expect("unloading an aborted plugin is not an error");
+    host.unload("reference").expect("unload the healthy plugin");
+}
+
+#[test]
 fn a_malformed_reply_is_bad_response_and_quotes_two_hundred_bytes_at_most() {
     if !node_available() {
         skip("node is not on PATH, so no plugin can write a malformed line");
