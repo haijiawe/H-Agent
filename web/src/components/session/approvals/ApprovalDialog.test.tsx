@@ -3,6 +3,12 @@ import type { ApprovalDecision, PendingApproval } from '../../../api/core/types'
 import { ApprovalDialog } from './ApprovalDialog';
 import { flush, interact, mount, typeInto } from '../../../test/render';
 
+function pressKey(target: EventTarget, key: string, shiftKey = false): void {
+  interact(() => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, shiftKey }));
+  });
+}
+
 const pending: PendingApproval = {
   approvalId: 'apr-1',
   callId: 'call-9',
@@ -347,12 +353,91 @@ describe('ApprovalDialog', () => {
     await flush();
     expect(decided).not.toHaveBeenCalled();
     expect(view.container.textContent).toContain('请先写下回答');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('请先写下回答');
     const textarea = view.container.querySelector('textarea');
     if (textarea === null) throw new Error('no answer textarea');
     typeInto(textarea, 'postgres');
     click(view.container, '回答');
     await flush();
     expect(decided).toHaveBeenCalledWith('allow', 'postgres');
+    view.unmount();
+  });
+
+  it('moves focus into the dialog without landing on allow and gives it back on close', async () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = 'open';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const onHold = vi.fn(async () => true);
+    const timed: PendingApproval = {
+      ...pending,
+      timeoutMs: 30_000,
+      requestedAt: Date.now(),
+    };
+    const view = mount(<ApprovalDialog pending={timed} onDecide={() => undefined} onHold={onHold} />);
+    await flush();
+    const dialog = view.container.querySelector('.approval-dialog');
+    if (dialog === null) throw new Error('no approval dialog');
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.getAttribute('role')).toBe('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    const title = document.getElementById(dialog.getAttribute('aria-labelledby') ?? '');
+    const reason = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+    expect(title?.textContent).toContain('需要审批');
+    expect(reason?.textContent).toContain('shell writes outside the workspace sandbox');
+    // Opening the card is not the person showing up: the host timer is untouched.
+    expect(onHold).not.toHaveBeenCalled();
+    view.unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
+  it('keeps Tab cycling inside the approval and Escape cancels without approving', async () => {
+    const decided = vi.fn(async () => undefined);
+    const view = mount(<ApprovalDialog pending={pending} onDecide={decided} />);
+    const dialog = view.container.querySelector('.approval-dialog');
+    if (dialog === null) throw new Error('no approval dialog');
+    const summary = dialog.querySelector('summary');
+    const buttons = Array.from(dialog.querySelectorAll('button'));
+    const last = buttons[buttons.length - 1];
+    if (summary === null || last === undefined) throw new Error('no approval controls');
+    expect(document.activeElement).toBe(dialog);
+
+    pressKey(dialog, 'Tab');
+    expect(document.activeElement).toBe(summary);
+    pressKey(summary, 'Tab', true);
+    expect(document.activeElement).toBe(last);
+    pressKey(last, 'Tab');
+    expect(document.activeElement).toBe(summary);
+    pressKey(summary, 'Tab', true);
+    expect(document.activeElement).toBe(last);
+
+    pressKey(document.activeElement ?? dialog, 'Escape');
+    await flush();
+    expect(decided).toHaveBeenCalledTimes(1);
+    expect(decided).toHaveBeenCalledWith('deny', undefined);
+    expect(decided).not.toHaveBeenCalledWith('allow', expect.anything());
+    view.unmount();
+  });
+
+  it('uses Escape to decline a question and announces a required answer', async () => {
+    const question: PendingApproval = {
+      approvalId: 'apr-keyboard-question',
+      callId: 'call-keyboard',
+      tool: 'ask_user',
+      reason: 'which database?',
+      requestedAt: 1_700_000_000_000,
+    };
+    const decided = vi.fn(async () => undefined);
+    const view = mount(<ApprovalDialog pending={question} onDecide={decided} />);
+    const dialog = view.container.querySelector('.approval-dialog');
+    const textarea = view.container.querySelector('textarea');
+    if (dialog === null || textarea === null) throw new Error('no question dialog');
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+    expect(textarea.labels?.length ?? 0).toBeGreaterThan(0);
+    pressKey(dialog, 'Escape');
+    await flush();
+    expect(decided).toHaveBeenCalledWith('deny', undefined);
     view.unmount();
   });
 });

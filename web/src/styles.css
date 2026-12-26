@@ -779,6 +779,39 @@ textarea.input {
   box-shadow: var(--shadow-dialog);
 }
 
+.approval-dialog:focus {
+  outline: none;
+}
+
+.approval-dialog:focus-visible,
+.approval-dialog button:focus-visible,
+.approval-dialog textarea:focus-visible,
+.approval-dialog summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .approval-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .approval-dialog {
+    max-height: 92dvh;
+    padding: 12px;
+  }
+
+  .approval-actions {
+    flex-direction: column-reverse;
+  }
+
+  .approval-actions button {
+    width: 100%;
+    min-height: 40px;
+  }
+}
+
 .approval-dialog h2 {
   margin: 0 0 6px;
   font-size: 15px;

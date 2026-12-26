@@ -4,7 +4,8 @@
 // answers a second POST for the same approvalId with 409 (api.md §5.3), so a
 // double click must not even reach the network. A `ref` guard is used rather
 // than state, because two clicks can be dispatched before React re-renders.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { ApprovalDecision, PendingApproval } from '../../../api/core/types';
 import { t as ui } from '../../../i18n';
 import { approvalRiskOf, riskActionText, riskLevelText, riskScopeText } from './approvalRisk';
@@ -82,10 +83,15 @@ function escalationKind(pending: PendingApproval): 'shell' | 'file' | null {
 }
 
 export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: ApprovalDialogProps) {
+  const titleId = useId();
+  const reasonId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const focusingDialog = useRef(false);
   const deadline = useMemo(() => {
     if (pending.timeoutMs === undefined || pending.timeoutMs <= 0) return null;
     return pending.requestedAt + pending.timeoutMs;
@@ -116,6 +122,8 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
   // the host deadline once. The server stops its timer; the card stays open
   // until someone actually allows, denies or cancels the turn.
   const holdDeadline = (): void => {
+    // Moving focus into the dialog on mount is not the person showing up.
+    if (focusingDialog.current) return;
     if (deadline === null || holdFor !== null || onHold === undefined) return;
     const approvalId = pending.approvalId;
     setHold({ approvalId, status: 'pending' });
@@ -142,6 +150,25 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
   const countdownSeconds = remainingMs === null ? 0 : Math.ceil(remainingMs / 1000);
   const args = useMemo(() => formatArgs(pending.args), [pending.args]);
   const disabled = submitting || busy || inFlight.current;
+  // Focus enters the dialog container (never the allow button) and returns to
+  // the control that opened it when the card unmounts. A focused modal that
+  // lands on "allow" is one Enter away from approving something unseen.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return undefined;
+    const active = document.activeElement;
+    if (previousFocus.current === null && active instanceof HTMLElement && active !== dialog) {
+      previousFocus.current = active;
+    }
+    focusingDialog.current = true;
+    dialog.focus({ preventScroll: true });
+    focusingDialog.current = false;
+    return () => {
+      const target = previousFocus.current;
+      previousFocus.current = null;
+      if (target !== null && target.isConnected) target.focus({ preventScroll: true });
+    };
+  }, [pending.approvalId]);
   // A question is an approval with a text answer: the turn is blocked on a
   // person either way, and the answer rides in the same note field the server
   // already records. Only the words differ.
@@ -187,21 +214,68 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
     }
   };
 
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Escape') {
+      // Escape is the keyboard cancel path: deny / do-not-answer, never allow.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!disabled) void submit('deny');
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true');
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (first === undefined || last === undefined) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const active = document.activeElement;
+    const inside = active instanceof Node && dialog.contains(active);
+    if (event.shiftKey) {
+      if (!inside || active === dialog || active === first) {
+        event.preventDefault();
+        last.focus();
+      }
+      return;
+    }
+    if (!inside || active === dialog || active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <div className="approval-backdrop" role="presentation">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="approval-dialog"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="approval-title"
+        aria-labelledby={titleId}
+        aria-describedby={reasonId}
+        onKeyDown={handleKeyDown}
         onPointerMove={holdDeadline}
         onPointerDownCapture={holdDeadline}
         onMouseMove={holdDeadline}
         onFocusCapture={holdDeadline}
         onKeyDownCapture={holdDeadline}
       >
-        <h2 id="approval-title">{question ? ui("dyn.490fe2010f") : ui("dyn.36dcca9ad5")}</h2>
-        <p className="approval-reason">
+        <h2 id={titleId}>{question ? ui("dyn.490fe2010f") : ui("dyn.36dcca9ad5")}</h2>
+        <p id={reasonId} className="approval-reason">
           {pending.reason ?? (question ? ui("dyn.7dfbeaa387") : ui("dyn.b54fa80460"))}
         </p>
 
@@ -282,7 +356,7 @@ export function ApprovalDialog({ pending, busy = false, onDecide, onHold }: Appr
           />
         </label>
 
-        {error !== null && <p className="form-error">{error}</p>}
+        {error !== null && <p className="form-error" role="alert">{error}</p>}
 
         <div className="approval-actions">
           <button type="button" className="button button-danger" disabled={disabled} onClick={() => void submit('deny')}>
