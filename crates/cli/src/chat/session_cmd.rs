@@ -909,7 +909,13 @@ fn read_session(data_dir: &Path, id: &str) -> Result<(SessionView, Snapshot), St
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(updated);
-    let archived = h_agent_subagent::archive::is_archived(data_dir, id).unwrap_or(false);
+    let archived = h_agent_subagent::archive::is_archived(data_dir, id).map_err(|err| {
+        format!(
+            "read archive state of {}: {}",
+            path.display(),
+            one_line(err.message())
+        )
+    })?;
     let view = SessionView::from_snapshot(&snapshot, created, updated, archived);
     Ok((view, snapshot))
 }
@@ -1041,7 +1047,17 @@ fn run_archive(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) 
         );
         return EXIT_FAILURE;
     }
-    let already = h_agent_subagent::archive::is_archived(&data_dir, &id).unwrap_or(false);
+    let already = match h_agent_subagent::archive::is_archived(&data_dir, &id) {
+        Ok(value) => value,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "h-agent session archive: read archive state: {}",
+                one_line(err.message())
+            );
+            return EXIT_FAILURE;
+        }
+    };
     if !already {
         if let Err(err) = h_agent_runtime::app::record_archive(&path, &id, &reason) {
             let _ = writeln!(

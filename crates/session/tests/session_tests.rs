@@ -2,8 +2,7 @@
 //!
 //! These tests use the shared oracle under `tests/`: the five event fixtures
 //! and the golden projection. Fixtures are copied to a temporary directory
-//! before a `Store` opens them, because opening repairs torn tails and the
-//! oracle must stay untouched.
+//! so even a writer repair cannot touch the shared oracle.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -255,7 +254,7 @@ fn fixture_logs_replay_to_expected_shapes() {
 }
 
 #[test]
-fn torn_tail_is_truncated_and_next_append_continues_the_log() {
+fn torn_tail_is_left_for_readers_and_repaired_when_the_writer_appends() {
     let dir = TempDir::new("torn");
     let path = dir.join("torn.jsonl");
     let complete = [
@@ -272,7 +271,8 @@ fn torn_tail_is_truncated_and_next_append_continues_the_log() {
     text.push_str(
         r#"{"v":1,"seq":4,"id":"evt-04","ts":1763000000004,"session":"s1","type":"tool/res"#,
     );
-    fs::write(&path, text.as_bytes()).unwrap();
+    let original = text.clone().into_bytes();
+    fs::write(&path, &original).unwrap();
 
     let store = Store::open(
         &path,
@@ -283,7 +283,11 @@ fn torn_tail_is_truncated_and_next_append_continues_the_log() {
     )
     .unwrap();
     assert_eq!(store.last_seq(), 3);
-    assert_eq!(fs::metadata(&path).unwrap().len(), torn_len as u64);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "opening for viewing must not repair or truncate anything"
+    );
 
     let next = event(4, "turn/end", 1, 0, json!({"reason": "complete"}));
     assert_eq!(store.append(&next).unwrap(), 4);
@@ -1905,6 +1909,123 @@ fn a_damaged_record_in_the_middle_is_refused_not_silently_truncated() {
         fs::read(&path).unwrap(),
         text.as_bytes(),
         "a refused read must not rewrite the log"
+    );
+}
+
+#[test]
+fn damaged_middle_plus_damaged_tail_never_deletes_or_rewrites_the_log() {
+    let dir = TempDir::new("damaged-middle-tail");
+    let path = dir.join("damaged.jsonl");
+    let first = event(1, "session/start", 0, 0, json!({"model": "m"}));
+    let third = event(3, "turn/start", 1, 0, json!({}));
+    let text = format!(
+        "{}\nnot json at all\n{}\nnot json 4\n",
+        first.canonical().unwrap(),
+        third.canonical().unwrap()
+    );
+    let original = text.clone().into_bytes();
+    fs::write(&path, &original).unwrap();
+    let options = Options {
+        sync_every: 0,
+        no_fsync: true,
+    };
+
+    let store = Store::open(&path, options).unwrap();
+    assert_eq!(
+        store.read_from(0, |_| Ok(())).unwrap_err().kind(),
+        ErrorKind::Json
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    let append_error = store
+        .append(&event(4, "turn/end", 1, 0, json!({"reason": "complete"})))
+        .expect_err("a writer must refuse a damaged file");
+    assert_eq!(append_error.kind(), ErrorKind::Json);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "neither viewing nor a refused append may delete the good third record"
+    );
+
+    let _ = Store::open(&path, options).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn a_partial_tail_after_damaged_middle_is_not_truncated_or_appended() {
+    let dir = TempDir::new("damaged-middle-partial");
+    let path = dir.join("damaged.jsonl");
+    let first = event(1, "session/start", 0, 0, json!({"model": "m"}));
+    let third = event(3, "turn/start", 1, 0, json!({}));
+    let text = format!(
+        "{}\nnot json at all\n{}\n{{\"v\":1,\"seq\":4,\"id\":\"torn\"",
+        first.canonical().unwrap(),
+        third.canonical().unwrap()
+    );
+    let original = text.clone().into_bytes();
+    fs::write(&path, &original).unwrap();
+    let options = Options {
+        sync_every: 0,
+        no_fsync: true,
+    };
+
+    let store = Store::open(&path, options).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let error = store
+        .append(&event(4, "turn/end", 1, 0, json!({"reason": "complete"})))
+        .expect_err("a damaged prefix makes the tail unprovable");
+    assert_eq!(error.kind(), ErrorKind::Json);
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn unknown_versions_anywhere_refuse_writes_without_touching_bytes() {
+    let dir = TempDir::new("future-version-write");
+    let first = event(1, "session/start", 0, 0, json!({"model": "m"}));
+    let third = event(3, "turn/start", 1, 0, json!({}));
+    let v2 = "{\"v\":2,\"seq\":2,\"id\":\"e2\",\"ts\":2,\"session\":\"s1\",\"type\":\"turn/start\",\"payload\":{}}\n";
+    let options = Options {
+        sync_every: 0,
+        no_fsync: true,
+    };
+
+    let tail_only = format!("{}{v2}", first.canonical().unwrap() + "\n");
+    let path = dir.join("tail-v2.jsonl");
+    fs::write(&path, tail_only.as_bytes()).unwrap();
+    let error = Store::open(&path, options).err().expect("v2 tail");
+    assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
+    assert_eq!(fs::read(&path).unwrap(), tail_only.as_bytes());
+
+    let mixed = format!(
+        "{}\n{v2}{}\n",
+        first.canonical().unwrap(),
+        third.canonical().unwrap()
+    );
+    let mixed_path = dir.join("middle-v2.jsonl");
+    fs::write(&mixed_path, mixed.as_bytes()).unwrap();
+    let store = Store::open(&mixed_path, options).expect("tail is v1");
+    let error = store
+        .append(&event(4, "turn/end", 1, 0, json!({"reason": "complete"})))
+        .expect_err("a v2 record in the middle must refuse the write");
+    assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
+    assert_eq!(fs::read(&mixed_path).unwrap(), mixed.as_bytes());
+
+    let half = format!(
+        "{}\n{v2}{}\n{{\"v\":1,\"seq\":4,\"id\":\"torn\"",
+        first.canonical().unwrap(),
+        third.canonical().unwrap()
+    );
+    let half_path = dir.join("middle-v2-half.jsonl");
+    fs::write(&half_path, half.as_bytes()).unwrap();
+    let store = Store::open(&half_path, options).expect("tail is v1 before the partial line");
+    let error = store
+        .append(&event(4, "turn/end", 1, 0, json!({"reason": "complete"})))
+        .expect_err("a v2 record before a torn tail must refuse repair and write");
+    assert_eq!(error.kind(), ErrorKind::UnsupportedVersion);
+    assert_eq!(
+        fs::read(&half_path).unwrap(),
+        half.as_bytes(),
+        "the refused repair must leave the torn tail and v2 bytes intact"
     );
 }
 

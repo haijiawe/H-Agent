@@ -172,16 +172,6 @@ struct WriterState {
 /// keep the lock alive for the life of the process.
 static WRITERS: OnceLock<Mutex<HashMap<PathBuf, Weak<SharedWriter>>>> = OnceLock::new();
 
-/// A short-lived lock used only while `open` scans/repairs. Dropping it
-/// releases the OS lock even when the scan returns an error (`?` unwinds).
-struct SidecarProbe(File);
-
-impl Drop for SidecarProbe {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 /// An exclusive cross-process write guard for a session log.
 ///
 /// The lock lives on a sidecar file (`<log>.lock`), not on the log itself:
@@ -212,24 +202,17 @@ pub struct Store {
 }
 
 impl Store {
-    /// Open (or create) `path`, repairing a torn final line first.
+    /// Open (or create) `path` without changing its bytes.
     ///
-    /// The version check happens before any truncation. A v2 log is someone
-    /// else's truth; rewriting even its torn tail would destroy data this
-    /// build cannot interpret, so the tail's version is decided before the file
-    /// is shortened.
+    /// Opening is a read operation: a torn final line is left in place for a
+    /// writer to repair under the exclusive lock on its first append. A v2 log
+    /// is someone else's truth; neither a reader nor a writer may shorten it.
     ///
-    /// Only the tail is examined. A record the scan cannot read somewhere in
-    /// the middle is refused when a reader reaches it, with the file left
-    /// exactly as it was: walking the whole file at every open cost 40 ms on a
-    /// 40 MiB log, and the repair it bought was the deletion of every record
-    /// after the damage.
-    ///
-    /// Open does **not** acquire the lifetime writer lock: a read-only caller
-    /// (list, search, a CLI inspection) must be able to open while a writer is
-    /// live. It briefly tries the lock only to repair a torn tail, then lets it
-    /// go. The first `append` is what takes the lock for the life of this
-    /// process's writer.
+    /// Only the tail is examined here, so a damaged line in the middle does not
+    /// turn every open into a full scan. Readers surface the damage when they
+    /// reach it; writers run `scan_for_write` under the lock before appending
+    /// or repairing anything, which refuses malformed complete lines and any
+    /// unsupported version anywhere in the file.
     pub fn open(path: impl AsRef<Path>, options: Options) -> Result<Store> {
         let path = path.as_ref().to_path_buf();
         let writer = shared_writer(&path)?;
@@ -237,41 +220,10 @@ impl Store {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        // Repair only if nobody (including this process) holds the writer
-        // lock. The probe is a separate file handle so a failed scan (v2 log)
-        // still releases it on the way out; the shared writer handle is never
-        // borrowed for this.
-        let probe = if state.held {
-            None
-        } else {
-            let file = open_sidecar(&path)?;
-            match file.try_lock() {
-                Ok(()) => Some(SidecarProbe(file)),
-                Err(std::fs::TryLockError::WouldBlock) => None,
-                Err(std::fs::TryLockError::Error(error)) => {
-                    return Err(Error::new(
-                        ErrorKind::Io,
-                        format!(
-                            "store: could not inspect lock {}: {error}",
-                            sidecar_path(&path).display()
-                        ),
-                    ))
-                }
-            }
-        };
         let (seq, good) = scan_log(&path)?;
-        let mut known_len = 0u64;
-        if let Some(good) = good {
-            let size = std::fs::metadata(&path)?.len();
-            if size > good && probe.is_some() {
-                // Windows returns "Access is denied" when `set_len` is called
-                // on a handle opened with O_APPEND. Truncate through a plain
-                // write handle, then drop it before opening the append handle.
-                truncate_log(&path, good)?;
-            }
-            known_len = good;
-        }
-        drop(probe); // unlock before anyone can see a half-repaired file
+        // `good` is the byte boundary of the last complete record; a torn tail
+        // leaves `good < size` so the first writer append knows it must repair.
+        let known_len = good.unwrap_or(0);
         let seen_generation = state.generation;
         drop(state);
         let file = OpenOptions::new()
@@ -1154,16 +1106,7 @@ fn validate_record_version(value: &serde_json::Value, path: Option<&Path>) -> Re
     }
 }
 
-fn scan_line(path: &Path, text: &str) -> Result<Option<u64>> {
-    let tree: serde_json::Value = match serde_json::from_str(text) {
-        Ok(tree) => tree,
-        Err(_) => return Ok(None),
-    };
-    validate_record_version(&tree, Some(path))?;
-
-    // Cheap envelope check: enough to know whether this line is a committed
-    // event before trusting its seq. Payload members are deliberately not
-    // inspected here.
+fn envelope_seq(tree: &serde_json::Value) -> Option<u64> {
     let seq = tree
         .get("seq")
         .and_then(serde_json::Value::as_u64)
@@ -1185,9 +1128,22 @@ fn scan_line(path: &Path, text: &str) -> Result<Option<u64>> {
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
     if seq == 0 || id.is_empty() || session.is_empty() || typ.is_empty() || ts <= 0 {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(seq))
+    Some(seq)
+}
+
+fn scan_line(path: &Path, text: &str) -> Result<Option<u64>> {
+    let tree: serde_json::Value = match serde_json::from_str(text) {
+        Ok(tree) => tree,
+        Err(_) => return Ok(None),
+    };
+    validate_record_version(&tree, Some(path))?;
+
+    // Cheap envelope check: enough to know whether this line is a committed
+    // event before trusting its seq. Payload members are deliberately not
+    // inspected here.
+    Ok(envelope_seq(&tree))
 }
 
 /// The original open-time scan: read the whole file, stop at the first line
@@ -1313,28 +1269,110 @@ fn truncate_log(path: &Path, good: u64) -> Result<()> {
     Ok(())
 }
 
-/// Bring a cached handle up to date before it assigns the next seq.
+/// Validate the whole file and bring a cached handle up to date before it
+/// assigns the next seq or truncates anything.
 ///
-/// The common case is `size == known_len` and this is a metadata call plus a
-/// comparison. A grown or truncated file falls back to the full scan used at
-/// open; that path only runs when another process wrote since our last append.
+/// The check is deliberately not gated on file length: equal length is not
+/// proof the bytes are the same file we inspected, and a future-version record
+/// in the middle must be refused before any append or repair. Only the first
+/// acquisition of the writer lock (or a same-process generation change) calls
+/// this, so steady-state appends stay metadata-free.
 fn refresh_locked(inner: &mut Inner) -> Result<()> {
     let path = inner.path.clone();
-    let size = std::fs::metadata(&path)?.len();
-    if size == inner.known_len {
-        return Ok(());
-    }
-    let (seq, good) = scan_log(&path)?;
-    let good = good.unwrap_or(0);
-    if size > good {
+    let (seq, known_len, truncate_to) = scan_for_write(&path)?;
+    // Only a trailing partial line with an otherwise valid prefix is repaired.
+    // Complete malformed lines and unsupported versions refuse above and leave
+    // every byte untouched.
+    if let Some(good) = truncate_to {
         truncate_log(&path, good)?;
     }
     inner.seq = seq;
-    inner.known_len = good;
-    // A previous partial append has now been cut back to the last complete
-    // record, so this handle may append again.
+    inner.known_len = known_len;
+    // A previous torn tail or partial append has now been cut back to the last
+    // complete record, so this handle may append again.
     inner.broken = false;
     Ok(())
+}
+
+/// Inspect every complete line before a write, returning the last committed
+/// seq, the byte boundary of the valid complete prefix, and an optional
+/// truncation target for a provably torn final line.
+///
+/// Blank lines are harmless. A partial line without a newline is torn and may
+/// be dropped only when every earlier complete line is valid. Any malformed
+/// complete line, non-record envelope, or unsupported version refuses the whole
+/// file without changing its bytes.
+fn scan_for_write(path: &Path) -> Result<(u64, u64, Option<u64>)> {
+    let mut file = File::open(path)?;
+    let mut reader = BufReader::new(&mut file);
+    let mut raw = Vec::new();
+    let mut pos = 0u64;
+    let mut good = 0u64;
+    let mut last_seq = 0u64;
+    let mut damage: Option<(u64, &'static str)> = None;
+    let mut torn = false;
+
+    loop {
+        raw.clear();
+        let read = reader.read_until(b'\n', &mut raw)?;
+        if read == 0 {
+            break;
+        }
+        if raw.last() != Some(&b'\n') {
+            torn = true;
+            break;
+        }
+        let line_start = pos;
+        pos += read as u64;
+        let body = &raw[..raw.len() - 1];
+        if body.iter().all(|byte| byte.is_ascii_whitespace()) {
+            good = pos;
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(body) else {
+            if damage.is_none() {
+                damage = Some((line_start, "not UTF-8"));
+            }
+            continue;
+        };
+        let tree: serde_json::Value = match serde_json::from_str(text.trim()) {
+            Ok(tree) => tree,
+            Err(_) => {
+                if damage.is_none() {
+                    damage = Some((line_start, "malformed JSON"));
+                }
+                continue;
+            }
+        };
+        validate_record_version(&tree, Some(path))?;
+        match envelope_seq(&tree) {
+            Some(seq) => {
+                last_seq = seq;
+                good = pos;
+            }
+            None => {
+                if damage.is_none() {
+                    damage = Some((line_start, "not a committed record"));
+                }
+            }
+        }
+    }
+
+    if let Some((offset, reason)) = damage {
+        return Err(Error::new(
+            ErrorKind::Json,
+            format!(
+                "store: refusing to write {}: complete line at byte {offset} is {reason}; \
+                 file left unchanged",
+                path.display()
+            ),
+        ));
+    }
+    if torn {
+        Ok((last_seq, good, Some(good)))
+    } else {
+        Ok((last_seq, pos, None))
+    }
 }
 
 #[cfg(test)]
