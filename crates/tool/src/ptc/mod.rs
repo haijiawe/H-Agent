@@ -7,7 +7,7 @@
 //!
 //! Two rules keep it honest:
 //!
-//! - The engine never sees a tool. It sees a [`Bridge`](crate::ptc::Bridge) the
+//! - The engine never sees a tool. It sees a [`crate::ptc::Bridge`] the
 //!   caller supplies, so the caller decides which tools exist and how each inner
 //!   call is recorded, approved and timed.
 //! - The engine fails closed. A missing `bridge` method, an over-budget script,
