@@ -243,6 +243,120 @@ describe('StreamMachine reconnect', () => {
   });
 });
 
+describe('StreamMachine tail page catch-up', () => {
+  function tailMachine(lastSeq: number): StreamMachine {
+    const m = new StreamMachine('sess-1', PROTOCOL);
+    const effects = m.apply({ kind: 'initial-page', page: page(1, 5, lastSeq) });
+    if (lastSeq > 5) {
+      expect(effects).toEqual([{ kind: 'resync', after: 5, reason: 'tail' }]);
+    } else {
+      expect(effects).toEqual([]);
+    }
+    return m;
+  }
+
+  it('accepts a delta after a lagging tail page catches up via the live snapshot and event', () => {
+    const m = tailMachine(6);
+    expect(m.state.needsResync).toBe(true);
+    expect(m.state.lastSeq).toBe(5);
+    expect(m.state.headSeq).toBe(6);
+
+    m.apply({ kind: 'snapshot', frame: snapshot(6) });
+    m.apply({ kind: 'event', frame: eventFrame(6, 'step/start', { step: 6 }) });
+    m.apply({ kind: 'delta', frame: delta(7, 1, 1, '接着写') });
+
+    expect(m.state.lastSeq).toBe(6);
+    expect(m.state.headSeq).toBe(6);
+    expect(m.state.needsResync).toBe(false);
+    expect(m.state.deltas).toHaveLength(1);
+    expect(m.state.deltas[0]?.text).toBe('接着写');
+  });
+
+  it('behaves the same as a tail page that was already at head', () => {
+    const m = tailMachine(5);
+    expect(m.state.needsResync).toBe(false);
+    m.apply({ kind: 'snapshot', frame: snapshot(6) });
+    m.apply({ kind: 'event', frame: eventFrame(6, 'step/start', { step: 6 }) });
+    m.apply({ kind: 'delta', frame: delta(7, 1, 1, '接着写') });
+
+    expect(m.state.lastSeq).toBe(6);
+    expect(m.state.headSeq).toBe(6);
+    expect(m.state.needsResync).toBe(false);
+    expect(m.state.deltas).toHaveLength(1);
+  });
+
+  it('lets one forward page finish a lagging tail page', () => {
+    const m = tailMachine(6);
+    m.apply({ kind: 'page', page: page(6, 6, 6) });
+    m.apply({ kind: 'delta', frame: delta(7, 1, 1, '补页后的增量') });
+    expect(m.state.lastSeq).toBe(6);
+    expect(m.state.needsResync).toBe(false);
+    expect(m.state.deltas).toHaveLength(1);
+  });
+
+  it('does not clear a real seq gap just because the cursor reached the head', () => {
+    const m = machine();
+    m.apply({ kind: 'snapshot', frame: snapshot(4) });
+    m.apply({ kind: 'event', frame: eventFrame(1, 'turn/start', { turn: 1 }, { turn: 1 }) });
+    const effects = m.apply({ kind: 'event', frame: eventFrame(4, 'step/end') });
+    expect(effects).toEqual([{ kind: 'resync', after: 1, reason: 'gap' }]);
+    expect(m.state.needsResync).toBe(true);
+
+    // Events 2 and 3 arrive later; the cursor reaches head, but the hole was
+    // a protocol fault and only a GET /events page may clear it.
+    m.apply({ kind: 'event', frame: eventFrame(2, 'step/start') });
+    m.apply({ kind: 'event', frame: eventFrame(3, 'step/end') });
+    expect(m.state.lastSeq).toBe(3);
+    m.apply({ kind: 'event', frame: eventFrame(4, 'step/end') });
+    expect(m.state.lastSeq).toBe(4);
+    expect(m.state.needsResync).toBe(true);
+    m.apply({ kind: 'delta', frame: delta(5, 1, 1, '缺口期间不能相信') });
+    expect(m.state.deltas).toEqual([]);
+
+    m.apply({ kind: 'page', page: page(4, 4, 4) });
+    expect(m.state.needsResync).toBe(false);
+    m.apply({ kind: 'delta', frame: delta(5, 1, 1, '重同步后可相信') });
+    expect(m.state.deltas).toHaveLength(1);
+  });
+
+  it('does not clear a protocol mismatch on cursor catch-up', () => {
+    const m = tailMachine(5);
+    const effects = m.apply({
+      kind: 'event',
+      frame: { ...eventFrame(6, 'step/start', { step: 6 }), protocol: 2 },
+    });
+    expect(effects).toEqual([{ kind: 'resync', after: 5, reason: 'protocol' }]);
+    m.apply({ kind: 'event', frame: eventFrame(6, 'step/start', { step: 6 }) });
+    expect(m.state.lastSeq).toBe(6);
+    expect(m.state.needsResync).toBe(true);
+    m.apply({ kind: 'delta', frame: delta(7, 1, 1, '协议错误期间丢弃') });
+    expect(m.state.deltas).toEqual([]);
+  });
+
+  it('ignores duplicate events while a lagging tail page catches up', () => {
+    const m = tailMachine(6);
+    m.apply({ kind: 'snapshot', frame: snapshot(6) });
+    m.apply({ kind: 'event', frame: eventFrame(5, 'step/start', { step: 5 }) });
+    expect(m.state.needsResync).toBe(true);
+    expect(m.state.events).toHaveLength(5);
+    m.apply({ kind: 'event', frame: eventFrame(6, 'step/start', { step: 6 }) });
+    expect(m.state.needsResync).toBe(false);
+    expect(m.state.events.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    m.apply({ kind: 'delta', frame: delta(7, 1, 1, '重复事件不影响增量') });
+    expect(m.state.deltas).toHaveLength(1);
+  });
+
+  it('clears a stale tail-page head when the live snapshot is not ahead', () => {
+    const m = tailMachine(6);
+    m.apply({ kind: 'snapshot', frame: snapshot(5) });
+    expect(m.state.lastSeq).toBe(5);
+    expect(m.state.headSeq).toBe(5);
+    expect(m.state.needsResync).toBe(false);
+    m.apply({ kind: 'delta', frame: delta(6, 1, 1, '服务端头部就是 5') });
+    expect(m.state.deltas).toHaveLength(1);
+  });
+});
+
 describe('StreamMachine approvals and status', () => {
   it('surfaces an approval request and clears it on the decision', () => {
     const m = machine();
@@ -263,6 +377,141 @@ describe('StreamMachine approvals and status', () => {
     m.apply({ kind: 'event', frame: eventFrame(3, 'approval/decision', { approvalId: 'ap-1', decision: 'allow' }) });
     expect(m.state.session?.pendingApproval).toBeUndefined();
     expect(m.state.status).toBe('running');
+  });
+
+  it('keeps a timed question from blocking a running turn', () => {
+    const m = machine();
+    m.apply({ kind: 'event', frame: eventFrame(1, 'turn/start', { turn: 1 }, { turn: 1 }) });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(2, 'approval/request', {
+        approvalId: 'q-1',
+        callId: 'call-q',
+        tool: 'ask_user',
+        kind: 'question',
+        timed: true,
+        waitMs: 30_000,
+      }),
+    });
+    expect(m.state.status).toBe('running');
+    expect(m.state.session?.pendingApproval).toBeUndefined();
+    expect(m.state.session?.pendingQuestions?.map((item) => item.approvalId)).toEqual(['q-1']);
+  });
+
+  it('does not start a turn when a timed question is answered after turn/end', () => {
+    const m = machine();
+    m.apply({ kind: 'event', frame: eventFrame(1, 'turn/start', { turn: 1 }, { turn: 1 }) });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(2, 'approval/request', {
+        approvalId: 'q-1',
+        callId: 'call-q',
+        tool: 'ask_user',
+        kind: 'question',
+        timed: true,
+      }),
+    });
+    m.apply({ kind: 'event', frame: eventFrame(3, 'turn/end', { reason: 'stop' }, { turn: 1 }) });
+    expect(m.state.status).toBe('idle');
+
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(4, 'approval/decision', { approvalId: 'q-1', decision: 'allow', note: 'yes' }),
+    });
+    expect(m.state.status).toBe('idle');
+    expect(m.state.session?.pendingQuestions ?? []).toEqual([]);
+  });
+
+  it('keeps a blocking approval and a timed question independent', () => {
+    const m = machine();
+    m.apply({ kind: 'event', frame: eventFrame(1, 'turn/start', { turn: 1 }, { turn: 1 }) });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(2, 'approval/request', { approvalId: 'ap-1', callId: 'call-1', tool: 'exec' }),
+    });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(3, 'approval/request', {
+        approvalId: 'q-1',
+        callId: 'call-q',
+        tool: 'ask_user',
+        kind: 'question',
+        timed: true,
+      }),
+    });
+    expect(m.state.status).toBe('awaiting_approval');
+    expect(m.state.session?.pendingApproval?.approvalId).toBe('ap-1');
+    expect(m.state.session?.pendingQuestions?.map((item) => item.approvalId)).toEqual(['q-1']);
+
+    m.apply({ kind: 'event', frame: eventFrame(4, 'approval/decision', { approvalId: 'q-1', decision: 'allow' }) });
+    expect(m.state.status).toBe('awaiting_approval');
+    expect(m.state.session?.pendingApproval?.approvalId).toBe('ap-1');
+    expect(m.state.session?.pendingQuestions ?? []).toEqual([]);
+
+    m.apply({ kind: 'event', frame: eventFrame(5, 'approval/decision', { approvalId: 'ap-1', decision: 'allow' }) });
+    expect(m.state.status).toBe('running');
+    expect(m.state.session?.pendingApproval).toBeUndefined();
+  });
+
+  it('does not let an old decision clear a newer blocking approval', () => {
+    const m = machine();
+    m.apply({ kind: 'event', frame: eventFrame(1, 'turn/start', { turn: 1 }, { turn: 1 }) });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(2, 'approval/request', { approvalId: 'ap-1', callId: 'call-1', tool: 'exec' }),
+    });
+    m.apply({
+      kind: 'event',
+      frame: eventFrame(3, 'approval/request', { approvalId: 'ap-2', callId: 'call-2', tool: 'write' }),
+    });
+    expect(m.state.session?.pendingApproval?.approvalId).toBe('ap-2');
+
+    m.apply({ kind: 'event', frame: eventFrame(4, 'approval/decision', { approvalId: 'ap-1', decision: 'deny' }) });
+    expect(m.state.status).toBe('awaiting_approval');
+    expect(m.state.session?.pendingApproval?.approvalId).toBe('ap-2');
+
+    m.apply({ kind: 'event', frame: eventFrame(5, 'approval/decision', { approvalId: 'ap-2', decision: 'allow' }) });
+    expect(m.state.status).toBe('running');
+    expect(m.state.session?.pendingApproval).toBeUndefined();
+  });
+
+  it('folds a cold tail page with the same timed-question and approval rules', () => {
+    const m = new StreamMachine('sess-1', PROTOCOL);
+    const timedPage: EventsPage = {
+      sessionId: 'sess-1',
+      from: 1,
+      to: 3,
+      lastSeq: 3,
+      events: [
+        event(1, 'turn/start', { turn: 1 }, { turn: 1 }),
+        event(2, 'approval/request', {
+          approvalId: 'q-1',
+          callId: 'call-q',
+          tool: 'ask_user',
+          kind: 'question',
+          timed: true,
+        }),
+        event(3, 'turn/end', { reason: 'stop' }, { turn: 1 }),
+      ],
+      nextAfter: 3,
+    };
+    m.apply({ kind: 'initial-page', page: timedPage });
+    expect(m.state.status).toBe('idle');
+
+    const m2 = new StreamMachine('sess-1', PROTOCOL);
+    const blockedPage: EventsPage = {
+      sessionId: 'sess-1',
+      from: 1,
+      to: 2,
+      lastSeq: 2,
+      events: [
+        event(1, 'turn/start', { turn: 1 }, { turn: 1 }),
+        event(2, 'approval/request', { approvalId: 'ap-1', callId: 'call-1', tool: 'exec' }),
+      ],
+      nextAfter: 2,
+    };
+    m2.apply({ kind: 'initial-page', page: blockedPage });
+    expect(m2.state.status).toBe('awaiting_approval');
   });
 });
 
