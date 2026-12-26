@@ -27,6 +27,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "archcheck"
 version = "1.0.1"
 dependencies = [
+ "h-agent-markdown",
  "serde_json",
 ]
 
@@ -368,6 +369,9 @@ dependencies = [
 [[package]]
 name = "h-agent-experts"
 version = "1.0.1"
+dependencies = [
+ "h-agent-markdown",
+]
 
 [[package]]
 name = "h-agent-goal"
@@ -402,6 +406,10 @@ dependencies = [
  "serde_json",
  "webpki-roots",
 ]
+
+[[package]]
+name = "h-agent-markdown"
+version = "1.0.1"
 
 [[package]]
 name = "h-agent-market"
@@ -535,6 +543,9 @@ dependencies = [
 [[package]]
 name = "h-agent-skill"
 version = "1.0.1"
+dependencies = [
+ "h-agent-markdown",
+]
 
 [[package]]
 name = "h-agent-store"
@@ -592,6 +603,9 @@ dependencies = [
 [[package]]
 name = "h-agent-workbench"
 version = "1.0.1"
+dependencies = [
+ "h-agent-markdown",
+]
 
 [[package]]
 name = "h-agent-ws"

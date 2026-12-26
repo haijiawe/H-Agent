@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::text::strip_comment;
+use crate::text::{strip_comment, unquote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
@@ -195,18 +195,6 @@ fn split_assignment(text: &str) -> Option<(&str, &str)> {
         }
     }
     None
-}
-
-fn unquote(text: &str) -> String {
-    let text = text.trim();
-    if text.len() >= 2 {
-        let first = text.as_bytes()[0];
-        let last = text.as_bytes()[text.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
-            return text[1..text.len() - 1].to_string();
-        }
-    }
-    text.to_string()
 }
 
 #[cfg(test)]

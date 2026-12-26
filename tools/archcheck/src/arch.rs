@@ -8,7 +8,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::text::strip_comment;
+use crate::text::{strip_comment, unquote};
+use h_agent_markdown::frontmatter::split_flow;
 
 #[derive(Debug, Clone)]
 pub struct CratePlacement {
@@ -304,44 +305,6 @@ fn parse_list(text: &str) -> Result<Vec<String>, String> {
         items.push(item);
     }
     Ok(items)
-}
-
-fn split_flow(text: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            ',' if !in_single && !in_double => {
-                parts.push(&text[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts
-}
-
-fn unquote(text: &str) -> String {
-    let text = text.trim();
-    if text.len() >= 2 {
-        let first = text.as_bytes()[0];
-        let last = text.as_bytes()[text.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
-            return text[1..text.len() - 1].to_string();
-        }
-    }
-    text.to_string()
 }
 
 #[cfg(test)]

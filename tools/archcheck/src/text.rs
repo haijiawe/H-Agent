@@ -28,3 +28,8 @@ pub(crate) fn strip_comment(text: &str) -> &str {
     }
     text
 }
+
+/// Trim and peel one layer of matching quotes from a scalar or list item.
+pub(crate) fn unquote(text: &str) -> String {
+    h_agent_markdown::frontmatter::unquote(text.trim())
+}

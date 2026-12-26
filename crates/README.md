@@ -1,4 +1,4 @@
-# crates/ — 二十七个 crate，一个边界一个
+# crates/ — 二十八个 crate，一个边界一个
 
 每加一个 crate 就是承诺一个别人不能越过的缝。这里不是「按功能分文件夹」，而是**按依赖方向分层**：
 低层不知道高层存在，`tools/archcheck` 会把指向上层的 `Cargo.toml` 依赖变成构建失败。
@@ -10,7 +10,7 @@
 
 | 层 | 含义 | 能不能依赖 | 里面有哪些 |
 | --- | --- | --- | --- |
-| **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config` |
+| **L0** | 词汇与常量：事件信封、id 规则、规范 JSON、错误种类、配置 | 只能依赖标准库和外部 crate | `core`、`config`、`markdown` |
 | **L1** | 与外界打交道的**机制**：起进程、关进程、连网络、说 MCP、读技能、读名册、读工作台 | 可以依赖 L0 | `exec`、`sandbox`、`mcp`、`skill`、`net`、`experts`、`workbench` |
 | **L2** | 会话语义：日志、投影、模型、工具、编排 | 可以依赖 L0、L1 | `session`、`llm`、`tool`、`protocol`、`agent`、`store`、`subagent`、`goal`、`schedule`、`market`、`plugin`、`team`、`run`、`context` |
 | **L3** | 产品面：HTTP/WS 服务、可复用装配层与 `h-agent` 可执行文件 | 可以依赖任何层 | `server`、`runtime`、`kernel`、`cli` |
@@ -29,6 +29,7 @@
 | --- | --- | --- |
 | [`core/`](core/README.md) | L0 | 冻结的词汇：事件信封、id、规范 JSON、摘要、错误种类 |
 | [`config/`](config/README.md) | L0 | `config.json`、数据目录、默认值、MCP 条目告警 |
+| [`markdown/`](markdown/README.md) | L0 | Markdown 加载器共享底座：路径/错误措辞、受限读取、拒绝壳、带引号扫描 |
 | [`exec/`](exec/README.md) | L1 | 起进程、stdio、超时、杀进程树、沙箱挂载点 |
 | [`sandbox/`](sandbox/README.md) | L1 | 真遏制：Windows job object + AppContainer、Landlock、`sandbox-exec` |
 | [`mcp/`](mcp/README.md) | L1 | MCP 客户端，stdio 与 Streamable HTTP |

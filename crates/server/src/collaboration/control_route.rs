@@ -14,6 +14,7 @@
 //! [`crate::server`] after the parent/child relation is checked here, because
 //! that is a file write, not a process start.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -453,14 +454,19 @@ pub struct McpOAuthStatus {
     pub error: String,
 }
 
-/// One configured MCP server. `problem` is the config validator's own line when
-/// this entry cannot be dialled; an entry with a problem stays listed.
+/// The connection fields every MCP server shape carries.
+///
+/// `McpEntry`, `McpInstallRequest` and `McpUpdateRequest` embed this with
+/// `#[serde(flatten)]` so the wire format stays flat while the field list lives
+/// once. `Deref` keeps `request.transport` reads working at call sites.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct McpEntry {
-    pub name: String,
+pub struct McpServerFields {
+    #[serde(default)]
     pub transport: String,
+    #[serde(default)]
     pub command: Vec<String>,
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub env: Vec<String>,
@@ -468,6 +474,36 @@ pub struct McpEntry {
     pub headers: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub timeout_ms: i32,
+}
+
+macro_rules! deref_server_fields {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl Deref for $ty {
+                type Target = McpServerFields;
+
+                fn deref(&self) -> &McpServerFields {
+                    &self.config
+                }
+            }
+
+            impl DerefMut for $ty {
+                fn deref_mut(&mut self) -> &mut McpServerFields {
+                    &mut self.config
+                }
+            }
+        )+
+    };
+}
+
+/// One configured MCP server. `problem` is the config validator's own line when
+/// this entry cannot be dialled; an entry with a problem stays listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEntry {
+    pub name: String,
+    #[serde(flatten)]
+    pub config: McpServerFields,
     /// True when this entry has an `oauth` section. The token state is a
     /// separate query; a configured server can still be unauthenticated.
     #[serde(default)]
@@ -507,18 +543,8 @@ pub struct SkillInstallRequest {
 pub struct McpInstallRequest {
     #[serde(default)]
     pub name: String,
-    #[serde(default)]
-    pub transport: String,
-    #[serde(default)]
-    pub command: Vec<String>,
-    #[serde(default)]
-    pub url: String,
-    #[serde(default)]
-    pub env: Vec<String>,
-    #[serde(default)]
-    pub headers: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    pub timeout_ms: i32,
+    #[serde(flatten)]
+    pub config: McpServerFields,
 }
 
 /// Replace the editable fields of one MCP server. `new_name` moves the entry key
@@ -532,19 +558,11 @@ pub struct McpUpdateRequest {
     /// when another server already uses that name.
     #[serde(default)]
     pub new_name: String,
-    #[serde(default)]
-    pub transport: String,
-    #[serde(default)]
-    pub command: Vec<String>,
-    #[serde(default)]
-    pub url: String,
-    #[serde(default)]
-    pub env: Vec<String>,
-    #[serde(default)]
-    pub headers: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    pub timeout_ms: i32,
+    #[serde(flatten)]
+    pub config: McpServerFields,
 }
+
+deref_server_fields!(McpEntry, McpInstallRequest, McpUpdateRequest);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

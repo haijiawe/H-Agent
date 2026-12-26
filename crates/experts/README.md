@@ -14,9 +14,9 @@ public:
   - ErrorKind
   - Result
   - ERROR_CODES
-may_import: []
+may_import: [h-agent-markdown]
 must_not:
-  - depend on any agent crate or any external crate
+  - depend on any agent crate other than the shared Markdown helper crate, or any external crate
   - resolve YAML that is not the documented scalar / flow-list / block-list subset
   - normalise, trim or re-encode a definition body
   - decide which expert a turn should summon
@@ -62,7 +62,7 @@ gate: cargo test -p h-agent-experts --offline
 
 ## 依赖与边界
 
-只用标准库。没有 agent 内部依赖，没有外部 crate，没有 `anyhow`，没有 async 运行时。这份名册就是文本：加一个依赖只会多出版本要争论，而任务书里的第三条法则不允许这么做。
+只用标准库和 L0 共享助手 `h-agent-markdown`（路径/引号/受限读取/拒绝壳），没有更高层 agent 依赖，没有外部 crate，没有 `anyhow`，没有 async 运行时。这份名册就是文本：共享的部分只在真正共用的底板上，策略仍留在这里。
 
 为什么不复用 `h-agent-skill` 的读取器——尽管那是一条同层边，而且从三个角度看都合法：
 

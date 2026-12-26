@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use h_agent_core::{Error, ErrorKind, Result as CoreResult};
 
+use super::{exited_error, validate_size};
 use crate::pty::{PtyOptions, PtyStatus};
 use crate::{Observer, Stream};
 
@@ -31,14 +32,7 @@ impl PtySession {
         if options.command.trim().is_empty() {
             return Err(Error::new(ErrorKind::Invalid, "exec: pty needs a command"));
         }
-        if !(1..=i16::MAX as u16).contains(&options.cols)
-            || !(1..=i16::MAX as u16).contains(&options.rows)
-        {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "exec: pty cols and rows must be between 1 and 32767",
-            ));
-        }
+        validate_size(options.cols, options.rows)?;
 
         // Everything the child touches after fork is prepared here: allocating
         // in a forked child of a multi-threaded process can deadlock on a lock
@@ -140,10 +134,7 @@ impl PtySession {
             return Ok(());
         }
         if !self.status().running {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                format!("exec: pty {} already exited", self.pid),
-            ));
+            return Err(exited_error(self.pid as u32));
         }
         let mut offset = 0usize;
         while offset < bytes.len() {
@@ -188,17 +179,9 @@ impl PtySession {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> CoreResult<()> {
-        if !(1..=i16::MAX as u16).contains(&cols) || !(1..=i16::MAX as u16).contains(&rows) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "exec: pty cols and rows must be between 1 and 32767",
-            ));
-        }
+        validate_size(cols, rows)?;
         if !self.status().running {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                format!("exec: pty {} already exited", self.pid),
-            ));
+            return Err(exited_error(self.pid as u32));
         }
         set_window_size(self.master, cols, rows).map_err(|_| last_error("ioctl(TIOCSWINSZ)"))?;
         Ok(())

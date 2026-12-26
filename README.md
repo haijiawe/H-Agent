@@ -168,11 +168,11 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 
 ## 架构
 
-二十七个产品 crate，四层，依赖方向由 `architecture.yaml` 和 `tools/archcheck` 守住：
+二十八个产品 crate，四层，依赖方向由 `architecture.yaml` 和 `tools/archcheck` 守住：
 
 | 层 | 代表 crate | 责任 |
 | --- | --- | --- |
-| L0 | `core`、`config` | 事件信封、id、规范 JSON、错误种类、配置与校验 |
+| L0 | `core`、`config`、`markdown` | 事件信封、id、规范 JSON、错误种类、配置与校验、Markdown 加载器共享底座 |
 | L1 | `exec`、`sandbox`、`mcp`、`skill`、`net` | 进程、沙箱、MCP、技能发现、HTTP/TLS |
 | L2 | `session`、`llm`、`tool`、`agent`、`store` | 日志存储、模型契约、工具执行、回合循环、索引 |
 | L3 | `server`、`runtime`、`cli` | HTTP/WebSocket、可复用装配层、`h-agent` 二进制 |
@@ -184,7 +184,7 @@ H-Agent 的自我进化不是“模型说自己变强了”，而是一条有证
 - **该 fail closed 就 fail closed。** 一个跑不了的检查是 `SKIP`，永远不是 `OK`。
 
 更细的边界和“新东西该放哪”见
-[架构与安全](docs/manual/architecture.md#81-27-个产品-crate四层) 与
+[架构与安全](docs/manual/architecture.md#81-28-个产品-crate四层) 与
 [crates/README.md](crates/README.md)。
 
 ## 文档

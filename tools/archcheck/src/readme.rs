@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::report::Finding;
+use crate::text::unquote;
 
 const REQUIRED_KEYS: [&str; 7] = [
     "dir",
@@ -334,18 +335,6 @@ fn check_shape(key: &str, value: &str, line: usize, file: &str, findings: &mut V
             }
         }
     }
-}
-
-fn unquote(text: &str) -> String {
-    let text = text.trim();
-    if text.len() >= 2 {
-        let first = text.as_bytes()[0];
-        let last = text.as_bytes()[text.len() - 1];
-        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
-            return text[1..text.len() - 1].to_string();
-        }
-    }
-    text.to_string()
 }
 
 #[cfg(test)]

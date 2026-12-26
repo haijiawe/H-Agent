@@ -10,11 +10,12 @@ use h_agent_protocol::{PluginCatalog, PluginInfo};
 use h_agent_server::api::Options;
 use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
-    McpReport, McpTool, McpUpdateRequest, MutationReply, PluginImportReply, PluginImportRequest,
-    PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest,
-    SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
-    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
-    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
+    McpReport, McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
+    PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
+    SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
+    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
+    TeamStopReply,
 };
 use h_agent_server::Server;
 use h_agent_subagent::{CatalogEntry, Mode};
@@ -397,12 +398,14 @@ impl Admin for FakeAdmin {
         Ok(McpReport {
             servers: vec![McpEntry {
                 name: "filesystem".into(),
-                transport: "stdio".into(),
-                command: vec!["npx".into(), "-y".into(), "server".into()],
-                url: String::new(),
-                env: Vec::new(),
-                headers: std::collections::BTreeMap::new(),
-                timeout_ms: 0,
+                config: McpServerFields {
+                    transport: "stdio".into(),
+                    command: vec!["npx".into(), "-y".into(), "server".into()],
+                    url: String::new(),
+                    env: Vec::new(),
+                    headers: std::collections::BTreeMap::new(),
+                    timeout_ms: 0,
+                },
                 oauth: false,
                 enabled: true,
                 complete: true,

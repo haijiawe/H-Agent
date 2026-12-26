@@ -43,9 +43,7 @@ use serde_json::json;
 use h_agent_exec::{Pipe, Result as ExecResult, Runner};
 
 use crate::builtin::file_schema;
-use crate::builtin::fs::{
-    glob_match, grep_max_results, normalize_pattern, validate_glob, CODE_AMBIGUOUS, CODE_BINARY,
-};
+use crate::builtin::fs::{grep_max_results, normalize_pattern, CODE_AMBIGUOUS, CODE_BINARY};
 use crate::builtin::fs_args::{GlobArgs, GrepArgs, ReadArgs, WriteArgs};
 use crate::builtin::image::{sniff_media_type_bytes, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
 use crate::builtin::lines;
@@ -53,6 +51,7 @@ use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
     ERR_BAD_ARGS,
 };
+use crate::glob::{path_matches, validate_pattern};
 use crate::receipt::{self, Lookup, Receipts};
 use crate::remote::{shell_quote, RemoteShell};
 use crate::truncate::{truncate, DefaultLimits};
@@ -731,7 +730,8 @@ fi
                     .unwrap_or(full.as_str())
                     .to_string()
             };
-            if !include.is_empty() && !glob_match(&normalize_pattern(include), &rel_to_root) {
+            if !include.is_empty() && !path_matches(&normalize_pattern(include), &rel_to_root, true)
+            {
                 continue;
             }
             out.push_str(&format!("{full}:{number}: {text}\n"));
@@ -1686,7 +1686,7 @@ impl Tool for RemoteFsGlob {
                 "fs_glob: pattern is required, e.g. \"**/*.go\"",
             );
         }
-        if let Err(err) = validate_glob(&pattern) {
+        if let Err(err) = validate_pattern(&pattern) {
             return Result::error(
                 ERR_BAD_ARGS,
                 format!("fs_glob: invalid pattern {:?}: {err}", args.pattern),
@@ -1702,7 +1702,7 @@ impl Tool for RemoteFsGlob {
         };
         let mut matches = Vec::new();
         if kind == RemoteKind::File {
-            if glob_match(&pattern, &root) {
+            if path_matches(&pattern, &root, true) {
                 matches.push(root.clone());
             }
         } else {
@@ -1714,7 +1714,7 @@ impl Tool for RemoteFsGlob {
                         .unwrap_or(file.as_str())
                         .to_string()
                 };
-                if glob_match(&pattern, &rel_to_root) {
+                if path_matches(&pattern, &rel_to_root, true) {
                     matches.push(file);
                 }
             }
@@ -1795,7 +1795,7 @@ impl Tool for RemoteFsGrep {
         };
         if !args.include.is_empty() {
             let include = normalize_pattern(&args.include);
-            if let Err(err) = validate_glob(&include) {
+            if let Err(err) = validate_pattern(&include) {
                 return Result::error(
                     ERR_BAD_ARGS,
                     format!("fs_grep: invalid include {:?}: {err}", args.include),

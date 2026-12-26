@@ -64,7 +64,7 @@
 
 ## 8. 项目构成
 
-### 8.1 27 个产品 crate，四层
+### 8.1 28 个产品 crate，四层
 
 `architecture.yaml` 是权威；下面这张表是同一份信息，外加每个 crate 拥有什么。
 
@@ -72,6 +72,7 @@
 | --- | --- | --- |
 | L0 | `core` | 事件信封、id、规范 JSON、错误种类、摘要 |
 | L0 | `config` | 配置文件、home 目录、默认值、校验 |
+| L0 | `markdown` | Markdown 加载器共享底座：确定性文本、受限文件读取、拒绝壳与带引号扫描 |
 | L1 | `exec` | 起进程、杀进程树、沙箱钩子 |
 | L1 | `sandbox` | job object + write-restricted token、bwrap/Landlock、`sandbox-exec` |
 | L1 | `mcp` | MCP 客户端：stdio 与 HTTP 两种传输 |

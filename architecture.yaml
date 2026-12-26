@@ -10,7 +10,7 @@
 version: 1
 
 layers:
-  L0: [h-agent-core, h-agent-config]
+  L0: [h-agent-core, h-agent-config, h-agent-markdown]
   L1: [h-agent-exec, h-agent-sandbox, h-agent-mcp, h-agent-skill, h-agent-net, h-agent-experts, h-agent-workbench]
   L2: [h-agent-session, h-agent-llm, h-agent-tool, h-agent-protocol, h-agent-agent, h-agent-store, h-agent-subagent, h-agent-goal, h-agent-schedule, h-agent-market, h-agent-plugin, h-agent-team, h-agent-run, h-agent-context]
   L3: [h-agent-server, h-agent-runtime, h-agent-kernel, h-agent-cli]

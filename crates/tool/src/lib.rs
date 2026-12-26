@@ -17,6 +17,8 @@ pub mod builtin;
 pub mod contract;
 #[path = "execution/executor.rs"]
 pub mod executor;
+#[path = "safety/glob.rs"]
+pub(crate) mod glob;
 pub mod lsp;
 #[path = "safety/observation.rs"]
 pub mod observation;

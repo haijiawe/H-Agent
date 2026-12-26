@@ -1,0 +1,12 @@
+[package]
+name = "h-agent-markdown"
+description = "shared dependency-free text, filesystem and frontmatter helpers for Markdown loaders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

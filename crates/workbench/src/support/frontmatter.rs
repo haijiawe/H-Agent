@@ -26,6 +26,7 @@
 //! A prompt is content; normalising it would change what the model is told.
 
 use crate::error::{Error, ErrorKind, Result};
+use h_agent_markdown::frontmatter::{split_flow, unquote};
 
 /// One frontmatter value: a scalar or a flat list of scalars. Nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,32 +299,6 @@ fn parse_inline(text: &str, key: &str, number: usize, source: &str) -> Result<Va
     Ok(Value::Scalar(unquote(text)))
 }
 
-/// Split a flow list on commas that are not inside quotes.
-fn split_flow(inner: &str) -> Vec<&str> {
-    let mut pieces = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut start = 0usize;
-    for (at, ch) in inner.char_indices() {
-        match quote {
-            Some(mark) => {
-                if ch == mark {
-                    quote = None;
-                }
-            }
-            None => {
-                if ch == '"' || ch == '\'' {
-                    quote = Some(ch);
-                } else if ch == ',' {
-                    pieces.push(&inner[start..at]);
-                    start = at + 1;
-                }
-            }
-        }
-    }
-    pieces.push(&inner[start..]);
-    pieces
-}
-
 /// Collect `- item` lines at column 1, skipping blanks and comments.
 ///
 /// Returns the items and the index of the first line that is not part of the
@@ -373,6 +348,7 @@ fn parse_block_list(
     Ok((items, index))
 }
 
+/// A frontmatter key is lowercase ASCII, digits or `-`, starting with a letter.
 fn valid_key(key: &str) -> bool {
     let mut chars = key.chars();
     match chars.next() {
@@ -380,19 +356,6 @@ fn valid_key(key: &str) -> bool {
         _ => return false,
     }
     chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
-}
-
-/// Remove one layer of matching quotes. Escapes are not interpreted.
-fn unquote(text: &str) -> String {
-    let bytes = text.as_bytes();
-    if bytes.len() >= 2 {
-        let first = bytes[0];
-        let last = bytes[bytes.len() - 1];
-        if first == last && (first == b'"' || first == b'\'') {
-            return text[1..text.len() - 1].to_string();
-        }
-    }
-    text.to_string()
 }
 
 #[cfg(test)]

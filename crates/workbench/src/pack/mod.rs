@@ -409,12 +409,17 @@ fn walk(fs: &dyn Fs, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result
             ),
         ));
     }
-    let mut names = fs.read_dir(dir).map_err(|err| {
-        Error::new(
-            ErrorKind::Unreadable,
-            format!("read {}: {}", display(dir), describe_io(&err)),
-        )
-    })?;
+    let mut names: Vec<String> = fs
+        .read_dir(dir)
+        .map_err(|err| {
+            Error::new(
+                ErrorKind::Unreadable,
+                format!("read {}: {}", display(dir), describe_io(&err)),
+            )
+        })?
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
     // Sorted so a duplicate-slug refusal names the same two files on every run.
     names.sort();
     for name in names {

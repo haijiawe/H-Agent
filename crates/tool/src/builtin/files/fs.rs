@@ -19,6 +19,7 @@ use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
     CODE_TIMEOUT, ERR_BAD_ARGS,
 };
+use crate::glob::{path_matches, validate_pattern};
 use crate::observation::ObservedFiles;
 use crate::receipt::{self, Lookup, Receipts};
 use crate::truncate::{truncate, DefaultLimits};
@@ -748,7 +749,7 @@ impl Tool for FsGlob {
                 "fs_glob: pattern is required, e.g. \"**/*.go\"",
             );
         }
-        if let Err(err) = validate_glob(&pattern) {
+        if let Err(err) = validate_pattern(&pattern) {
             return Result::error(
                 ERR_BAD_ARGS,
                 format!("fs_glob: invalid pattern {:?}: {err}", args.pattern),
@@ -784,11 +785,11 @@ impl Tool for FsGlob {
                     .strip_prefix(&root)
                     .map(|path| path.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_default();
-                if glob_match(&pattern, &rel) {
+                if path_matches(&pattern, &rel, true) {
                     matches.push(display_path(&call, &file));
                 }
             }
-        } else if glob_match(&pattern, &root_rel) {
+        } else if path_matches(&pattern, &root_rel, true) {
             matches.push(root_rel.clone());
         }
         matches.sort();
@@ -860,7 +861,7 @@ impl Tool for FsGrep {
         };
         if !args.include.is_empty() {
             let include = normalize_pattern(&args.include);
-            if let Err(err) = validate_glob(&include) {
+            if let Err(err) = validate_pattern(&include) {
                 return Result::error(
                     ERR_BAD_ARGS,
                     format!("fs_grep: invalid include {:?}: {err}", args.include),
@@ -910,7 +911,7 @@ impl Tool for FsGrep {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| ".".to_string());
             if !args.include.is_empty()
-                && !glob_match(&normalize_pattern(&args.include), &rel_to_root)
+                && !path_matches(&normalize_pattern(&args.include), &rel_to_root, true)
             {
                 continue;
             }
@@ -1202,115 +1203,6 @@ pub(crate) fn grep_max_results(tool: &str, requested: i64) -> std::result::Resul
     } else {
         requested as usize
     })
-}
-
-pub(crate) fn validate_glob(pattern: &str) -> std::result::Result<(), String> {
-    for segment in pattern.split('/') {
-        if segment.is_empty() || segment == "**" {
-            continue;
-        }
-        let mut chars = segment.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '\\' if chars.peek().is_none() => return Err("syntax error in pattern".into()),
-                '[' => {
-                    let mut closed = false;
-                    for inner in chars.by_ref() {
-                        if inner == ']' {
-                            closed = true;
-                            break;
-                        }
-                    }
-                    if !closed {
-                        return Err("syntax error in pattern".into());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn glob_match(pattern: &str, relative: &str) -> bool {
-    if pattern.is_empty() || relative.is_empty() {
-        return false;
-    }
-    if !pattern.contains('/') {
-        let base = relative.rsplit('/').next().unwrap_or(relative);
-        return match_segment(pattern, base);
-    }
-    let pattern_parts: Vec<&str> = pattern.split('/').collect();
-    let name_parts: Vec<&str> = relative.split('/').collect();
-    match_segments(&pattern_parts, &name_parts)
-}
-
-fn match_segments(pattern: &[&str], name: &[&str]) -> bool {
-    if pattern.is_empty() {
-        return name.is_empty();
-    }
-    if pattern[0] == "**" {
-        return (0..=name.len()).any(|index| match_segments(&pattern[1..], &name[index..]));
-    }
-    if name.is_empty() {
-        return false;
-    }
-    match_segment(pattern[0], name[0]) && match_segments(&pattern[1..], &name[1..])
-}
-
-fn match_segment(pattern: &str, name: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let name: Vec<char> = name.chars().collect();
-    match_chars(&pattern, &name)
-}
-
-fn match_chars(pattern: &[char], name: &[char]) -> bool {
-    if pattern.is_empty() {
-        return name.is_empty();
-    }
-    match pattern[0] {
-        '*' => (0..=name.len()).any(|index| match_chars(&pattern[1..], &name[index..])),
-        '?' => !name.is_empty() && match_chars(&pattern[1..], &name[1..]),
-        '[' => {
-            if name.is_empty() {
-                return false;
-            }
-            let end = match pattern.iter().position(|ch| *ch == ']') {
-                Some(end) if end > 1 => end,
-                _ => return false,
-            };
-            let class = &pattern[1..end];
-            let negated = class.first() == Some(&'!') || class.first() == Some(&'^');
-            let body = if negated { &class[1..] } else { class };
-            let matched = class_matches(body, name[0]);
-            matched != negated && match_chars(&pattern[end + 1..], &name[1..])
-        }
-        '\\' => {
-            pattern.len() >= 2
-                && !name.is_empty()
-                && pattern[1] == name[0]
-                && match_chars(&pattern[2..], &name[1..])
-        }
-        literal => !name.is_empty() && literal == name[0] && match_chars(&pattern[1..], &name[1..]),
-    }
-}
-
-fn class_matches(class: &[char], ch: char) -> bool {
-    let mut index = 0;
-    while index < class.len() {
-        if index + 2 < class.len() && class[index + 1] == '-' {
-            if class[index] <= ch && ch <= class[index + 2] {
-                return true;
-            }
-            index += 3;
-        } else {
-            if class[index] == ch {
-                return true;
-            }
-            index += 1;
-        }
-    }
-    false
 }
 
 fn collect_files(root: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {

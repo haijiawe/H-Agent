@@ -26,6 +26,7 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
+use super::{exited_error, validate_size};
 use crate::pty::{PtyOptions, PtyStatus};
 use crate::{Observer, Stream};
 
@@ -49,14 +50,7 @@ impl PtySession {
         if options.command.trim().is_empty() {
             return Err(Error::new(ErrorKind::Invalid, "exec: pty needs a command"));
         }
-        if !(1..=i16::MAX as u16).contains(&options.cols)
-            || !(1..=i16::MAX as u16).contains(&options.rows)
-        {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "exec: pty cols and rows must be between 1 and 32767",
-            ));
-        }
+        validate_size(options.cols, options.rows)?;
 
         let mut input_read: HANDLE = null_mut();
         let mut input_write: HANDLE = null_mut();
@@ -181,10 +175,7 @@ impl PtySession {
             return Ok(());
         }
         if !self.status().running {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                format!("exec: pty {} already exited", self.pid),
-            ));
+            return Err(exited_error(self.pid));
         }
         let mut written = 0u32;
         let ok = unsafe {
@@ -212,17 +203,9 @@ impl PtySession {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> CoreResult<()> {
-        if !(1..=i16::MAX as u16).contains(&cols) || !(1..=i16::MAX as u16).contains(&rows) {
-            return Err(Error::new(
-                ErrorKind::Invalid,
-                "exec: pty cols and rows must be between 1 and 32767",
-            ));
-        }
+        validate_size(cols, rows)?;
         if !self.status().running {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                format!("exec: pty {} already exited", self.pid),
-            ));
+            return Err(exited_error(self.pid));
         }
         let hr = unsafe {
             ResizePseudoConsole(
@@ -291,6 +274,11 @@ impl PtySession {
 
     pub fn take_reader(&mut self) -> Option<JoinHandle<()>> {
         self.reader.take()
+    }
+
+    /// Windows has no portable read-blocking probe (DSH reports false too).
+    pub fn input_waiting(&mut self) -> bool {
+        false
     }
 
     fn close_console(&mut self) {

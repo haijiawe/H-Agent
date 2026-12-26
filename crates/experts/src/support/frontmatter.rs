@@ -24,6 +24,7 @@
 //! a block scalar would buy.
 
 use crate::error::{Error, ErrorKind, Result};
+use h_agent_markdown::frontmatter::{split_flow, unquote};
 
 /// One parsed frontmatter value. Kept in file order, never sorted: a team's
 /// member order is part of what the file says.
@@ -495,33 +496,7 @@ fn parse_flow_list(text: &str, source: &str, line: usize, key: &str) -> Result<V
     Ok(Value::List(items))
 }
 
-/// Split a flow sequence body on commas that are not inside quotes.
-fn split_flow(text: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            ',' if !in_single && !in_double => {
-                parts.push(&text[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts
-}
-
+/// A frontmatter key is an ASCII letter followed by letters, digits, `_` or `-`.
 fn valid_key(key: &str) -> bool {
     let mut chars = key.chars();
     let Some(first) = chars.next() else {
@@ -531,19 +506,6 @@ fn valid_key(key: &str) -> bool {
         return false;
     }
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
-}
-
-/// Remove one matching layer of ASCII quotes; no escapes are interpreted.
-fn unquote(value: &str) -> String {
-    if value.len() >= 2 {
-        let bytes = value.as_bytes();
-        let first = bytes[0];
-        let last = bytes[value.len() - 1];
-        if (first == b'\'' && last == b'\'') || (first == b'"' && last == b'"') {
-            return value[1..value.len() - 1].to_string();
-        }
-    }
-    value.to_string()
 }
 
 #[cfg(test)]
@@ -790,15 +752,6 @@ mod tests {
         );
         assert_eq!(split_mapping("http://example"), None);
         assert_eq!(split_mapping("no colon"), None);
-    }
-
-    #[test]
-    fn unquote_removes_one_layer_only() {
-        assert_eq!(unquote("'a'"), "a");
-        assert_eq!(unquote("\"a\""), "a");
-        assert_eq!(unquote("'a\""), "'a\"");
-        assert_eq!(unquote("a"), "a");
-        assert_eq!(unquote("'"), "'");
     }
 
     #[test]

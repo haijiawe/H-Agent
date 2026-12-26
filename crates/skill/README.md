@@ -9,9 +9,9 @@ public:
   - Scan
   - SkillError
   - SkillErrorKind
-may_import: []
+may_import: [h-agent-markdown]
 must_not:
-  - depend on any agent crate or any external crate
+  - depend on any agent crate other than the shared Markdown helper crate, or any external crate
   - write any file, or follow a symlinked directory out of a skill directory
   - guess at YAML structure that is not a scalar key: value pair
 gate: cargo test -p h-agent-skill --offline
@@ -40,7 +40,7 @@ gate: cargo test -p h-agent-skill --offline
 
 ## 依赖与边界
 
-只用标准库。没有 agent 内部依赖，没有外部 crate，没有 async 运行时。所有文件系统访问都走 `std::fs` 与 `std::path`；只有**输出**字符串被规范化成正斜杠，好让金样在 Windows 与 Unix 上保持一致。
+只用标准库和 L0 共享助手 `h-agent-markdown`（路径/引号/受限读取/拒绝壳）。没有更高层 agent 依赖，没有外部 crate，没有 async 运行时。文件访问走 `Fs` 测试缝（生产实现是 `std::fs`）；只有**输出**字符串被规范化成正斜杠，好让金样在 Windows 与 Unix 上保持一致。
 
 边界是「发现并读取，绝不做决定」：本 crate 报告它找到了什么，不判断某一轮该用哪个技能。策略与调用属于 L1 之上。
 

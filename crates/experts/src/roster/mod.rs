@@ -482,16 +482,21 @@ fn walk(
     }
     visited.push(key);
 
-    let mut names = fs.read_dir(dir).map_err(|err| {
-        Error::new(
-            ErrorKind::Unreadable,
-            format!(
-                "cannot list {}: {}; check that the directory is readable and not locked",
-                display(dir),
-                describe_io(&err)
-            ),
-        )
-    })?;
+    let mut names: Vec<String> = fs
+        .read_dir(dir)
+        .map_err(|err| {
+            Error::new(
+                ErrorKind::Unreadable,
+                format!(
+                    "cannot list {}: {}; check that the directory is readable and not locked",
+                    display(dir),
+                    describe_io(&err)
+                ),
+            )
+        })?
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
     // Sorted so the load order (and therefore which refusal is reported first)
     // does not depend on the filesystem's listing order.
     names.sort();
@@ -1051,7 +1056,7 @@ mod tests {
             RealFs.metadata(path)
         }
 
-        fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<fsio::Entry>> {
             let text = display(path);
             if self.unlistable.iter().any(|suffix| text.ends_with(suffix)) {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));

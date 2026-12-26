@@ -20,7 +20,8 @@ use crate::configio::{config_path, patch_root};
 use crate::flags::FlagParser;
 
 use h_agent_server::control_route::{
-    McpEntry, McpOAuthStatus, McpProbeReply, McpReport, McpTool, McpUpdateRequest, MutationReply,
+    McpEntry, McpOAuthStatus, McpProbeReply, McpReport, McpServerFields, McpTool, McpUpdateRequest,
+    MutationReply,
 };
 
 const EXIT_OK: i32 = 0;
@@ -194,7 +195,7 @@ fn list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
                     let target = if server.url.is_empty() {
                         server.command.join(" ")
                     } else {
-                        server.url
+                        server.url.clone()
                     };
                     let _ = writeln!(
                         stdout,
@@ -228,12 +229,14 @@ pub fn catalog() -> std::result::Result<McpReport, String> {
         .iter()
         .map(|server| McpEntry {
             name: server.name.clone(),
-            transport: server.effective_transport().to_string(),
-            command: server.command.clone(),
-            url: server.url.clone(),
-            env: server.env.clone(),
-            headers: server.headers.clone(),
-            timeout_ms: server.timeout_ms,
+            config: McpServerFields {
+                transport: server.effective_transport().to_string(),
+                command: server.command.clone(),
+                url: server.url.clone(),
+                env: server.env.clone(),
+                headers: server.headers.clone(),
+                timeout_ms: server.timeout_ms,
+            },
             oauth: server.oauth.is_some(),
             enabled: !server.disabled,
             complete: !server.command.is_empty() || !server.url.trim().is_empty(),
@@ -950,12 +953,14 @@ fn update_command(
     let request = McpUpdateRequest {
         name,
         new_name: opt.new_name.trim().to_string(),
-        transport: opt.transport.clone(),
-        command,
-        url: opt.url.clone(),
-        env,
-        headers,
-        timeout_ms: opt.timeout_ms,
+        config: McpServerFields {
+            transport: opt.transport.clone(),
+            command,
+            url: opt.url.clone(),
+            env,
+            headers,
+            timeout_ms: opt.timeout_ms,
+        },
     };
     match update(&request) {
         Ok(reply) => {

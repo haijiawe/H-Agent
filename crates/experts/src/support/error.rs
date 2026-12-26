@@ -1,16 +1,17 @@
 //! The crate's one error type, plus the stable codes a CLI branches on.
 //!
 //! Why an enum of refusal kinds instead of a free-form message: `doctor` and
-//! `h-agent expert list` have to answer "is the roster usable, and if not, what do
-//! I fix" without a human reading prose. Each kind maps to one fixed string, so
+//! `h-agent expert list` have to answer "is the roster usable, and if not, what
+//! do I fix" without a human reading prose. Each kind maps to one fixed string, so
 //! a script can match it and a doc can list it. The message beside the code is
 //! the sentence a human reads, and every one of them ends by naming the fix.
 //!
-//! There is no `anyhow` here and no `Box<dyn Error>`: the only failures this
-//! crate has are "this file is not a definition I can trust", and a caller that
-//! wants to ignore them must ignore them by name, not by unwrapping.
+//! The refusal envelope (`kind`, `code`, `message`, `Display`) lives in
+//! `h-agent-markdown::refusal`; only the closed `ErrorKind` set is this crate's.
 
 use std::fmt;
+
+use h_agent_markdown::refusal::ErrorCode;
 
 /// What kind of refusal this is. The variants are a closed set: a roster file
 /// either parses and validates, or it is refused for one of these reasons.
@@ -54,6 +55,12 @@ impl ErrorKind {
     }
 }
 
+impl ErrorCode for ErrorKind {
+    fn as_str(self) -> &'static str {
+        ErrorKind::as_str(self)
+    }
+}
+
 impl fmt::Display for ErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -64,47 +71,7 @@ impl fmt::Display for ErrorKind {
 ///
 /// The message always names the path (when there is one) and the fix, because
 /// this string is what `h-agent doctor` prints and a roster is edited by hand.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Error {
-    kind: ErrorKind,
-    message: String,
-}
-
-impl Error {
-    /// Build a refusal from a kind and a ready-to-print sentence.
-    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Error {
-            kind,
-            message: message.into(),
-        }
-    }
-
-    /// The refusal kind, for callers that want to match on the enum.
-    pub fn kind(&self) -> ErrorKind {
-        self.kind
-    }
-
-    /// The stable code of [`Error::kind`], for callers that want the string the
-    /// CLI prints. Same value as `error.kind().as_str()`.
-    pub fn code(&self) -> &'static str {
-        self.kind.as_str()
-    }
-
-    /// The human sentence, path and fix included.
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-}
-
-impl fmt::Display for Error {
-    /// `code: message`, so a bare `eprintln!("{err}")` is already greppable by
-    /// code and still readable as a sentence.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.kind.as_str(), self.message)
-    }
-}
-
-impl std::error::Error for Error {}
+pub type Error = h_agent_markdown::refusal::Refusal<ErrorKind>;
 
 /// Convenience alias for the crate's fallible operations.
 pub type Result<T> = std::result::Result<T, Error>;

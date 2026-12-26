@@ -3,7 +3,7 @@ dir: crates/workbench
 layer: L1
 role: 把 Markdown 写的工作台能力包读成可校验的声明
 public: [Error, ErrorKind, Result, Workbench, Set, CatalogEntry, Dock, Tab, PresetPlugin, scan, builtin, prompt_for, missing_tools, effective_tools, effective_tools_with_external, valid_slug, ERROR_CODES, DOCKS, TABS, KEYS, PACK_FILE]
-may_import: []
+may_import: [h-agent-markdown]
 must_not: [h-agent-core, h-agent-config, h-agent-session, h-agent-tool, serde, tokio]
 gate: cargo test -p h-agent-workbench --offline
 ---
@@ -52,8 +52,7 @@ gate: cargo test -p h-agent-workbench --offline
 
 ## 依赖与边界
 
-零依赖，L1。它不知道会话是什么、注册表是什么、HTTP 是什么。过滤真实注册表、
-拼装最终系统提示词，属于拥有那些东西的调用方（`crates/cli` 的 wiring）。
+只用标准库和 L0 共享助手 `h-agent-markdown`（路径/引号/受限读取/拒绝壳），L1。它不知道会话是什么、注册表是什么、HTTP 是什么。过滤真实注册表、拼装最终系统提示词，属于拥有那些东西的调用方（`crates/cli` 的 wiring）。
 
 不引入 serde：`CatalogEntry` 是纯 String/Vec 的接缝，wire 形状由 L3 拥有。
 

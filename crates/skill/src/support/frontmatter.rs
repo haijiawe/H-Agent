@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::util::quote;
+use h_agent_markdown::frontmatter::unquote;
 
 /// The result of parsing one `SKILL.md` byte buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -146,6 +147,8 @@ fn is_block_scalar(value: &str) -> bool {
     value.starts_with('|') || value.starts_with('>')
 }
 
+/// A frontmatter key starts with a letter or `_`; dots are allowed.
+/// A frontmatter key starts with a letter or `_`; dots are allowed.
 fn valid_key(key: &str) -> bool {
     let mut chars = key.chars();
     let Some(first) = chars.next() else {
@@ -155,19 +158,6 @@ fn valid_key(key: &str) -> bool {
         return false;
     }
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.')
-}
-
-/// Remove one matching layer of ASCII quotes; no escapes are interpreted.
-fn unquote(value: &str) -> String {
-    if value.len() >= 2 {
-        let bytes = value.as_bytes();
-        if (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'')
-            || (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
-        {
-            return value[1..value.len() - 1].to_string();
-        }
-    }
-    value.to_string()
 }
 
 #[cfg(test)]

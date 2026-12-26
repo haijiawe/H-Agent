@@ -5,7 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ApprovalRequest, Call, Decision, Policy};
+use crate::{glob, ApprovalRequest, Call, Decision, Policy};
 
 pub const ACTION_ALLOW: &str = "allow";
 pub const ACTION_ASK: &str = "ask";
@@ -607,7 +607,7 @@ impl CallPath {
 
     fn matches(&self, pattern: &str) -> bool {
         let candidate = self.resolved.as_deref().unwrap_or(self.path.as_str());
-        match_path_glob(pattern, candidate)
+        glob::path_matches(pattern, candidate, false)
     }
 }
 
@@ -799,135 +799,10 @@ fn normalize_rule_path(path: &str) -> std::result::Result<String, String> {
         if segment.matches('[').count() != segment.matches(']').count() {
             return Err("unbalanced \"[\" in glob".into());
         }
-        validate_glob_segment(segment)
+        glob::validate_segment(segment)
             .map_err(|err| format!("invalid glob segment {segment:?}: {err}"))?;
     }
     Ok(clean)
-}
-
-fn validate_glob_segment(pattern: &str) -> std::result::Result<(), String> {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut index = 0;
-    while index < chars.len() {
-        match chars[index] {
-            '\\' => {
-                index += 1;
-                if index >= chars.len() {
-                    return Err("trailing backslash".into());
-                }
-                index += 1;
-            }
-            '[' => match parse_class(&chars, index, '\0') {
-                Ok((_, next)) => index = next,
-                Err(err) => return Err(err),
-            },
-            _ => index += 1,
-        }
-    }
-    Ok(())
-}
-
-fn parse_class(
-    chars: &[char],
-    start: usize,
-    probe: char,
-) -> std::result::Result<(bool, usize), String> {
-    let mut index = start + 1;
-    let mut negate = false;
-    if chars.get(index) == Some(&'^') {
-        negate = true;
-        index += 1;
-    }
-    let mut matched = false;
-    let mut first = true;
-    while index < chars.len() {
-        if chars[index] == ']' && !first {
-            return Ok((matched != negate, index + 1));
-        }
-        let mut low = chars[index];
-        if low == '\\' {
-            index += 1;
-            if index >= chars.len() {
-                return Err("trailing backslash in bracket class".into());
-            }
-            low = chars[index];
-        }
-        index += 1;
-        if index + 1 < chars.len() && chars[index] == '-' && chars[index + 1] != ']' {
-            index += 1;
-            let mut high = chars[index];
-            if high == '\\' {
-                index += 1;
-                if index >= chars.len() {
-                    return Err("trailing backslash in bracket class".into());
-                }
-                high = chars[index];
-            }
-            index += 1;
-            if low > high {
-                return Err(format!("invalid range {low:?}-{high:?}"));
-            }
-            if low <= probe && probe <= high {
-                matched = true;
-            }
-        } else if low == probe {
-            matched = true;
-        }
-        first = false;
-    }
-    Err("unclosed bracket class".into())
-}
-
-fn match_path_glob(pattern: &str, name: &str) -> bool {
-    match_segments(
-        &pattern.split('/').collect::<Vec<_>>(),
-        &name.split('/').collect::<Vec<_>>(),
-    )
-}
-
-fn match_segments(pattern: &[&str], name: &[&str]) -> bool {
-    if pattern.is_empty() {
-        return name.is_empty();
-    }
-    if pattern[0] == PATH_ANY {
-        return (0..=name.len()).any(|index| match_segments(&pattern[1..], &name[index..]));
-    }
-    if name.is_empty() {
-        return false;
-    }
-    match_segment(pattern[0], name[0]) && match_segments(&pattern[1..], &name[1..])
-}
-
-fn match_segment(pattern: &str, name: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let name: Vec<char> = name.chars().collect();
-    match_chars(&pattern, &name)
-}
-
-fn match_chars(pattern: &[char], name: &[char]) -> bool {
-    if pattern.is_empty() {
-        return name.is_empty();
-    }
-    match pattern[0] {
-        '*' => (0..=name.len()).any(|index| match_chars(&pattern[1..], &name[index..])),
-        '?' => !name.is_empty() && match_chars(&pattern[1..], &name[1..]),
-        '[' => {
-            if name.is_empty() {
-                return false;
-            }
-            match parse_class(pattern, 0, name[0]) {
-                Ok((matched, next)) => matched && match_chars(&pattern[next..], &name[1..]),
-                Err(_) => false,
-            }
-        }
-        '\\' => {
-            pattern.len() >= 2
-                && !name.is_empty()
-                && pattern[1] == name[0]
-                && match_chars(&pattern[2..], &name[1..])
-        }
-        literal => !name.is_empty() && literal == name[0] && match_chars(&pattern[1..], &name[1..]),
-    }
 }
 
 impl fmt::Display for Rules {

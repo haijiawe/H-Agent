@@ -79,7 +79,7 @@
 
 ### 3.1 依赖什么
 
-`h-agent-kernel` 是唯一必须依赖的箱子：它只做 `pub use`，把 `Agent`、`Store`、`Runtime`、`Host`、`Tool`、`Provider`、`Hooks`、`Approver` 等宿主需要的类型从二十七个 crate 里重新导出。门面里的名字是稳定性承诺，minor 版本内不改含义。
+`h-agent-kernel` 是唯一必须依赖的箱子：它只做 `pub use`，把 `Agent`、`Store`、`Runtime`、`Host`、`Tool`、`Provider`、`Hooks`、`Approver` 等宿主需要的类型从二十八个 crate 里重新导出。门面里的名字是稳定性承诺，minor 版本内不改含义。
 
 ```toml
 [dependencies]

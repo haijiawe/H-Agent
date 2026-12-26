@@ -1,4 +1,4 @@
-# The workspace is one repository with twenty-seven product crates, one per layer boundary.
+# The workspace is one repository with twenty-eight product crates, one per layer boundary.
 #
 # Why so many and not one: a crate is the only dependency edge Cargo enforces at
 # compile time. The layer map in architecture.yaml is a human promise; a crate

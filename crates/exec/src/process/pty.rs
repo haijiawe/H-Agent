@@ -52,18 +52,23 @@ pub struct PtyStatus {
     pub exit_code: Option<i32>,
 }
 
+#[cfg(unix)]
+use pty_unix as platform;
 /// A terminal session.
 #[cfg(windows)]
+use pty_windows as platform;
+
+#[cfg(any(windows, unix))]
 pub struct PtySession {
-    inner: pty_windows::PtySession,
+    inner: platform::PtySession,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 impl PtySession {
-    /// Start a process attached to a fresh pseudoconsole.
+    /// Start a process attached to a fresh pseudoterminal.
     pub fn start(options: PtyOptions) -> CoreResult<Self> {
         Ok(Self {
-            inner: pty_windows::PtySession::start(options)?,
+            inner: platform::PtySession::start(options)?,
         })
     }
 
@@ -105,57 +110,27 @@ impl PtySession {
     /// standard input. Windows has no portable read-blocking probe (DSH reports
     /// false here too), so callers fall back to output silence.
     pub fn input_waiting(&mut self) -> bool {
-        false
-    }
-}
-
-#[cfg(unix)]
-pub struct PtySession {
-    inner: pty_unix::PtySession,
-}
-
-#[cfg(unix)]
-impl PtySession {
-    /// Start a process attached to a fresh POSIX pseudoterminal.
-    pub fn start(options: PtyOptions) -> CoreResult<Self> {
-        Ok(Self {
-            inner: pty_unix::PtySession::start(options)?,
-        })
-    }
-
-    pub fn write(&mut self, bytes: &[u8]) -> CoreResult<()> {
-        self.inner.write(bytes)
-    }
-
-    pub fn resize(&mut self, cols: u16, rows: u16) -> CoreResult<()> {
-        self.inner.resize(cols, rows)
-    }
-
-    pub fn kill(&mut self) -> CoreResult<()> {
-        self.inner.kill()
-    }
-
-    pub fn status(&mut self) -> PtyStatus {
-        self.inner.status()
-    }
-
-    pub fn pid(&self) -> u32 {
-        self.inner.pid()
-    }
-
-    pub fn reader(&mut self) -> Option<std::thread::JoinHandle<()>> {
-        self.inner.take_reader()
-    }
-
-    pub fn poll_interval() -> Duration {
-        Duration::from_millis(50)
-    }
-
-    /// Whether the foreground process group appears to be blocked reading
-    /// standard input (Linux `/proc/<pid>/syscall`; false on other Unixes).
-    pub fn input_waiting(&mut self) -> bool {
         self.inner.input_waiting()
     }
+}
+
+#[cfg(any(windows, unix))]
+fn validate_size(cols: u16, rows: u16) -> CoreResult<()> {
+    if !(1..=i16::MAX as u16).contains(&cols) || !(1..=i16::MAX as u16).contains(&rows) {
+        return Err(h_agent_core::Error::new(
+            h_agent_core::ErrorKind::Invalid,
+            "exec: pty cols and rows must be between 1 and 32767",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, unix))]
+fn exited_error(pid: u32) -> h_agent_core::Error {
+    h_agent_core::Error::new(
+        h_agent_core::ErrorKind::Conflict,
+        format!("exec: pty {pid} already exited"),
+    )
 }
 
 #[cfg(not(any(windows, unix)))]
