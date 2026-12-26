@@ -2,7 +2,7 @@
 dir: crates/session
 layer: L2
 role: session log store, projection, compaction, decision watching, and fork
-public: [Store, StoreLock, Tail, visit_values, read_values_after, read_values_before, Options, Projection, Snapshot, SessionMeta, SessionLease, DecisionWatcher, Decision, ForkOptions, ForkResult, fork, CompactPlan, Summarizer, TruncatingSummarizer, plan_compaction, compact, compact_log, last_compacted_span, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES]
+public: [Store, StoreLock, Tail, visit_values, read_values_after, read_values_before, Options, Projection, Snapshot, SessionMeta, SessionLease, DecisionWatcher, Decision, ForkOptions, ForkResult, fork, CompactPlan, Summarizer, TruncatingSummarizer, plan_compaction, compact, compact_log, last_compacted_span, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES, TurnTrace, TraceStage, TraceGap, StageCost, AttemptSummary]
 may_import: [h-agent-core, h-agent-config]
 must_not: [h-agent-llm, h-agent-tool, h-agent-protocol, h-agent-server, h-agent-cli]
 gate: make arch
@@ -56,6 +56,7 @@ gate: make arch
   `Invalid`。`Snapshot` 可直接序列化为契约 JSON。`SessionMeta` 是 `Projection` 与
   运行时读模型共用的会话级元数据折叠（标题、模型、工作台、审批、沙箱、计划模式、
   工作区、结束状态、重复序号）；`resolve_title`/`title_from_text` 统一标题优先级与裁剪。
+- - `TurnTrace::from_events(events, turn)`：单轮诊断时间线。按阶段给出已知耗时：`Queue`（inbox 插入到 `turn/start`）、`Model`（`llm/call` 到 `assistant/message`）、`Tool`（`tool/call` 到 `tool/result`，扣除与之重叠的审批等待）、`Approval`（请求到决定）、`Reclaim`（`turn/end reason=interrupted` 距该轮最后一条活动）、`Retry`（失败 `assistant/attempt` 的 `durationMs` 之和，作为模型等待内的重试成本单独展示）；`primary_wait` 取已知耗时最大的阶段。缺失半边事件、没有轮次边界或没有耗时字段时对应值为 `None` 并在 `gaps` 列出 `TraceGap`，不猜 0；报告只含阶段、毫秒、计数和 token 合计，不含消息正文、工具参数/输出或错误文本。类型：`TurnTrace`、`TraceStage`、`TraceGap`、`StageCost`、`AttemptSummary`。
 - `DecisionWatcher`：`new(path)`, `poll(call_id) -> Result<Option<String>>`,
   `poll_full(call_id) -> Result<Option<Decision>>`,
   `poll_approval(approval_id) -> Result<Option<Decision>>`, `close()`。
