@@ -24,7 +24,7 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["recall", "remember", "forget"]},
+            "action": {"type": "string", "enum": ["recall", "remember", "forget", "history"]},
             "scope": {"type": "string", "enum": ["project", "global"]},
             "text": {"type": "string"},
             "id": {"type": "string"},
@@ -142,14 +142,17 @@ impl Tool for MemoryTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: NAME.to_string(),
-            description: "Read or update the cross-session notebook. `recall` lists live entries, \
-                          optionally ranked by a `query`; `remember` appends one, returns the \
-                          existing entry when the same fact is already stored in that scope and \
-                          workspace, or replaces a near-duplicate when the new text is more \
-                          specific or changes one value (the new entry carries `supersedes`); \
-                          `forget` removes one by id. Project scope needs the session workspace; \
-                          global scope is shared by every project. Store durable preferences and \
-                          constraints, never secrets or tokens."
+            description: "Read or update the cross-session notebook. `recall` lists current entries, \
+                          optionally ranked by a `query` (corrected and forgotten facts are excluded); \
+                          `history` shows current plus historical corrected/forgotten entries with their \
+                          scope, source session, confidence and correction link for one scope/workspace; \
+                          `remember` appends one, returns the existing entry when the same fact is \
+                          already stored in that scope and workspace, or replaces a near-duplicate when \
+                          the new text is more specific or changes one value (the new entry carries \
+                          `supersedes` and the old fact immediately stops being current); `forget` \
+                          removes one by id. Project scope needs the session workspace and never leaks \
+                          into another workspace; global scope is shared by every project. Store durable \
+                          preferences and constraints, never secrets or tokens."
                 .to_string(),
             schema: schema(),
         }
@@ -170,6 +173,17 @@ impl Tool for MemoryTool {
         let outcome: std::result::Result<(String, Meta), h_agent_server::memory_route::Problem> =
             match action {
                 "recall" => return self.recall(args, scope, workspace),
+                "history" => h_agent_server::memory_route::review(&self.data_dir, scope, workspace)
+                    .and_then(|review| {
+                        let mut meta = Meta::new();
+                        meta.insert("currentCount".into(), json!(review.current.len()));
+                        meta.insert("historyCount".into(), json!(review.history.len()));
+                        serde_json::to_string(&review)
+                            .map(|text| (text, meta))
+                            .map_err(|error| {
+                                h_agent_server::memory_route::Problem::Encode(error.to_string())
+                            })
+                    }),
                 "remember" => {
                     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
                     h_agent_server::memory_route::remember_with_provenance(
@@ -206,7 +220,9 @@ impl Tool for MemoryTool {
                 other => {
                     return Result::error(
                         "bad_args",
-                        format!("unknown memory action {other:?}; use recall, remember or forget"),
+                        format!(
+                        "unknown memory action {other:?}; use recall, history, remember or forget"
+                    ),
                     )
                 }
             };
@@ -422,6 +438,73 @@ mod tests {
         ));
         assert!(result.is_error);
         assert_eq!(result.code, "memory_corrupt");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrected_facts_are_not_recalled_as_current_but_history_explains_the_change() {
+        let dir = scratch("corrected");
+        let workspace_a = dir.join("project-a");
+        let workspace_b = dir.join("project-b");
+        fs::create_dir_all(&workspace_a).expect("workspace a");
+        fs::create_dir_all(&workspace_b).expect("workspace b");
+        let tool = MemoryTool::new(dir.clone()).with_source_session("sess-1");
+        for text in ["测试日志写到 E:\\old-logs", "测试日志写到 E:\\new-logs"] {
+            let result = tool.call(Call::new(
+                "c1",
+                NAME,
+                json!({"action": "remember", "scope": "project", "text": text}),
+                workspace_a.to_string_lossy().to_string(),
+            ));
+            assert!(!result.is_error, "{}", result.output);
+        }
+
+        let recalled = tool.call(Call::new(
+            "c2",
+            NAME,
+            json!({"action": "recall", "scope": "project"}),
+            workspace_a.to_string_lossy().to_string(),
+        ));
+        assert!(!recalled.is_error, "{}", recalled.output);
+        assert!(recalled.output.contains("new-logs"), "{}", recalled.output);
+        assert!(!recalled.output.contains("old-logs"), "{}", recalled.output);
+
+        let history = tool.call(Call::new(
+            "c3",
+            NAME,
+            json!({"action": "history", "scope": "project"}),
+            workspace_a.to_string_lossy().to_string(),
+        ));
+        assert!(!history.is_error, "{}", history.output);
+        assert_eq!(history.meta["currentCount"], 1);
+        assert_eq!(history.meta["historyCount"], 1);
+        let view: Value = serde_json::from_str(&history.output).expect("review");
+        assert_eq!(
+            view["current"][0]["entry"]["text"],
+            "测试日志写到 E:\\new-logs"
+        );
+        assert_eq!(view["current"][0]["entry"]["sourceSession"], "sess-1");
+        assert_eq!(view["history"][0]["state"], "corrected");
+        assert_eq!(
+            view["history"][0]["entry"]["text"],
+            "测试日志写到 E:\\old-logs"
+        );
+        assert_eq!(
+            view["history"][0]["supersededBy"],
+            view["current"][0]["entry"]["id"]
+        );
+
+        let other = tool.call(Call::new(
+            "c4",
+            NAME,
+            json!({"action": "history", "scope": "project"}),
+            workspace_b.to_string_lossy().to_string(),
+        ));
+        assert!(!other.is_error, "{}", other.output);
+        assert_eq!(other.meta["currentCount"], 0);
+        assert_eq!(other.meta["historyCount"], 0);
+        assert!(!other.output.contains("new-logs"), "{}", other.output);
+        assert!(!other.output.contains("old-logs"), "{}", other.output);
         let _ = fs::remove_dir_all(&dir);
     }
 

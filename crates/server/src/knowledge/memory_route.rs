@@ -115,6 +115,141 @@ fn lock_for_write(data_dir: &Path) -> Result<WriteLock, Problem> {
     Ok(WriteLock(file))
 }
 
+/// One entry's place in the review view: current, replaced by a correction, or
+/// explicitly forgotten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryRecordState {
+    Current,
+    Corrected,
+    Forgotten,
+}
+
+/// A memory entry with provenance, scope and lifecycle state. History records
+/// are evidence of what was believed before; only `Current` records are live
+/// preferences/facts that recall may present as current.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRecord {
+    pub entry: MemoryEntry,
+    pub state: MemoryRecordState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgotten_at: Option<i64>,
+    pub detail: String,
+}
+
+/// Read-only provenance review for one scope/workspace. `current` is the same
+/// live set recall sees; `history` separates corrected/forgotten entries so
+/// old facts remain explainable without being recalled as current preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryReview {
+    pub scope: String,
+    pub workspace: String,
+    pub current: Vec<MemoryRecord>,
+    pub history: Vec<MemoryRecord>,
+    pub path: String,
+}
+
+/// Fold the log into current, corrected and forgotten records for one
+/// scope/workspace. Scope filtering is identical to [`report`], so another
+/// workspace never inherits either current entries or their history.
+pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryReview, Problem> {
+    use std::collections::{HashMap, HashSet};
+
+    let scope = check_scope(scope)?;
+    let wanted = workspace_key(workspace);
+    let file = path(data_dir);
+    let (rows, _) = read_rows(&file)?;
+    let live = fold(rows.clone());
+    let live_ids: HashSet<&str> = live.iter().map(|row| row.id.as_str()).collect();
+
+    let mut successors: HashMap<&str, &Row> = HashMap::new();
+    let mut forgotten: HashMap<&str, i64> = HashMap::new();
+    for row in &rows {
+        if let Some(old_id) = row.supersedes.as_deref() {
+            successors
+                .entry(old_id)
+                .and_modify(|current| {
+                    if row.seq < current.seq {
+                        *current = row;
+                    }
+                })
+                .or_insert(row);
+        }
+        if let Some(target) = row.forget.as_deref() {
+            forgotten.entry(target).or_insert(row.ts);
+        }
+    }
+
+    let mut current = Vec::new();
+    let mut history = Vec::new();
+    for row in &rows {
+        if row.forget.is_some() || row.text.is_none() {
+            continue;
+        }
+        if row.scope != scope {
+            continue;
+        }
+        if scope == memory_scope::PROJECT && workspace_key(&row.workspace) != wanted {
+            continue;
+        }
+        let entry = entry_from_row(row);
+        let record = if let Some(next) = successors.get(row.id.as_str()) {
+            MemoryRecord {
+                entry,
+                state: MemoryRecordState::Corrected,
+                superseded_by: Some(next.id.clone()),
+                forgotten_at: None,
+                detail: format!(
+                    "historical evidence corrected by {} (seq {})",
+                    next.id, next.seq
+                ),
+            }
+        } else if live_ids.contains(row.id.as_str()) {
+            MemoryRecord {
+                entry,
+                state: MemoryRecordState::Current,
+                superseded_by: None,
+                forgotten_at: None,
+                detail: format!("current {} memory", scope),
+            }
+        } else {
+            let at = forgotten.get(row.id.as_str()).copied();
+            MemoryRecord {
+                entry,
+                state: MemoryRecordState::Forgotten,
+                superseded_by: None,
+                forgotten_at: at,
+                detail: match at {
+                    Some(ts) => format!("historical evidence forgotten at {ts}"),
+                    None => "historical evidence not in the current set".to_string(),
+                },
+            }
+        };
+        if record.state == MemoryRecordState::Current {
+            current.push(record);
+        } else {
+            history.push(record);
+        }
+    }
+    current.sort_by_key(|record| record.entry.seq);
+    history.sort_by_key(|record| record.entry.seq);
+    Ok(MemoryReview {
+        scope: scope.to_string(),
+        workspace: if scope == memory_scope::GLOBAL {
+            String::new()
+        } else {
+            wanted
+        },
+        current,
+        history,
+        path: file.display().to_string(),
+    })
+}
+
 /// 折出活着且匹配 `scope`/`workspace` 的条目。
 ///
 /// 文件不存在是**事实**（还什么都没存过），返回空列表；其余任何失败都是 `Problem`。
@@ -815,13 +950,28 @@ fn read_rows(file: &Path) -> Result<(Vec<Row>, u64), Problem> {
 }
 
 /// 折叠：按顺序应用每一行。entry 覆盖同 id 的旧值（last write wins，§3），
-/// forget 把目标 id 拿走。顺序由 seq 决定，跟 ts 无关 —— 时钟会倒退。
+/// forget 把目标 id 拿走，新条目的 `supersedes` 也立刻撤下被替换的旧条目——
+/// 即使写新行之后、写 forget 行之前崩溃，旧事实也不会继续被召回为当前事实。
+/// 顺序由 seq 决定，跟 ts 无关 —— 时钟会倒退。
 fn fold(rows: Vec<Row>) -> Vec<Row> {
+    use std::collections::HashSet;
+
     let mut live: Vec<Row> = Vec::new();
+    let mut superseded: HashSet<String> = HashSet::new();
     for row in rows {
         match row.forget.as_deref() {
-            Some(target) => live.retain(|old| old.id != target),
+            Some(target) => {
+                superseded.insert(target.to_string());
+                live.retain(|old| old.id != target);
+            }
             None => {
+                if let Some(target) = row.supersedes.clone() {
+                    superseded.insert(target.clone());
+                    live.retain(|old| old.id != target);
+                }
+                if superseded.contains(&row.id) {
+                    continue;
+                }
                 if let Some(slot) = live.iter_mut().find(|old| old.id == row.id) {
                     *slot = row;
                 } else {
@@ -1286,6 +1436,208 @@ mod tests {
         let listed = report(&dir, memory_scope::GLOBAL, "").expect("report");
         assert_eq!(listed.entries.len(), 1);
         assert_eq!(listed.entries[0].text, "build uses GNU");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_separates_current_preferences_from_corrected_and_forgotten_history() {
+        let dir = scratch("review");
+        let workspace_a = "/tmp/project-a";
+        let workspace_b = "/tmp/project-b";
+        let old = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            workspace_a,
+            "测试日志写到 E:\\old-logs",
+            10,
+            &Provenance {
+                source_session: Some("sess-a1".into()),
+                confidence: Some(70),
+            },
+        )
+        .expect("old");
+        let kept = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            workspace_a,
+            "部署在周五禁止。",
+            11,
+            &Provenance {
+                source_session: Some("sess-a2".into()),
+                confidence: Some(90),
+            },
+        )
+        .expect("kept");
+        let corrected = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            workspace_a,
+            "测试日志写到 E:\\new-logs",
+            12,
+            &Provenance {
+                source_session: Some("sess-a3".into()),
+                confidence: Some(95),
+            },
+        )
+        .expect("corrected");
+        let forgotten = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            workspace_a,
+            "旧的临时约定",
+            13,
+            &Provenance::default(),
+        )
+        .expect("temporary");
+        forget(&dir, &forgotten.id, 14).expect("forget");
+        let other = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            workspace_b,
+            "测试日志写到 E:\\b-only",
+            15,
+            &Provenance::default(),
+        )
+        .expect("other workspace");
+
+        let review_a = review(&dir, memory_scope::PROJECT, workspace_a).expect("review a");
+        assert_eq!(review_a.scope, "project");
+        assert_eq!(review_a.workspace, workspace_key(workspace_a));
+        assert_eq!(review_a.current.len(), 2);
+        assert_eq!(
+            review_a
+                .current
+                .iter()
+                .map(|record| record.entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![kept.id.as_str(), corrected.id.as_str()]
+        );
+        assert!(review_a
+            .current
+            .iter()
+            .all(|record| record.state == MemoryRecordState::Current));
+        let new_record = review_a
+            .current
+            .iter()
+            .find(|record| record.entry.id == corrected.id)
+            .expect("corrected current");
+        assert_eq!(new_record.entry.source_session.as_deref(), Some("sess-a3"));
+        assert_eq!(new_record.entry.confidence, Some(95));
+
+        assert_eq!(review_a.history.len(), 2);
+        let old_record = review_a
+            .history
+            .iter()
+            .find(|record| record.entry.id == old.id)
+            .expect("old record");
+        assert_eq!(old_record.state, MemoryRecordState::Corrected);
+        assert_eq!(
+            old_record.superseded_by.as_deref(),
+            Some(corrected.id.as_str())
+        );
+        assert!(old_record.detail.contains("historical evidence"));
+        assert_eq!(old_record.entry.source_session.as_deref(), Some("sess-a1"));
+
+        let gone = review_a
+            .history
+            .iter()
+            .find(|record| record.entry.id == forgotten.id)
+            .expect("forgotten record");
+        assert_eq!(gone.state, MemoryRecordState::Forgotten);
+        assert_eq!(gone.forgotten_at, Some(14));
+        assert!(gone.detail.contains("forgotten"));
+
+        // Current recall must not present the old corrected fact as current.
+        let current = report(&dir, memory_scope::PROJECT, workspace_a).expect("report a");
+        assert_eq!(
+            current
+                .entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![kept.id.as_str(), corrected.id.as_str()]
+        );
+        assert!(current
+            .entries
+            .iter()
+            .all(|entry| !entry.text.contains("old-logs")));
+
+        // Another workspace neither inherits current entries nor their history.
+        let review_b = review(&dir, memory_scope::PROJECT, workspace_b).expect("review b");
+        assert_eq!(review_b.current.len(), 1);
+        assert_eq!(review_b.current[0].entry.id, other.id);
+        assert!(review_b.history.is_empty());
+        assert_eq!(
+            review_b
+                .current
+                .iter()
+                .chain(review_b.history.iter())
+                .filter(|record| record.entry.workspace == workspace_key(workspace_a))
+                .count(),
+            0
+        );
+        let empty = review(&dir, memory_scope::PROJECT, "/tmp/project-c").expect("review c");
+        assert!(empty.current.is_empty());
+        assert!(empty.history.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_superseding_entry_hides_the_old_fact_even_if_the_forget_row_is_missing() {
+        let dir = scratch("fold-supersedes");
+        let old_id = new_id().expect("id");
+        let new_id_value = new_id().expect("id");
+        append_row(
+            &path(&dir),
+            &Row {
+                v: VERSION,
+                seq: 1,
+                id: old_id.clone(),
+                ts: 1,
+                scope: memory_scope::GLOBAL.into(),
+                workspace: String::new(),
+                text: Some("build uses MSVC".into()),
+                supersedes: None,
+                source_session: None,
+                confidence: None,
+                forget: None,
+            },
+        )
+        .expect("old row");
+        // Simulate a crash after writing the correction but before the forget row.
+        append_row(
+            &path(&dir),
+            &Row {
+                v: VERSION,
+                seq: 2,
+                id: new_id_value.clone(),
+                ts: 2,
+                scope: memory_scope::GLOBAL.into(),
+                workspace: String::new(),
+                text: Some("build uses GNU".into()),
+                supersedes: Some(old_id.clone()),
+                source_session: Some("sess-correction".into()),
+                confidence: Some(100),
+                forget: None,
+            },
+        )
+        .expect("new row");
+
+        let listed = report(&dir, memory_scope::GLOBAL, "").expect("report");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].id, new_id_value);
+        assert_eq!(listed.entries[0].text, "build uses GNU");
+
+        let reviewed = review(&dir, memory_scope::GLOBAL, "").expect("review");
+        assert_eq!(reviewed.current.len(), 1);
+        assert_eq!(reviewed.current[0].entry.id, new_id_value);
+        assert_eq!(reviewed.history.len(), 1);
+        assert_eq!(reviewed.history[0].entry.id, old_id);
+        assert_eq!(
+            reviewed.history[0].superseded_by.as_deref(),
+            Some(new_id_value.as_str())
+        );
+        assert_eq!(reviewed.history[0].state, MemoryRecordState::Corrected);
         let _ = fs::remove_dir_all(&dir);
     }
 
