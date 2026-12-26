@@ -193,6 +193,7 @@ impl Admin for FakeAdmin {
             mcp_servers: Vec::new(),
             warnings: Vec::new(),
             skipped: Vec::new(),
+            compatibility: None,
         })
     }
 
@@ -209,6 +210,7 @@ impl Admin for FakeAdmin {
                     description: "forecast".into(),
                     partial: false,
                     warnings: Vec::new(),
+                    compatibility: None,
                 })
             }
             "files" => Err(Problem::Invalid(

@@ -67,6 +67,7 @@ pub(super) fn import_plugin_from(
         .unwrap_or_default();
 
     let report = ImportReport {
+        compatibility: plan.compatibility(),
         source: plan.kind.id().to_string(),
         name: plan.name.clone(),
         version: plan.version.clone(),

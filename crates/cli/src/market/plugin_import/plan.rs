@@ -29,13 +29,18 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
             ));
         }
         // Native plugins bring their own runtime and need no adapter.
-        return Ok(Plan::empty(
+        let mut plan = Plan::empty(
             SourceKind::Native,
             manifest.name.clone(),
             manifest.version.clone(),
             manifest.description.clone(),
             manifest.homepage.clone(),
-        ));
+        );
+        plan.version_source = "manifest:plugin.json".to_string();
+        plan.push_detection("layout:h-agent");
+        plan.push_detection("manifest:plugin.json");
+        plan.push_detection("native:v1 runtime manifest");
+        return Ok(plan);
     }
 
     let gemini = read_json_file(&source.join("gemini-extension.json"))?;
@@ -227,7 +232,10 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
         .to_string();
 
     let installed_root = options.plugin_root.join(&name);
+    let version_source = manifest_version_source(kind, source, manifest);
     let mut plan = Plan::empty(kind, name.clone(), version, description, homepage);
+    plan.version_source = version_source;
+    record_layout_evidence(kind, source, package_json.as_ref(), manifest, &mut plan);
 
     collect_skills(source, kind, manifest, &name, &mut plan)?;
     collect_commands(source, kind, manifest, &name, &installed_root, &mut plan)?;
@@ -339,7 +347,93 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
             kind.id()
         ));
     }
+    plan.record_surface_evidence();
     Ok(plan)
+}
+
+const EVIDENCE_FILES: &[&str] = &[
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+    ".github/plugin/plugin.json",
+    "gemini-extension.json",
+    "qwen-extension.json",
+    "kimi.plugin.json",
+    ".kimi-plugin/plugin.json",
+    "package.json",
+    "opencode.json",
+    "opencode.jsonc",
+    "META-INF/plugin.xml",
+];
+
+fn manifest_version_source(
+    kind: SourceKind,
+    source: &Path,
+    manifest: Option<&Map<String, Value>>,
+) -> String {
+    let declared = manifest
+        .and_then(|map| map.get("version"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    if !declared {
+        return "default:0.0.0 (no version declared in source manifest)".to_string();
+    }
+    let candidates: &[&str] = match kind {
+        SourceKind::Native | SourceKind::AgentPlugins => &["plugin.json"],
+        SourceKind::QwenCode => &["qwen-extension.json", "package.json"],
+        SourceKind::GeminiCli => &["gemini-extension.json", "package.json"],
+        SourceKind::KimiCode => &[
+            "kimi.plugin.json",
+            ".kimi-plugin/plugin.json",
+            "package.json",
+        ],
+        SourceKind::ClaudeCode => &[".claude-plugin/plugin.json", "package.json"],
+        SourceKind::Cursor => &[".cursor-plugin/plugin.json", "package.json"],
+        SourceKind::Dsh | SourceKind::Cline => &["package.json"],
+        SourceKind::Codex => &[".codex-plugin/plugin.json", "package.json"],
+        SourceKind::Copilot => &[".github/plugin/plugin.json", "package.json"],
+        SourceKind::OpenCode => &["package.json", "opencode.json", "opencode.jsonc"],
+        SourceKind::Vscode => &["package.json"],
+        _ => &["package.json", "plugin.json"],
+    };
+    candidates
+        .iter()
+        .find(|relative| source.join(relative).is_file())
+        .map(|relative| format!("manifest:{relative}"))
+        .unwrap_or_else(|| "manifest:inferred".to_string())
+}
+
+fn record_layout_evidence(
+    kind: SourceKind,
+    source: &Path,
+    package_json: Option<&Value>,
+    manifest: Option<&Map<String, Value>>,
+    plan: &mut Plan,
+) {
+    plan.push_detection(format!("layout:{}", kind.id()));
+    for relative in EVIDENCE_FILES {
+        if source.join(relative).is_file() {
+            plan.push_detection(format!("file:{relative}"));
+        }
+    }
+    if kind == SourceKind::Dsh {
+        if let Some(dsh) = package_json
+            .and_then(Value::as_object)
+            .and_then(|package| package.get("dsh"))
+            .and_then(Value::as_object)
+        {
+            for key in ["bundle", "server", "client"] {
+                if dsh.get(key).is_some() {
+                    plan.push_detection(format!("dsh:{key}"));
+                }
+            }
+        }
+    }
+    if manifest.and_then(|map| map.get("apps")).is_some() {
+        plan.push_detection("manifest:apps references");
+    }
 }
 
 pub(super) fn append_generated_context(plan: &mut Plan, text: &str) {

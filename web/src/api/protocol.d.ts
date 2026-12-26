@@ -160,6 +160,7 @@ export interface PluginUi {
 export interface PluginClient {
   entry: string;
   css?: string;
+  revision?: string;
 }
 
 export interface PluginInfo {

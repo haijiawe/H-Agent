@@ -170,6 +170,21 @@ pub struct ImportOptions {
     pub dry_run: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CompatibilityReport {
+    /// `native`, `declarative`, `compatible`, `subset` or `reference`.
+    pub level: String,
+    /// Concrete layout/manifest/assets the detector matched.
+    pub evidence: Vec<String>,
+    /// Capabilities intentionally not migrated or only partially supported.
+    pub gaps: Vec<String>,
+    /// Where the imported version string came from.
+    pub version_source: String,
+    /// True when some declared capability is knowingly degraded.
+    pub partial: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
@@ -187,6 +202,9 @@ pub struct ImportReport {
     pub context: Option<String>,
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
+    /// Explainable compatibility verdict: detection evidence, adaptation level,
+    /// gaps and version provenance for native, DSH, declarative and mixed packages.
+    pub compatibility: CompatibilityReport,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -396,6 +414,8 @@ struct Plan {
     skipped: Vec<String>,
     warnings: Vec<String>,
     partial: bool,
+    version_source: String,
+    detection: Vec<String>,
 }
 
 impl Plan {
@@ -429,6 +449,112 @@ impl Plan {
             skipped: Vec::new(),
             warnings: Vec::new(),
             partial: false,
+            version_source: "unknown".to_string(),
+            detection: Vec::new(),
+        }
+    }
+
+    fn push_detection(&mut self, item: impl Into<String>) {
+        let item = item.into();
+        if !item.trim().is_empty() && !self.detection.contains(&item) {
+            self.detection.push(item);
+        }
+    }
+
+    fn compatibility(&self) -> CompatibilityReport {
+        use SourceKind::*;
+        let level = if self.kind == Native {
+            "native"
+        } else if self.kind == JetBrains {
+            "reference"
+        } else if self.kind == Dsh || self.kind == Vscode || self.partial {
+            "subset"
+        } else if self.vendor_runtime.is_some() {
+            "compatible"
+        } else {
+            "declarative"
+        }
+        .to_string();
+        let mut gaps = self.warnings.clone();
+        let mut add_gap = |gap: &str| {
+            if !gaps.iter().any(|existing| existing == gap) {
+                gaps.push(gap.to_string());
+            }
+        };
+        if self.kind == Dsh {
+            if !self.dsh_runtime.is_empty() || self.dsh_client.is_some() {
+                add_gap(
+                    "DSH/Cordis runtime is a compatibility subset; unknown Cordis services degrade to inert proxies and are not fully supported",
+                );
+            }
+            let mixed = !self.skills.is_empty()
+                || !self.experts.is_empty()
+                || !self.mcp.is_empty()
+                || !self.hooks.is_empty()
+                || !self.commands.is_empty()
+                || self.context.is_some()
+                || self.dsh_client.is_some();
+            if (!self.dsh_runtime.is_empty() && mixed)
+                || (self.dsh_runtime.is_empty() && self.dsh_client.is_some() && mixed)
+            {
+                add_gap(
+                    "mixed bundle: declarative assets were imported natively, while the DSH runtime/client part remains a compatibility subset",
+                );
+            }
+            if self.dsh_client.is_some() {
+                add_gap(
+                    "DSH Web client uses the native slot adapter; unmapped slots and unknown @deepseek-ai modules degrade to inert proxies",
+                );
+            }
+        }
+        if self.kind == Vscode {
+            add_gap(
+                "VS Code extension host APIs are limited to the vscode.lm tool shim; editor, UI and webview APIs are not emulated",
+            );
+        }
+        if let Some(vendor) = &self.vendor_runtime {
+            if vendor.kind != "vscode" {
+                add_gap(
+                    "vendor runtime runs in a compatibility shim; host-only APIs outside the supported runtime subset are ignored with warnings",
+                );
+            }
+        }
+        CompatibilityReport {
+            level,
+            evidence: self.detection.clone(),
+            gaps,
+            version_source: self.version_source.clone(),
+            partial: self.partial,
+        }
+    }
+
+    fn record_surface_evidence(&mut self) {
+        if !self.skills.is_empty() {
+            self.push_detection(format!("assets:skills({})", self.skills.len()));
+        }
+        if !self.experts.is_empty() {
+            self.push_detection(format!("assets:experts({})", self.experts.len()));
+        }
+        if !self.commands.is_empty() {
+            self.push_detection(format!("assets:commands({})", self.commands.len()));
+        }
+        if !self.mcp.is_empty() {
+            self.push_detection(format!("assets:mcp({})", self.mcp.len()));
+        }
+        if !self.hooks.is_empty() {
+            self.push_detection(format!("assets:hooks({})", self.hooks.len()));
+        }
+        if self.context.is_some() {
+            self.push_detection("assets:context");
+        }
+        if !self.dsh_runtime.is_empty() {
+            self.push_detection(format!("runtime:dsh-entries({})", self.dsh_runtime.len()));
+        }
+        if self.dsh_client.is_some() {
+            self.push_detection("runtime:dsh-client");
+        }
+        if let Some(vendor) = &self.vendor_runtime {
+            self.push_detection(format!("runtime:{}", vendor.kind));
         }
     }
 }

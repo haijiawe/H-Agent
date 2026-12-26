@@ -384,6 +384,15 @@ fn import_plugin(
     if let Some(context) = &report.context {
         let _ = writeln!(stdout, "  context: {context}");
     }
+    let compatibility = &report.compatibility;
+    let _ = writeln!(
+        stdout,
+        "  compatibility: {} (version from: {})",
+        compatibility.level, compatibility.version_source
+    );
+    if !compatibility.evidence.is_empty() {
+        let _ = writeln!(stdout, "  detection: {}", compatibility.evidence.join(", "));
+    }
     for warning in &report.warnings {
         let _ = writeln!(stderr, "h-agent plugin import: warning: {warning}");
     }

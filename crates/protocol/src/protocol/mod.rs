@@ -439,6 +439,11 @@ pub struct PluginClient {
     pub entry: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub css: String,
+    /// Opaque fingerprint of every file under `client/`. A changed revision
+    /// makes the Web runtime unload the previous module/CSS generation and
+    /// import the new one through a revisioned URL.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
 }
 
 /// One entry in `GET /api/plugins`: every capability package this host can

@@ -1618,18 +1618,28 @@ optional prompt section. A mode composes plugins through `plugins:` in its
 same namespace.
 
 - `GET /api/plugins` answers `PluginCatalog`:
-  `{plugins:[{id,name,source,status,enabled,description,version,tools,permissions,ui,path}],errors?,notes?}`.
+  `{plugins:[{id,name,source,status,enabled,description,version,tools,permissions,ui,client,path}],errors?,notes?}`.
   `source` is `builtin`, `process`, `market` or `ui`. For `process`/`market`
   entries `enabled` reports membership in `config.json` `plugins.enabled`;
   built-in and UI-only entries are always `true` because they have no global
   process switch. `ui`, when present, is `{entry,title?,revision?}`: `revision`
   is an opaque fingerprint of the files under the panel directory, recomputed
-  on every catalog read so the value changes when an asset changes. Discovery
-  never starts a plugin process; an external package using a built-in id is
-  reported in `errors` and does not shadow the built-in. The catalog never
+  on every catalog read so the value changes when an asset changes. `client`,
+  when present, is `{entry,css?,revision?}` with the same opaque directory
+  fingerprint over `client/`; the Web runtime unloads the previous module and
+  stylesheet generation and imports the revisioned URLs (`?v=<revision>`) when
+  `entry`, `css` or `revision` changes. Old v1 manifests without `revision`
+  remain loadable and fall back to the plugin version. The host-side plugin
+  call cache is also revision-keyed: replacing a package in place stops the old
+  child and starts the new generation on the next `/call` or route request.
+  Discovery never starts a plugin process; an external package using a built-in
+  id is reported in `errors` and does not shadow the built-in. The catalog never
   carries prompt bodies. While a settings panel iframe is open the client polls
   the catalog at a low rate and reloads the iframe when `ui.revision` changes;
-  panel assets are served `Cache-Control: no-store` with a sandbox CSP.
+  panel assets are served `Cache-Control: no-store` with a sandbox CSP; native
+  client assets are likewise `no-store`, and relative module imports are
+  rewritten with the client directory revision so the ESM module graph advances
+  together.
 - `POST /api/plugins/reload` (same Origin guard as other POST routes) rescans
   the workbench roots, bumps the capability epoch and answers a fresh catalog
   with a `notes` entry. The next turn rebuilds its runtime host, re-discovers
@@ -1658,23 +1668,34 @@ same namespace.
   `h-agent plugin import` (the path may be a plugin directory, a local
   `.tar` / `.tar.gz` / `.tgz` archive, or a remote npm/git/tarball URL spec;
   remote specs are fetched and verified during import) and answers `PluginImportReply`
-  (`{name,version,description,pluginDir,dryRun,partial,skills,experts,mcpServers,warnings,skipped}`).
+  (`{name,version,description,pluginDir,dryRun,partial,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  `compatibility` is `{level,evidence,gaps,versionSource,partial}`: `level` is
+  `native`, `declarative`, `compatible`, `subset` or `reference`; `evidence`
+  lists the matched layout/manifest/runtime markers; `gaps` lists capabilities
+  not migrated or only partially supported (for example a DSH/Cordis runtime
+  subset where unknown services degrade to inert proxies, or a mixed bundle
+  whose declarative part is native while its runtime part stays a subset); and
+  `versionSource` names the manifest that supplied the version (or the default
+  when none was declared).
   `dryRun: true` writes nothing and is used to inspect a package before
-  installing it; a real import rescans the pack set and bumps the capability
-  epoch. Importing over an existing package without `force` answers `409`; an
-  empty path answers `422`.
+  installing it; a real import rescans the pack set, drops a cached host for the
+  same name and bumps the capability epoch. Importing over an existing package
+  without `force` answers `409`; an empty path answers `422`.
 - `POST /api/plugins/{name}/update` (same Origin guard) re-imports an imported
   `process` package with `force: true` from the source directory, archive, or remote spec recorded
-  in its `.h-agent-import.json`, rescans packs, bumps the capability epoch and
-  answers `PluginUpdateReply` (`{name,version,description,partial,warnings}`).
+  in its `.h-agent-import.json`, drops the cached host, rescans packs, bumps the
+  capability epoch and answers `PluginUpdateReply`
+  (`{name,version,description,partial,warnings,compatibility}`).
   Packages without an import record — hand-built packages, market bundles and
   built-ins — are refused (`422`); unknown names answer `404`.
 - `POST /api/plugins/{name}/call` (same Origin guard) runs one tool on behalf of
   that plugin's own UI panel. The body is `{tool,arguments}` and the reply is
   `{output,isError}` — the plugin's `tools/call` result. Only `process`/`market`
   plugins are callable; built-in modules, UI-only plugins (`422`) and unknown
-  names (`404`) are refused. The control layer reuses one host per plugin and
-  injects `plugin-data/<name>`; it starts the child on first use. Tool failures
+  names (`404`) are refused. The control layer reuses one host per plugin while
+  its installed directory revision is unchanged and injects `plugin-data/<name>`;
+  it starts the child on first use, and an in-place update replaces the previous
+  generation on the next call. Tool failures
   stay `isError:true`; startup or transport failures answer `500`. The settings
   panel forwards this route over a restricted `postMessage` bridge, and the
   sandboxed iframe may only call its own plugin.

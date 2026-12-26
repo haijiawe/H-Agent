@@ -135,6 +135,20 @@ pub struct PluginImportRequest {
     pub dry_run: bool,
 }
 
+/// Explainable compatibility verdict attached to plugin import/update replies.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginCompatibility {
+    /// `native`, `declarative`, `compatible`, `subset` or `reference`.
+    pub level: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    #[serde(default)]
+    pub gaps: Vec<String>,
+    pub version_source: String,
+    pub partial: bool,
+}
+
 /// What `POST /api/plugins/import` planned or installed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +169,8 @@ pub struct PluginImportReply {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub skipped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<PluginCompatibility>,
 }
 
 /// What `POST /api/plugins/{name}/update` installed from the recorded source.
@@ -167,6 +183,8 @@ pub struct PluginUpdateReply {
     pub partial: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<PluginCompatibility>,
 }
 
 /// One authenticated request under `/api/plugins/{name}/route/...`, forwarded

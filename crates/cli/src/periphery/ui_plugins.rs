@@ -135,6 +135,7 @@ pub fn handle_client_get(data_dir: &Path, parts: &[&str]) -> Response {
                 let Some(contribution) = client_for_plugin_dir(&dir, name) else {
                     continue;
                 };
+                let revision = dir_revision(&dir.join("client"));
                 plugins.push(json!({
                     "name": name,
                     "title": value.get("description").and_then(Value::as_str).unwrap_or(name),
@@ -142,6 +143,7 @@ pub fn handle_client_get(data_dir: &Path, parts: &[&str]) -> Response {
                     "version": value.get("version").and_then(Value::as_str).unwrap_or_default(),
                     "entry": contribution.entry,
                     "css": contribution.css,
+                    "revision": revision,
                     "url": format!("/api/periphery/client/{name}/{}", contribution.entry),
                 }));
             }
@@ -186,11 +188,116 @@ pub fn handle_client_get(data_dir: &Path, parts: &[&str]) -> Response {
         );
     }
     match fs::read(&resolved) {
-        Ok(bytes) => Response::bytes(200, content_type(&resolved), bytes)
-            .with_header("Cache-Control", "no-store")
-            .with_header("X-Content-Type-Options", "nosniff"),
+        Ok(bytes) => {
+            let content_type = content_type(&resolved);
+            let bytes = if content_type.starts_with("text/javascript") {
+                let revision = dir_revision(&base);
+                match String::from_utf8(bytes) {
+                    Ok(source) => rewrite_relative_imports(&source, &revision).into_bytes(),
+                    Err(error) => error.into_bytes(),
+                }
+            } else {
+                bytes
+            };
+            Response::bytes(200, content_type, bytes)
+                .with_header("Cache-Control", "no-store")
+                .with_header("X-Content-Type-Options", "nosniff")
+        }
         Err(err) => Response::error(500, "internal_error", format!("read client asset: {err}")),
     }
+}
+
+/// Put the client directory revision on relative static and dynamic module
+/// specifiers. The entry URL is revisioned by the browser runtime; rewriting
+/// its dependency graph keeps ESM's URL-keyed module cache from serving an old
+/// chunk after an in-place plugin update.
+fn rewrite_relative_imports(source: &str, revision: &str) -> String {
+    if revision.is_empty() {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len() + 64);
+    let mut chars = source.char_indices().peekable();
+    let mut last_word = String::new();
+    let mut in_word = false;
+    while let Some((_, ch)) = chars.next() {
+        // Skip comments without interpreting quoted text inside them.
+        if ch == '/' {
+            if let Some((_, next)) = chars.peek().copied() {
+                if next == '/' || next == '*' {
+                    out.push(ch);
+                    out.push(next);
+                    chars.next();
+                    let block = next == '*';
+                    let mut previous = '\0';
+                    for (_, c) in chars.by_ref() {
+                        out.push(c);
+                        if block && previous == '*' && c == '/' {
+                            break;
+                        }
+                        if !block && c == '\n' {
+                            break;
+                        }
+                        previous = c;
+                    }
+                    // Comments are trivia: keep the pending import context
+                    // (`import(/* ... */ './x')`, `from /* ... */ './x'`).
+                    in_word = false;
+                    continue;
+                }
+            }
+        }
+        if ch == '\'' || ch == '"' {
+            let quote = ch;
+            let mut literal = String::new();
+            let mut escaped = false;
+            for (_, c) in chars.by_ref() {
+                if escaped {
+                    literal.push(c);
+                    escaped = false;
+                    continue;
+                }
+                if c == '\\' {
+                    literal.push(c);
+                    escaped = true;
+                    continue;
+                }
+                if c == quote {
+                    break;
+                }
+                literal.push(c);
+            }
+            let import_context = last_word == "from" || last_word == "import";
+            let relative = literal.starts_with("./") || literal.starts_with("../");
+            out.push(quote);
+            out.push_str(&literal);
+            if import_context && relative && !literal.contains('?') && !literal.contains('#') {
+                out.push('?');
+                out.push_str("v=");
+                out.push_str(revision);
+            }
+            out.push(quote);
+            last_word.clear();
+            in_word = false;
+            continue;
+        }
+        out.push(ch);
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+            if !in_word {
+                last_word.clear();
+            }
+            last_word.push(ch);
+            in_word = true;
+        } else if ch.is_whitespace() {
+            in_word = false;
+        } else {
+            in_word = false;
+            // Keep `import` visible for the immediately following literal.
+            if !(ch == '(' && last_word == "import") {
+                last_word.clear();
+            }
+        }
+    }
+    out
 }
 
 fn valid_name(name: &str) -> bool {
@@ -699,6 +806,12 @@ mod tests {
         assert_eq!(plugins[0]["name"], "drawer");
         assert_eq!(plugins[0]["entry"], "client.js");
         assert_eq!(plugins[0]["css"], "client.css");
+        assert!(
+            plugins[0]["revision"]
+                .as_str()
+                .is_some_and(|revision| !revision.is_empty()),
+            "listed client contribution carries a revision"
+        );
 
         let entry = handle_client_get(&dir, &["drawer", "client.js"]);
         assert_eq!(entry.status, 200);
@@ -735,5 +848,29 @@ mod tests {
         // A plugin without a client contribution is not listed.
         assert_eq!(handle_client_get(&dir, &["absent", "x.js"]).status, 404);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revision_rewrites_relative_module_graph_but_not_plain_strings() {
+        let source = r#"
+import defaultExport from './default.js';
+import { one } from './one.js';
+export { two } from "../two.js";
+const lazy = () => import('./lazy.js');
+const loaded = require('./not-rewritten.js');
+const label = './not-a-module.js';
+const absolute = "https://example.com/x.js";
+// import './comment.js';
+"#;
+        let rewritten = rewrite_relative_imports(source, "rev123");
+        assert!(rewritten.contains("from './default.js?v=rev123'"));
+        assert!(rewritten.contains("from './one.js?v=rev123'"));
+        assert!(rewritten.contains("from \"../two.js?v=rev123\""));
+        assert!(rewritten.contains("import('./lazy.js?v=rev123')"));
+        assert!(rewritten.contains("require('./not-rewritten.js')"));
+        assert!(rewritten.contains("const label = './not-a-module.js'"));
+        assert!(rewritten.contains("const absolute = \"https://example.com/x.js\""));
+        assert!(rewritten.contains("// import './comment.js'"));
+        assert_eq!(rewrite_relative_imports(source, ""), source);
     }
 }

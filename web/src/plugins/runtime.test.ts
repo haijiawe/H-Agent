@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentClient } from '../api/core/client';
 import {
   PluginRuntimeStore,
+  clientAssetRevision,
+  clientAssetUrl,
   isDockTabKey,
   parsePluginDockTabKey,
   pluginDockTabKey,
@@ -138,6 +140,74 @@ describe('plugin runtime extension points', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     window.removeEventListener('h-agent:open-dock-tab', onOpen);
     window.removeEventListener('h-agent:close-dock-tab', onClose);
+  });
+
+  it('revisions native client module and stylesheet urls, with a v1 fallback', () => {
+    const current = {
+      id: 'demo',
+      version: '2.0.0',
+      client: { entry: 'client.js', css: 'client.css', revision: 'r2' },
+    };
+    expect(clientAssetRevision(current)).toBe('r2');
+    expect(clientAssetUrl('http://127.0.0.1:1', current, 'client.js')).toBe(
+      'http://127.0.0.1:1/api/periphery/client/demo/client.js?v=r2',
+    );
+    expect(clientAssetUrl('http://127.0.0.1:1', current, 'client.css')).toBe(
+      'http://127.0.0.1:1/api/periphery/client/demo/client.css?v=r2',
+    );
+    // Old v1 manifests have no client revision and still load through version fallback.
+    const legacy = { id: 'legacy', version: '1.0.0', client: { entry: 'client.js' } };
+    expect(clientAssetRevision(legacy)).toBe('1.0.0');
+    expect(clientAssetUrl('http://127.0.0.1:1', legacy, 'client.js')).toBe(
+      'http://127.0.0.1:1/api/periphery/client/legacy/client.js?v=1.0.0',
+    );
+    const unversioned = { id: 'bare', client: { entry: 'client.js' } };
+    expect(clientAssetUrl('http://127.0.0.1:1', unversioned, 'client.js')).toBe(
+      'http://127.0.0.1:1/api/periphery/client/bare/client.js',
+    );
+  });
+
+  it('unloads the previous generation when a same-entry client revision changes', async () => {
+    const store = new PluginRuntimeStore();
+    const api = fakeApi();
+    let disposed = 0;
+    await store.registerModule(
+      {
+        id: 'demo',
+        name: 'Demo',
+        client: { entry: 'client.js', css: 'client.css', revision: 'r1' },
+      },
+      api,
+      {
+        activate(ctx) {
+          ctx.registerSlot('plugins.item', { id: 'row', render: () => null });
+          ctx.presets.register({ id: 'doctor', name: '排障', workbench: 'coding' });
+          ctx.effect(() => () => {
+            disposed += 1;
+          });
+        },
+      },
+    );
+    expect(store.getSnapshot().contributions).toHaveLength(1);
+    expect(store.getSnapshot().presets).toHaveLength(1);
+
+    // Same id, same entry/css paths, new install revision: the old module's
+    // contributions must be revoked before the replacement URL is attempted.
+    await store.sync(api, [
+      {
+        id: 'demo',
+        name: 'Demo',
+        version: '1.0.0',
+        source: 'process',
+        status: 'ready',
+        enabled: true,
+        description: '',
+        client: { entry: 'client.js', css: 'client.css', revision: 'r2' },
+      },
+    ]);
+    expect(disposed).toBe(1);
+    expect(store.getSnapshot().contributions).toEqual([]);
+    expect(store.getSnapshot().presets).toEqual([]);
   });
 
   it('tracks DSH-style ctx.effect disposers and removes every contribution when disabled', async () => {

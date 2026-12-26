@@ -294,8 +294,35 @@ export interface RuntimeSnapshot {
 
 interface LoadedPlugin {
   entry: string;
+  css: string;
+  revision: string;
   disposers: Array<() => void>;
   links: HTMLLinkElement[];
+}
+
+/** Revision key for a client contribution. Old v1 manifests without a
+ * revision fall back to the plugin version and stay loadable. */
+export function clientAssetRevision(plugin: Pick<PluginInfo, 'client' | 'version'>): string {
+  return plugin.client?.revision?.trim() || plugin.version?.trim() || '';
+}
+
+/** URL for a native client asset, revisioned when one is available so a
+ * same-entry in-place update opens a fresh ESM cache slot and stylesheet. */
+export function clientAssetUrl(
+  apiBaseUrl: string,
+  plugin: Pick<PluginInfo, 'id' | 'client' | 'version'>,
+  relative: string,
+): string {
+  const base = `${apiBaseUrl}/api/periphery/client/${encodeURIComponent(plugin.id)}`;
+  const url = `${base}/${relative}`;
+  const revision = clientAssetRevision(plugin);
+  return revision === '' ? url : `${url}?v=${encodeURIComponent(revision)}`;
+}
+
+function clientAssetKey(plugin: Pick<PluginInfo, 'client' | 'version'>): string {
+  const client = plugin.client;
+  if (client === undefined) return '';
+  return `${client.entry}\u0000${client.css ?? ''}\u0000${clientAssetRevision(plugin)}`;
 }
 
 function errorMessage(error: unknown): string {
@@ -478,8 +505,11 @@ export class PluginRuntimeStore {
     let changed = false;
     for (const [id, loaded] of [...this.loaded.entries()]) {
       const plugin = active.get(id);
-      const entry = plugin?.client?.entry ?? '';
-      if (plugin === undefined || entry !== loaded.entry) {
+      const key = plugin === undefined ? '' : clientAssetKey(plugin);
+      if (
+        plugin === undefined ||
+        key !== `${loaded.entry}\u0000${loaded.css}\u0000${loaded.revision}`
+      ) {
         this.unload(id);
         changed = true;
       }
@@ -495,6 +525,7 @@ export class PluginRuntimeStore {
   }
 
   private unload(id: string): void {
+    this.loading.delete(id);
     const loaded = this.loaded.get(id);
     if (loaded !== undefined) {
       for (const dispose of loaded.disposers) {
@@ -527,40 +558,50 @@ export class PluginRuntimeStore {
   private async load(plugin: PluginInfo): Promise<void> {
     const client = plugin.client;
     if (client === undefined || client.entry === '') return;
-    if (this.loaded.has(plugin.id) && this.loaded.get(plugin.id)?.entry === client.entry) return;
-    if (this.loading.get(plugin.id) === client.entry) return;
+    const key = clientAssetKey(plugin);
+    const current = this.loaded.get(plugin.id);
+    if (
+      current !== undefined &&
+      current.entry === client.entry &&
+      current.css === (client.css ?? '') &&
+      current.revision === clientAssetRevision(plugin)
+    ) {
+      return;
+    }
+    if (this.loading.get(plugin.id) === key) return;
     const api = this.api;
     if (api === null) return;
-    this.loading.set(plugin.id, client.entry);
+    this.loading.set(plugin.id, key);
     const links: HTMLLinkElement[] = [];
-    const entry = client.entry;
-    const base = `${api.baseUrl}/api/periphery/client/${encodeURIComponent(plugin.id)}`;
     if (client.css !== undefined && client.css !== '') {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = `${base}/${client.css}`;
+      link.href = clientAssetUrl(api.baseUrl, plugin, client.css);
       link.dataset.plugin = plugin.id;
       document.head.appendChild(link);
       links.push(link);
     }
     try {
-      const module = (await import(/* @vite-ignore */ `${base}/${entry}`)) as PluginClientModule;
-      // The plugin may have been disabled while the module was in flight.
+      const module = (await import(
+        /* @vite-ignore */ clientAssetUrl(api.baseUrl, plugin, client.entry)
+      )) as PluginClientModule;
+      // The plugin may have been disabled or replaced while the module was in flight.
       if (
         this.api !== api ||
-        this.loading.get(plugin.id) !== entry ||
+        this.loading.get(plugin.id) !== key ||
         !this.desired.has(plugin.id)
       ) {
         for (const link of links) link.remove();
-        if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
+        if (this.loading.get(plugin.id) === key) this.loading.delete(plugin.id);
         return;
       }
       const loaded = await this.runModule(plugin, module, api);
-      // Disabling during async activation must also roll back everything the
-      // plugin just registered instead of leaving a zombie contribution.
+      // Disabling or replacing the plugin during async activation must also
+      // roll back everything the plugin just registered instead of leaving a
+      // zombie contribution.
       if (
         this.api !== api ||
-        this.loading.get(plugin.id) !== entry ||
+        this.loading.get(plugin.id) !== key ||
         !this.desired.has(plugin.id)
       ) {
         for (const dispose of loaded.disposers) {
@@ -571,7 +612,7 @@ export class PluginRuntimeStore {
           }
         }
         for (const link of links) link.remove();
-        if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
+        if (this.loading.get(plugin.id) === key) this.loading.delete(plugin.id);
         return;
       }
       loaded.links.push(...links);
@@ -580,7 +621,7 @@ export class PluginRuntimeStore {
       this.loading.delete(plugin.id);
       this.emit();
     } catch (error) {
-      if (this.loading.get(plugin.id) === entry) this.loading.delete(plugin.id);
+      if (this.loading.get(plugin.id) === key) this.loading.delete(plugin.id);
       for (const link of links) link.remove();
       if (!this.desired.has(plugin.id)) return;
       this.errors[plugin.id] = errorMessage(error);
@@ -619,7 +660,13 @@ export class PluginRuntimeStore {
       }
       throw error;
     }
-    return { entry: plugin.client?.entry ?? 'embedded', disposers, links: [] };
+    return {
+      entry: plugin.client?.entry ?? 'embedded',
+      css: plugin.client?.css ?? '',
+      revision: clientAssetRevision(plugin),
+      disposers,
+      links: [],
+    };
   }
 
   /**
@@ -628,7 +675,13 @@ export class PluginRuntimeStore {
    * `widgets`, `planMode`, `codemode`) behave identically in both.
    */
   async registerModule(
-    plugin: { id: string; name?: string; version?: string; description?: string },
+    plugin: {
+      id: string;
+      name?: string;
+      version?: string;
+      description?: string;
+      client?: PluginInfo['client'];
+    },
     api: AgentClient,
     module: PluginClientModule,
   ): Promise<void> {

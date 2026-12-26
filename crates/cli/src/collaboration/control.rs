@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -22,14 +22,21 @@ use h_agent_server::control_route::{
     Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
     MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
     McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
-    PluginCallReply, PluginCallRequest, PluginImportReply, PluginImportRequest, PluginRouteReply,
-    PluginRouteRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
-    SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
-    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
-    TeamDispatchRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
+    PluginCallReply, PluginCallRequest, PluginCompatibility, PluginImportReply,
+    PluginImportRequest, PluginRouteReply, PluginRouteRequest, PluginUpdateReply, PrPublishReply,
+    PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest,
+    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
+    TeamStopReply,
 };
 
 const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
+
+/// One serialized plugin host generation: `(installed_directory_revision, host)`.
+type PluginHostGeneration = Option<(String, Host)>;
+/// Per-plugin host slot; the outer map lock only finds the slot, while this
+/// slot lock serializes calls, replacement and teardown for one plugin.
+type PluginHostSlot = Arc<Mutex<PluginHostGeneration>>;
 
 /// The binary to re-enter. `current_exe` is the CLI itself when `h-agent web`
 /// is what started this server; a library embedder that points at another
@@ -55,10 +62,12 @@ pub struct Control {
     /// The `config.json` the web host loaded. Global plugin switches edit this
     /// file; `None` falls back to `default_path()` (and lets tests omit it).
     config_path: Option<PathBuf>,
-    /// Long-lived plugin hosts for calls made by plugin UI panels. Reusing a
-    /// host keeps OAuth device-code flows and in-memory plugin caches alive
-    /// across the start/poll/complete calls of one sign-in.
-    plugin_hosts: Mutex<HashMap<String, Arc<Mutex<Option<Host>>>>>,
+    /// Long-lived plugin hosts for calls made by plugin UI panels. Each slot
+    /// remembers the installed directory revision it was started from, so an
+    /// in-place update replaces the process on the next call instead of serving
+    /// from a stale generation. Reusing a matching slot keeps OAuth device-code
+    /// flows and in-memory plugin caches alive across start/poll/complete calls.
+    plugin_hosts: Mutex<HashMap<String, PluginHostSlot>>,
     /// Whether plugin hosts opened here apply OS confinement. Unit tests clear
     /// it because the libtest harness binary has no sandbox re-exec helper; the
     /// production constructor leaves it true.
@@ -98,6 +107,18 @@ fn map_capability_error(message: String) -> Problem {
         Problem::Invalid(message)
     } else {
         Problem::Io(message)
+    }
+}
+
+fn plugin_compatibility_reply(
+    report: &crate::pluginimport::CompatibilityReport,
+) -> PluginCompatibility {
+    PluginCompatibility {
+        level: report.level.clone(),
+        evidence: report.evidence.clone(),
+        gaps: report.gaps.clone(),
+        version_source: report.version_source.clone(),
+        partial: report.partial,
     }
 }
 
@@ -458,7 +479,7 @@ impl Control {
     /// lock is held only for this map lookup, never across spawning a child or
     /// calling a plugin; two different plugins therefore proceed in parallel
     /// while calls to the same plugin stay serialized by its own slot.
-    fn plugin_host_slot(&self, name: &str) -> Result<Arc<Mutex<Option<Host>>>, Problem> {
+    fn plugin_host_slot(&self, name: &str) -> Result<PluginHostSlot, Problem> {
         let mut hosts = self
             .plugin_hosts
             .lock()
@@ -470,13 +491,19 @@ impl Control {
         ))
     }
 
-    fn ensure_plugin_host(&self, slot: &Mutex<Option<Host>>, name: &str) -> Result<(), Problem> {
-        let mut guard = slot
-            .lock()
-            .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
-        if guard.is_some() {
+    fn ensure_plugin_host(
+        &self,
+        slot: &mut PluginHostGeneration,
+        name: &str,
+        revision: &str,
+    ) -> Result<(), Problem> {
+        if slot.as_ref().is_some_and(|(cached, _)| cached == revision) {
             return Ok(());
         }
+        // An install revision changed: stop the previous generation before
+        // starting the new one. The old package assets were kept by the import
+        // transaction under its rollback path.
+        slot.take();
         let mut host = Host::start(&self.plugin_root);
         let bundles = self.data_dir.join("market").join("bundles");
         if bundles.is_dir() {
@@ -506,8 +533,35 @@ impl Control {
                 ))
             })?;
         }
-        *guard = Some(host);
+        *slot = Some((revision.to_string(), host));
         Ok(())
+    }
+
+    /// Stop the cached host for one plugin without removing its per-plugin
+    /// slot, so calls arriving after an update still queue behind in-flight
+    /// work for the same plugin instead of starting a second host in parallel.
+    fn drop_plugin_host(&self, name: &str) {
+        let slot = self
+            .plugin_hosts
+            .lock()
+            .ok()
+            .and_then(|hosts| hosts.get(name).cloned());
+        if let Some(slot) = slot {
+            if let Ok(mut guard) = slot.lock() {
+                guard.take();
+            }
+        }
+    }
+
+    /// Installed directory fingerprint used as a process-cache key. It covers
+    /// the manifest and every file in the package, so a same-name in-place
+    /// update changes the key even when the entry path and version string do not.
+    fn plugin_host_revision(path: &str) -> String {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        crate::periphery::ui_plugins::dir_revision(Path::new(trimmed))
     }
 }
 
@@ -1034,18 +1088,7 @@ impl Admin for Control {
                 }
                 // Drop the cached host first so its child cannot keep using a
                 // directory that is about to disappear.
-                let removed = {
-                    let mut hosts = self
-                        .plugin_hosts
-                        .lock()
-                        .map_err(|_| Problem::Io("plugin host lock is poisoned".to_string()))?;
-                    hosts.remove(name)
-                };
-                if let Some(slot) = removed {
-                    if let Ok(mut guard) = slot.lock() {
-                        guard.take();
-                    }
-                }
+                self.drop_plugin_host(name);
                 let retained_note = crate::pluginimport::retained_assets_note(&dir);
                 fs::remove_dir_all(&dir)
                     .map_err(|error| Problem::Io(format!("remove {}: {error}", dir.display())))?;
@@ -1102,12 +1145,16 @@ impl Admin for Control {
         let report =
             crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
         if !report.dry_run {
+            // A replace keeps the same name; stop the old generation now so
+            // the next tool call cannot keep talking to the previous process.
+            self.drop_plugin_host(&report.name);
             if let Some(packs) = self.packs.as_ref() {
                 packs.reload();
             }
             crate::capabilities_epoch::bump();
         }
         Ok(PluginImportReply {
+            compatibility: Some(plugin_compatibility_reply(&report.compatibility)),
             name: report.name,
             version: report.version,
             description: report.description,
@@ -1163,11 +1210,13 @@ impl Admin for Control {
         };
         let report =
             crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
+        self.drop_plugin_host(&report.name);
         if let Some(packs) = self.packs.as_ref() {
             packs.reload();
         }
         crate::capabilities_epoch::bump();
         Ok(PluginUpdateReply {
+            compatibility: Some(plugin_compatibility_reply(&report.compatibility)),
             name: report.name,
             version: report.version,
             description: report.description,
@@ -1191,6 +1240,13 @@ impl Admin for Control {
                 "a plugin tool name is required".to_string(),
             ));
         }
+        let slot = self.plugin_host_slot(name)?;
+        let mut guard = slot
+            .lock()
+            .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
+        // Resolve the installed package and its revision under the per-plugin
+        // slot lock so a same-name update cannot pair an old lookup with a new
+        // generation, or restart an old generation after it was dropped.
         let catalog = self.plugin_catalog();
         let plugin = catalog
             .plugins
@@ -1203,17 +1259,11 @@ impl Admin for Control {
                 plugin.source
             )));
         }
-
-        let slot = self.plugin_host_slot(name)?;
-        self.ensure_plugin_host(&slot, name)?;
-        let result = {
-            let guard = slot
-                .lock()
-                .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
-            match guard.as_ref() {
-                Some(host) => host.call_tool(name, tool, request.arguments.clone()),
-                None => return Err(Problem::Io("plugin host vanished after start".to_string())),
-            }
+        let revision = Self::plugin_host_revision(&plugin.path);
+        self.ensure_plugin_host(&mut guard, name, &revision)?;
+        let result = match guard.as_ref() {
+            Some((_, host)) => host.call_tool(name, tool, request.arguments.clone()),
+            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
         };
         match result {
             Ok(output) => Ok(PluginCallReply {
@@ -1221,9 +1271,7 @@ impl Admin for Control {
                 is_error: output.is_error,
             }),
             Err(error) => {
-                if let Ok(mut guard) = slot.lock() {
-                    guard.take();
-                }
+                guard.take();
                 Err(Problem::Io(format!(
                     "plugin {name:?} tool call failed: {}",
                     error.message()
@@ -1241,6 +1289,10 @@ impl Admin for Control {
         if name.is_empty() {
             return Err(Problem::Invalid("a plugin name is required".to_string()));
         }
+        let slot = self.plugin_host_slot(name)?;
+        let mut guard = slot
+            .lock()
+            .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
         let catalog = self.plugin_catalog();
         let plugin = catalog
             .plugins
@@ -1256,8 +1308,8 @@ impl Admin for Control {
                 plugin.source
             )));
         }
-        let slot = self.plugin_host_slot(name)?;
-        self.ensure_plugin_host(&slot, name)?;
+        let revision = Self::plugin_host_revision(&plugin.path);
+        self.ensure_plugin_host(&mut guard, name, &revision)?;
         let outgoing = h_agent_plugin::PluginHttpRequest {
             method: request.method.clone(),
             path: request.path.clone(),
@@ -1265,14 +1317,9 @@ impl Admin for Control {
             headers: request.headers.clone(),
             body: request.body.clone(),
         };
-        let result = {
-            let guard = slot
-                .lock()
-                .map_err(|_| Problem::Io(format!("plugin {name:?} host lock is poisoned")))?;
-            match guard.as_ref() {
-                Some(host) => host.plugin_http(name, &outgoing),
-                None => return Err(Problem::Io("plugin host vanished after start".to_string())),
-            }
+        let result = match guard.as_ref() {
+            Some((_, host)) => host.plugin_http(name, &outgoing),
+            None => return Err(Problem::Io("plugin host vanished after start".to_string())),
         };
         match result {
             Ok(response) => Ok(PluginRouteReply {
@@ -1281,9 +1328,7 @@ impl Admin for Control {
                 body: response.body,
             }),
             Err(error) => {
-                if let Ok(mut guard) = slot.lock() {
-                    guard.take();
-                }
+                guard.take();
                 Err(Problem::Io(format!(
                     "plugin {name:?} HTTP route failed: {}",
                     error.message()
@@ -2470,6 +2515,24 @@ process.stdin.on('data', (chunk) => {
             .unwrap();
         assert_eq!(reply.output, "hello world");
         assert!(!reply.is_error);
+
+        // Same plugin name, same entry path: changing the installed package
+        // must replace the cached child on the next call.
+        let entry_path = plugin_dir.join("index.js");
+        let updated_source = fs::read_to_string(&entry_path)
+            .unwrap()
+            .replace("'hello '", "'updated hello '");
+        fs::write(&entry_path, updated_source).unwrap();
+        let updated = control
+            .call_plugin(
+                "echo",
+                &PluginCallRequest {
+                    tool: "hello".to_string(),
+                    arguments: serde_json::json!({ "name": "world" }),
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.output, "updated hello world");
 
         assert!(matches!(
             control.call_plugin(

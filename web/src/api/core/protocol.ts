@@ -319,6 +319,8 @@ export interface PluginClient {
   entry: string;
   /** Optional stylesheet relative to the plugin's `client/` directory. */
   css?: string;
+  /** Opaque fingerprint of the `client/` directory; changes when an asset changes. */
+  revision?: string;
 }
 
 export interface WorkbenchPluginDetail {

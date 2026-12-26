@@ -94,6 +94,7 @@ fn client_for_plugin_dir(dir: &Path, _name: &str) -> Option<PluginClient> {
     Some(PluginClient {
         entry: client.entry,
         css: client.css,
+        revision: ui_plugins::dir_revision(&dir.join("client")),
     })
 }
 
@@ -334,12 +335,19 @@ mod tests {
             &plugin_dir,
             "weather",
             serde_json::json!({
-                "contributes": { "ui": { "entry": "index.html", "title": "天气预报" } }
+                "contributes": {
+                    "ui": { "entry": "index.html", "title": "天气预报" },
+                    "client": { "entry": "client.js" }
+                }
             }),
         );
         let ui_dir = plugin_dir.join("weather").join("ui");
         std::fs::create_dir_all(&ui_dir).expect("ui dir");
         std::fs::write(ui_dir.join("index.html"), "<h1>weather</h1>").expect("panel");
+        let client_dir = plugin_dir.join("weather").join("client");
+        std::fs::create_dir_all(&client_dir).expect("client dir");
+        std::fs::write(client_dir.join("client.js"), "export const version = 1;\n")
+            .expect("client entry");
 
         // A package using the built-in id files must be flagged, not listed.
         write_shell_plugin(&plugin_dir, "files", serde_json::json!({}));
@@ -397,6 +405,29 @@ mod tests {
                 .as_ref()
                 .is_some_and(|ui| !ui.revision.is_empty()),
             "the catalog must fingerprint panel assets for in-place refresh"
+        );
+        let client_revision = weather
+            .client
+            .as_ref()
+            .map(|client| client.revision.clone())
+            .expect("client contribution");
+        assert!(
+            !client_revision.is_empty(),
+            "native client assets carry an install revision"
+        );
+        std::fs::write(
+            client_dir.join("client.js"),
+            "export const version = 2; // changed length\n",
+        )
+        .expect("updated client entry");
+        let refreshed = super::catalog(&data, &plugin_dir, &[]);
+        let refreshed_revision = find(&refreshed, "weather")
+            .and_then(|plugin| plugin.client.as_ref())
+            .map(|client| client.revision.clone())
+            .expect("refreshed client contribution");
+        assert_ne!(
+            client_revision, refreshed_revision,
+            "changing a same-entry client module must move the revision"
         );
         // The unified package also appears in the UI plugin scan as one plugin,
         // and the legacy panel is still listed.

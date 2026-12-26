@@ -453,6 +453,46 @@ fn dsh_bundle_imports_declarative_assets_and_runtime_entries() {
         "clean runtime entry should import cleanly: {:?}",
         report.warnings
     );
+    assert_eq!(report.compatibility.level, "subset");
+    assert_eq!(report.compatibility.version_source, "manifest:package.json");
+    assert_eq!(report.compatibility.partial, report.partial);
+    assert!(
+        report
+            .compatibility
+            .evidence
+            .iter()
+            .any(|item| item == "layout:dsh")
+            && report
+                .compatibility
+                .evidence
+                .iter()
+                .any(|item| item == "dsh:bundle")
+            && report
+                .compatibility
+                .evidence
+                .iter()
+                .any(|item| item.starts_with("assets:skills")),
+        "dsh evidence: {:?}",
+        report.compatibility.evidence
+    );
+    assert!(
+        report
+            .compatibility
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("unknown Cordis services")),
+        "dsh gaps: {:?}",
+        report.compatibility.gaps
+    );
+    assert!(
+        report
+            .compatibility
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("mixed bundle")),
+        "a DSH runtime + skills/commands package is mixed: {:?}",
+        report.compatibility.gaps
+    );
     assert_eq!(
         report.skills,
         vec!["acme-dsh-notes-notes", "acme-dsh-notes-cmd-summarize"]
@@ -532,6 +572,25 @@ fn dsh_bundle_imports_declarative_assets_and_runtime_entries() {
     assert_eq!(report.name, "dsh-only");
     assert!(!report.partial);
     assert!(report.skills.is_empty());
+    assert_eq!(report.compatibility.level, "subset");
+    assert!(
+        report
+            .compatibility
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("unknown Cordis services")),
+        "runtime-only DSH still declares the subset boundary: {:?}",
+        report.compatibility.gaps
+    );
+    assert!(
+        !report
+            .compatibility
+            .gaps
+            .iter()
+            .any(|gap| gap.contains("mixed bundle")),
+        "runtime-only package is not mixed: {:?}",
+        report.compatibility.gaps
+    );
     let target = root.join("plugins/dsh-only");
     assert!(target.join("adapter.mjs").is_file());
     assert!(target.join("cordis_runtime.mjs").is_file());
@@ -1083,4 +1142,62 @@ fn npm_manifest_without_any_supported_digest_is_visibly_empty() {
     let (_, _, digests) = parse_npm_manifest(manifest.to_string().as_bytes(), "latest")
         .expect("manifest with unsupported digest still parses");
     assert!(digests.is_empty());
+}
+
+#[test]
+fn compatibility_report_explains_native_and_declarative_packages() {
+    let root = scratch("compat-native");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{
+              "name": "native-v1",
+              "version": "1.4.0",
+              "description": "native v1 package",
+              "runtime": "node",
+              "entry": "index.js"
+            }"#,
+    );
+    write(&source.join("index.js"), "// native v1 entry\n");
+    let report = import_plugin(&options(&source, &root)).expect("native import");
+    assert_eq!(report.compatibility.level, "native");
+    assert_eq!(report.compatibility.version_source, "manifest:plugin.json");
+    assert!(!report.compatibility.partial);
+    assert!(report.compatibility.gaps.is_empty());
+    assert!(report
+        .compatibility
+        .evidence
+        .iter()
+        .any(|item| item == "native:v1 runtime manifest"));
+    let _ = fs::remove_dir_all(&root);
+
+    let root = scratch("compat-declarative");
+    let source = root.join("source");
+    write(
+        &source.join(".claude-plugin/plugin.json"),
+        r#"{"name":"review-kit","version":"2.1.0","description":"declarative kit"}"#,
+    );
+    write(
+        &source.join("skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Review code\n---\n\nReview the diff.\n",
+    );
+    let report = import_plugin(&options(&source, &root)).expect("declarative import");
+    assert_eq!(report.compatibility.level, "declarative");
+    assert_eq!(
+        report.compatibility.version_source,
+        "manifest:.claude-plugin/plugin.json"
+    );
+    assert!(!report.compatibility.partial);
+    assert!(report.compatibility.gaps.is_empty());
+    assert!(report
+        .compatibility
+        .evidence
+        .iter()
+        .any(|item| item == "layout:claude-code"));
+    assert!(report
+        .compatibility
+        .evidence
+        .iter()
+        .any(|item| item == "assets:skills(1)"));
+    let _ = fs::remove_dir_all(&root);
 }

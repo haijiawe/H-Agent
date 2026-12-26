@@ -2500,7 +2500,7 @@ note:      this command starts nothing; `h-agent plugin start <name>` does.
 ### `import`
 
 把一个面向其它编码 agent 的插件目录导入 H-Agent 的原生扩展目录。导入过程不会执行源包里的
-任何代码。
+任何代码。每份导入报告都带可解释的 `compatibility` 对象（`{level,evidence,gaps,versionSource,partial}`）：`level` 取 `native`/`declarative`/`compatible`/`subset`/`reference`；`evidence` 列出命中的布局、清单与运行时标记；`gaps` 列出未迁移或只支持子集的能力（DSH/Cordis 运行时始终标为子集，未知服务只做惰性代理降级；混合包会同时说明声明式与运行时两部分）；`versionSource` 记录版本来自哪个清单。普通输出会打印等级、版本来源与探测依据，`--json` 包含完整对象。
 
 | 识别的格式 | 导入内容 |
 | --- | --- |
