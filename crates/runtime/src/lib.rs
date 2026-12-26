@@ -15,6 +15,8 @@
 pub mod acceptance;
 #[path = "session/app.rs"]
 pub mod app;
+#[path = "artifacts.rs"]
+pub mod artifacts;
 pub mod bridges;
 #[path = "wiring/capability.rs"]
 pub mod capability;
@@ -35,6 +37,10 @@ pub mod wiring;
 pub use acceptance::{
     judge_optional, reconcile_files, Acceptance, CompletionReport, Evidence, Outcome, TaskLimits,
     TaskSpec,
+};
+pub use artifacts::{
+    ArtifactCheck, ArtifactEntry, ArtifactGeneration, ArtifactManifest, ArtifactOrigin,
+    ArtifactState, ArtifactVerification, ArtifactVersion, VerificationStatus,
 };
 pub use capability::{CapabilityDescriptor, CapabilitySource};
 pub use defaults::AgentDefaults;

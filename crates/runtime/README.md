@@ -2,7 +2,7 @@
 dir: crates/runtime
 layer: L3
 role: reusable agent runtime assembly; owns the bridge, context-tool, sandbox-bridge, host and wiring modules
-public: [app, bridges, capability, context_tools, defaults, exec_sandbox, host, run, session, wiring, AgentDefaults, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
+public: [app, artifacts, bridges, capability, context_tools, defaults, exec_sandbox, host, run, session, wiring, AgentDefaults, ArtifactManifest, CapabilityDescriptor, CapabilitySource, Enforcement, Sandbox, SandboxPolicy, Workbench, WorkbenchSet, builtin_workbenches, build, BuildOptions, BuildOptionsBuilder, WiredTools, McpAuth, Runtime, RuntimeOptions, Host, ExecSandbox]
 may_import: [h-agent-agent, h-agent-config, h-agent-context, h-agent-core, h-agent-exec, h-agent-experts, h-agent-llm, h-agent-mcp, h-agent-net, h-agent-plugin, h-agent-sandbox, h-agent-session, h-agent-skill, h-agent-subagent, h-agent-team, h-agent-tool, h-agent-workbench]
 must_not:
   - import h-agent-cli or h-agent-server
@@ -54,6 +54,14 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 从两张 `sku,count` 源表重算汇总（重复键相加、负数退款计入、空值单列缺失行），CLI 评测的
 `reconcile` 检查复用同一函数。普通聊天不建 `TaskSpec`（或用 `judge_optional(None, ..)`），
 不会多出文件读取或模型调用。
+
+`artifacts` 是只读的资产清单投影（G10 试点）：`ArtifactManifest::collect(workspace, events, blobs, report)`
+把 `present` 结果、写文件工具结果、`user/message` 附件 blob 和验收报告证据按 `file:<相对路径>` /
+`blob:<id>` 关联成条目，记录来源、回合/步骤/调用 ID（seq、turn、step、callId）、当前内容摘要版本
+和验收摘要（只保留检查名与通过状态，不复制工具输出或文件正文）。文件在交付或验收后被改动时条目
+变为 `Changed`，旧验收状态变为 `Stale`；路径消失为 `Missing`，读不到（如未提供 blob 存储）为
+`Unknown`。`locator()` / `find_locator()` 用 `引用@digest` 定位具体版本，旧摘要不会被当成当前版本。
+它不做写盘、不重放工具，也不接入默认回合；调用方按需用它检查交付物状态。
 
 `workflow` 工具默认同步返回报告，并把这次运行也写入 `<workflows>/<jobId>/run.json`（返回 `jobId`，状态与报告可查询、可续跑）；也支持 `{"background": true}` 在后台线程运行、由独立心跳线程续租 `leaseUntil`，随后用 `{"job": "<jobId>"}` 轮询 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`
 和最终步骤报告（包含步骤输出文本）；用 `{"list": true}` 列出工作区下记录的后台作业（按开始时间倒序）。用 `{"cancel": "<jobId>"}` 请求后台作业停止：取消请求先持久化到该运行的 `run.json`，本进程持有令牌时立即翻转，其他进程的持有者会在下一次心跳读取到并翻转令牌，令牌再传给正在执行的层级与 worker。对已结束的作业可用 `{"path": "...", "resume": "<jobId>"}` 在原有任务板上同步续跑：已完成步骤直接复用，失败或被跳过的步骤重新执行，并把运行记录更新为终态。
