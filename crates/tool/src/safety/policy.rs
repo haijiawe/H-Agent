@@ -607,7 +607,12 @@ impl CallPath {
 
     fn matches(&self, pattern: &str) -> bool {
         let candidate = self.resolved.as_deref().unwrap_or(self.path.as_str());
-        glob::path_matches(pattern, candidate, false)
+        // Windows and macOS file systems are case-insensitive by default. The
+        // resolved path carries the on-disk spelling, so a case-sensitive walk
+        // would skip `secrets/**` for a directory actually named `Secrets/` and
+        // let a later allow rule run. Compare folded on those hosts.
+        let case_insensitive = cfg!(any(windows, target_os = "macos"));
+        glob::path_matches_with(pattern, candidate, false, case_insensitive)
     }
 }
 
@@ -1098,6 +1103,30 @@ mod tests {
             "/ws",
         );
         assert_eq!(rules.decide(&call).0, Decision::Allow);
+    }
+
+    #[test]
+    fn deny_rules_match_case_variant_paths_on_case_insensitive_hosts() {
+        let extra =
+            Rules::parse(r#"{"rules":[{"tool":"fs_write","path":"secrets/**","action":"deny"}]}"#)
+                .unwrap();
+        let merged = merge(Some(&default_rules("workspace-write")), Some(&extra));
+        let call = Call::new(
+            "c",
+            "fs_write",
+            serde_json::json!({"path": "Secrets/key.txt"}),
+            "/ws",
+        );
+        let expected = if cfg!(any(windows, target_os = "macos")) {
+            Decision::Deny
+        } else {
+            Decision::Allow
+        };
+        assert_eq!(
+            merged.decide(&call).0,
+            expected,
+            "case-insensitive hosts must apply the operator's deny rule to Secrets/ as well"
+        );
     }
 
     #[test]

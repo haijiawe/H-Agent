@@ -337,13 +337,17 @@ fn log_result(data_dir: &Path, source_name: &str, delivery_key: Option<&str>, re
 /// A previously accepted delivery with the same idempotency key stays bound
 /// to its original session even when the payload did not name one; otherwise a
 /// retried webhook would mint a second session once the first turn finishes.
-fn accepted_session_for_key(data_dir: &Path, key: &str) -> Option<String> {
+/// The key is scoped to the source: two webhook sources may legitimately reuse
+/// a provider delivery id or send the same body, and they must never inherit
+/// each other's session.
+fn accepted_session_for_key(data_dir: &Path, source_name: &str, key: &str) -> Option<String> {
     recent_deliveries(data_dir, MAX_DELIVERY_LOG_LINES)
         .into_iter()
         .find_map(|entry| {
             let accepted = entry.get("accepted").and_then(Value::as_bool) == Some(true);
+            let same_source = entry.get("source").and_then(Value::as_str) == Some(source_name);
             let same_key = entry.get("deliveryKey").and_then(Value::as_str) == Some(key);
-            if accepted && same_key {
+            if accepted && same_source && same_key {
                 entry
                     .get("sessionId")
                     .and_then(Value::as_str)
@@ -354,20 +358,38 @@ fn accepted_session_for_key(data_dir: &Path, key: &str) -> Option<String> {
         })
 }
 
+/// Whether `session_id` has already been accepted for this webhook source.
+/// An explicit `sessionId` in a payload is only honoured for a session this
+/// source already owns; otherwise a signed source could inject messages into
+/// any session in the data directory just by naming its id.
+fn session_belongs_to_source(data_dir: &Path, source_name: &str, session_id: &str) -> bool {
+    recent_deliveries(data_dir, MAX_DELIVERY_LOG_LINES)
+        .into_iter()
+        .any(|entry| {
+            entry.get("accepted").and_then(Value::as_bool) == Some(true)
+                && entry.get("source").and_then(Value::as_str) == Some(source_name)
+                && entry.get("sessionId").and_then(Value::as_str) == Some(session_id)
+        })
+}
+
+/// The workspace a webhook source creates sessions in. A payload can never
+/// widen or redirect the source's configured scope.
+fn webhook_workspace(source: &WebhookSource, default_workspace: &str) -> String {
+    source
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default_workspace)
+        .to_string()
+}
+
 fn create_webhook_session(
     source: &WebhookSource,
     default_workspace: &str,
-    payload: &Value,
     server: &h_agent_server::Server,
 ) -> std::result::Result<String, Response> {
-    let workspace = payload
-        .get("workspace")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| source.workspace.clone())
-        .unwrap_or_else(|| default_workspace.to_string());
+    let workspace = webhook_workspace(source, default_workspace);
     if workspace.trim().is_empty() {
         return Err(Response::error(
             400,
@@ -481,24 +503,34 @@ fn handle_inbound_inner(
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_string);
-    let prior_session = accepted_session_for_key(data_dir, &key);
+    if let Some(id) = explicit_session.as_deref() {
+        if !session_belongs_to_source(data_dir, source_name, id) {
+            return Response::error(
+                403,
+                "forbidden",
+                format!("session {id:?} is not bound to webhook source {source_name:?}"),
+            );
+        }
+    }
+    let prior_session = accepted_session_for_key(data_dir, source_name, &key);
     let reused_prior = explicit_session.is_none() && prior_session.is_some();
     let mut session_id = match explicit_session.or_else(|| prior_session.clone()) {
         Some(id) => id,
-        None => match create_webhook_session(&source, default_workspace, &payload, server) {
+        None => match create_webhook_session(&source, default_workspace, server) {
             Ok(id) => id,
             Err(response) => return response,
         },
     };
-    let mut delivered = server.deliver_message(&session_id, &message, &key);
+    let message_key = format!("webhook:{source_name}:{key}");
+    let mut delivered = server.deliver_message(&session_id, &message, &message_key);
     if reused_prior && matches!(&delivered, Err((404, _))) {
         // The remembered session vanished (for example its log was deleted):
         // mint a fresh one and deliver there instead of failing the retry.
-        session_id = match create_webhook_session(&source, default_workspace, &payload, server) {
+        session_id = match create_webhook_session(&source, default_workspace, server) {
             Ok(id) => id,
             Err(response) => return response,
         };
-        delivered = server.deliver_message(&session_id, &message, &key);
+        delivered = server.deliver_message(&session_id, &message, &message_key);
     }
     match delivered {
         Ok(result) => Response::json(
@@ -635,11 +667,59 @@ mod tests {
         assert_eq!(rows[1]["sessionId"], "s1");
         assert_eq!(rows[1]["deliveryKey"], "delivery-1");
         assert_eq!(
-            accepted_session_for_key(&dir, "delivery-1").as_deref(),
+            accepted_session_for_key(&dir, "ci", "delivery-1").as_deref(),
             Some("s1")
         );
-        assert_eq!(accepted_session_for_key(&dir, "other"), None);
+        assert_eq!(accepted_session_for_key(&dir, "ci", "other"), None);
+        assert_eq!(
+            accepted_session_for_key(&dir, "other-source", "delivery-1"),
+            None
+        );
+        assert!(session_belongs_to_source(&dir, "ci", "s1"));
+        assert!(!session_belongs_to_source(&dir, "other-source", "s1"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idempotency_and_explicit_sessions_are_scoped_to_the_source() {
+        let dir = temp_dir("source-scope");
+        let response_a = Response::json(
+            202,
+            &json!({"accepted": true, "sessionId": "session-a", "seq": 1}),
+        );
+        log_result(&dir, "source-a", Some("shared-delivery"), &response_a);
+        let response_b = Response::json(
+            202,
+            &json!({"accepted": true, "sessionId": "session-b", "seq": 1}),
+        );
+        log_result(&dir, "source-b", Some("shared-delivery"), &response_b);
+
+        assert_eq!(
+            accepted_session_for_key(&dir, "source-a", "shared-delivery").as_deref(),
+            Some("session-a")
+        );
+        assert_eq!(
+            accepted_session_for_key(&dir, "source-b", "shared-delivery").as_deref(),
+            Some("session-b")
+        );
+        assert_eq!(
+            accepted_session_for_key(&dir, "source-c", "shared-delivery"),
+            None
+        );
+        assert!(session_belongs_to_source(&dir, "source-a", "session-a"));
+        assert!(!session_belongs_to_source(&dir, "source-b", "session-a"));
+        assert!(session_belongs_to_source(&dir, "source-b", "session-b"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn webhook_workspace_only_comes_from_the_source_or_host_default() {
+        let mut source = source_named("ci");
+        assert_eq!(webhook_workspace(&source, "/default"), "/default");
+        source.workspace = Some("   ".into());
+        assert_eq!(webhook_workspace(&source, "/default"), "/default");
+        source.workspace = Some(" /configured/ws ".into());
+        assert_eq!(webhook_workspace(&source, "/default"), "/configured/ws");
     }
 
     #[test]

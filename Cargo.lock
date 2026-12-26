@@ -313,6 +313,7 @@ dependencies = [
  "h-agent-team",
  "h-agent-tool",
  "h-agent-workbench",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "serde",

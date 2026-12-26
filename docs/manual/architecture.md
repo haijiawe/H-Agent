@@ -86,7 +86,7 @@
 | L2 | `protocol` | 与界面共享的 wire 类型 |
 | L2 | `agent` | 轮次循环、历史、钩子、收件箱 |
 | L2 | `store` | SQLite 索引与它的检索 |
-| L2 | `import` | 导入外来的会话日志 |
+| L2 | `run` | 后台运行的持久记录：一次运行的归属、状态与恢复视图 |
 | L2 | `subagent` | 目录、描述符、后端、归档、权限 |
 | L2 | `goal` | 目标的领域模型、事件、折叠、运行时认领 |
 | L2 | `schedule` | rrule 子集与时刻表 |
@@ -96,6 +96,7 @@
 | L2 | `context` | 压缩块、裁剪、账本 |
 | L3 | `server` | HTTP/1.1 + WebSocket，全部路由 |
 | L3 | `runtime` | 可复用装配层：桥、上下文工具与 tool wiring |
+| L3 | `kernel` | 对外稳定的内核门面：重导出打开日志、构造 provider 与跑一轮所需的公开类型 |
 | L3 | `cli` | `h-agent` 二进制与它的子命令 |
 
 分层图不是建议：边指向上层时 `make arch` 让构建失败。一个 crate 就是一个边界。

@@ -35,7 +35,7 @@
 
 ### [架构与安全](manual/architecture.md)
 
-只追加事件日志、单轮执行流程、二十六个产品 crate 的分层、契约与语料、fail-closed 安全模型。
+只追加事件日志、单轮执行流程、二十八个产品 crate 的分层、契约与语料、fail-closed 安全模型。
 
 ### [参考与运维](manual/reference.md)
 

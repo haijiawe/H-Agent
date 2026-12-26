@@ -22,6 +22,11 @@ const BUDGETS = {
   // justified.
   unsafeBlocks: 261,
   eslintDisables: 10,
+  // A single Rust source file is a unit a contributor (or an agent) reads at
+  // once. 3000 lines leaves headroom above today's largest production module
+  // (tool/src/builtin/office/fmt.rs, ~2700) while rejecting another 6500-line
+  // monolith like the plugin importer that was split into submodules.
+  rustFileLines: 3000,
 };
 
 const root = process.env.QUALITY_ROOT ? path.resolve(process.env.QUALITY_ROOT) : path.join(__dirname, '..', '..');
@@ -289,8 +294,15 @@ function scanRust() {
     const rel = relative(full);
     if (/\/(tests|examples)\//.test(rel) || /(?:^|\/)(?:tests?|.*_test)\.rs$/.test(rel)) return;
     const raw = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
-    const lines = maskCfgTestItems(raw).split(/\r?\n/);
+    const masked = maskCfgTestItems(raw);
+    const lines = masked.split(/\r?\n/);
     stats.rustFiles += 1;
+    const lineCount = raw.split(/\r?\n/).length;
+    if (lineCount > BUDGETS.rustFileLines) {
+      findings.push(
+        `${rel}: file has ${lineCount} lines, budget rustFileLines is ${BUDGETS.rustFileLines}; split it into submodules`,
+      );
+    }
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       if (line.trim() !== '') stats.productionLines += 1;

@@ -527,7 +527,7 @@ token、`approval/request` 计数、P50/P95 延迟（nearest-rank）。它是这
 ## 2026-12-16 DSH 0.3.0-rc.2 复核
 
 这次直接对照 DSH 0.3.0-rc.2 的源码包，而不是只看旧文档或安装包表面行为。DSH 有 56 个包组、
-443 个 `package.json`（不含 `node_modules`）；本树 26 个 crate。范围限定在两边的 **agent 执行层**，
+443 个 `package.json`（不含 `node_modules`）；本树 28 个 crate。范围限定在两边的 **agent 执行层**，
 DSH 的桌面产品与外围包（连接器、客户端 UI、文档/Office、语音、浏览器/电脑使用、共享纹理等）不计入
 内核缺口，只在最后单独点出。
 

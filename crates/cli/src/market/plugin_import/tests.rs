@@ -964,3 +964,59 @@ fn remote_specs_and_esm_namespace_rewriter_cover_bridge_boundaries() {
         .expect("react names")
         .contains("createElement"));
 }
+
+#[test]
+fn npm_manifest_decodes_sha512_and_sha256_sri_digests() {
+    let tarball = b"tarball bytes for digest test";
+    let sha512 = ring::digest::digest(&ring::digest::SHA512, tarball);
+    let sha256 = ring::digest::digest(&ring::digest::SHA256, tarball);
+    let integrity = format!(
+        "sha256-{} sha512-{}",
+        h_agent_core::codec::base64_encode_padded(sha256.as_ref()),
+        h_agent_core::codec::base64_encode_padded(sha512.as_ref())
+    );
+    let manifest = serde_json::json!({
+        "dist-tags": { "latest": "1.2.3" },
+        "versions": {
+            "1.2.3": {
+                "dist": {
+                    "tarball": "https://registry.example/demo-pkg-1.2.3.tgz",
+                    "integrity": integrity
+                }
+            }
+        }
+    });
+    let (version, url, digests) =
+        parse_npm_manifest(manifest.to_string().as_bytes(), "latest").expect("manifest");
+    assert_eq!(version, "1.2.3");
+    assert_eq!(url, "https://registry.example/demo-pkg-1.2.3.tgz");
+    assert_eq!(
+        digests.sha512.as_deref(),
+        Some(hex_encode(sha512.as_ref()).as_str())
+    );
+    assert_eq!(
+        digests.sha256.as_deref(),
+        Some(hex_encode(sha256.as_ref()).as_str())
+    );
+    assert_eq!(sha512_hex(tarball), hex_encode(sha512.as_ref()));
+    assert!(digests.shasum.is_none());
+    assert!(!digests.is_empty());
+}
+
+#[test]
+fn npm_manifest_without_any_supported_digest_is_visibly_empty() {
+    let manifest = serde_json::json!({
+        "dist-tags": { "latest": "1.0.0" },
+        "versions": {
+            "1.0.0": {
+                "dist": {
+                    "tarball": "https://registry.example/demo-pkg-1.0.0.tgz",
+                    "integrity": "blake3-AAAA"
+                }
+            }
+        }
+    });
+    let (_, _, digests) = parse_npm_manifest(manifest.to_string().as_bytes(), "latest")
+        .expect("manifest with unsupported digest still parses");
+    assert!(digests.is_empty());
+}

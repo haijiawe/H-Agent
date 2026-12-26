@@ -41,6 +41,14 @@ describe('normalizeBrowserUrl', () => {
   it('refuses credentials in the URL instead of showing a misleading host', () => {
     expect(normalizeBrowserUrl('https://user:pass@example.com/')).toBeNull();
   });
+
+  it('refuses the host application origin so a sandboxed frame can never share its origin', () => {
+    const host = window.location.origin;
+    expect(host).not.toBe('null');
+    expect(normalizeBrowserUrl(`${host}/`)).toBeNull();
+    expect(normalizeBrowserUrl(`${host}/?token=secret#/settings`)).toBeNull();
+    expect(normalizeBrowserUrl('https://example.com/')).not.toBeNull();
+  });
 });
 
 describe('browser history', () => {

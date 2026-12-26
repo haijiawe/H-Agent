@@ -2,7 +2,49 @@
 
 use super::*;
 
+/// Upper bound on live socket workers per server. Idle connections are refused
+/// above this rather than queued, so a stalled peer can never grow threads
+/// without bound while still leaving room for normal browser tabs and SSE.
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+
+/// Keeps one slot in `Shared::active_connections` until its worker exits.
+struct ConnectionGuard {
+    shared: Arc<Shared>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.shared
+            .active_connections
+            .fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn reject_overloaded(mut stream: TcpStream) {
+    let _ = stream.set_nonblocking(true);
+    let _ = std::io::Write::write_all(
+        &mut stream,
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+}
+
 impl Server {
+    /// Reserve a worker slot before spawning a socket thread. Idle or stalled
+    /// connections hold their slot until the handler returns, so the loopback
+    /// listener has a hard ceiling on live threads.
+    fn try_acquire_connection(&self) -> Option<ConnectionGuard> {
+        let shared = &self.shared;
+        shared
+            .active_connections
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < MAX_CONCURRENT_CONNECTIONS).then_some(active + 1)
+            })
+            .ok()
+            .map(|_| ConnectionGuard {
+                shared: Arc::clone(shared),
+            })
+    }
+
     pub fn new(options: Options) -> Result<Self> {
         if options.data_dir.as_os_str().is_empty() {
             return Err(Error::new(ErrorKind::Invalid, "data_dir is required"));
@@ -35,6 +77,7 @@ impl Server {
                 states: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
                 assets,
+                active_connections: AtomicUsize::new(0),
             }),
         })
     }
@@ -156,8 +199,15 @@ impl Server {
         while !self.shared.stopping.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    let Some(slot) = self.try_acquire_connection() else {
+                        reject_overloaded(stream);
+                        continue;
+                    };
                     let worker = self.clone();
-                    thread::spawn(move || worker.handle_connection(stream));
+                    thread::spawn(move || {
+                        let _slot = slot;
+                        worker.handle_connection(stream);
+                    });
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
@@ -527,5 +577,45 @@ impl Server {
         serde_json::from_slice(&request.body)
             .map(Some)
             .map_err(|_| ApiFailure::bad("request body is not valid JSON"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_slots_are_capped_and_released_when_workers_exit() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "h-agent-connection-cap-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_nanos())
+                .unwrap_or(0)
+        ));
+        let server = Server::new(Options {
+            data_dir: data_dir.clone(),
+            token: "test-token".into(),
+            ..Options::default()
+        })
+        .expect("server");
+        let mut guards = Vec::with_capacity(MAX_CONCURRENT_CONNECTIONS);
+        for _ in 0..MAX_CONCURRENT_CONNECTIONS {
+            guards.push(server.try_acquire_connection().expect("slot below cap"));
+        }
+        assert!(
+            server.try_acquire_connection().is_none(),
+            "one connection beyond the cap must be refused"
+        );
+        guards.pop();
+        assert!(server.try_acquire_connection().is_some());
+        drop(guards);
+        assert_eq!(
+            server.shared.active_connections.load(Ordering::Acquire),
+            0,
+            "dropping every guard returns the server to zero live workers"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

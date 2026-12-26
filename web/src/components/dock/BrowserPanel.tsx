@@ -14,6 +14,7 @@ import {
   canGoForward,
   currentBrowserUrl,
   EMPTY_BROWSER_HISTORY,
+  isHostOriginUrl,
   normalizeBrowserUrl,
   pushBrowserUrl,
   readBrowserUrl,
@@ -45,6 +46,15 @@ export function BrowserPanel({ sessionId }: BrowserPanelProps): React.JSX.Elemen
   const current = currentBrowserUrl(history);
   const back = canGoBack(history);
   const forward = canGoForward(history);
+  // `allow-same-origin` is only safe while the frame cannot load the host's
+  // own origin. Normalization already refuses that origin; this keeps the
+  // sandbox safe even if a same-origin address reaches the panel some other way.
+  const frameSandbox = useMemo(() => {
+    const tokens = ['allow-scripts', 'allow-forms'];
+    if (current === null || !isHostOriginUrl(current)) tokens.push('allow-same-origin');
+    tokens.push('allow-popups', 'allow-popups-to-escape-sandbox');
+    return tokens.join(' ');
+  }, [current]);
 
   // 当前地址换一次就落一次盘。空历史写成空串，下一页不会继承上一页。
   useEffect(() => {
@@ -242,12 +252,7 @@ export function BrowserPanel({ sessionId }: BrowserPanelProps): React.JSX.Elemen
               title={ui('ui.48bc52623b')}
               src={current}
               referrerPolicy="no-referrer"
-              {...(sandboxed
-                ? {
-                    sandbox:
-                      'allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox',
-                  }
-                : {})}
+              {...(sandboxed ? { sandbox: frameSandbox } : {})}
               onLoad={() => {
                 setLoaded(true);
               }}

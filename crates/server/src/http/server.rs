@@ -14,7 +14,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -455,6 +455,10 @@ struct Shared {
     states: Mutex<HashMap<String, CachedSession>>,
     stopping: AtomicBool,
     assets: StaticAssets,
+    /// Live socket handlers, including idle unauthenticated connections. The
+    /// accept loop refuses new sockets past the cap so a local process cannot
+    /// exhaust threads by opening connections that stall before auth.
+    active_connections: AtomicUsize,
     /// One limiter for the whole process: the budget belongs to a session, and
     /// a session belongs to the data directory this server owns.
     limiter: RateLimiter,

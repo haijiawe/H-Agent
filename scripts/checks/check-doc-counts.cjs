@@ -14,15 +14,29 @@ function read(rel) {
   return fs.readFileSync(path.join(root, rel), 'utf8');
 }
 
-function countCrates() {
+function architectureLayers() {
   const yaml = read('architecture.yaml');
   const layers = yaml.match(/^layers:\n([\s\S]*?)(?=\n#|\n[a-z_]+:)/m);
   if (!layers) throw new Error('architecture.yaml has no layers block');
-  let total = 0;
+  const map = new Map();
   for (const line of layers[1].split('\n')) {
-    const match = line.match(/^\s+L\d+:\s*\[([^\]]*)\]/);
-    if (match) total += match[1].split(',').filter((name) => name.trim()).length;
+    const match = line.match(/^\s+(L\d+):\s*\[([^\]]*)\]/);
+    if (!match) continue;
+    map.set(
+      match[1],
+      match[2]
+        .split(',')
+        .map((name) => name.trim().replace(/^h-agent-/, ''))
+        .filter(Boolean),
+    );
   }
+  return map;
+}
+
+function countCrates() {
+  const layers = architectureLayers();
+  let total = 0;
+  for (const names of layers.values()) total += names.length;
   return total;
 }
 
@@ -93,7 +107,54 @@ const httpCases = countFiles('tests/conformance/cases/http', '.json');
 const wsCases = countFiles('tests/conformance/cases/ws', '.json');
 const docsMarkdown = countFilesRecursive('docs', '.md');
 expect('product crates', crates, /([一二三四五六七八九十百零]+)个产品 crate/, 'README.md');
+expect('product crates', crates, /([一二三四五六七八九十百零]+)个产品 crate/, 'docs/manual.md');
+expect('product crates', crates, /### 8\.1 (\d+) 个产品 crate/, 'docs/manual/architecture.md');
+expect('product crates', crates, /本树 (\d+) 个 crate/, 'docs/planning/agent-gaps.md');
 expect('docs Markdown files', docsMarkdown, /当前 `docs\/` 下共 (\d+) 篇 Markdown/, 'docs/README.md');
+
+// The architecture table is the human-readable mirror of `architecture.yaml`.
+// Checking only the headline number let the table silently keep an `import`
+// crate that no longer exists and omit `run` and `kernel`.
+const layers = architectureLayers();
+const architecture = read('docs/manual/architecture.md');
+const tableSection = architecture.match(/### 8\.1[^\n]*\n([\s\S]*?)(?=\n## |\n### )/);
+if (!tableSection) {
+  problems.push('docs/manual/architecture.md: no ### 8.1 table section');
+} else {
+  const rows = [];
+  for (const line of tableSection[1].split('\n')) {
+    const match = line.match(/^\|\s*(L\d+)\s*\|\s*`([^`]+)`\s*\|/);
+    if (match) rows.push({ layer: match[1], crate: match[2] });
+  }
+  const seen = new Set();
+  for (const row of rows) {
+    const key = `${row.layer}:${row.crate}`;
+    if (seen.has(key)) problems.push(`docs/manual/architecture.md: duplicate table row ${key}`);
+    seen.add(key);
+    const expectedLayer = [...layers].find(([, names]) => names.includes(row.crate))?.[0];
+    if (!expectedLayer) {
+      problems.push(`docs/manual/architecture.md: table lists ${row.crate}, which is not in architecture.yaml`);
+    } else if (expectedLayer !== row.layer) {
+      problems.push(`docs/manual/architecture.md: ${row.crate} is ${row.layer} in the table, ${expectedLayer} in architecture.yaml`);
+    }
+  }
+  for (const [layer, names] of layers) {
+    for (const name of names) {
+      if (!seen.has(`${layer}:${name}`)) {
+        problems.push(`docs/manual/architecture.md: crate table is missing ${layer} ${name}`);
+      }
+    }
+  }
+}
+
+// The comparison keeps its "at the time of writing" snapshot but labels the
+// current tree explicitly; every current-crate count must match the yaml.
+for (const match of read('docs/comparisons/dsh-vs-agent.md').matchAll(/当前(?:树是)? (\d+) 个 crate|当前 (\d+)）/g)) {
+  const stated = Number(match[1] ?? match[2]);
+  if (stated !== crates) {
+    problems.push(`docs/comparisons/dsh-vs-agent.md: says current tree has ${stated} crates, tree has ${crates}`);
+  }
+}
 expect('event conformance cases', eventCases, /(\d+) 个事件用例/, 'docs/README.md');
 expect('HTTP conformance cases', httpCases, /(\d+) 个 HTTP 用例/, 'docs/README.md');
 expect('WS conformance cases', wsCases, /(\d+) 个 WS 用例/, 'docs/README.md');

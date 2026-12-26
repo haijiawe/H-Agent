@@ -58,6 +58,25 @@ function isLoopbackOrLocal(host: string): boolean {
 }
 
 /**
+ * Whether `url` shares the host page's origin. Same-origin pages must never be
+ * embedded in the sandboxed browser pane: with `allow-scripts` and
+ * `allow-same-origin` together a frame can remove its own sandbox and act as
+ * the host application. The host origin is therefore refused by
+ * `normalizeBrowserUrl`, and the panel drops `allow-same-origin` as a second
+ * line of defence for any address that bypassed normalization.
+ */
+export function isHostOriginUrl(url: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hostOrigin = window.location.origin;
+    if (!hostOrigin || hostOrigin === 'null') return false;
+    return new URL(url).origin === hostOrigin;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 把地址栏里的输入收成一个可嵌入的 http(s) URL；不是 http(s) 就返回 null。
  *
  * 没有协议时，本机/局域网站点默认 http，公网默认 https。这是开发者最常
@@ -107,7 +126,9 @@ export function normalizeBrowserUrl(raw: string): string | null {
   // A URL carrying credentials is legal but a phishing surface in a pane that
   // shows only the hostname. Refuse it rather than displaying a misleading label.
   if (url.username !== '' || url.password !== '') return null;
-  return url.toString();
+  const normalized = url.toString();
+  if (isHostOriginUrl(normalized)) return null;
+  return normalized;
 }
 
 /** 地址栏左侧显示的站点名：端口保留，路径不显示。 */

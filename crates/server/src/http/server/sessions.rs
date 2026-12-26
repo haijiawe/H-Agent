@@ -442,6 +442,12 @@ impl Server {
                 "the periphery bridge is not available in this process",
             ));
         }
+        // Authenticated writes share the same Origin and JSON-body gate as
+        // every other POST route; public deliveries were dispatched earlier in
+        // `public_periphery` and never reach this function.
+        if request.method == "POST" {
+            self.prepare_post(request)?;
+        }
         Ok(self.forward_periphery(request, segments))
     }
 

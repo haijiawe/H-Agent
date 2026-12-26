@@ -36,6 +36,7 @@ h-agent-market = { path = "../market" }
 h-agent-context = { path = "../context" }
 h-agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
+ring.workspace = true
 ctrlc = "3.5"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 serde.workspace = true

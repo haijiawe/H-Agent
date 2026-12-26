@@ -50,12 +50,36 @@ pub(crate) fn validate_segment(pattern: &str) -> std::result::Result<(), String>
 /// with no `/` matches against the final path component, so `*.rs` finds a
 /// nested file. Policy rules pass `false` and match the whole path.
 pub(crate) fn path_matches(pattern: &str, relative: &str, basename_fallback: bool) -> bool {
+    path_matches_with(pattern, relative, basename_fallback, false)
+}
+
+/// Like [`path_matches`], with an explicit case-sensitivity choice.
+///
+/// Policy rules on case-insensitive filesystems pass `case_insensitive = true`:
+/// a deny rule for `secrets/**` must still match a directory on disk named
+/// `Secrets/`, or the first-match rule walk would fall through to an allow.
+pub(crate) fn path_matches_with(
+    pattern: &str,
+    relative: &str,
+    basename_fallback: bool,
+    case_insensitive: bool,
+) -> bool {
     if pattern.is_empty() || relative.is_empty() {
         return false;
     }
+    let pattern = if case_insensitive {
+        pattern.to_lowercase()
+    } else {
+        pattern.to_string()
+    };
+    let relative = if case_insensitive {
+        relative.to_lowercase()
+    } else {
+        relative.to_string()
+    };
     if basename_fallback && !pattern.contains('/') {
-        let base = relative.rsplit('/').next().unwrap_or(relative);
-        return match_segment(pattern, base);
+        let base = relative.rsplit('/').next().unwrap_or(&relative);
+        return match_segment(&pattern, base);
     }
     let pattern_parts: Vec<&str> = pattern.split('/').collect();
     let name_parts: Vec<&str> = relative.split('/').collect();
@@ -189,6 +213,29 @@ mod tests {
         assert!(path_matches("file[!0-9].txt", "filex.txt", false));
         assert!(path_matches("a[b-c]d", "abd", false));
         assert!(path_matches(r"a[\-z]b", "a-b", false));
+    }
+
+    #[test]
+    fn case_insensitive_matching_folds_pattern_and_path() {
+        assert!(path_matches_with(
+            "secrets/**",
+            "Secrets/key.txt",
+            false,
+            true
+        ));
+        assert!(path_matches_with("**/*.RS", "src/Main.rs", false, true));
+        assert!(path_matches_with(
+            "File[!A-Z].TXT",
+            "file7.txt",
+            false,
+            true
+        ));
+        assert!(!path_matches_with(
+            "secrets/**",
+            "Secrets/key.txt",
+            false,
+            false
+        ));
     }
 
     #[test]

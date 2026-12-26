@@ -18,6 +18,11 @@ use super::{exited_error, validate_size};
 use crate::pty::{PtyOptions, PtyStatus};
 use crate::{Observer, Stream};
 
+/// Upper bound on one `write` into the pty master. The fd is non-blocking so a
+/// full input buffer cannot park the caller forever; bytes written before the
+/// deadline still count, and the error reports how far the write got.
+const PTY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct PtySession {
     master: RawFd,
     pid: libc::pid_t,
@@ -95,6 +100,17 @@ impl PtySession {
         // Parent: the slave belongs to the child now; keeping it open here
         // would hide EOF from the reader thread after the child exits.
         close_fd(slave);
+        // Non-blocking is shared by `master` and the dup used by the reader
+        // thread: writes get a deadline via poll(POLLOUT), and the reader waits
+        // with poll(POLLIN) instead of spinning on EAGAIN.
+        if let Err(error) = set_nonblocking(master) {
+            terminate_and_reap(pid);
+            close_fd(master);
+            return Err(Error::new(
+                ErrorKind::Io,
+                format!("exec: pty: fcntl(O_NONBLOCK) failed: {error}"),
+            ));
+        }
         let read_fd = unsafe { libc::dup(master) };
         if read_fd < 0 {
             let error = last_error("dup");
@@ -136,7 +152,18 @@ impl PtySession {
         if !self.status().running {
             return Err(exited_error(self.pid as u32));
         }
+        let deadline = Instant::now() + PTY_WRITE_TIMEOUT;
         let mut offset = 0usize;
+        let timed_out = |offset: usize| {
+            Error::new(
+                ErrorKind::Io,
+                format!(
+                    "exec: pty write timed out after {}s; wrote {offset} of {} bytes",
+                    PTY_WRITE_TIMEOUT.as_secs(),
+                    bytes.len()
+                ),
+            )
+        };
         while offset < bytes.len() {
             let written = unsafe {
                 libc::write(
@@ -150,7 +177,16 @@ impl PtySession {
                 match error.kind() {
                     std::io::ErrorKind::Interrupted => continue,
                     std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
+                        if !poll_ready(self.master, libc::POLLOUT, deadline).map_err(
+                            |poll_error| {
+                                Error::new(
+                                    ErrorKind::Io,
+                                    format!("exec: pty poll(POLLOUT) failed: {poll_error}"),
+                                )
+                            },
+                        )? {
+                            return Err(timed_out(offset));
+                        }
                         continue;
                     }
                     _ => {
@@ -420,10 +456,23 @@ fn set_window_size(fd: RawFd, cols: u16, rows: u16) -> std::io::Result<()> {
 fn read_loop(fd: RawFd, observer: Option<Observer>) {
     let mut buffer = [0u8; 8192];
     loop {
+        // The fd is non-blocking, so wait in bounded slices instead of
+        // spinning on EAGAIN. POLLHUP/POLLERR also wake the poll, letting the
+        // read below observe EOF or EIO and exit.
+        match poll_ready(
+            fd,
+            libc::POLLIN,
+            Instant::now() + Duration::from_millis(200),
+        ) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(_) => break,
+        }
         let read =
             unsafe { libc::read(fd, buffer.as_mut_ptr() as *mut libc::c_void, buffer.len()) };
         if read < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            let kind = std::io::Error::last_os_error().kind();
+            if kind == std::io::ErrorKind::Interrupted || kind == std::io::ErrorKind::WouldBlock {
                 continue;
             }
             break;
@@ -439,6 +488,41 @@ fn read_loop(fd: RawFd, observer: Option<Observer>) {
         }
     }
     close_fd(fd);
+}
+
+/// Wait until `fd` is ready for `events` or `deadline` passes. Returns `false`
+/// on timeout; `POLLHUP`/`POLLERR`/`POLLNVAL` count as ready so the caller's
+/// read or write surfaces the real condition.
+fn poll_ready(fd: RawFd, events: libc::c_short, deadline: Instant) -> std::io::Result<bool> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as libc::c_int;
+        let mut descriptor = libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+        if rc < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        return Ok(rc > 0);
+    }
+}
+
+fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
