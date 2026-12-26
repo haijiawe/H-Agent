@@ -22,3 +22,4 @@
 | [35-adr-eval-stats-and-recall-fusion.md](35-adr-eval-stats-and-recall-fusion.md) | eval 的 Wilson 区间、抖动单列与稳定率门禁；记忆召回的 RRF 融合与轻度新近加权 |
 | [36-adr-data-chart-office-market-kinds.md](36-adr-data-chart-office-market-kinds.md) | `data_query` 与纯 Rust SVG `chart`、Office 图片/模板/备注/表格增强/原地编辑、market bundle 的 `kind` |
 | [37-adr-release-panic-boundary.md](37-adr-release-panic-boundary.md) | release 为什么保留 `panic = "abort"`、`catch_unwind` 为何只是 unwind 构建的诊断兜底，以及不受信扩展为何必须进程外隔离 |
+| [38-adr-plugin-import-transaction.md](38-adr-plugin-import-transaction.md) | 插件导入为什么需要持久事务日志、锁内重验、冲突保留与下次启动恢复 |

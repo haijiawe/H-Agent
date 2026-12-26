@@ -66,7 +66,7 @@ pub(super) fn import_plugin_from(
         .map(|record| stale_owned(&record.skills, &planned_skill_names))
         .unwrap_or_default();
 
-    let report = ImportReport {
+    let mut report = ImportReport {
         compatibility: plan.compatibility(),
         source: plan.kind.id().to_string(),
         name: plan.name.clone(),
@@ -87,6 +87,55 @@ pub(super) fn import_plugin_from(
     if options.dry_run {
         return Ok(report);
     }
+
+    // Snapshot the targets that a `--force` replacement may move. The commit
+    // revalidates every fingerprint under the import/config locks before the
+    // first rename, so an edit made while staging is never silently replaced.
+    let plugin_old_fp = fingerprint_path(&target)?;
+    let mut skill_old_fps: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for skill in &plan.skills {
+        let name = &skill.install_name;
+        if !skill_old_fps.contains_key(name) {
+            skill_old_fps.insert(name.clone(), fingerprint_path(&skill_root.join(name))?);
+        }
+    }
+    for name in &stale_skills {
+        if !skill_old_fps.contains_key(name) {
+            skill_old_fps.insert(name.clone(), fingerprint_path(&skill_root.join(name))?);
+        }
+    }
+    let mut expert_old_fps: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for expert in &plan.experts {
+        let name = &expert.install_name;
+        if !expert_old_fps.contains_key(name) {
+            expert_old_fps.insert(
+                name.clone(),
+                fingerprint_path(&expert_root.join(format!("{name}.md")))?,
+            );
+        }
+    }
+    for name in &stale_experts {
+        if !expert_old_fps.contains_key(name) {
+            expert_old_fps.insert(
+                name.clone(),
+                fingerprint_path(&expert_root.join(format!("{name}.md")))?,
+            );
+        }
+    }
+
+    let remove_names: BTreeSet<String> = old_mcp.iter().cloned().collect();
+    let add_names: BTreeSet<String> = report_mcp.iter().cloned().collect();
+    let touched_mcp_names: BTreeSet<String> = remove_names.union(&add_names).cloned().collect();
+    let needs_config_patch = !old_mcp.is_empty() || !kept_mcp.is_empty();
+    let planned_mcp_values: BTreeMap<String, Vec<Value>> = touched_mcp_names
+        .iter()
+        .map(|name| {
+            (
+                name.clone(),
+                mcp_name_values(existing_config.as_ref(), name),
+            )
+        })
+        .collect();
 
     // Stage every directory before moving anything, so a bad copy fails while
     // the existing installation is still intact.
@@ -158,191 +207,226 @@ pub(super) fn import_plugin_from(
         return Err(format!("write {}: {err}", marker_path.display()));
     }
 
-    // Commit: move old dirs aside, move staged dirs in, then patch config. Any
-    // error restores what was moved.
-    let plugin_backup = options
-        .plugin_root
-        .join(format!(".import-{}-previous-{stamp}.tmp", plan.name));
-    let mut plugin_installed = false;
-    let mut plugin_had_backup = false;
-    let mut installed_skills: Vec<PathBuf> = Vec::new();
-    let mut skill_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut installed_experts: Vec<PathBuf> = Vec::new();
-    let mut expert_backups: Vec<(PathBuf, PathBuf)> = Vec::new();
-
-    let commit_result = (|| -> Result<(), String> {
-        if target.exists() {
-            move_path(&target, &plugin_backup)?;
-            plugin_had_backup = true;
+    let ready = (|| -> Result<(Vec<TransactionEntry>, Vec<Value>), String> {
+        let mut server_values = Vec::with_capacity(kept_mcp.len());
+        for server in &kept_mcp {
+            server_values.push(
+                serde_json::to_value(server)
+                    .map_err(|err| format!("serialize MCP server: {err}"))?,
+            );
         }
-        move_path(&plugin_staging, &target)?;
-        plugin_installed = true;
-
+        let mut entries = Vec::new();
+        entries.push(TransactionEntry::new(
+            AssetKind::Dir,
+            target.clone(),
+            Some(plugin_staging.clone()),
+            tmp_asset_path(&options.plugin_root, &plan.name, &stamp, true),
+            plugin_old_fp,
+            Some(require_fingerprint(&plugin_staging)?),
+        ));
         for skill in &plan.skills {
-            let final_dir = skill_root.join(&skill.install_name);
+            let final_path = skill_root.join(&skill.install_name);
             let staged = skill_root.join(format!(".import-{}-{stamp}.tmp", skill.install_name));
-            if final_dir.exists() {
-                let backup = skill_root.join(format!(
-                    ".import-{}-previous-{stamp}.tmp",
-                    skill.install_name
-                ));
-                move_path(&final_dir, &backup)?;
-                skill_backups.push((final_dir.clone(), backup));
-            }
-            move_path(&staged, &final_dir)?;
-            installed_skills.push(final_dir);
+            entries.push(TransactionEntry::new(
+                AssetKind::Dir,
+                final_path,
+                Some(staged.clone()),
+                tmp_asset_path(&skill_root, &skill.install_name, &stamp, true),
+                skill_old_fps.get(&skill.install_name).cloned().flatten(),
+                Some(require_fingerprint(&staged)?),
+            ));
         }
         for name in &stale_skills {
-            let final_dir = skill_root.join(name);
-            if final_dir.exists() {
-                let backup = skill_root.join(format!(".import-{}-previous-{stamp}.tmp", name));
-                move_path(&final_dir, &backup)?;
-                skill_backups.push((final_dir, backup));
-            }
+            let final_path = skill_root.join(name);
+            entries.push(TransactionEntry::new(
+                AssetKind::Dir,
+                final_path,
+                None,
+                tmp_asset_path(&skill_root, name, &stamp, true),
+                skill_old_fps.get(name).cloned().flatten(),
+                None,
+            ));
         }
         for expert in &plan.experts {
-            let final_file = expert_root.join(format!("{}.md", expert.install_name));
+            let final_path = expert_root.join(format!("{}.md", expert.install_name));
             let staged = expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name));
-            if final_file.exists() {
-                let backup = expert_root.join(format!(
-                    ".import-{}-previous-{stamp}.tmp",
-                    expert.install_name
-                ));
-                move_path(&final_file, &backup)?;
-                expert_backups.push((final_file.clone(), backup));
-            }
-            move_path(&staged, &final_file)?;
-            installed_experts.push(final_file);
+            entries.push(TransactionEntry::new(
+                AssetKind::File,
+                final_path,
+                Some(staged.clone()),
+                tmp_asset_path(&expert_root, &expert.install_name, &stamp, true),
+                expert_old_fps.get(&expert.install_name).cloned().flatten(),
+                Some(require_fingerprint(&staged)?),
+            ));
         }
         for name in &stale_experts {
-            let final_file = expert_root.join(format!("{name}.md"));
-            if final_file.exists() {
-                let backup = expert_root.join(format!(".import-{}-previous-{stamp}.tmp", name));
-                move_path(&final_file, &backup)?;
-                expert_backups.push((final_file, backup));
-            }
+            let final_path = expert_root.join(format!("{name}.md"));
+            entries.push(TransactionEntry::new(
+                AssetKind::File,
+                final_path,
+                None,
+                tmp_asset_path(&expert_root, name, &stamp, true),
+                expert_old_fps.get(name).cloned().flatten(),
+                None,
+            ));
         }
-
-        let servers_to_add = kept_mcp.clone();
-        let remove_names: BTreeSet<String> = old_mcp.into_iter().collect();
-        let add_names: BTreeSet<String> = report_mcp.iter().cloned().collect();
-        if !remove_names.is_empty() || !servers_to_add.is_empty() {
-            let mut server_values = Vec::with_capacity(servers_to_add.len());
-            for server in &servers_to_add {
-                server_values.push(
-                    serde_json::to_value(server)
-                        .map_err(|err| format!("serialize MCP server: {err}"))?,
-                );
-            }
-            configio::patch_root_at(&options.config_path, |root| {
-                let servers = servers_array(root)?;
-                servers.retain(|server| {
-                    let name = server.get("name").and_then(Value::as_str).unwrap_or("");
-                    !remove_names.contains(name) || add_names.contains(name)
-                });
-                servers.retain(|server| {
-                    let name = server.get("name").and_then(Value::as_str).unwrap_or("");
-                    !add_names.contains(name)
-                });
-                servers.extend(server_values.iter().cloned());
-                Ok(())
-            })
-        } else {
-            Ok(())
-        }
+        Ok((entries, server_values))
     })();
-
-    if let Err(err) = commit_result {
-        let mut rollback_failures: Vec<String> = Vec::new();
-        let mut note_failure = |action: &str, path: &Path, error: std::io::Error| {
-            rollback_failures.push(format!("{action} {}: {error}", path.display()));
-        };
-        for dir in installed_skills.iter().rev() {
-            if let Err(error) = fs::remove_dir_all(dir) {
-                note_failure("remove installed skill", dir, error);
-            }
-        }
-        for (final_dir, backup) in skill_backups.iter().rev() {
-            if final_dir.exists() {
-                if let Err(error) = fs::remove_dir_all(final_dir) {
-                    note_failure("clear skill target", final_dir, error);
-                    continue;
-                }
-            }
-            if let Err(error) = fs::rename(backup, final_dir) {
-                note_failure("restore skill backup", backup, error);
-            }
-        }
-        for file in installed_experts.iter().rev() {
-            if let Err(error) = fs::remove_file(file) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    note_failure("remove installed expert", file, error);
-                }
-            }
-        }
-        for (final_file, backup) in expert_backups.iter().rev() {
-            if final_file.exists() {
-                if let Err(error) = fs::remove_file(final_file) {
-                    note_failure("clear expert target", final_file, error);
-                    continue;
-                }
-            }
-            if let Err(error) = fs::rename(backup, final_file) {
-                note_failure("restore expert backup", backup, error);
-            }
-        }
-        if plugin_installed {
-            if let Err(error) = fs::remove_dir_all(&target) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    note_failure("remove new plugin directory", &target, error);
-                }
-            }
-        }
-        if plugin_had_backup {
-            if target.exists() {
-                rollback_failures.push(format!(
-                    "plugin backup preserved at {} because {} still exists",
-                    plugin_backup.display(),
-                    target.display()
-                ));
-            } else if let Err(error) = fs::rename(&plugin_backup, &target) {
-                note_failure("restore plugin backup", &plugin_backup, error);
-            }
-        }
-        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
-        if rollback_failures.is_empty() {
+    let (entries, server_values) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
             return Err(err);
         }
-        return Err(format!(
-            "{err}; rollback was incomplete — backups and partial installs were left in place \
-             for recovery: {}",
-            rollback_failures.join("; ")
+    };
+
+    // Lock-in revalidation before any rename: every target must still match
+    // the snapshot captured before staging.
+    if let Err(err) = revalidate_targets(&entries) {
+        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
+        return Err(err);
+    }
+
+    let mut locked_config = if needs_config_patch {
+        match configio::lock_root_at(&options.config_path) {
+            Ok(locked) => Some(locked),
+            Err(err) => {
+                cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
+                return Err(err);
+            }
+        }
+    } else {
+        None
+    };
+
+    let prepared_config = (|| -> Result<Option<TransactionConfig>, String> {
+        let Some(locked) = locked_config.as_mut() else {
+            return Ok(None);
+        };
+        revalidate_mcp_servers(
+            locked.root(),
+            &touched_mcp_names,
+            &planned_mcp_values,
+            &options.config_path,
+        )?;
+        // Validate the shape before journaling/moving, and materialize the
+        // same `mcp.servers` defaults the commit will write.
+        let _ = servers_array(locked.root_mut())?;
+        let changes = prepare_mcp_changes(locked.root(), &touched_mcp_names, &server_values);
+        Ok(Some(TransactionConfig {
+            path: absolute_path(&options.config_path),
+            servers: changes,
+        }))
+    })();
+    let transaction_config = match prepared_config {
+        Ok(config) => config,
+        Err(err) => {
+            drop(locked_config);
+            cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
+            return Err(err);
+        }
+    };
+
+    let mut transaction = ImportTransaction::prepared(
+        stamp.clone(),
+        plan.name.clone(),
+        entries,
+        transaction_config,
+    );
+    if let Err(err) = write_transaction(&options.data_dir, &transaction) {
+        drop(locked_config);
+        cleanup_plugin_staging(&plugin_staging, &skill_root, &expert_root, &plan, &stamp);
+        return Err(err);
+    }
+
+    let commit_result = (|| -> Result<(), String> {
+        commit_entries(&transaction.entries)?;
+        if let Some(locked) = locked_config.as_mut() {
+            let servers = servers_array(locked.root_mut())?;
+            servers.retain(|server| {
+                let name = server.get("name").and_then(Value::as_str).unwrap_or("");
+                !remove_names.contains(name) || add_names.contains(name)
+            });
+            servers.retain(|server| {
+                let name = server.get("name").and_then(Value::as_str).unwrap_or("");
+                !add_names.contains(name)
+            });
+            servers.extend(server_values.iter().cloned());
+        }
+        if let Some(locked) = locked_config.take() {
+            locked.commit()?;
+        }
+        mark_transaction_committed(&options.data_dir, &mut transaction)?;
+        Ok(())
+    })();
+    if let Err(err) = commit_result {
+        drop(locked_config);
+        return match recover_pending_import(&options.data_dir) {
+            Ok(()) => Err(err),
+            Err(recovery) => Err(format!(
+                "{err}; rollback of the import also failed: {recovery}"
+            )),
+        };
+    }
+    drop(locked_config);
+    if let Err(problem) = recover_pending_import(&options.data_dir) {
+        report.warnings.push(format!(
+            "plugin import committed, but cleaning its transaction leftovers failed: {problem}"
         ));
     }
 
-    if plugin_had_backup {
-        let _ = fs::remove_dir_all(&plugin_backup);
-    }
-    for (_, backup) in &skill_backups {
-        let _ = fs::remove_dir_all(backup);
-    }
-    for (_, backup) in &expert_backups {
-        let _ = fs::remove_file(backup);
-    }
-    for skill in &plan.skills {
-        let staged = skill_root.join(format!(".import-{}-{stamp}.tmp", skill.install_name));
-        if staged.exists() {
-            let _ = fs::remove_dir_all(&staged);
-        }
-    }
-    for expert in &plan.experts {
-        let staged = expert_root.join(format!(".import-{}-{stamp}.tmp", expert.install_name));
-        if staged.exists() {
-            let _ = fs::remove_file(&staged);
-        }
-    }
-
     Ok(report)
+}
+
+pub(super) fn tmp_asset_path(root: &Path, name: &str, stamp: &str, previous: bool) -> PathBuf {
+    if previous {
+        root.join(format!(".import-{name}-previous-{stamp}.tmp"))
+    } else {
+        root.join(format!(".import-{name}-{stamp}.tmp"))
+    }
+}
+
+fn require_fingerprint(path: &Path) -> Result<String, String> {
+    fingerprint_path(path)?
+        .ok_or_else(|| format!("staged asset {} is missing after staging", path.display()))
+}
+
+/// Every path the transaction will replace or remove must still have the
+/// fingerprint captured before staging. A mismatch means a user or another
+/// process changed it while staging; abort before touching the disk so the
+/// concurrent update wins and the caller can rerun against it.
+pub(super) fn revalidate_targets(entries: &[TransactionEntry]) -> Result<(), String> {
+    for entry in entries {
+        let current = fingerprint_path(&entry.final_path)?;
+        if current != entry.old_fingerprint {
+            return Err(format!(
+                "{} changed while the import was staging; rerun the import so the concurrent update is preserved",
+                entry.final_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Re-check only the MCP server names this import touches. Unrelated servers
+/// added to `config.json` while staging are preserved by the commit patch, so
+/// they do not block the import.
+pub(super) fn revalidate_mcp_servers(
+    root: &Value,
+    names: &BTreeSet<String>,
+    planned: &BTreeMap<String, Vec<Value>>,
+    config_path: &Path,
+) -> Result<(), String> {
+    for name in names {
+        let current = mcp_name_values(Some(root), name);
+        if planned.get(name) != Some(&current) {
+            return Err(format!(
+                "MCP server {name:?} in {} changed while the import was staging; rerun the import so the concurrent update is preserved",
+                config_path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn cleanup_plugin_staging(

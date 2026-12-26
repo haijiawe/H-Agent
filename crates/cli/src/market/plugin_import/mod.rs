@@ -587,6 +587,9 @@ pub fn import_plugin(options: &ImportOptions) -> Result<ImportReport, String> {
     } else {
         Some(lock_import(&options.data_dir)?)
     };
+    if !options.dry_run {
+        recover_pending_import(&options.data_dir)?;
+    }
     let (source, recorded_source, scratch) = prepare_import_source(options)?;
     let _scratch = scratch.map(ScratchArchive);
     import_plugin_from(options, &source, &recorded_source)
@@ -748,6 +751,7 @@ mod plan;
 mod remote;
 mod shims;
 mod staging;
+mod transaction;
 mod util;
 mod yaml;
 
@@ -762,6 +766,7 @@ use plan::*;
 use remote::*;
 use shims::*;
 use staging::*;
+use transaction::*;
 use util::*;
 use yaml::*;
 

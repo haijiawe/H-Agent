@@ -23,6 +23,47 @@ pub fn patch_root(
     patch_root_at(&path, edit)
 }
 
+/// A read-modify-write session that keeps the config lock held across both the
+/// edit and the atomic replace. Cross-directory callers (plugin import) use it
+/// to revalidate the current file under the same lock that will commit it.
+pub struct LockedRoot {
+    path: PathBuf,
+    root: Value,
+    _lock: std::fs::File,
+}
+
+impl LockedRoot {
+    pub fn root(&self) -> &Value {
+        &self.root
+    }
+
+    pub fn root_mut(&mut self) -> &mut Value {
+        &mut self.root
+    }
+
+    pub fn commit(self) -> std::result::Result<(), String> {
+        write_root(&self.path, &self.root)
+    }
+}
+
+/// Take the config lock and read the current document. Missing files read as
+/// `{}`, matching `patch_root_at`; parse errors fail before any caller writes.
+pub fn lock_root_at(path: &Path) -> std::result::Result<LockedRoot, String> {
+    let lock = lock_config(path)?;
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => b"{}".to_vec(),
+        Err(error) => return Err(format!("read {}: {error}", path.display())),
+    };
+    let root: Value = serde_json::from_slice(&raw)
+        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+    Ok(LockedRoot {
+        path: path.to_path_buf(),
+        root,
+        _lock: lock,
+    })
+}
+
 /// Same guarded edit against an explicit path. The web host already knows the
 /// config file it loaded at start-up, and tests need to write a temp file
 /// without changing the process environment.
@@ -30,16 +71,9 @@ pub fn patch_root_at(
     path: &Path,
     edit: impl FnOnce(&mut Value) -> std::result::Result<(), String>,
 ) -> std::result::Result<(), String> {
-    let _lock = lock_config(path)?;
-    let raw = match std::fs::read(path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => b"{}".to_vec(),
-        Err(error) => return Err(format!("read {}: {error}", path.display())),
-    };
-    let mut root: Value = serde_json::from_slice(&raw)
-        .map_err(|error| format!("parse {}: {error}", path.display()))?;
-    edit(&mut root)?;
-    write_root(path, &root)
+    let mut locked = lock_root_at(path)?;
+    edit(locked.root_mut())?;
+    locked.commit()
 }
 
 /// Serialize a complete candidate, validate it through the typed config, then
@@ -53,7 +87,7 @@ fn write_root(path: &Path, root: &Value) -> std::result::Result<(), String> {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
     let temp = path.with_extension(format!("json.{}.{stamp}.tmp", std::process::id()));
-    {
+    let written = (|| -> std::result::Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -63,6 +97,11 @@ fn write_root(path: &Path, root: &Value) -> std::result::Result<(), String> {
             .map_err(|error| format!("write {}: {error}", temp.display()))?;
         file.sync_all()
             .map_err(|error| format!("sync {}: {error}", temp.display()))?;
+        Ok(())
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
     }
     let loaded = match h_agent_config::Config::load(&temp) {
         Ok(loaded) => loaded,
@@ -79,7 +118,11 @@ fn write_root(path: &Path, root: &Value) -> std::result::Result<(), String> {
         let backup = path.with_extension("json.bak");
         let _ = std::fs::copy(path, &backup);
     }
-    std::fs::rename(&temp, path).map_err(|error| format!("replace {}: {error}", path.display()))
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("replace {}: {error}", path.display()));
+    }
+    Ok(())
 }
 
 fn lock_config(path: &Path) -> std::result::Result<std::fs::File, String> {

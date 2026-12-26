@@ -2600,9 +2600,14 @@ store 的 `shallowEqual`/`notifySubscribers` 辅助函数、运行时设置作�
 与 `dist.integrity` 中的 sha256，版本区间明确拒绝。归档与下载内容解包到数据目录下的临时目录；导入记录保留
 原始规格，`update` 会按原规格重新下载或重新读取本地归档。Git 克隆只允许 http/https/ssh/git 协议且不弹出交互提示。
 
-`--dry-run` 只做规划与报告，不写插件目录、技能和 `config.json`。`--as <name>` 为非原生布局
+`--dry-run` 只做规划与报告，不写插件目录、技能、`config.json`，也不读取或改动事务日志。`--as <name>` 为非原生布局
 覆盖派生名。`--force` 只替换此前由 `plugin import` 创建的目录，且在任一提交步骤失败时回滚
 插件目录、技能目录与配置 patch；新版本不再提供的已拥有技能会被清理，重复的钩子文档只计一次。
+真实导入在导入锁内提交：提交前会在配置锁内重验插件/技能/专家资产和本次涉及的 MCP 名称是否被并发修改，
+被改动则清理 staging 并拒绝覆盖。提交过程写入 `${data_dir}/.plugin-import-txn.json`（`version: 1`）：
+进程中断留下的半提交状态会在下一次真实导入开始时自动恢复（`Prepared` 回滚旧资产与配置，`Committed` 清理备份）；
+若目标或配置已被用户修改，恢复保留用户更新与旧备份、保留日志并报错，等操作者处理。
+已提交但清理残留失败时导入仍算成功，但会在 `warnings` 中报告并保留 `Committed` 日志供下次重试。
 
 带 `--json` 时 stdout 是一个对象：
 `{source, name, version, description, pluginDir, dryRun, partial, skills,

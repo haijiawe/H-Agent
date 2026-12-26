@@ -1522,3 +1522,377 @@ fn compatibility_report_records_detected_rule_and_lower_priority_matches() {
         .any(|gap| gap.contains("channels are not migrated")));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn interrupted_commit_is_recovered_without_losing_unrelated_config_updates() {
+    let root = scratch("txn-recover");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{"name":"tool","version":"1.0.0","description":"Tool","mcpServers":{"srv":{"url":"https://one.example/mcp"}}}"#,
+    );
+    write(
+        &source.join("commands/hello.md"),
+        "---\ndescription: Hello v1\n---\nBody v1.\n",
+    );
+    let opts = options(&source, &root);
+    import_plugin(&opts).expect("v1 import");
+    let target = root.join("plugins/tool");
+    let skill_dir = root.join("data/skills/tool-cmd-hello");
+    assert!(
+        !transaction_path(&opts.data_dir).exists(),
+        "a successful import must remove its transaction journal"
+    );
+    let old_plugin_fp = fingerprint_path(&target).unwrap();
+    let old_skill_fp = fingerprint_path(&skill_dir).unwrap();
+    let config_before = read_json(&opts.config_path);
+    let old_server = config_before["mcp"]["servers"][0].clone();
+    let mut new_server = old_server.clone();
+    new_server["url"] = json!("https://two.example/mcp");
+    let mut other_server = old_server.clone();
+    other_server["name"] = json!("other");
+    other_server["url"] = json!("https://other.example/mcp");
+
+    let stamp = "test-crash";
+    let plugin_staged = tmp_asset_path(&root.join("plugins"), "tool", stamp, false);
+    write(
+        &plugin_staged.join("plugin.json"),
+        r#"{"name":"tool","version":"2.0.0","description":"Tool","runtime":"node","entry":"index.mjs","permissions":[]}"#,
+    );
+    let new_plugin_fp = fingerprint_path(&plugin_staged).unwrap();
+    let plugin_backup = tmp_asset_path(&root.join("plugins"), "tool", stamp, true);
+    let skill_staged = tmp_asset_path(&root.join("data/skills"), "tool-cmd-hello", stamp, false);
+    write(
+        &skill_staged.join("SKILL.md"),
+        "---\nname: tool-cmd-hello\ndescription: Hello v2\n---\nBody v2.\n",
+    );
+    let new_skill_fp = fingerprint_path(&skill_staged).unwrap();
+    let skill_backup = tmp_asset_path(&root.join("data/skills"), "tool-cmd-hello", stamp, true);
+
+    // Simulate a crash partway through commit: plugin fully replaced, skill
+    // old moved aside while its staged copy is still waiting, and config already
+    // contains the new server plus an unrelated server a user added.
+    move_path(&target, &plugin_backup).expect("move old plugin");
+    move_path(&plugin_staged, &target).expect("install staged plugin");
+    move_path(&skill_dir, &skill_backup).expect("move old skill");
+    let config_after = json!({"mcp": {"servers": [new_server.clone(), other_server.clone()]}});
+    write(
+        &opts.config_path,
+        &serde_json::to_string_pretty(&config_after).expect("config json"),
+    );
+
+    let entries = vec![
+        TransactionEntry::new(
+            AssetKind::Dir,
+            target.clone(),
+            Some(plugin_staged.clone()),
+            plugin_backup.clone(),
+            old_plugin_fp,
+            new_plugin_fp,
+        ),
+        TransactionEntry::new(
+            AssetKind::Dir,
+            skill_dir.clone(),
+            Some(skill_staged.clone()),
+            skill_backup.clone(),
+            old_skill_fp,
+            new_skill_fp,
+        ),
+    ];
+    let config = TransactionConfig {
+        path: absolute_path(&opts.config_path),
+        servers: vec![McpChange {
+            name: "tool-srv".to_string(),
+            before: vec![old_server],
+            before_index: Some(0),
+            after: vec![new_server],
+        }],
+    };
+    let transaction =
+        ImportTransaction::prepared(stamp.to_string(), "tool".to_string(), entries, Some(config));
+    write_transaction(&opts.data_dir, &transaction).expect("write prepared journal");
+
+    recover_pending_import(&opts.data_dir).expect("recover prepared transaction");
+    assert!(fs::read_to_string(target.join(MARKER))
+        .expect("restored marker")
+        .contains("1.0.0"));
+    assert!(!plugin_backup.exists());
+    assert!(!plugin_staged.exists());
+    assert!(fs::read_to_string(skill_dir.join("SKILL.md"))
+        .expect("restored skill")
+        .contains("Hello v1"));
+    assert!(!skill_backup.exists());
+    assert!(!skill_staged.exists());
+    let recovered = read_json(&opts.config_path);
+    let servers = recovered["mcp"]["servers"].as_array().expect("servers");
+    assert_eq!(
+        servers.len(),
+        2,
+        "unrelated user server preserved: {servers:?}"
+    );
+    assert_eq!(servers[0]["url"], "https://one.example/mcp");
+    assert_eq!(servers[1]["name"], "other");
+    assert_eq!(servers[1]["url"], "https://other.example/mcp");
+    assert!(!transaction_path(&opts.data_dir).exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recovery_preserves_user_changes_and_keeps_journal_for_operator() {
+    let root = scratch("txn-conflict");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{"name":"tool","version":"1.0.0","description":"Tool","mcpServers":{"srv":{"url":"https://one.example/mcp"}}}"#,
+    );
+    let opts = options(&source, &root);
+    import_plugin(&opts).expect("v1 import");
+    let target = root.join("plugins/tool");
+    let old_plugin_fp = fingerprint_path(&target).unwrap();
+    let old_server = read_json(&opts.config_path)["mcp"]["servers"][0].clone();
+    let mut new_server = old_server.clone();
+    new_server["url"] = json!("https://two.example/mcp");
+
+    let stamp = "test-conflict";
+    let plugin_staged = tmp_asset_path(&root.join("plugins"), "tool", stamp, false);
+    write(&plugin_staged.join("new.txt"), "new version\n");
+    let new_plugin_fp = fingerprint_path(&plugin_staged).unwrap();
+    let plugin_backup = tmp_asset_path(&root.join("plugins"), "tool", stamp, true);
+    move_path(&target, &plugin_backup).expect("move old plugin");
+    move_path(&plugin_staged, &target).expect("install staged plugin");
+    write(&target.join("user.txt"), "user edit after crash\n");
+
+    let mut user_server = old_server.clone();
+    user_server["url"] = json!("https://user.example/mcp");
+    write(
+        &opts.config_path,
+        &serde_json::to_string_pretty(&json!({"mcp": {"servers": [user_server.clone()]}}))
+            .expect("config json"),
+    );
+    let entries = vec![TransactionEntry::new(
+        AssetKind::Dir,
+        target.clone(),
+        Some(plugin_staged),
+        plugin_backup.clone(),
+        old_plugin_fp,
+        new_plugin_fp,
+    )];
+    let config = TransactionConfig {
+        path: absolute_path(&opts.config_path),
+        servers: vec![McpChange {
+            name: "tool-srv".to_string(),
+            before: vec![old_server],
+            before_index: Some(0),
+            after: vec![new_server],
+        }],
+    };
+    let transaction =
+        ImportTransaction::prepared(stamp.to_string(), "tool".to_string(), entries, Some(config));
+    write_transaction(&opts.data_dir, &transaction).expect("write prepared journal");
+
+    let err = recover_pending_import(&opts.data_dir).expect_err("conflict must be reported");
+    assert!(err.contains("preserved user-modified"), "{err}");
+    assert!(err.contains("kept the newer value"), "{err}");
+    assert!(
+        target.join("user.txt").is_file(),
+        "user edit at the target must not be deleted"
+    );
+    assert!(
+        plugin_backup.exists(),
+        "previous version stays available for manual recovery"
+    );
+    assert_eq!(
+        read_json(&opts.config_path)["mcp"]["servers"][0]["url"],
+        "https://user.example/mcp",
+        "user config update must win over rollback"
+    );
+    assert!(
+        transaction_path(&opts.data_dir).exists(),
+        "journal stays until the operator resolves the conflict"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recovery_resumes_idempotently_after_being_interrupted_mid_rollback() {
+    let root = scratch("txn-resume");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{"name":"tool","version":"1.0.0","description":"Tool"}"#,
+    );
+    write(
+        &source.join("commands/hello.md"),
+        "---\ndescription: Hello v1\n---\nBody v1.\n",
+    );
+    let opts = options(&source, &root);
+    import_plugin(&opts).expect("v1 import");
+    let target = root.join("plugins/tool");
+    let skill_dir = root.join("data/skills/tool-cmd-hello");
+    let old_plugin_fp = fingerprint_path(&target).unwrap();
+    let old_skill_fp = fingerprint_path(&skill_dir).unwrap();
+
+    let stamp = "test-resume";
+    let plugin_staged = tmp_asset_path(&root.join("plugins"), "tool", stamp, false);
+    write(&plugin_staged.join("new.txt"), "new version\n");
+    let new_plugin_fp = fingerprint_path(&plugin_staged).unwrap();
+    let plugin_backup = tmp_asset_path(&root.join("plugins"), "tool", stamp, true);
+    move_path(&target, &plugin_backup).expect("move old plugin");
+    move_path(&plugin_staged, &target).expect("install staged plugin");
+
+    // This skill entry is already in its restored state (old at final, no
+    // backup) except for a leftover staged directory; a previous recovery was
+    // interrupted after restoring it.
+    let skill_staged = tmp_asset_path(&root.join("data/skills"), "tool-cmd-hello", stamp, false);
+    write(
+        &skill_staged.join("SKILL.md"),
+        "---\nname: tool-cmd-hello\n---\nNew.\n",
+    );
+    let new_skill_fp = fingerprint_path(&skill_staged).unwrap();
+    let skill_backup = tmp_asset_path(&root.join("data/skills"), "tool-cmd-hello", stamp, true);
+    let entries = vec![
+        TransactionEntry::new(
+            AssetKind::Dir,
+            target.clone(),
+            Some(plugin_staged),
+            plugin_backup.clone(),
+            old_plugin_fp.clone(),
+            new_plugin_fp,
+        ),
+        TransactionEntry::new(
+            AssetKind::Dir,
+            skill_dir.clone(),
+            Some(skill_staged.clone()),
+            skill_backup,
+            old_skill_fp.clone(),
+            new_skill_fp,
+        ),
+    ];
+    let transaction =
+        ImportTransaction::prepared(stamp.to_string(), "tool".to_string(), entries, None);
+    write_transaction(&opts.data_dir, &transaction).expect("write prepared journal");
+
+    recover_pending_import(&opts.data_dir).expect("first recovery resumes");
+    assert_eq!(fingerprint_path(&target).unwrap(), old_plugin_fp);
+    assert_eq!(fingerprint_path(&skill_dir).unwrap(), old_skill_fp);
+    assert!(!plugin_backup.exists());
+    assert!(!skill_staged.exists());
+    assert!(!transaction_path(&opts.data_dir).exists());
+    recover_pending_import(&opts.data_dir).expect("second recovery is a no-op");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn lock_in_revalidation_rejects_concurrent_target_and_mcp_updates() {
+    let root = scratch("revalidate");
+    let target = root.join("asset");
+    write(&target, "old\n");
+    let old_fp = fingerprint_path(&target).unwrap();
+    let entry = TransactionEntry::new(
+        AssetKind::File,
+        target.clone(),
+        None,
+        root.join("backup"),
+        old_fp,
+        None,
+    );
+    write(&target, "user edit while staging\n");
+    let err = revalidate_targets(&[entry]).expect_err("changed target must abort commit");
+    assert!(
+        err.contains("changed while the import was staging"),
+        "{err}"
+    );
+    assert!(fs::read_to_string(&target).unwrap().contains("user edit"));
+
+    let old_server =
+        json!({"name": "tool-srv", "transport": "http", "url": "https://one.example/mcp"});
+    let other_server =
+        json!({"name": "other", "transport": "http", "url": "https://other.example/mcp"});
+    let names: BTreeSet<String> = ["tool-srv".to_string()].into_iter().collect();
+    let planned: BTreeMap<String, Vec<Value>> =
+        [("tool-srv".to_string(), vec![old_server.clone()])]
+            .into_iter()
+            .collect();
+    let unrelated = json!({"mcp": {"servers": [old_server.clone(), other_server]}});
+    revalidate_mcp_servers(&unrelated, &names, &planned, &opts_config(&root))
+        .expect("unrelated concurrent MCP server must not block the import");
+    let changed = json!({"mcp": {"servers": [{"name": "tool-srv", "transport": "http", "url": "https://concurrent.example/mcp"}]}});
+    let err = revalidate_mcp_servers(&changed, &names, &planned, &opts_config(&root))
+        .expect_err("changed MCP server must abort commit");
+    assert!(
+        err.contains("changed while the import was staging"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn opts_config(root: &Path) -> PathBuf {
+    root.join("config.json")
+}
+
+#[test]
+fn concurrent_same_name_imports_are_serialized_and_leave_one_consistent_install() {
+    use std::sync::{Arc, Barrier};
+
+    let root = scratch("concurrent");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{"name":"tool","version":"1.0.0","description":"Tool","mcpServers":{"srv":{"url":"https://one.example/mcp"}}}"#,
+    );
+    write(
+        &source.join("commands/hello.md"),
+        "---\ndescription: Hello\n---\nBody.\n",
+    );
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let opts = options(&source, &root);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                import_plugin(&opts)
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("import thread"))
+        .collect();
+    let successes = results.iter().filter(|result| result.is_ok()).count();
+    assert_eq!(
+        successes, 1,
+        "the import lock must let exactly one same-name import install: {results:?}"
+    );
+    let failure = results
+        .iter()
+        .find_map(|result| result.as_ref().err())
+        .expect("losing import error");
+    assert!(
+        failure.contains("--force") || failure.contains("already exists"),
+        "{failure}"
+    );
+    let target = root.join("plugins/tool");
+    assert!(read_json(&target.join(MARKER))["version"] == "1.0.0");
+    assert!(root.join("data/skills/tool-cmd-hello/SKILL.md").is_file());
+    let config = read_json(&root.join("config.json"));
+    assert_eq!(
+        config["mcp"]["servers"].as_array().map(Vec::len),
+        Some(1),
+        "config must contain one server: {config}"
+    );
+    assert!(
+        !transaction_path(&root.join("data")).exists(),
+        "successful import must leave no journal"
+    );
+    let leftovers: Vec<_> = ["plugins", "data/skills", "data/experts"]
+        .into_iter()
+        .filter_map(|dir| fs::read_dir(root.join(dir)).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp") || name.contains("txn"))
+        .collect();
+    assert!(leftovers.is_empty(), "staging leftovers: {leftovers:?}");
+    let _ = fs::remove_dir_all(&root);
+}

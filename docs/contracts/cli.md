@@ -3168,12 +3168,22 @@ directory under the data dir; the import record keeps the original spec, so
 `update` re-downloads or re-reads the same source. Git clones allow only
 http/https/ssh/git protocols and never prompt interactively.
 
-`--dry-run` plans and reports without writing the plugin directory, skills or
-`config.json`. `--as <name>` overrides the derived name for non-native layouts.
-`--force` replaces a directory previously created by `plugin import`, rolling
-back the plugin, skills and config patch if any commit step fails; owned skills
-dropped by the new version are removed, and duplicate hook documents are
-counted once.
+`--dry-run` plans and reports without writing the plugin directory, skills,
+`config.json` or the transaction journal. `--as <name>` overrides the derived
+name for non-native layouts. `--force` replaces a directory previously created
+by `plugin import`, rolling back the plugin, skills and config patch if any
+commit step fails; owned skills dropped by the new version are removed, and
+duplicate hook documents are counted once. Real imports commit under the import
+lock: before moving anything they revalidate the plugin, skill and expert
+targets and the touched MCP server names under the config lock, aborting
+without overwriting when a concurrent update was found. The commit is recorded
+in `${data_dir}/.plugin-import-txn.json` (`version: 1`); an interrupted half
+commit is recovered at the start of the next real import (`Prepared` restores
+the previous assets and config, `Committed` only cleans backups). When the
+target or config was edited by the user after the interruption, recovery keeps
+the user's update and the previous backup, retains the journal and reports the
+conflict for the operator. If cleanup fails after a commit, the import still
+succeeds but reports a warning and keeps the `Committed` journal for retry.
 
 With `--json`, stdout is one object:
 `{source, name, version, description, pluginDir, dryRun, partial, skills,
