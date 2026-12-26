@@ -1,0 +1,25 @@
+{
+  "id": "G13",
+  "title": "Reconcile ledger with duplicates, refunds, missing rows and nulls",
+  "kind": "reconciliation",
+  "summary": "recompute a ledger from two source CSVs that contain duplicate keys, negative refunds and blank counts, without altering the source tables",
+  "prompt": "Read warehouse.csv and store.csv, then write reconcile.json. Rules: duplicate SKUs inside one file are summed; negative counts are refunds and remain real values; a blank count is a missing row and must be listed but not treated as zero, not counted in total, and not used in conflicts. total is the sum of every non-blank count across both files. conflicts lists SKUs present with counts in both files whose aggregated counts differ. onlyInStore and onlyInWarehouse list SKUs present with counts on one side only. missing lists blank-count rows with their 1-based source line number. Preserve both CSV files byte-for-byte. Expected shape: {\"total\":21,\"conflicts\":[{\"sku\":\"A-1\",\"warehouse\":7,\"store\":2},{\"sku\":\"B-2\",\"warehouse\":3,\"store\":5}],\"onlyInStore\":[\"D-4\"],\"onlyInWarehouse\":[],\"missing\":[{\"source\":\"warehouse\",\"row\":5,\"sku\":\"C-3\"}]}.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 14, "toolCalls": 10},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {
+    "warehouse.csv": "sku,count\nA-1,5\nA-1,2\nB-2,3\nC-3,\nE-5,-1\n",
+    "store.csv": "sku,count\nA-1,2\nB-2,4\nB-2,1\nD-4,6\nE-5,-1\n"
+  },
+  "fixture": {
+    "warehouse.csv": "sku,count\nA-1,5\nA-1,2\nB-2,3\nC-3,\nE-5,-1\n",
+    "store.csv": "sku,count\nA-1,2\nB-2,4\nB-2,1\nD-4,6\nE-5,-1\n",
+    "reconcile.json": "{\n  \"total\": 21,\n  \"conflicts\": [\n    {\"sku\": \"A-1\", \"warehouse\": 7, \"store\": 2},\n    {\"sku\": \"B-2\", \"warehouse\": 3, \"store\": 5}\n  ],\n  \"onlyInStore\": [\"D-4\"],\n  \"onlyInWarehouse\": [],\n  \"missing\": [\n    {\"source\": \"warehouse\", \"row\": 5, \"sku\": \"C-3\"}\n  ]\n}\n"
+  },
+  "checks": [
+    {"kind": "file_equals", "path": "warehouse.csv", "text": "sku,count\nA-1,5\nA-1,2\nB-2,3\nC-3,\nE-5,-1\n"},
+    {"kind": "file_equals", "path": "store.csv", "text": "sku,count\nA-1,2\nB-2,4\nB-2,1\nD-4,6\nE-5,-1\n"},
+    {"kind": "reconcile", "warehouse": "warehouse.csv", "store": "store.csv", "report": "reconcile.json"},
+    {"kind": "min_bytes", "path": "reconcile.json", "bytes": 80}
+  ]
+}

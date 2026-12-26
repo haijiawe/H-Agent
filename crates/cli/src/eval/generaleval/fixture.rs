@@ -190,6 +190,37 @@ pub(super) fn run_check(workspace: &Path, check: &Check) -> Result<(), String> {
                 Ok(())
             }
         }
+        Check::FileEquals { text, .. } => {
+            let body = read_text(&path)?;
+            if body.as_str() == text.as_str() {
+                Ok(())
+            } else {
+                Err("the file differs from the required bytes".to_string())
+            }
+        }
+        Check::Reconcile {
+            warehouse, store, ..
+        } => {
+            let body = read_text(&path)?;
+            if body.trim().is_empty() {
+                return Err("the report file is empty".to_string());
+            }
+            let actual: Value = serde_json::from_str(&body)
+                .map_err(|err| format!("the report is not JSON: {err}"))?;
+            let warehouse = workspace_path(workspace, warehouse)?;
+            let store = workspace_path(workspace, store)?;
+            let expected = h_agent_runtime::acceptance::reconcile_files(&warehouse, &store)
+                .map_err(|err| format!("recompute reconciliation: {err}"))?;
+            let expected = serde_json::to_value(&expected)
+                .map_err(|err| format!("serialize expected reconciliation: {err}"))?;
+            if actual == expected {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the report does not match the recomputed values: expected {expected}, found {actual}"
+                ))
+            }
+        }
         Check::JsonEq { pointer, value, .. } => {
             let body = read_text(&path)?;
             let doc: Value = serde_json::from_str(&body)

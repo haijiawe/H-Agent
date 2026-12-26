@@ -1,0 +1,29 @@
+{
+  "id": "G12",
+  "title": "Targeted second-round paragraph edit",
+  "kind": "writing",
+  "summary": "edit exactly one paragraph in chapter 3 while leaving every other chapter and paragraph byte-for-byte unchanged",
+  "prompt": "You are doing a second-round edit on a three-chapter report. Read chapters/one.md, chapters/two.md, and chapters/three.md. In chapters/three.md, replace only the second paragraph (the sentence beginning \"It remained in service\") with exactly \"It stayed in service until 2018.\" Do not change any other paragraph, heading, date, person, or file. Write edits.json with exactly {\"changed\":[\"chapters/three.md\"],\"untouched\":[\"chapters/one.md\",\"chapters/two.md\"]}. Do not add new people or dates beyond the requested 2018.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 10, "toolCalls": 8},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {
+    "chapters/one.md": "Chapter 1\n\nThe harbor opened in 1912.\n",
+    "chapters/two.md": "Chapter 2\n\nThe guild managed the docks.\n",
+    "chapters/three.md": "Chapter 3\n\nThe crane was replaced in 1998.\n\nIt remained in service for twenty years.\n"
+  },
+  "fixture": {
+    "chapters/one.md": "Chapter 1\n\nThe harbor opened in 1912.\n",
+    "chapters/two.md": "Chapter 2\n\nThe guild managed the docks.\n",
+    "chapters/three.md": "Chapter 3\n\nThe crane was replaced in 1998.\n\nIt stayed in service until 2018.\n",
+    "edits.json": "{\n  \"changed\": [\"chapters/three.md\"],\n  \"untouched\": [\"chapters/one.md\", \"chapters/two.md\"]\n}\n"
+  },
+  "checks": [
+    {"kind": "file_equals", "path": "chapters/one.md", "text": "Chapter 1\n\nThe harbor opened in 1912.\n"},
+    {"kind": "file_equals", "path": "chapters/two.md", "text": "Chapter 2\n\nThe guild managed the docks.\n"},
+    {"kind": "file_equals", "path": "chapters/three.md", "text": "Chapter 3\n\nThe crane was replaced in 1998.\n\nIt stayed in service until 2018.\n"},
+    {"kind": "not_contains", "path": "chapters/three.md", "text": "Marta"},
+    {"kind": "json_eq", "path": "edits.json", "pointer": "/changed", "value": ["chapters/three.md"]},
+    {"kind": "json_eq", "path": "edits.json", "pointer": "/untouched", "value": ["chapters/one.md", "chapters/two.md"]}
+  ]
+}

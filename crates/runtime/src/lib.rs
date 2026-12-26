@@ -11,6 +11,8 @@
 //! `wiring::WiredTools` remain public as the low-level implementation, so an
 //! existing caller can migrate one name at a time without changing behaviour.
 
+#[path = "acceptance.rs"]
+pub mod acceptance;
 #[path = "session/app.rs"]
 pub mod app;
 pub mod bridges;
@@ -30,6 +32,10 @@ pub mod scope;
 pub mod session;
 pub mod wiring;
 
+pub use acceptance::{
+    judge_optional, reconcile_files, Acceptance, CompletionReport, Evidence, Outcome, TaskLimits,
+    TaskSpec,
+};
 pub use capability::{CapabilityDescriptor, CapabilitySource};
 pub use defaults::AgentDefaults;
 pub use exec_sandbox::{tool_sandbox, tool_sandbox_with_spec, ExecSandbox};

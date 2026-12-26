@@ -17,10 +17,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use h_agent_kernel::{
-    build, Agent, AgentOptions, BuildOptions, Call, CallResult, Class, Config, Delta, Dispatch,
-    Event, EventLog, EventType, EventView, Hook, HookCall, HookOutcome, Hooks, Host, Message,
-    Provider, Request, Result, RunnerChoice, Runtime, RuntimeOptions, Store, StoreOptions, Stream,
-    Tool, ToolCall, ToolCallDelta, ToolResult, ToolRunner, ToolSpec, WiredTools,
+    build, Acceptance, Agent, AgentOptions, BuildOptions, Call, CallResult, Class,
+    CompletionReport, Config, Delta, Dispatch, Event, EventLog, EventType, EventView, Hook,
+    HookCall, HookOutcome, Hooks, Host, Message, Outcome, Provider, Request, Result, RunnerChoice,
+    Runtime, RuntimeOptions, Store, StoreOptions, Stream, TaskLimits, TaskSpec, Tool, ToolCall,
+    ToolCallDelta, ToolResult, ToolRunner, ToolSpec, WiredTools,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -674,6 +675,82 @@ fn an_explicit_custom_runner_replaces_the_runtime_executor() {
     );
     assert!(!recorded.iter().any(|(kind, payload)| kind == "tool/result"
         && payload.contains("runtime executor must not run")));
+}
+
+#[test]
+fn a_task_spec_turns_a_real_host_turn_into_a_verified_delivery() {
+    // The whole chain for the reconciliation sample: a real Host turn writes
+    // the deliverable through the real fs_write executor, then TaskSpec
+    // recomputes the answer from the source CSVs instead of trusting the
+    // model's JSON or the turn's stop reason.
+    let (root, data, cfg) = sandbox("acceptance");
+    std::fs::write(
+        root.join("warehouse.csv"),
+        "sku,count\nA-1,5\nA-1,2\nB-2,3\nC-3,\nE-5,-1\n",
+    )
+    .expect("write warehouse seed");
+    std::fs::write(
+        root.join("store.csv"),
+        "sku,count\nA-1,2\nB-2,4\nB-2,1\nD-4,6\nE-5,-1\n",
+    )
+    .expect("write store seed");
+    let (store, session) = open_log(&data);
+    let log: Arc<dyn EventLog> = Arc::clone(&store) as _;
+    let workspace = root.path.to_string_lossy().to_string();
+    let report = r#"{"total":21,"conflicts":[{"sku":"A-1","warehouse":7,"store":2},{"sku":"B-2","warehouse":3,"store":5}],"onlyInStore":["D-4"],"onlyInWarehouse":[],"missing":[{"source":"warehouse","row":5,"sku":"C-3"}]}"#;
+    let escaped = report.replace('"', "\\\"");
+    let args = format!("{{\"path\":\"reconcile.json\",\"content\":\"{escaped}\"}}");
+    let runtime = Runtime::build(
+        RuntimeOptions::builder(
+            &cfg,
+            Arc::new(Scripted::one_call("fs_write", &args)),
+            "fake-model",
+            &data.path,
+            workspace.clone(),
+            "workspace-write",
+        )
+        .build(),
+    )
+    .expect("build the runtime");
+    let mut options = AgentOptions::new(
+        Arc::new(Scripted::one_call("fs_write", &args)),
+        log,
+        "fake-model",
+        session,
+        workspace,
+    );
+    options.system = "you are a test".to_owned();
+    let host = Host::from_runtime(runtime, options).expect("build the host");
+    let (result, error) = host.run("reconcile warehouse.csv and store.csv");
+    assert!(error.is_none(), "the host turn failed: {error:?}");
+
+    let spec = TaskSpec {
+        goal: "reconcile two inventory files".to_string(),
+        limits: TaskLimits::default(),
+        deliverables: vec!["reconcile.json".to_string()],
+        acceptances: vec![
+            Acceptance::Exists {
+                path: "reconcile.json".to_string(),
+            },
+            Acceptance::NonEmpty {
+                path: "reconcile.json".to_string(),
+            },
+            Acceptance::Reconcile {
+                warehouse: "warehouse.csv".to_string(),
+                store: "store.csv".to_string(),
+                report: "reconcile.json".to_string(),
+            },
+        ],
+    };
+    let completion: CompletionReport =
+        spec.judge_with_evidence(&root.path, &[], Some(result.reason));
+    assert_eq!(completion.outcome, Outcome::Verified, "{completion:?}");
+    assert_eq!(completion.stop_reason.as_deref(), Some(result.reason));
+    assert!(completion
+        .evidence
+        .iter()
+        .any(|evidence| evidence.path == "reconcile.json"));
+    assert!(h_agent_kernel::judge_optional(None, &root.path, Some(result.reason)).is_none());
 }
 
 /// A provider that records the text of every message it is asked to send.

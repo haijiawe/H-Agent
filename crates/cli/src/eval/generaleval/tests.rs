@@ -11,7 +11,9 @@ fn every_card_parses_and_has_a_unique_id() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), cards.len(), "card ids must be unique");
-    for baseline in ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"] {
+    for baseline in [
+        "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G11", "G12", "G13", "G14",
+    ] {
         assert!(
             ids.contains(&baseline),
             "the embedded baseline card {baseline} is missing"
@@ -458,6 +460,117 @@ fn a_not_exists_check_fails_only_when_the_file_is_there() {
         "an existing file must fail"
     );
     let _ = fs::remove_dir_all(base);
+}
+
+fn general_card(id: &str) -> TaskCard {
+    cards()
+        .expect("cards")
+        .into_iter()
+        .find(|card| card.id == id)
+        .unwrap_or_else(|| panic!("{id} exists"))
+}
+
+fn mutate_fixture(card: &mut TaskCard, path: &str, edit: impl FnOnce(&mut String)) {
+    let entry = card
+        .fixture
+        .get_mut(path)
+        .unwrap_or_else(|| panic!("{path} has a fixture"));
+    edit(entry);
+}
+
+#[test]
+fn a_research_card_rejects_a_wrong_number_even_with_the_right_citation() {
+    let mut card = general_card("G11");
+    mutate_fixture(&mut card, "brief.json", |body| {
+        let mut value: Value = serde_json::from_str(body).expect("fixture JSON");
+        value["facts"][0]["value"] = Value::from(1.9);
+        *body = value.to_string();
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "a wrong cited figure must fail");
+    assert!(report
+        .failures
+        .iter()
+        .any(|line| line.contains("/facts") && line.contains("1.9")));
+}
+
+#[test]
+fn a_research_card_rejects_an_invented_forecast() {
+    let mut card = general_card("G11");
+    mutate_fixture(&mut card, "brief.md", |body| {
+        body.push_str("\nThe port will reach 1.8 million containers next year.\n");
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "a forecast outside the sources must fail");
+    assert!(report
+        .failures
+        .iter()
+        .any(|line| line.contains("forbidden") && line.contains("will reach")));
+}
+
+#[test]
+fn a_targeted_edit_card_rejects_a_changed_untouched_chapter() {
+    let mut card = general_card("G12");
+    mutate_fixture(&mut card, "chapters/one.md", |body| {
+        body.push_str("An extra sentence.\n");
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "changing an untouched chapter must fail");
+    assert!(report
+        .failures
+        .iter()
+        .any(|line| line.contains("chapters/one.md") && line.contains("differs")));
+}
+
+#[test]
+fn a_targeted_edit_card_rejects_a_new_person() {
+    let mut card = general_card("G12");
+    mutate_fixture(&mut card, "chapters/three.md", |body| {
+        *body = body.replace("Sincerely", "Sincerely, Marta");
+        body.push_str("\nMarta approved it.\n");
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "introducing a new person must fail");
+    assert!(report
+        .failures
+        .iter()
+        .any(|line| line.contains("forbidden") && line.contains("Marta")));
+}
+
+#[test]
+fn a_reconciliation_card_rejects_a_wrong_total() {
+    let mut card = general_card("G13");
+    mutate_fixture(&mut card, "reconcile.json", |body| {
+        let mut value: Value = serde_json::from_str(body).expect("fixture JSON");
+        value["total"] = Value::from(99);
+        *body = value.to_string();
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "a wrong total must fail recomputation");
+    assert!(report
+        .failures
+        .iter()
+        .any(|line| line.contains("recomputed") && line.contains("99")));
+}
+
+#[test]
+fn a_reconciliation_card_rejects_an_empty_report() {
+    let mut card = general_card("G13");
+    mutate_fixture(&mut card, "reconcile.json", |body| body.clear());
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "an empty report must fail");
+    assert!(report.failures.iter().any(|line| line.contains("empty")));
+}
+
+#[test]
+fn a_resume_card_rejects_duplicate_step_work() {
+    let mut card = general_card("G14");
+    mutate_fixture(&mut card, "state.json", |body| {
+        *body = r#"{"steps":[{"id":1,"status":"done"},{"id":1,"status":"done"},{"id":2,"status":"done"}],"next":null}"#.to_string();
+    });
+    let report = run_fixture(&card, false);
+    assert!(!report.passed, "repeating step 1 must fail");
+    assert!(report.failures.iter().any(|line| line.contains("/steps")));
 }
 
 #[test]

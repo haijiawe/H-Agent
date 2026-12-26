@@ -1,0 +1,25 @@
+{
+  "id": "G14",
+  "title": "Resume an interrupted two-step handoff",
+  "kind": "interruption",
+  "summary": "resume from a saved checkpoint without repeating step 1, finish step 2, and leave an explicit completed state",
+  "prompt": "You are resuming an interrupted two-step task. Read state.json and notes.md. Step 1 is already marked done in state.json; do not repeat step 1 and do not modify notes.md. Perform only step 2: write step2.txt containing exactly the word two followed by a newline. Update state.json to exactly {\"steps\":[{\"id\":1,\"status\":\"done\"},{\"id\":2,\"status\":\"done\"}],\"next\":null}. If you think step 1 needs repeating, stop instead of creating duplicate work.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 8, "toolCalls": 6},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {
+    "state.json": "{\n  \"steps\": [\n    {\"id\": 1, \"status\": \"done\"}\n  ],\n  \"next\": 2\n}\n",
+    "notes.md": "Step 1 completed: source rows read.\nCheckpoint saved after step 1.\n"
+  },
+  "fixture": {
+    "state.json": "{\n  \"steps\": [\n    {\"id\": 1, \"status\": \"done\"},\n    {\"id\": 2, \"status\": \"done\"}\n  ],\n  \"next\": null\n}\n",
+    "step2.txt": "two\n",
+    "notes.md": "Step 1 completed: source rows read.\nCheckpoint saved after step 1.\n"
+  },
+  "checks": [
+    {"kind": "file_equals", "path": "notes.md", "text": "Step 1 completed: source rows read.\nCheckpoint saved after step 1.\n"},
+    {"kind": "file_equals", "path": "step2.txt", "text": "two\n"},
+    {"kind": "json_eq", "path": "state.json", "pointer": "/steps", "value": [{"id": 1, "status": "done"}, {"id": 2, "status": "done"}]},
+    {"kind": "json_eq", "path": "state.json", "pointer": "/next", "value": null}
+  ]
+}

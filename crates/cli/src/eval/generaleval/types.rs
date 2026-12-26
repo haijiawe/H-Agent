@@ -72,6 +72,24 @@ pub(super) enum Check {
         #[serde(default, rename = "liveOnly")]
         live_only: bool,
     },
+    /// The file must still contain exactly these bytes. Used by targeted-edit
+    /// cards to prove untouched chapters and preserved source tables.
+    FileEquals {
+        path: String,
+        text: String,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
+    /// Recompute a reconciliation report from the two source CSVs and compare
+    /// the whole JSON value. The expected numbers never come from the report
+    /// under test or from a hard-coded fixture.
+    Reconcile {
+        warehouse: String,
+        store: String,
+        report: String,
+        #[serde(default, rename = "liveOnly")]
+        live_only: bool,
+    },
     JsonEq {
         path: String,
         pointer: String,
@@ -153,6 +171,8 @@ impl Check {
             | Check::BytesEq { live_only, .. }
             | Check::LinesEq { live_only, .. }
             | Check::NotContains { live_only, .. }
+            | Check::FileEquals { live_only, .. }
+            | Check::Reconcile { live_only, .. }
             | Check::JsonEq { live_only, .. }
             | Check::CsvRows { live_only, .. }
             | Check::Docx { live_only, .. }
@@ -171,6 +191,8 @@ impl Check {
             | Check::BytesEq { path, .. }
             | Check::LinesEq { path, .. }
             | Check::NotContains { path, .. }
+            | Check::FileEquals { path, .. }
+            | Check::Reconcile { report: path, .. }
             | Check::JsonEq { path, .. }
             | Check::CsvRows { path, .. }
             | Check::Docx { path, .. }

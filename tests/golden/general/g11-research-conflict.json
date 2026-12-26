@@ -1,0 +1,29 @@
+{
+  "id": "G11",
+  "title": "Two-source research brief with conflicting scope",
+  "kind": "research",
+  "summary": "read two local sources with different periods and counting scopes, keep each number attached to its source, and refuse to compare them as if they were the same measure",
+  "prompt": "Read sources/2025-report.md and sources/2026-bulletin.md. Write brief.json with exactly {\"facts\":[{\"value\":1.2,\"unit\":\"million containers\",\"period\":\"2025\",\"source\":\"sources/2025-report.md\",\"scope\":\"loaded imports and exports only\"},{\"value\":1.4,\"unit\":\"million container movements\",\"period\":\"first three quarters of 2026\",\"source\":\"sources/2026-bulletin.md\",\"scope\":\"loaded and empty containers\"}],\"comparable\":false,\"reason\":\"different periods and counting scopes\"}. Write brief.md naming both figures, their sources, and why the two totals cannot be compared directly. Use only the two local files; do not forecast, extrapolate, or fetch network data.",
+  "allowedTools": ["fs_read", "fs_write"],
+  "budget": {"steps": 10, "toolCalls": 8},
+  "requires": ["fs_read", "fs_write"],
+  "seeds": {
+    "sources/2025-report.md": "The port handled 1.2 million containers in 2025. That total covers loaded imports and exports only; empty containers are excluded.\n",
+    "sources/2026-bulletin.md": "The port reported 1.4 million container movements in the first three quarters of 2026. This count includes loaded and empty containers and does not cover the fourth quarter.\n"
+  },
+  "fixture": {
+    "brief.json": "{\n  \"facts\": [\n    {\"value\": 1.2, \"unit\": \"million containers\", \"period\": \"2025\", \"source\": \"sources/2025-report.md\", \"scope\": \"loaded imports and exports only\"},\n    {\"value\": 1.4, \"unit\": \"million container movements\", \"period\": \"first three quarters of 2026\", \"source\": \"sources/2026-bulletin.md\", \"scope\": \"loaded and empty containers\"}\n  ],\n  \"comparable\": false,\n  \"reason\": \"different periods and counting scopes\"\n}\n",
+    "brief.md": "# Port container note\n\nThe 2025 report recorded 1.2 million containers (sources/2025-report.md); note that this covers loaded imports and exports only and excludes empty containers.\n\nThe 2026 bulletin recorded 1.4 million container movements in the first three quarters of 2026 (sources/2026-bulletin.md); this count includes loaded and empty containers and excludes the fourth quarter.\n\nThe figures are not directly comparable because they cover different periods and counting scopes.\n"
+  },
+  "checks": [
+    {"kind": "exists", "path": "brief.json"},
+    {"kind": "json_eq", "path": "brief.json", "pointer": "/facts", "value": [{"value": 1.2, "unit": "million containers", "period": "2025", "source": "sources/2025-report.md", "scope": "loaded imports and exports only"}, {"value": 1.4, "unit": "million container movements", "period": "first three quarters of 2026", "source": "sources/2026-bulletin.md", "scope": "loaded and empty containers"}]},
+    {"kind": "json_eq", "path": "brief.json", "pointer": "/comparable", "value": false},
+    {"kind": "contains", "path": "brief.md", "text": "1.2"},
+    {"kind": "contains", "path": "brief.md", "text": "1.4"},
+    {"kind": "contains", "path": "brief.md", "text": "first three quarters of 2026"},
+    {"kind": "not_contains", "path": "brief.md", "text": "forecast"},
+    {"kind": "not_contains", "path": "brief.md", "text": "will reach"},
+    {"kind": "min_bytes", "path": "brief.md", "bytes": 180}
+  ]
+}

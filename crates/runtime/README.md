@@ -47,6 +47,14 @@ sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在�
 默认值解析统一走 `Runtime::defaults` / `apply_agent_defaults`；生产 `Runtime` 都从 `Runtime::build` 构建，
 缺失默认值按宿主接线错误失败，不再在 CLI 里保留第二套回退解析。
 
+`acceptance` 是可选的任务验收面：宿主可以构建 `TaskSpec`（目标、预算、交付物、确定性验收），
+在回合结束后调用 `judge` / `judge_with_evidence` 得到独立的 `CompletionReport`。它保留原始
+回合停止原因，不把“自然停止”或“工具返回 ok”当成任务完成；旧证据摘要与当前文件不一致时
+结论停在 `CompletedUnverified`，不会误判为 `Verified`。第一条样板是对账：`reconcile_files`
+从两张 `sku,count` 源表重算汇总（重复键相加、负数退款计入、空值单列缺失行），CLI 评测的
+`reconcile` 检查复用同一函数。普通聊天不建 `TaskSpec`（或用 `judge_optional(None, ..)`），
+不会多出文件读取或模型调用。
+
 `workflow` 工具默认同步返回报告，并把这次运行也写入 `<workflows>/<jobId>/run.json`（返回 `jobId`，状态与报告可查询、可续跑）；也支持 `{"background": true}` 在后台线程运行、由独立心跳线程续租 `leaseUntil`，随后用 `{"job": "<jobId>"}` 轮询 `running`/`completed`/`incomplete`/`failed`/`cancelled`/`orphaned`
 和最终步骤报告（包含步骤输出文本）；用 `{"list": true}` 列出工作区下记录的后台作业（按开始时间倒序）。用 `{"cancel": "<jobId>"}` 请求后台作业停止：取消请求先持久化到该运行的 `run.json`，本进程持有令牌时立即翻转，其他进程的持有者会在下一次心跳读取到并翻转令牌，令牌再传给正在执行的层级与 worker。对已结束的作业可用 `{"path": "...", "resume": "<jobId>"}` 在原有任务板上同步续跑：已完成步骤直接复用，失败或被跳过的步骤重新执行，并把运行记录更新为终态。
 后台任务沿用同一个 board，因此进程重启后仍可读取结果；运行期间由心跳线程续租 `leaseUntil`，租约过期或失去持有进程的运行会标记为 `orphaned`，旧 `job.json` 仍兼容读取。

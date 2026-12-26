@@ -54,10 +54,11 @@ pub use h_agent_llm::{
 // A fork that could name `Tool` but not `build` would have to copy the wiring,
 // which is the one thing this crate exists to prevent.
 pub use h_agent_runtime::{
-    build, builtin_workbenches, AgentDefaults, AgentScope, BuildOptions, BuildOptionsBuilder,
-    CapabilityDescriptor, CapabilitySource, Enforcement, Host, McpAuth, RunnerChoice, Runtime,
-    RuntimeOptions, Sandbox, SandboxPolicy, ScopeRegistry, ScopedTool, WiredTools, Workbench,
-    WorkbenchSet,
+    build, builtin_workbenches, judge_optional, reconcile_files, Acceptance, AgentDefaults,
+    AgentScope, BuildOptions, BuildOptionsBuilder, CapabilityDescriptor, CapabilitySource,
+    CompletionReport, Enforcement, Evidence, Host, McpAuth, Outcome, RunnerChoice, Runtime,
+    RuntimeOptions, Sandbox, SandboxPolicy, ScopeRegistry, ScopedTool, TaskLimits, TaskSpec,
+    WiredTools, Workbench, WorkbenchSet,
 };
 pub use h_agent_session::{
     migrate_file, migrate_value, open_migrated, Migration, MigrationReport,

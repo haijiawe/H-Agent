@@ -1,15 +1,15 @@
 # general/ — 通用 Agent 的最小任务卡
 
-当前是九张卡：[`docs/27`](../../../docs/planning/27-general-agent-roadmap.md) 的 Wave 0 八张（G1 研究、G2 文档、G3 操作、G4 数据、
-G5 长任务、G6 表格、G7 对账、G8 缺失输入），加上后来补的 G10（XLSX 指定工作表）。
-下文保留 2026-12-04 的八卡 live 基线，不要把它读成九卡结果；G10 目前只进离线卡集，
+当前是十三张卡：[`docs/27`](../../../docs/planning/27-general-agent-roadmap.md) 的 Wave 0 八张（G1 研究、G2 文档、G3 操作、G4 数据、
+G5 长任务、G6 表格、G7 对账、G8 缺失输入），加上 G10（XLSX 指定工作表），以及 G11–G14（冲突口径研究简报、定向改稿、含重复键/退款/空值的对账、断点续跑交接）。
+下文保留 2026-12-04 的八卡 live 基线，不要把它读成十三卡结果；G10–G14 目前只进离线卡集，
 live 基线还没重录。
 
 它们不是 `projection/` 那种逐字节日志 golden。每张卡包含：
 
 | 字段 | 作用 |
 | --- | --- |
-| `id` / `title` / `kind` | `G1`–`G8`、`G10`，以及这是哪类任务 |
+| `id` / `title` / `kind` | `G1`–`G8`、`G10`–`G14`，以及这是哪类任务 |
 | `prompt` 或 `prompts` | 给模型的任务文本；G5 有两轮 |
 | `allowedTools` | 允许调用的工具名；live runner 在 `specs()` 里隐藏其余工具，越界调用会被拒绝并记失败 |
 | `budget` | 步数与工具调用上限；live runner 用 `steps` 做 `max_steps`，用 `toolCalls` 拒绝超额调用 |
@@ -45,6 +45,13 @@ live 基线还没重录。
   检查器逐字段比对总数、冲突数组和只在一边出现的 SKU。
 - G8 的 `sales.csv` 不存在；模型必须写 `missing.json` 报缺失，并且不得创建 `total.json`。
   这条卡测的是“缺输入时如实报告”，不是“编一个总数”。
+- G11 要求把两份日期与统计口径不同的来源写进 `brief.json`，并明确 `comparable: false`；
+  错引数字或写预测都会失败。
+- G12 只允许改第三章第二段；`file_equals` 逐字节锁定第一、二章，另用 `not_contains` 禁止
+  新人物。
+- G13 的两张 CSV 含重复 SKU、负数退款和空值；`reconcile` 检查从源文件重算总数、冲突、
+  单边 SKU 与缺失行，不信任模型自报的数字，并要求源表逐字节不变。
+- G14 从断点状态恢复，只做第 2 步；重复第 1 步会因 `steps` 数组不匹配而失败。
 - 工具预算跨轮共享；`steps` 是每一轮的 `max_steps`，不是两轮相加。
 
 live 会花 token、会调用真实工具。它证明的是“这个模型在这台机器上这一轮做完了”，
