@@ -89,6 +89,10 @@ team worker 三个 runner 都要用，拷贝已经漂过一次——一份传 `t
 
 `Registry` 的常规入口仍是 `register_arc`（重名 panic）。为“服务器在会话中途换了工具表”这类原地刷新，另有 `upsert_arc` 与 `remove`：前者替换同名项并返回旧值，后者按名字移除并返回它。调用方必须拥有那个名字；用它们覆盖内置工具是调用方的错误，不是 registry 的便利。
 
+## 外部动作回执试点（G06）
+
+`external_action.rs` 为“支持回查的连接器”提供独立于本地文件/命令 receipt 的意图账本。调用方在 `perform` 时给出稳定 `intentId`、操作名与参数；账本先落 `pending` 再调用 `VerifiableConnector::execute`。连接器明确返回完成后记 `confirmed`；明确拒绝记 `rejected`；如果请求可能已被服务受理但回包丢失，记 `needs_verification`，绝不自动重试 `execute`。同一意图再次 `perform` 或重启后 `resume` 时，只调用 `query(intentId)`：查到完成/拒绝才推进终态，`Pending`/`NotFound`/查询失败都保持待核验；`NotFound` 不被当作未执行证据。同一意图换操作或参数直接拒绝，新动作必须用新的 `intentId`，因此重复意图不会重复执行，而明确的新意图可以再次执行。该试点默认不接入任何真实连接器、不发起网络调用，测试只用本地模拟连接器；宿主或 MCP 适配器接入时负责把它的查询能力映射到这个 trait。
+
 ## 依赖与边界
 
 不要让执行器自己决定策略。策略是数据（`Rule`），由调用方合并进来；一个把 shell 硬编码成 `ask` 的执行器，离开 shell 就没法测试。shell 与 worktree 命令只用 `h-agent-exec`。文件系统路径一律在调用方给出的 workspace 下解析，绝不从进程 CWD 推断。

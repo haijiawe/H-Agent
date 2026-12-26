@@ -30,6 +30,10 @@ Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool resul
 
 `cache.rs` 只回答一个问题：**这条线路对前缀缓存承诺了什么**。`CacheMode`（automatic/explicit/unknown）、`CacheScope`（shared/account/unknown）、`CachePolicy`（再加 TTL、静态前缀、是否允许改写历史），内置表里只有厂商文档明确写过的三行（`api.openai.com`、`api.deepseek.com`、`api.anthropic.com`），**都不允许改写历史**；不认识的 host 一律是 `UNKNOWN`，也就是「不知道，因此不许可」。`host_key` 把 base URL 归一成 host（保留端口，IPv6 字面量不吃端口剥离），`tools_fingerprint` 按请求顺序串 name/description/规范 JSON schema 再取指纹。这张表是**声明**，不是探测：它不猜供应商行为，只让循环与 `h-agent trace` 有同一个可引用的答案。`mode = explicit` 时，`anthropic.rs` 在 system、最后一个工具、最后一条消息的最后一个内容块各发一个 `cache_control:{"type":"ephemeral"}` 断点；`automatic` 与 `unknown` 的请求字节不变。
 
+### 路由能力预检（G05 试点，显式开启）
+
+`routing/preflight.rs` 把一次请求需要的模态（文本/图片/音频/视频）、工具调用、隐私与预算，与每条线路的 `RouteProfile` 对照，输出带逐条解释的 `RoutePlan`。能力是三态：`Supported` / `Unsupported` / `Unknown`；空模型目录只表示未发布，不能当成支持。`RouteProfile::from_model_info` 只把目录明确列出的能力标成支持，`RouteProfile::wire` 只声明线格式结构性事实（OpenAI/Responses/Anthropic 不支持内联视频，Gemini 支持三种附件），不会替模型猜。`Fallback::with_policy` 才启用预检，未开启时原有轮转字节不变；启用后只尝试通过预检的线路，被拒线路连 `stream()` 都不会调用。文本线路收到视频时，严格策略直接拒绝并列出 `modality video: unsupported`；`RoutingPolicy { allow_substitution: true, .. }` 才允许降级为显式省略说明，并在计划里记入 `substitutions`，且排在完整支持线路之后。`local_only` 只允许声明 `LocalOnly` 的线路，云端与隐私未知都拒绝；预算同时检查上下文窗口与输入价格，设置了价格上限时未知价格按“不可证明在预算内”拒绝，未设上限时未知价格排在已知价格之后。预检仍然遵守原有不变量：首个非空 delta 之后绝不切换线路重放。
+
 ### 并发冷启动闸门
 
 `gate.rs` 的 `GatedProvider` 只在 `static_prefix` 为真且 mode 已知时包住线路：同 `provider + model + system 指纹 + tools 指纹` 的并发请求，第一个当 leader，后来者最多等 2.5 秒；leader 首个流事件到达即放行。它不改变 wire 字节，也不把 user message 放进分组键；`ttl_ms` 缺失时只协调当前一波。CLI 的 `build_provider` 用 `cachewire::policy` 逐条线路决定包不包，未声明的线路完全不受影响。分组键是完整的 system+tools：team worker 目前两者为空，所有 worker 会同组；能否命中取决于首条 user message 共享多少前缀，异构专家没有实测。
@@ -41,7 +45,7 @@ Anthropic 适配器把 system 消息提到顶层 `system`，把连续 tool resul
 | 目录 | 负责什么 |
 | --- | --- |
 | `src/providers/` | OpenAI 兼容、Anthropic、Gemini、Responses 的请求/事件映射和共用 SSE 传输 |
-| `src/routing/` | fallback 轮转和前缀闸门 |
+| `src/routing/` | fallback 轮转、能力预检和前缀闸门 |
 | `src/contract/` | `Provider`/`Stream`/`Request` 等冻结契约与缓存策略 |
 
 `crates/llm/tests/openai.rs` 直接按路径包含 provider 源文件；移动 provider 后要同步那组 `#[path]`。

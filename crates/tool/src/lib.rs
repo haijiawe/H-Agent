@@ -17,6 +17,8 @@ pub mod builtin;
 pub mod contract;
 #[path = "execution/executor.rs"]
 pub mod executor;
+#[path = "safety/external_action.rs"]
+pub mod external_action;
 #[path = "safety/glob.rs"]
 pub(crate) mod glob;
 pub mod lsp;
@@ -74,6 +76,10 @@ pub use contract::{
 pub use executor::{
     Executor, ExecutorOptions, ToolMiddleware, CODE_APPROVAL_FAILED, CODE_DENIED_REFUSED,
     CODE_NO_APPROVER, CODE_PANIC, CODE_UNKNOWN_TOOL,
+};
+pub use external_action::{
+    summarize as summarize_external_actions, valid_intent, ActionResult, ActionState,
+    ExecuteOutcome, ExternalActions, QueryOutcome, VerifiableConnector,
 };
 pub use lsp::{LspOptions, LspServer};
 pub use path::{is_outside, rel, resolve, PathError};

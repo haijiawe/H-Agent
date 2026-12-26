@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex};
 
 use h_agent_core::{Error, ErrorKind, Result};
 
-use crate::{Delta, Provider, Request, Stream};
+use crate::{
+    plan_routes, Delta, Provider, Request, RequestNeeds, RoutePlan, RouteProfile, RoutingPolicy,
+    Stream,
+};
 
 /// One named route. `model` empty means "keep the request's model".
 #[derive(Clone)]
@@ -22,6 +25,9 @@ pub struct Route {
     pub name: String,
     pub provider: Arc<dyn Provider>,
     pub model: String,
+    /// Optional capability profile used when the fallback has a preflight
+    /// policy. `None` means every required capability is unknown.
+    pub profile: Option<RouteProfile>,
 }
 
 impl Route {
@@ -30,11 +36,17 @@ impl Route {
             name: name.into(),
             provider,
             model: String::new(),
+            profile: None,
         }
     }
 
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = model.into();
+        self
+    }
+
+    pub fn with_profile(mut self, profile: RouteProfile) -> Self {
+        self.profile = Some(profile);
         self
     }
 }
@@ -50,6 +62,9 @@ struct State {
 /// A route that fails before its first delta is skipped like an open failure.
 pub struct Fallback {
     routes: Vec<Route>,
+    /// Optional preflight policy. `None` preserves the historical behaviour:
+    /// every route is tried in order without capability filtering.
+    policy: Option<RoutingPolicy>,
     state: Arc<State>,
 }
 
@@ -57,8 +72,57 @@ impl Fallback {
     pub fn new(routes: Vec<Route>) -> Self {
         Self {
             routes,
+            policy: None,
             state: Arc::new(State::default()),
         }
+    }
+
+    /// Enable explainable capability/privacy/budget preflight for every
+    /// request. Without this opt-in, existing fallback semantics are unchanged.
+    pub fn with_policy(mut self, policy: RoutingPolicy) -> Self {
+        self.policy = Some(policy);
+        self
+    }
+
+    pub fn policy(&self) -> Option<&RoutingPolicy> {
+        self.policy.as_ref()
+    }
+
+    /// The preflight plan for one request, or `None` when no policy is set.
+    pub fn route_plan(&self, request: &Request) -> Option<RoutePlan> {
+        let policy = self.policy.as_ref()?;
+        let profiles: Vec<RouteProfile> = self
+            .routes
+            .iter()
+            .map(|route| route.profile.clone().unwrap_or_default())
+            .collect();
+        let candidates: Vec<(&str, &RouteProfile)> = self
+            .routes
+            .iter()
+            .zip(profiles.iter())
+            .map(|(route, profile)| (route.name.as_str(), profile))
+            .collect();
+        Some(plan_routes(
+            &candidates,
+            &RequestNeeds::from_request(request),
+            policy,
+        ))
+    }
+
+    /// Routes that are allowed to be attempted for this request. With a policy
+    /// the list is filtered and ranked; rejected routes are never opened.
+    fn candidates(&self, request: &Request) -> std::result::Result<Vec<Route>, String> {
+        let Some(plan) = self.route_plan(request) else {
+            return Ok(self.routes.clone());
+        };
+        if plan.ordered.is_empty() {
+            return Err(plan.summary());
+        }
+        Ok(plan
+            .ordered
+            .iter()
+            .filter_map(|index| self.routes.get(*index).cloned())
+            .collect())
     }
 
     pub fn routes(&self) -> &[Route] {
@@ -143,14 +207,22 @@ impl Provider for Fallback {
         // Validate once against the request the caller wrote. A malformed turn
         // must not look like a provider outage and burn every route.
         req.validate()?;
+        let candidates = match self.candidates(req) {
+            Ok(candidates) => candidates,
+            Err(summary) => {
+                let failure = format!("preflight refused every route: {summary}");
+                record_errors(&self.state, std::slice::from_ref(&failure));
+                return Err(Error::new(ErrorKind::Invalid, format!("llm: {failure}")));
+            }
+        };
         let mut failures = Vec::new();
-        for (index, route) in self.routes.iter().enumerate() {
+        for (index, route) in candidates.iter().enumerate() {
             match open_route(route, req, &self.state) {
                 Ok(stream) => {
                     record_errors(&self.state, &failures);
                     return Ok(Box::new(FallbackStream {
                         request: req.clone(),
-                        routes: self.routes.clone(),
+                        routes: candidates.clone(),
                         next: index + 1,
                         current: Some(stream),
                         current_route: route.name.clone(),
@@ -421,5 +493,79 @@ mod tests {
             Err(err) => err,
         };
         assert!(err.message().contains("no routes"), "{}", err.message());
+    }
+
+    #[test]
+    fn preflight_skips_rejected_routes_without_opening_them() {
+        use crate::{ContentPart, ModalitySupport, Privacy, Support};
+
+        struct MustNotOpen;
+        impl Provider for MustNotOpen {
+            fn stream(&self, _req: &Request) -> Result<Box<dyn Stream>> {
+                panic!("a route rejected by preflight must never be opened")
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let model = Arc::new(Mutex::new(String::new()));
+        let cloud = Route::new("cloud", Arc::new(MustNotOpen))
+            .with_profile(RouteProfile::wire("openai").with_privacy(Privacy::Cloud));
+        let local = Route::new(
+            "local",
+            Arc::new(Working {
+                calls: Arc::clone(&calls),
+                seen_model: Arc::clone(&model),
+            }),
+        )
+        .with_profile(RouteProfile {
+            modalities: ModalitySupport {
+                text: Support::Supported,
+                image: Support::Supported,
+                audio: Support::Supported,
+                video: Support::Supported,
+            },
+            privacy: Privacy::LocalOnly,
+            ..RouteProfile::default()
+        });
+        let mut req = request();
+        req.messages[0]
+            .parts
+            .push(ContentPart::video("video/mp4", vec![1, 2]));
+        let policy = RoutingPolicy {
+            local_only: true,
+            ..RoutingPolicy::strict()
+        };
+        let fallback = Fallback::new(vec![cloud, local]).with_policy(policy);
+        let plan = fallback.route_plan(&req).expect("policy produces a plan");
+        assert_eq!(plan.ordered, vec![1]);
+        assert!(!plan.decisions[0].eligible);
+        let _stream = fallback.stream(&req).expect("local route opens");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fallback.attempts(), 1);
+        assert_eq!(fallback.last_route().as_deref(), Some("local"));
+    }
+
+    #[test]
+    fn preflight_refuses_a_text_route_for_video_and_explains_why() {
+        use crate::{ContentPart, Privacy};
+
+        let route = Route::new("text-only", Arc::new(Failing))
+            .with_profile(RouteProfile::wire("openai").with_privacy(Privacy::Cloud));
+        let mut req = request();
+        req.messages[0]
+            .parts
+            .push(ContentPart::video("video/mp4", vec![1, 2]));
+        let fallback = Fallback::new(vec![route]).with_policy(RoutingPolicy::strict());
+        let err = match fallback.stream(&req) {
+            Ok(_) => panic!("video must be refused on a text-only route"),
+            Err(err) => err,
+        };
+        assert!(err.message().contains("preflight refused every route"));
+        assert!(err.message().contains("modality video: unsupported"));
+        assert_eq!(fallback.attempts(), 0, "no refused route was opened");
+        assert!(fallback
+            .last_errors()
+            .iter()
+            .any(|line| line.contains("video: unsupported")));
     }
 }

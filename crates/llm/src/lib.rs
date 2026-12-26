@@ -21,6 +21,8 @@ mod gate;
 mod gemini;
 #[path = "providers/openai.rs"]
 mod openai;
+#[path = "routing/preflight.rs"]
+mod preflight;
 #[path = "providers/responses.rs"]
 mod responses;
 #[path = "providers/sse.rs"]
@@ -31,4 +33,5 @@ pub use contract::*;
 pub use fallback::*;
 pub use gate::*;
 pub use openai::*;
+pub use preflight::*;
 pub use sse::provider_error;
