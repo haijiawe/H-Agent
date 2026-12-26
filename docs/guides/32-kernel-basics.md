@@ -31,7 +31,7 @@
 | 压缩与裁剪 | 上下文压缩块、请求级工具结果修剪（`PruneOptions`），并保留原始事件不变 | `crates/session`、`crates/context` |
 | Fork 与续接 | 从已有会话分叉出子会话，继承必要历史并保留父摘要边界 | `crates/session`、`crates/subagent` |
 | 跨进程会话所有权 | `SessionLease` 保证同一会话不被多个写入者同时持有 | `crates/session` |
-| 日志迁移与升级 | `MIGRATIONS`、`migrate_file` / `migrate_value`，旧版本日志按链升级 | `crates/session` |
+| 日志迁移与升级 | `MIGRATIONS`、`migrate_file` / `migrate_value`，旧版本日志按链升级：独占写者锁、副本校验、原版本备份、切换前重检 | `crates/session` |
 | SQLite 索引与检索 | 从事件日志建可查询索引，提供搜索而不替代日志真相 | `crates/store` |
 
 **事实规则：** 关于会话的每个事实都必须能在日志里找到；日志是唯一真相，投影、索引和内存状态都不是第二份真相。

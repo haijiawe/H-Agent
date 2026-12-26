@@ -1261,7 +1261,7 @@ fn sidecar_path(path: &Path) -> PathBuf {
     lock_dir.join(name)
 }
 
-fn open_sidecar(path: &Path) -> Result<File> {
+pub(crate) fn open_sidecar(path: &Path) -> Result<File> {
     let lock_path = sidecar_path(path);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -1272,6 +1272,43 @@ fn open_sidecar(path: &Path) -> Result<File> {
         .create(true)
         .truncate(false)
         .open(&lock_path)?)
+}
+
+/// The exclusive writer lock held for the duration of a log migration.
+///
+/// It is the same OS lock an active [`Store`] takes, so a migration and a live
+/// writer cannot overlap. Unlike a `Store`, a migration is a one-shot operation
+/// and refuses to wait: if a writer is alive, the caller gets `Conflict` and
+/// the file is left untouched.
+pub(crate) struct MigrationLock {
+    file: File,
+}
+
+impl Drop for MigrationLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+pub(crate) fn try_lock_migration(path: &Path) -> Result<MigrationLock> {
+    let file = open_sidecar(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(MigrationLock { file }),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::new(
+            ErrorKind::Conflict,
+            format!(
+                "migrate: {} has a live writer; close every open session before migrating",
+                path.display()
+            ),
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(Error::new(
+            ErrorKind::Io,
+            format!(
+                "migrate: could not lock {} for migration: {e}",
+                path.display()
+            ),
+        )),
+    }
 }
 
 fn shared_writer(path: &Path) -> Result<Arc<SharedWriter>> {
