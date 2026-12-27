@@ -254,6 +254,7 @@ the Rust signatures live in the crates' README.md files.
 | 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
 | 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | 上一轮停在哪：未收尾的停点与哪些动作不能安全重做 | `200` |
+| 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型分组与会话排行；不算钱 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3103,6 +3104,25 @@ JSONL 中删除；被更正的历史与其他作用域保留。剩余行保持�
 是安全的。已确认（`completed`）或结果未知（`unknown`）的工具调用永不可重做，即使运行
 还能越过它继续。浏览器把未完成的停点显示在中断回合提示条里，并在其中任一点
 `canRedo: false` 时于「重试上一轮」前给出核对提示。
+
+### 4.106 `GET /api/usage`
+
+只读的跨会话用量总览。它扫描 `<dataDir>/sessions` 下文件名（去掉 `.jsonl`）是合法会话
+id 的日志，按修改时间从新到旧，最多读 200 个，并按与 `§4.67` 相同的规则折叠
+（`session/start.model`、`turn/start`、`assistant/message.usage`、`compaction/end`）。
+`rows` 按 `input + output` 从大到小列出会话（最多 `?limit=` 条，默认 20、上限 200；
+`0` 或非整数返回 `400`）。`omitted` 是因行数上限未列出的已扫描会话数；目录里的日志
+超过 200 个扫描上限时 `truncated` 为 `true`。`sessions` 目录不存在是空报告（`200`），
+不是 `404`；目录存在但列不出来返回 `500 log_read_failed`。本版本仍没有价格表，
+回复里没有金额字段。
+
+```json
+{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
+```
+
+`unreadable` 列出日志存在但无法按本版本能读的格式解析的会话 id（例如记录版本更新）；
+它们不计入 `totals` 与 `models`，而不是当作 0。`contextTokens` 是单会话的（最后一条
+回报消息的上下文占用），不会在 `totals` 里相加。设置页的「用量」分区渲染这份回复。
 
 ## 5. 错误信封
 

@@ -82,7 +82,7 @@ import {
   type MarketSearchReply,
   type MarketSearchRequest,
 } from '../control/market';
-import { parseUsage, type SessionUsage } from '../control/usage';
+import { parseUsage, parseUsageOverview, type SessionUsage, type UsageOverview } from '../control/usage';
 import { parseRecovery, type RecoveryPreview } from '../control/recovery';
 import { parseCatalog, type ProviderCatalog } from '../providers/models';
 import {
@@ -759,6 +759,12 @@ export interface AgentApi {
   /** Delete the saved token. */
   removeGithubCredential(): Promise<GithubCredentialStatus>;
   usage(id: string): Promise<SessionUsage>;
+  /**
+   * Token overview across sessions (`GET /api/usage?limit=`). `null` when the
+   * reply is not a shape this build can read, so the caller can say so instead
+   * of painting zeroes.
+   */
+  usageOverview?(limit?: number): Promise<UsageOverview | null>;
   /**
    * Where the last turn stopped, for the interrupted-turn banner. Optional so
    * a host API without the route still renders the banner without the detail.
@@ -1874,6 +1880,13 @@ export class AgentClient implements AgentApi {
     return this.request<unknown>(
       `/api/sessions/${encodeURIComponent(id)}/recovery`,
     ).then(parseRecovery);
+  }
+
+  usageOverview(limit?: number): Promise<UsageOverview | null> {
+    // Parsed, not asserted: a body this build cannot read becomes `null` and
+    // the section says so rather than painting zeroes.
+    const query = limit === undefined ? '' : `?${new URLSearchParams({ limit: String(limit) }).toString()}`;
+    return this.request<unknown>(`/api/usage${query}`).then(parseUsageOverview);
   }
 
   spawnSubagent(

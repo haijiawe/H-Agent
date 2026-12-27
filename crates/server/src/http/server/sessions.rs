@@ -393,6 +393,7 @@ impl Server {
             Some("plugins") => self.dispatch_plugins(request, segments),
             Some("presents") if segments.len() == 1 => self.handle_presents(request),
             Some("memory") => self.handle_memory(request, segments),
+            Some("usage") if segments.len() == 1 => self.handle_usage_overview(request),
             Some("search") if segments.len() == 1 => self.handle_search(request),
             Some("sessions") => self.handle_sessions(request, segments),
             Some("periphery") => self.handle_periphery(request, segments),

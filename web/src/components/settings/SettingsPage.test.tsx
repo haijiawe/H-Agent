@@ -58,6 +58,7 @@ function stubServer(
     capabilities?: () => Promise<Response>;
     providers?: () => Promise<Response>;
     plugins?: () => Promise<Response>;
+    usage?: () => Promise<Response>;
     pluginToggle?: (name: string, enabled: boolean) => Promise<Response>;
   } = {},
 ): { calls: string[] } {
@@ -95,6 +96,9 @@ function stubServer(
     }
     if (url.endsWith('/api/mcp')) {
       return Promise.resolve(jsonResponse({ servers: [] }));
+    }
+    if (url.includes('/api/usage')) {
+      return options.usage === undefined ? Promise.resolve(jsonResponse({})) : options.usage();
     }
     if (url.includes('/api/plugins/')) {
       const match = url.match(/\/api\/plugins\/([^/]+)\/(enable|disable)$/);
@@ -451,6 +455,7 @@ describe('SettingsPage section tabs', () => {
       'periphery',
       'developer',
       'overview',
+      'usage',
       'maintenance',
     ]);
 
@@ -495,6 +500,70 @@ describe('SettingsPage section tabs', () => {
     });
     expect(button(container, 'settings-nav-general').getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('#settings-general')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('reads the cross-session usage overview only after the usage section is opened', async () => {
+    const { calls } = stubServer({
+      usage: () =>
+        Promise.resolve(
+          jsonResponse({
+            sessions: 2,
+            unreadable: [],
+            truncated: false,
+            omitted: 0,
+            limit: 20,
+            totals: {
+              turns: 4,
+              reportedMessages: 3,
+              inputTokens: 1200,
+              outputTokens: 300,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              compactions: 0,
+            },
+            models: [
+              {
+                model: 'claude-sonnet-4',
+                sessions: 2,
+                turns: 4,
+                reportedMessages: 3,
+                inputTokens: 1200,
+                outputTokens: 300,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+              },
+            ],
+            rows: [
+              {
+                session: 's_usage',
+                model: 'claude-sonnet-4',
+                turns: 4,
+                reportedMessages: 3,
+                inputTokens: 1200,
+                outputTokens: 300,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                contextTokens: 1500,
+                compactions: 0,
+              },
+            ],
+          }),
+        ),
+    });
+    live = mount(<SettingsPage onBack={() => undefined} />);
+    const { container } = live;
+    await waitFor(() => container.querySelector('[data-testid="settings-version"]') !== null);
+    expect(calls.some((url) => url.includes('/api/usage'))).toBe(false);
+
+    openSection(container, 'usage');
+    await waitFor(() => container.querySelector('[data-testid="settings-usage-summary"]') !== null);
+
+    expect(calls.some((url) => url.includes('/api/usage'))).toBe(true);
+    expect(button(container, 'settings-nav-usage').getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="settings-usage-models"]')?.textContent).toContain(
+      'claude-sonnet-4',
+    );
+    expect(container.querySelector('[data-testid="settings-usage-rows"]')?.textContent).toContain('s_usage');
   });
 });
 

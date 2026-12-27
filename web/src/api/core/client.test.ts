@@ -303,6 +303,7 @@ describe('client route paths', () => {
     ['presents', (client: AgentClient) => client.presents(), '/api/presents'],
     ['schedules', (client: AgentClient) => client.schedules(), '/api/schedules'],
     ['workbenches', (client: AgentClient) => client.workbenches(), '/api/workbenches'],
+    ['usage overview', (client: AgentClient) => client.usageOverview(), '/api/usage'],
   ])('reads %s from %s', async (_name, call, path) => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({}));
     const client = new AgentClient({ token: 'tok', fetchImpl });

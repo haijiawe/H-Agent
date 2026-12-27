@@ -43,3 +43,98 @@ export function parseUsage(value: unknown): SessionUsage | null {
     compactions: num(row.compactions),
   };
 }
+
+// `GET /api/usage`: the same totals folded across the newest session logs.
+// `contextTokens` is per session and is not summed in `totals`; a log this
+// build could not read is named in `unreadable` and left out of the totals
+// instead of being counted as zero.
+
+export interface UsageTotals {
+  turns: number;
+  reportedMessages: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  compactions: number;
+}
+
+export interface ModelUsage {
+  model: string;
+  sessions: number;
+  turns: number;
+  reportedMessages: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+export interface UsageOverview {
+  sessions: number;
+  unreadable: string[];
+  truncated: boolean;
+  omitted: number;
+  limit: number;
+  totals: UsageTotals;
+  models: ModelUsage[];
+  rows: SessionUsage[];
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function parseTotals(value: unknown): UsageTotals {
+  const row = record(value);
+  return {
+    turns: num(row?.turns),
+    reportedMessages: num(row?.reportedMessages),
+    inputTokens: num(row?.inputTokens),
+    outputTokens: num(row?.outputTokens),
+    cacheReadTokens: num(row?.cacheReadTokens),
+    cacheWriteTokens: num(row?.cacheWriteTokens),
+    compactions: num(row?.compactions),
+  };
+}
+
+function parseModelUsage(value: unknown): ModelUsage | null {
+  const row = record(value);
+  if (row === null) return null;
+  return {
+    model: text(row.model),
+    sessions: num(row.sessions),
+    turns: num(row.turns),
+    reportedMessages: num(row.reportedMessages),
+    inputTokens: num(row.inputTokens),
+    outputTokens: num(row.outputTokens),
+    cacheReadTokens: num(row.cacheReadTokens),
+    cacheWriteTokens: num(row.cacheWriteTokens),
+  };
+}
+
+export function parseUsageOverview(value: unknown): UsageOverview | null {
+  const row = record(value);
+  if (row === null || record(row.totals) === null) return null;
+  const unreadable = Array.isArray(row.unreadable)
+    ? row.unreadable.filter((item): item is string => typeof item === 'string')
+    : [];
+  const models = Array.isArray(row.models)
+    ? row.models
+        .map(parseModelUsage)
+        .filter((item): item is ModelUsage => item !== null)
+    : [];
+  const rows = Array.isArray(row.rows)
+    ? row.rows.map(parseUsage).filter((item): item is SessionUsage => item !== null)
+    : [];
+  return {
+    sessions: num(row.sessions),
+    unreadable,
+    truncated: row.truncated === true,
+    omitted: num(row.omitted),
+    limit: num(row.limit),
+    totals: parseTotals(row.totals),
+    models,
+    rows,
+  };
+}

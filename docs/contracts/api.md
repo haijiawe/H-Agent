@@ -275,6 +275,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
 | 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | Where the last turn stopped: unfinished points and which actions cannot be safely redone | `200` |
+| 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model groups and a session ranking, no money | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3752,6 +3753,30 @@ effect is safe. A confirmed (`completed`) or outcome-unknown (`unknown`) tool
 call is never redoable, even when the run may continue past it. The browser
 shows the non-completed points inside the interrupted-turn banner and warns
 before "retry last turn" when any of them carries `canRedo: false`.
+
+### 4.106 `GET /api/usage`
+
+Read-only cross-session token overview. It scans the `*.jsonl` logs directly
+under `<dataDir>/sessions` whose stem is a valid session id, newest modified
+first, at most 200 logs, and folds each with the same rule as `§4.67`
+(`session/start.model`, `turn/start`, `assistant/message.usage`,
+`compaction/end`). `rows` keeps the sessions with the largest
+`input + output` (at most `?limit=`, default 20, ceiling 200; `0` or a
+non-integer is `400`). `omitted` counts scanned sessions not listed in `rows`;
+`truncated` is `true` when the directory held more logs than the 200-log scan
+cap. A missing `sessions` directory is an empty overview (`200`), never `404`;
+a directory that cannot be listed is `500 log_read_failed`. There is still no
+price table, so the reply has no money field.
+
+```json
+{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
+```
+
+`unreadable` names session ids whose log exists but could not be read as a log
+this build understands (for example a newer record version); they are left out
+of `totals` and `models` instead of being counted as zero. `contextTokens` is
+per session (the last reported message's footprint) and is not summed in
+`totals`. The settings page's "Usage" section renders this reply.
 
 ## 5. Error envelope
 

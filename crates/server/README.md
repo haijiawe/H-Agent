@@ -23,7 +23,7 @@ gate: cargo run -q -p archcheck --offline
 | `src/api/` | 冻结的公开 API 边界：`Options`、`TurnRunner`、`EventWriter` 等（`api/mod.rs`） |
 | `src/http/` | HTTP/1.1 listener、请求分派、WebSocket 帧、限流、路由表；`src/http/server/` 是 listener 的静态资源、终端、读写和会话状态子模块 |
 | `src/admin/` | capabilities、doctor、index、provider、已见模型这些进程级管理面 |
-| `src/session/` | 单个会话的 plan、activity、goal、inbox、schedule、recovery 停点投影和 token 用量投影 |
+| `src/session/` | 单个会话的 plan、activity、goal、inbox、schedule、recovery 停点投影，以及单会话与跨会话的 token 用量投影 |
 | `src/collaboration/` | team 板、子代理树、prompt/team 控制 |
 | `src/workspace/` | 文件树、编辑、diff、search、checkpoint 和 worktree |
 | `src/delivery/` | verify/PR 报告和 `present` 清单的读侧 |

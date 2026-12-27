@@ -3444,3 +3444,76 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* --- 跨会话用量总览 --- */
+
+.settings-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-usage-actions {
+  margin: 0;
+}
+
+.settings-usage-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.settings-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.settings-usage-grid > div {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--bg-sunken);
+}
+
+.settings-usage-grid dt {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settings-usage-grid dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.settings-usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.settings-usage-table caption {
+  padding-bottom: 6px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.settings-usage-table th,
+.settings-usage-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-usage-table th {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.settings-usage-table td:not(:first-child),
+.settings-usage-table th:not(:first-child) {
+  text-align: right;
+}

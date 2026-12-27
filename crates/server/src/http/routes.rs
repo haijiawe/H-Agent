@@ -846,6 +846,11 @@ pub const ROUTES: &[Route] = &[
         path: "/api/shares/{token}/messages",
         purpose: "chat 层分享发言入口：向绑定的会话投递一条有长度上限的消息",
     },
+    Route {
+        method: "GET",
+        path: "/api/usage",
+        purpose: "跨会话用量总览：扫描最近的会话日志，折出 token 合计、按模型分组和会话排行（`?limit=` 限定行数；不算钱）",
+    },
 ];
 
 impl Route {

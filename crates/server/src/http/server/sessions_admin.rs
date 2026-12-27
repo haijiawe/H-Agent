@@ -38,6 +38,36 @@ impl Server {
         }
     }
 
+    /// `GET /api/usage`: cross-session token overview over the newest session
+    /// logs. A missing sessions directory is an empty overview, not an error;
+    /// a directory that exists but cannot be listed is `500 log_read_failed`.
+    pub(in crate::server) fn handle_usage_overview(
+        &self,
+        request: &Request,
+    ) -> ApiResult<Response> {
+        if request.method != "GET" {
+            return Err(method_not_allowed("GET"));
+        }
+        let limit = parse_positive(
+            request.query("limit"),
+            crate::usage_route::DEFAULT_LIMIT,
+            crate::usage_route::MAX_LIMIT,
+            "limit must be a positive integer",
+        )?;
+        crate::usage_route::overview(&self.shared.options.data_dir, limit)
+            .map(|report| Response::json(200, &report))
+            .map_err(|error| {
+                ApiFailure::new(
+                    500,
+                    code::LOG_READ_FAILED,
+                    format!(
+                        "the session directory could not be read: {}",
+                        error.message()
+                    ),
+                )
+            })
+    }
+
     pub(in crate::server) fn handle_pr_publish(
         &self,
         request: &Request,

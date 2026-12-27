@@ -67,6 +67,7 @@ import { AgentPresetsSection } from './AgentPresetsSection';
 import { DoctorSection } from './DoctorSection';
 import { IndexSection } from './IndexSection';
 import { RuntimeSection } from './RuntimeSection';
+import { UsageOverviewSection } from './UsageOverviewSection';
 import '../../styles/panels/settings.css';
 import '../../styles/panels/settings-morrow.css';
 import '../../styles/panels/settings-refresh.css';
@@ -178,6 +179,7 @@ const SECTION_LINKS = [
   { id: 'periphery', label: 'settings.section.periphery', glyph: '⇱', group: 'settings.nav.group.extensions' },
   { id: 'developer', label: 'settings.section.developer', glyph: '⌁', group: 'settings.nav.group.extensions' },
   { id: 'overview', label: 'settings.section.overview', glyph: '◉', group: 'settings.nav.group.runtime' },
+  { id: 'usage', label: 'settings.section.usage', glyph: '∑', group: 'settings.nav.group.runtime' },
   { id: 'maintenance', label: 'settings.section.maintenance', glyph: '✚', group: 'settings.nav.group.runtime' },
 ] as const;
 
@@ -1213,8 +1215,18 @@ export function SettingsPage({
             </SectionShell>
 
             <SectionShell
-              id="maintenance"
+              id="usage"
               index={coreLinks.length + pluginSections.length + 2}
+              title={ui('settings.section.usage')}
+              lead={ui('settings.usage.lead')}
+              active={activeSection === 'usage'}
+            >
+              <UsageOverviewSection client={clientFor()} />
+            </SectionShell>
+
+            <SectionShell
+              id="maintenance"
+              index={coreLinks.length + pluginSections.length + 3}
               title={ui('settings.section.maintenance')}
               lead={ui('settings.maintenance.lead')}
               active={activeSection === 'maintenance'}
