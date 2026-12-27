@@ -457,7 +457,16 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      标题；正文为空的扫描件、加密件与无法解析的文件不与 HTML 失败混为一谈，而是以具体原因
      （如 `PDF has no extractable text (likely a scanned image without OCR)`、`PDF is encrypted`）
      进入「Failed sources」、不给节选也不编号；PDF 不额外重试、不跟随站内链接。
-   - 尚未落地：多轮自主迭代（根据已读内容再生成下一轮查询）与站内链接抽取。
+   - 当前状态（2026-12-28，站内链接）：每个成功的 HTML 来源在报告里多出
+     `- More on this site (listed, not fetched):` 列表，最多 5 条同站链接（`MAX_SITE_LINKS`），
+     每条为 `- <锚文本> — <绝对 URL>`（锚文本空白折叠、截断到 80 字符；无文本时只写 URL）。
+     链接从响应原始字节的 `<a href>` 解析：相对地址按最终 URL 解析（`/x`、`x`、`?q`、
+     `//host/x`），`#fragment` 去掉，`&amp;` 等常见实体解码；只保留与页面同一站点（host 忽略大小写、
+     忽略端口、去掉 `www.`）的 http(s) 链接，`mailto:`/`javascript:`/`data:`/`tel:`、跨站链接、
+     页面自身与重复链接丢弃。这些链接只列出、不抓取也不改变 `count`/`failed`，报告 Notes 增加一条
+     说明，`meta.links` 给出列出的链接总数；需要打开时由模型显式调用 `web_fetch`。PDF 与纯文本来源
+     不做链接抽取。
+   - 尚未落地：多轮自主迭代（根据已读内容再生成下一轮查询）。
 4. **通信/日程**
    - 先做 MCP 预置连接器：邮件、日历、联系人；权限按读写分开，发信/改日程必须
      审批。

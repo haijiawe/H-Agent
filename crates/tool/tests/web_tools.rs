@@ -418,6 +418,77 @@ fn research_searches_fetches_cites_and_marks_failures() {
 }
 
 #[test]
+fn research_lists_same_site_links_without_following_them() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = format!(
+                    r#"{{"results":[{{"title":"Hub","url":"{origin}/hub"}},{{"title":"Other","url":"{origin}/other"}}]}}"#
+                );
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                match path.as_str() {
+                    "/hub" => response(
+                        "200 OK",
+                        &[
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Connection", "close"),
+                        ],
+                        "<html><body><p>hub body</p>\
+                         <a href='/deep'>Deep Page</a>\
+                         <a href='https://outside.example/x'>Outside</a>\
+                         <a href='mailto:a@b.example'>Mail</a>\
+                         <a href='/other#part'>Other page</a></body></html>",
+                    ),
+                    _ => response(
+                        "200 OK",
+                        &[("Content-Type", "text/plain"), ("Connection", "close")],
+                        "other body text",
+                    ),
+                }
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "links" })));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(
+        out.contains(&format!(
+            "- More on this site (listed, not fetched):\n  - Deep Page — {base}/deep\n  - Other page — {base}/other\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        !out.contains("outside"),
+        "the offsite link must be dropped: {out}"
+    );
+    assert!(!out.contains("mailto:"), "{out}");
+    // Links are listed, not fetched: the report has exactly the two search hits.
+    assert_eq!(result.meta.get("count"), Some(&json!(2)));
+    assert_eq!(result.meta.get("links"), Some(&json!(2)));
+    assert!(!out.contains("### [3]"), "{out}");
+}
+
+#[test]
 fn research_reads_pdf_sources_and_marks_unreadable_ones() {
     const PAPER: &str = "%PDF-1.4\n\
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\

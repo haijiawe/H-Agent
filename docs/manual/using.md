@@ -108,7 +108,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `computer` | Windows + `full-access`；主屏抓屏、窗口枚举/聚焦与鼠标键盘输入 |
 | `web_fetch` | 配置了 `net` |
 | `web_search` | 配置了搜索提供方 |
-| `research` | 同 `web_search`（编排搜索与抓取，产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败） |
+| `research` | 同 `web_search`（编排搜索与抓取，产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败；HTML 来源另列最多 5 条同站链接，只列不抓，留给 `web_fetch` 跟进） |
 | 子代理桥（`subagent` / `team`） | 注册了 runner |
 
 `job` 默认仍是进程内的：manifest 与日志留在 `.h-agent/jobs/`，harness 重启后只能把它们

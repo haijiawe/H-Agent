@@ -5,10 +5,12 @@
 //! most distinct results, reduce each page to text, and return a Markdown
 //! dossier whose every source carries its URL, title and fetch time. It is
 //! deliberately not an autonomous agent: it does not follow links, log in, or
-//! rank pages by authority. A source it cannot open is listed as failed with
-//! the reason; it never writes around a missing source. A fetched PDF is read
-//! through the same text-layer reader `read_pdf` uses: a scanned PDF has no
-//! text to excerpt and is listed as failed rather than summarized.
+//! rank pages by authority. Each HTML source does list a few same-site links
+//! it found, for a `web_fetch` follow-up the model chooses explicitly. A source
+//! it cannot open is listed as failed with the reason; it never writes around a
+//! missing source. A fetched PDF is read through the same text-layer reader
+//! `read_pdf` uses: a scanned PDF has no text to excerpt and is listed as
+//! failed rather than summarized.
 
 use std::sync::Arc;
 
@@ -20,7 +22,7 @@ use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
-use super::web::{fetch_page, looks_like_pdf, Hit, SearchConfig, WebSearchTool};
+use super::web::{fetch_page, looks_like_html, looks_like_pdf, Hit, SearchConfig, WebSearchTool};
 
 /// Sources fetched when the model does not say how many.
 const DEFAULT_MAX_SOURCES: u32 = 4;
@@ -38,6 +40,11 @@ const EXCERPT_CHARS: usize = 1_200;
 /// Characters of the excerpt used to recognise the same text served under a
 /// second URL.
 const FINGERPRINT_CHARS: usize = 400;
+/// Same-site links listed per HTML source. They are never fetched here; the
+/// list exists so the model can choose one `web_fetch` follow-up.
+const MAX_SITE_LINKS: usize = 5;
+/// Characters kept from a link's anchor text.
+const LINK_TEXT_CHARS: usize = 80;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +79,15 @@ struct Candidate {
     query: String,
 }
 
+/// A same-site link announced by an HTML source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SiteLink {
+    /// Absolute http(s) URL with any `#fragment` removed.
+    url: String,
+    /// Anchor text, whitespace collapsed; may be empty for an image link.
+    text: String,
+}
+
 enum Outcome {
     Ok {
         status: u16,
@@ -82,6 +98,8 @@ enum Outcome {
         duplicate_of: Option<usize>,
         /// Page count when the source was a PDF read from its text layer.
         pdf_pages: Option<usize>,
+        /// Same-site links found on the page, listed but not fetched.
+        links: Vec<SiteLink>,
     },
     Failed(String),
 }
@@ -115,7 +133,9 @@ time and a short excerpt.\n\n\
 When to use: the question needs several pages compared or cited, not one lookup. Pass \
 `queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
-Duplicate URLs and identical page text are collapsed; PDF sources are read from their text layer. A source that cannot be opened is \
+Duplicate URLs and identical page text are collapsed; PDF sources are read from their text layer. \
+HTML sources list up to 5 same-site links (listed, not fetched) so a follow-up web_fetch can open \
+the right page. A source that cannot be opened is \
 listed as failed with the reason and gets no excerpt — never summarize or invent it. Pages \
 are fetched without logging in; hand account-only sites to browser_session."
                 .to_string(),
@@ -231,6 +251,17 @@ impl ResearchTool {
                             }
                         };
                     let (text, clipped, pdf_title, pdf_pages) = content;
+                    // Same-site links come from the raw HTML bytes, because
+                    // `page.body` has already been reduced to text; PDFs and
+                    // plain-text bodies have no anchors to offer.
+                    let raw = String::from_utf8_lossy(&page.bytes);
+                    let links = if !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
+                        && looks_like_html(page.content_type.as_deref(), &raw)
+                    {
+                        in_site_links(&raw, &final_url, MAX_SITE_LINKS)
+                    } else {
+                        Vec::new()
+                    };
                     let final_key = url_key(&final_url);
                     let fingerprint = fingerprint_of(&text);
                     let duplicate = final_keys
@@ -270,6 +301,7 @@ impl ResearchTool {
                             clipped,
                             duplicate_of: duplicate,
                             pdf_pages,
+                            links,
                         },
                     });
                 }
@@ -318,6 +350,241 @@ fn page_content(
         .map(|title| title.trim().to_string())
         .filter(|title| !title.is_empty());
     Ok((text, clipped, title, Some(document.pages)))
+}
+
+/// Pull at most `max` same-site links out of raw HTML.
+///
+/// Relative links resolve against `base_url`; the page itself, other hosts,
+/// non-HTTP schemes (`mailto:`, `javascript:`, `data:`, `tel:`), fragments and
+/// repeats are dropped. Nothing is fetched: the report lists these so a
+/// follow-up `web_fetch` can open the page the model actually wants.
+fn in_site_links(html: &str, base_url: &str, max: usize) -> Vec<SiteLink> {
+    let Some(site) = site_host(base_url) else {
+        return Vec::new();
+    };
+    let mut seen: Vec<String> = vec![link_key(base_url)];
+    let mut links: Vec<SiteLink> = Vec::new();
+    let mut rest = html;
+    while links.len() < max {
+        let Some(open) = find_ci(rest, "<a") else {
+            break;
+        };
+        let after_name = &rest[open + 2..];
+        let boundary = after_name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_whitespace() || ch == '>');
+        if !boundary {
+            rest = after_name;
+            continue;
+        }
+        let Some(tag_end) = after_name.find('>') else {
+            break;
+        };
+        let tag = &after_name[..tag_end];
+        let inner = &after_name[tag_end + 1..];
+        let (text, after) = match find_ci(inner, "</a>") {
+            Some(close) => (&inner[..close], &inner[close + 4..]),
+            None => {
+                let stop = inner.find('<').unwrap_or(inner.len());
+                (&inner[..stop], &inner[stop..])
+            }
+        };
+        rest = after;
+        let Some(href) = attribute_value(tag, "href") else {
+            continue;
+        };
+        let Some(url) = resolve_link(base_url, &href) else {
+            continue;
+        };
+        if site_host(&url).as_deref() != Some(site.as_str()) {
+            continue;
+        }
+        let key = link_key(&url);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let bounded: String = text.chars().take(LINK_TEXT_CHARS * 4).collect();
+        let label = excerpt(&decode_entities(&strip_tags(&bounded)), LINK_TEXT_CHARS).0;
+        links.push(SiteLink { url, text: label });
+    }
+    links
+}
+
+/// The host a URL belongs to, lowercased, port ignored, a leading `www.`
+/// removed so `www.example.com` and `example.com` count as one site.
+fn site_host(url: &str) -> Option<String> {
+    let (_, rest) = url.trim().split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        let close = host_port.find(']')?;
+        &host_port[..=close]
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(
+        host.strip_prefix("www.")
+            .unwrap_or(host.as_str())
+            .to_string(),
+    )
+}
+
+/// A key that treats `www.` and scheme case as the same site link, for
+/// de-duplicating the links listed under one source.
+fn link_key(url: &str) -> String {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return url_key(url);
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..end]
+        .rsplit('@')
+        .next()
+        .unwrap_or(&rest[..end])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    format!(
+        "{}://{}{}",
+        scheme.to_ascii_lowercase(),
+        host,
+        rest[end..].trim_end_matches('/')
+    )
+}
+
+/// Resolve an anchor's `href` against the page URL.
+///
+/// Returns `None` for empty, fragment-only and non-HTTP links, or anything
+/// that does not resolve to an absolute http(s) URL. The fragment is dropped:
+/// it names a place inside the page, not the page.
+fn resolve_link(base_url: &str, href: &str) -> Option<String> {
+    let href = decode_entities(href.trim());
+    if href.is_empty() || href.starts_with('#') {
+        return None;
+    }
+    let lower = href.to_ascii_lowercase();
+    let absolute = lower.starts_with("http://") || lower.starts_with("https://");
+    if !absolute {
+        let first_delim = href.find(['/', '?', '#']).unwrap_or(href.len());
+        if href[..first_delim].contains(':') {
+            return None;
+        }
+    }
+    let (scheme, rest) = base_url.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let base_path = &rest[authority_end..];
+    let joined = if absolute {
+        href
+    } else if let Some(stripped) = href.strip_prefix("//") {
+        format!("{scheme}://{stripped}")
+    } else if href.starts_with('/') {
+        format!("{scheme}://{authority}{href}")
+    } else if href.starts_with('?') {
+        let path = base_path.split(['?', '#']).next().unwrap_or("");
+        let path = if path.is_empty() { "/" } else { path };
+        format!("{scheme}://{authority}{path}{href}")
+    } else {
+        let dir = match base_path.rfind('/') {
+            Some(pos) => &base_path[..pos],
+            None => "",
+        };
+        format!("{scheme}://{authority}{dir}/{href}")
+    };
+    let without_fragment = joined.split('#').next().unwrap_or(&joined).to_string();
+    let check = without_fragment.to_ascii_lowercase();
+    if check.starts_with("http://") || check.starts_with("https://") {
+        Some(without_fragment)
+    } else {
+        None
+    }
+}
+
+/// Read one attribute's value from the inside of an opening tag.
+fn attribute_value(tag: &str, name: &str) -> Option<String> {
+    let mut rest = tag;
+    loop {
+        let at = find_ci(rest, name)?;
+        let before = rest[..at].chars().next_back();
+        let after = &rest[at + name.len()..];
+        if before.is_some_and(|ch| !ch.is_ascii_whitespace()) {
+            rest = after;
+            continue;
+        }
+        let trimmed = after.trim_start();
+        let Some(value) = trimmed.strip_prefix('=') else {
+            // A bare attribute named `href` has no value; keep scanning.
+            rest = after;
+            continue;
+        };
+        let value = value.trim_start();
+        let quote = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => quote,
+            Some(_) => {
+                let end = value
+                    .find(|ch: char| ch.is_ascii_whitespace())
+                    .unwrap_or(value.len());
+                return (end > 0).then(|| value[..end].to_string());
+            }
+            None => return None,
+        };
+        let quoted = &value[quote.len_utf8()..];
+        let end = quoted.find(quote)?;
+        return Some(quoted[..end].to_string());
+    }
+}
+
+/// Byte offset of `needle` in `haystack`, ignoring ASCII case.
+fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let wanted = needle.as_bytes();
+    if wanted.is_empty() {
+        return Some(0);
+    }
+    let last_start = bytes.len().saturating_sub(wanted.len());
+    (0..=last_start).find(|index| {
+        bytes.len() >= index + wanted.len()
+            && haystack.is_char_boundary(*index)
+            && bytes[*index..*index + wanted.len()].eq_ignore_ascii_case(wanted)
+    })
+}
+
+/// Drop `<...>` spans from a short HTML fragment.
+fn strip_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut inside = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => inside = true,
+            '>' => inside = false,
+            _ if !inside => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Decode the handful of entities that show up inside `href` values and anchor
+/// text; a full HTML entity table is not needed for link labels.
+fn decode_entities(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&#38;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
 }
 
 fn display_title(title: &str, url: &str) -> String {
@@ -519,6 +786,7 @@ fn render(
             clipped,
             duplicate_of: None,
             pdf_pages,
+            links,
         } = &source.outcome
         else {
             continue;
@@ -542,6 +810,16 @@ fn render(
             ));
         }
         output.push_str(&format!("- Found via: {}\n", source.query));
+        if !links.is_empty() {
+            output.push_str("- More on this site (listed, not fetched):\n");
+            for link in links {
+                if link.text.is_empty() {
+                    output.push_str(&format!("  - {}\n", link.url));
+                } else {
+                    output.push_str(&format!("  - {} — {}\n", link.text, link.url));
+                }
+            }
+        }
         output.push_str("- Excerpt:\n");
         if excerpt.is_empty() {
             output.push_str("(no text was extracted)\n");
@@ -651,10 +929,26 @@ do not state its content as fact.\n",
 text and is listed as failed.\n",
         );
     }
+    let link_count: usize = sources
+        .iter()
+        .filter_map(|source| match &source.outcome {
+            Outcome::Ok { links, .. } => Some(links.len()),
+            Outcome::Failed(_) => None,
+        })
+        .sum();
+    if link_count > 0 {
+        output.push_str(
+            "- Same-site links were listed, not fetched: open one with web_fetch when it \
+looks relevant.\n",
+        );
+    }
 
     let (output, truncated) = truncate(&output, limits);
     let mut result = Result::ok(output).with_meta("count", json!(ok_count));
     result = result.with_meta("failed", json!(failed_count));
+    if link_count > 0 {
+        result = result.with_meta("links", json!(link_count));
+    }
     if truncated {
         result = result.with_meta("truncated", json!(true));
     }
@@ -758,6 +1052,7 @@ mod tests {
                 clipped: false,
                 duplicate_of,
                 pdf_pages: None,
+                links: Vec::new(),
             },
         }
     }
@@ -903,5 +1198,112 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
         let out = result.output;
         assert!(out.contains("- Format: PDF (2 pages)"), "{out}");
         assert!(out.contains("scanned PDF has no extractable text"), "{out}");
+    }
+
+    #[test]
+    fn in_site_links_resolve_dedupe_and_drop_outsiders() {
+        let html = r##"<nav>
+            <A HREF='/docs/guide#install'>Install  &amp; <b>run</b></a>
+            <a href="https://www.example.com/docs/guide">Install again</a>
+            <a href="https://other.example/x">Offsite</a>
+            <a href="mailto:hi@example.com">Mail</a>
+            <a href="javascript:void(0)">Script</a>
+            <a href="#top">Top</a>
+            <a href=/docs/page>Self</a>
+            <a href="">Empty</a>
+            <a href="/">Home</a>
+            <a href="next.html">Next</a>
+            <a href="/three">Three</a>
+            <a href="/four">Four</a>
+            <a href="/five">Five</a>
+        </nav>"##;
+        let links = in_site_links(html, "https://example.com/docs/page", MAX_SITE_LINKS);
+        assert_eq!(
+            links,
+            vec![
+                SiteLink {
+                    url: "https://example.com/docs/guide".into(),
+                    text: "Install & run".into(),
+                },
+                SiteLink {
+                    url: "https://example.com/".into(),
+                    text: "Home".into(),
+                },
+                SiteLink {
+                    url: "https://example.com/docs/next.html".into(),
+                    text: "Next".into(),
+                },
+                SiteLink {
+                    url: "https://example.com/three".into(),
+                    text: "Three".into(),
+                },
+                SiteLink {
+                    url: "https://example.com/four".into(),
+                    text: "Four".into(),
+                },
+            ]
+        );
+        // A page with no anchors at all, and one that only links to itself.
+        assert!(in_site_links("<p>plain</p>", "https://example.com/a", 5).is_empty());
+        assert!(in_site_links(r#"<a href="/a/">self</a>"#, "https://example.com/a", 5).is_empty());
+        // A non-http base yields nothing rather than a mangled URL.
+        assert!(in_site_links(r#"<a href="/b">b</a>"#, "file:///tmp/a.html", 5).is_empty());
+    }
+
+    #[test]
+    fn resolve_link_handles_each_relative_shape() {
+        let base = "https://example.com/docs/page?x=1";
+        assert_eq!(
+            resolve_link(base, "guide.html").as_deref(),
+            Some("https://example.com/docs/guide.html")
+        );
+        assert_eq!(
+            resolve_link(base, "?y=2").as_deref(),
+            Some("https://example.com/docs/page?y=2")
+        );
+        assert_eq!(
+            resolve_link(base, "//cdn.example.com/z#f").as_deref(),
+            Some("https://cdn.example.com/z")
+        );
+        assert_eq!(
+            resolve_link(base, "https://example.com/a&amp;b").as_deref(),
+            Some("https://example.com/a&b")
+        );
+        assert_eq!(
+            resolve_link("https://example.com", "top").as_deref(),
+            Some("https://example.com/top")
+        );
+        assert_eq!(resolve_link(base, "ftp://example.com/a"), None);
+        assert_eq!(resolve_link(base, "mailto:x@example.com"), None);
+    }
+
+    #[test]
+    fn the_report_lists_same_site_links_under_their_source() {
+        let mut source = ok_source("Hub", "https://example.com/hub", "hub body", None);
+        if let Outcome::Ok { links, .. } = &mut source.outcome {
+            *links = vec![
+                SiteLink {
+                    url: "https://example.com/deep".into(),
+                    text: "Deep Page".into(),
+                },
+                SiteLink {
+                    url: "https://example.com/icon".into(),
+                    text: String::new(),
+                },
+            ];
+        }
+        let result = render("q", &texts(&["q"]), &[source], &[], Limits::default());
+        let out = result.output;
+        assert!(
+            out.contains(
+                "- More on this site (listed, not fetched):\n  - Deep Page — https://example.com/deep\n  - https://example.com/icon\n"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("Same-site links were listed, not fetched"),
+            "{out}"
+        );
+        assert_eq!(result.meta.get("links"), Some(&json!(2)));
     }
 }
