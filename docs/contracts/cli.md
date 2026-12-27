@@ -97,7 +97,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
 | `h-agent github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
 | `h-agent index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
-| `h-agent memory <command>` | — | live entries, an appended entry/forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
+| `h-agent memory <command>` | — | live entries, an appended entry/forget row, or a compact/purge plan/report on stdout | `0`, `1` or `2` |
 | `h-agent cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
 | `h-agent goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
@@ -178,7 +178,7 @@ usage:
   h-agent pr [flags]             render a PR draft from a session log
   h-agent github <command>       save or remove the GitHub token for PR publish
   h-agent index [flags]          rebuild or query the search index
-  h-agent memory <command>       remember, list, forget, or compact the memory notebook
+  h-agent memory <command>       list, forget, compact, or purge the memory notebook
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
@@ -2465,14 +2465,15 @@ after the environment variables and the credentials file (§2.12).
 ### 2.18 `h-agent memory <command>`
 
 The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
-`memory` tool writes. It never rewrites a row and never deletes a byte; every
-change is a new append.
+`memory` tool writes. `remember`, `forget` and `compact` only append; `purge` is
+the explicit destructive rewrite that removes forgotten/expired rows.
 
 ```text
 h-agent memory remember <text> [--scope global|project] [--workspace <path>] [--ttl-seconds <n>] [--json]
 h-agent memory list [--scope global|project] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
 h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+h-agent memory purge [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` folds the live entries on one side (expired entries are not live). `remember`
@@ -2489,9 +2490,15 @@ the result is explainable from the log. `--dry-run` prints the plan, writes no
 row, and creates neither the memory directory nor the lock directory. A run with
 no near-duplicates writes nothing.
 
+`purge` physically removes the entries whose review state is `forgotten` or
+`expired` in one scope/workspace, together with their forget marker rows, by
+rewriting the JSONL file atomically and renumbering the remaining rows densely
+from `1`. Corrected history and other scopes stay. `--dry-run` only reports the
+counts and writes nothing.
+
 `--scope` defaults to `global`. `--scope project` without a non-empty
 `--workspace` is a usage error and writes nothing. `--dry-run` is only accepted
-by `compact`, and `--ttl-seconds` only by `remember`.
+by `compact` and `purge`, and `--ttl-seconds` only by `remember`.
 
 Entries may also carry optional `sourceSession`, `confidence` (`0`–`100`,
 integer), and `expiresAt` (Unix ms, derived from `--ttl-seconds` or HTTP/model-tool
@@ -2507,7 +2514,8 @@ reader never fabricates a source.
   `list` returns the `MemoryList` object (`entries`, `path`), `forget` returns
   the `MemoryForgetRow`, and `compact` returns `{dryRun, considered, kept,
   forgotten, path}`; each forgotten item is `{id, seq, text, keptId, keptSeq,
-  keptText}`.
+  keptText}`. `purge --json` returns `{scope, workspace, dryRun, removed,
+  rowsRemoved, kept, path}`.
 - **stderr**: `h-agent memory <command>: <message>`; a usage mistake also prints
   this command's usage.
 - **Exit `0`**: the read, forget, or compact completed (including a dry run and

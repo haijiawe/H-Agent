@@ -1353,6 +1353,34 @@ pub struct MemoryCompactRequest {
     pub dry_run: bool,
 }
 
+/// `POST /api/memory/purge` 的请求体。`dryRun` 只回答会抹掉多少条，不改写文件；
+/// 实际运行会把该作用域里 forgotten / expired 的条目连同它们的 forget 标记行
+/// 从 JSONL 里物理删除，并把剩余行的 `seq` 重新压成稠密序列。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryPurgeRequest {
+    pub scope: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// `POST /api/memory/purge` 的答案。`removed` 是被抹掉的记忆条目数，
+/// `rows_removed` 是随之删掉的 JSONL 行数（含 forget 标记行），`kept` 是重写后
+/// 文件里剩余的行数。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryPurgeReport {
+    pub scope: String,
+    pub workspace: String,
+    pub dry_run: bool,
+    pub removed: usize,
+    pub rows_removed: usize,
+    pub kept: usize,
+    pub path: String,
+}
+
 /// `GET /api/search` 的答案：所有会话日志里含查询文本的消息行。
 ///
 /// `sessions` 是**真的读过**多少个会话文件，不是这台机器上有多少个会话。没有它，

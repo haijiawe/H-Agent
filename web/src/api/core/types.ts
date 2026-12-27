@@ -58,6 +58,8 @@ export type {
   MemoryForgetRequest,
   MemoryCompactRequest,
   MemoryCompactReport,
+  MemoryPurgeRequest,
+  MemoryPurgeReport,
   ForgottenMemory,
   MemoryRecordState,
   MemoryRecord,

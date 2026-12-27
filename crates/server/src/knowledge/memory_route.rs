@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 
 use h_agent_core::new_id;
 use h_agent_protocol::{
-    memory_scope, MemoryEntry, MemoryForgetRow, MemoryList, MemoryRecord, MemoryRecordState,
-    MemoryReview,
+    memory_scope, MemoryEntry, MemoryForgetRow, MemoryList, MemoryPurgeReport, MemoryRecord,
+    MemoryRecordState, MemoryReview,
 };
 use serde::{Deserialize, Serialize};
 
@@ -171,18 +171,38 @@ pub fn review_at(
     workspace: &str,
     now_ms: i64,
 ) -> Result<MemoryReview, Problem> {
-    use std::collections::{HashMap, HashSet};
-
     let scope = check_scope(scope)?;
     let wanted = workspace_key(workspace);
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
-    let live = fold_at(rows.clone(), now_ms);
+    let (current, history) = review_rows(&rows, scope, &wanted, now_ms);
+    Ok(MemoryReview {
+        scope: scope.to_string(),
+        workspace: if scope == memory_scope::GLOBAL {
+            String::new()
+        } else {
+            wanted
+        },
+        current,
+        history,
+        path: file.display().to_string(),
+    })
+}
+
+fn review_rows(
+    rows: &[Row],
+    scope: &str,
+    wanted: &str,
+    now_ms: i64,
+) -> (Vec<MemoryRecord>, Vec<MemoryRecord>) {
+    use std::collections::{HashMap, HashSet};
+
+    let live = fold_at(rows.to_vec(), now_ms);
     let live_ids: HashSet<&str> = live.iter().map(|row| row.id.as_str()).collect();
 
     let mut successors: HashMap<&str, &Row> = HashMap::new();
     let mut forgotten: HashMap<&str, i64> = HashMap::new();
-    for row in &rows {
+    for row in rows {
         if let Some(old_id) = row.supersedes.as_deref() {
             successors
                 .entry(old_id)
@@ -200,7 +220,7 @@ pub fn review_at(
 
     let mut current = Vec::new();
     let mut history = Vec::new();
-    for row in &rows {
+    for row in rows {
         if row.forget.is_some() || row.text.is_none() {
             continue;
         }
@@ -263,17 +283,7 @@ pub fn review_at(
     }
     current.sort_by_key(|record| record.entry.seq);
     history.sort_by_key(|record| record.entry.seq);
-    Ok(MemoryReview {
-        scope: scope.to_string(),
-        workspace: if scope == memory_scope::GLOBAL {
-            String::new()
-        } else {
-            wanted
-        },
-        current,
-        history,
-        path: file.display().to_string(),
-    })
+    (current, history)
 }
 
 /// 折出活着且匹配 `scope`/`workspace` 的条目。
@@ -682,6 +692,132 @@ pub fn compact(
         forgotten,
         path: file.display().to_string(),
     })
+}
+
+/// Physically purge dead memory rows. Unlike `forget`/`compact` (which only
+/// append), this is an explicit destructive rewrite: forgotten and expired
+/// entries in one scope/workspace, together with their forget marker rows, are
+/// removed from the JSONL file. Corrected/current entries stay, and the kept
+/// rows are renumbered into a dense `seq` sequence so the log stays readable.
+/// `dry_run` previews the counts and writes nothing.
+pub fn purge(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    dry_run: bool,
+) -> Result<MemoryPurgeReport, Problem> {
+    purge_at(data_dir, scope, workspace, dry_run, real_now_ms())
+}
+
+pub fn purge_at(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    dry_run: bool,
+    now_ms: i64,
+) -> Result<MemoryPurgeReport, Problem> {
+    let scope = check_scope(scope)?;
+    let workspace = normalized_workspace(scope, workspace)?;
+    let file = path(data_dir);
+    let (rows, _) = read_rows(&file)?;
+    let total = rows.len();
+    let (kept, removed) = purge_plan(rows, scope, &workspace, now_ms);
+    let report = MemoryPurgeReport {
+        scope: scope.to_string(),
+        workspace: workspace.clone(),
+        dry_run,
+        removed,
+        rows_removed: total - kept.len(),
+        kept: kept.len(),
+        path: file.display().to_string(),
+    };
+    if dry_run || removed == 0 {
+        return Ok(report);
+    }
+
+    // A writer may have appended between the preview and this rewrite; re-read
+    // under the same cross-process lock every remember/forget/compact takes.
+    let _lock = lock_for_write(data_dir)?;
+    let (rows, _) = read_rows(&file)?;
+    let total = rows.len();
+    let (mut kept, removed) = purge_plan(rows, scope, &workspace, now_ms);
+    if removed == 0 {
+        return Ok(MemoryPurgeReport {
+            dry_run: false,
+            ..report
+        });
+    }
+    rewrite_rows(&file, &mut kept)?;
+    Ok(MemoryPurgeReport {
+        scope: scope.to_string(),
+        workspace,
+        dry_run: false,
+        removed,
+        rows_removed: total - kept.len(),
+        kept: kept.len(),
+        path: file.display().to_string(),
+    })
+}
+
+/// Rows to erase for one scope/workspace: every row whose entry id folded to
+/// `Forgotten` or `Expired`, plus forget marker rows that target those ids.
+fn purge_plan(rows: Vec<Row>, scope: &str, workspace: &str, now_ms: i64) -> (Vec<Row>, usize) {
+    use std::collections::HashSet;
+
+    let (_, history) = review_rows(&rows, scope, workspace, now_ms);
+    let dead: HashSet<String> = history
+        .into_iter()
+        .filter(|record| {
+            matches!(
+                record.state,
+                MemoryRecordState::Forgotten | MemoryRecordState::Expired
+            )
+        })
+        .map(|record| record.entry.id)
+        .collect();
+    let removed = dead.len();
+    let kept = rows
+        .into_iter()
+        .filter(|row| match row.forget.as_deref() {
+            Some(target) => !dead.contains(target),
+            None => !dead.contains(&row.id),
+        })
+        .collect();
+    (kept, removed)
+}
+
+/// Replace the memory file with `rows`, renumbered densely from 1. Writes a
+/// sibling temp file, fsyncs it, then renames over the original so a crash
+/// never leaves a half-written log in place.
+fn rewrite_rows(file: &Path, rows: &mut [Row]) -> Result<(), Problem> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| Problem::Io(format!("{}: {error}", parent.display())))?;
+    }
+    let mut bytes = Vec::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.seq = index as u64 + 1;
+        let line =
+            serde_json::to_string(row).map_err(|error| Problem::Encode(error.to_string()))?;
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    let temp = file.with_extension("jsonl.tmp");
+    let write = || -> io::Result<()> {
+        let mut handle = File::create(&temp)?;
+        handle.write_all(&bytes)?;
+        handle.flush()?;
+        handle.sync_all()
+    };
+    if let Err(error) = write() {
+        let _ = fs::remove_file(&temp);
+        return Err(Problem::Io(format!("{}: {error}", temp.display())));
+    }
+    if let Err(error) = fs::rename(&temp, file) {
+        let _ = fs::remove_file(&temp);
+        return Err(Problem::Io(format!("{}: {error}", file.display())));
+    }
+    Ok(())
 }
 
 /// Pending supersedes are settled on the next identical remember. This is what
@@ -1868,5 +2004,101 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    #[test]
+    fn purge_dry_run_then_physically_removes_forgotten_and_expired_rows() {
+        let dir = scratch("purge");
+        let keep = remember(&dir, memory_scope::GLOBAL, "", "keep this fact", 10).expect("keep");
+        let gone =
+            remember(&dir, memory_scope::GLOBAL, "", "secret forgotten fact", 20).expect("gone");
+        forget(&dir, &gone.id, 30).expect("forget");
+        let expiring = remember_with_expiry(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "temporary fact",
+            40,
+            &Provenance::default(),
+            Some(1),
+        )
+        .expect("expiring");
+
+        let preview = purge_at(&dir, memory_scope::GLOBAL, "", true, 2_000).expect("preview");
+        assert!(preview.dry_run);
+        assert_eq!(preview.removed, 2);
+        assert_eq!(preview.rows_removed, 3);
+        assert_eq!(preview.kept, 1);
+        let before = fs::read_to_string(path(&dir)).expect("raw");
+        assert!(before.contains("secret forgotten fact"));
+        assert!(before.contains("temporary fact"));
+
+        let applied = purge_at(&dir, memory_scope::GLOBAL, "", false, 2_000).expect("purge");
+        assert!(!applied.dry_run);
+        assert_eq!(applied.removed, 2);
+        assert_eq!(applied.rows_removed, 3);
+        assert_eq!(applied.kept, 1);
+        let after = fs::read_to_string(path(&dir)).expect("raw");
+        assert!(!after.contains("secret forgotten fact"));
+        assert!(!after.contains("temporary fact"));
+        assert!(after.contains("keep this fact"));
+        assert!(after.contains(&keep.id));
+        assert!(!after.contains(&expiring.id));
+
+        // The remaining log must stay dense and readable, and the next write
+        // continues from the rewritten sequence rather than the old high-water mark.
+        let listed = report(&dir, memory_scope::GLOBAL, "").expect("report");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].seq, 1);
+        let reviewed = review_at(&dir, memory_scope::GLOBAL, "", 2_000).expect("review");
+        assert!(reviewed.history.is_empty());
+        let next = remember(&dir, memory_scope::GLOBAL, "", "after purge", 2_010).expect("next");
+        assert_eq!(next.seq, 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_keeps_corrected_history_and_other_scopes() {
+        let dir = scratch("purge-scope");
+        remember(&dir, memory_scope::GLOBAL, "", "build uses MSVC", 1).expect("old");
+        remember(&dir, memory_scope::GLOBAL, "", "build uses GNU", 2).expect("new");
+        let project_gone = remember(
+            &dir,
+            memory_scope::PROJECT,
+            "/tmp/project",
+            "project secret",
+            3,
+        )
+        .expect("project gone");
+        forget(&dir, &project_gone.id, 4).expect("forget project");
+        remember(
+            &dir,
+            memory_scope::PROJECT,
+            "/tmp/project",
+            "project live",
+            5,
+        )
+        .expect("project live");
+
+        let global = purge_at(&dir, memory_scope::GLOBAL, "", false, 10).expect("global purge");
+        assert_eq!(global.removed, 0);
+        assert_eq!(global.rows_removed, 0);
+        let reviewed = review_at(&dir, memory_scope::GLOBAL, "", 10).expect("review global");
+        assert_eq!(reviewed.current.len(), 1);
+        assert_eq!(reviewed.history.len(), 1);
+        assert_eq!(reviewed.history[0].state, MemoryRecordState::Corrected);
+
+        let project = purge_at(&dir, memory_scope::PROJECT, "/tmp/project", false, 10)
+            .expect("project purge");
+        assert_eq!(project.removed, 1);
+        assert_eq!(project.rows_removed, 2);
+        let raw = fs::read_to_string(path(&dir)).expect("raw");
+        assert!(!raw.contains("project secret"));
+        assert!(raw.contains("project live"));
+        assert!(raw.contains("build uses MSVC"));
+        let reviewed = review_at(&dir, memory_scope::PROJECT, "/tmp/project", 10).expect("review");
+        assert_eq!(reviewed.current.len(), 1);
+        assert!(reviewed.history.is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -194,6 +194,8 @@ import type {
   MemoryList,
   MemoryCompactReport,
   MemoryCompactRequest,
+  MemoryPurgeReport,
+  MemoryPurgeRequest,
   MemoryRecord,
   MemoryReview,
   Plan,
@@ -210,6 +212,7 @@ export type {
   MemoryForgetRow,
   MemoryList,
   MemoryCompactReport,
+  MemoryPurgeReport,
   MemoryRecord,
   MemoryReview,
   Plan,
@@ -833,6 +836,8 @@ export interface AgentApi {
    * the interface; the panel hides the control when it is absent.
    */
   compact?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryCompactReport>;
+  /** Preview or execute the destructive purge of forgotten/expired rows. */
+  purge?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryPurgeReport>;
   /**
    * Start a session. No Idempotency-Key: unlike a message or a switch, the
    * server does not require one here (api.md §4.3), and sending one would
@@ -2107,6 +2112,14 @@ export class AgentClient implements AgentApi {
   compact(scope: MemoryScope, workspace = '', dryRun = false): Promise<MemoryCompactReport> {
     const body: MemoryCompactRequest = { scope, workspace, dryRun };
     return this.request<MemoryCompactReport>('/api/memory/compact', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  purge(scope: MemoryScope, workspace = '', dryRun = false): Promise<MemoryPurgeReport> {
+    const body: MemoryPurgeRequest = { scope, workspace, dryRun };
+    return this.request<MemoryPurgeReport>('/api/memory/purge', {
       method: 'POST',
       body: JSON.stringify(body),
     });

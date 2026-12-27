@@ -272,6 +272,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 120 | `POST` | `/api/plugins/import` | Inspect (`dryRun`) or install a local or remote plugin package with the `h-agent plugin import` importer | `200` |
 | 121 | `POST` | `/api/plugins/{name}/update` | Re-import an imported plugin package from its recorded source directory, archive, or remote spec | `200` |
 | 122 | `GET` | `/api/memory/history` | Read-only memory review: current plus corrected, forgotten and expired records | `200` |
+| 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3678,6 +3679,23 @@ Read-only memory review for one scope/workspace, the same fold the model tool's
 `state` is `current`, `corrected` (with `supersededBy`), `forgotten` (with
 `forgottenAt` when known) or `expired` (with `expiredAt`). Entries are sorted by
 `seq`. The route writes nothing and accepts only `GET`.
+
+### 4.103 `POST /api/memory/purge`
+
+Destructive rewrite for one scope/workspace. Body: `{scope, workspace?, dryRun?}`.
+Entries whose review state is `forgotten` or `expired` are removed together with
+their forget marker rows; corrected history and other scopes stay. Remaining rows
+keep their order and ids and are renumbered densely from `1`. `dryRun: true`
+reports the counts without touching the file. The rewrite goes through a sibling
+temp file and rename under the same cross-process lock as writes.
+
+```json
+{"scope":"global","workspace":"","dryRun":false,"removed":1,"rowsRemoved":2,"kept":4,"path":"…/memory/memory.jsonl"}
+```
+
+`removed` counts erased memory entries, `rowsRemoved` counts all erased JSONL
+lines (including forget markers), and `kept` counts the lines left in the file.
+`422` for an unknown scope or a project scope without a workspace, writing nothing.
 
 ## 5. Error envelope
 

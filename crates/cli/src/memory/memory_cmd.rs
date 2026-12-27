@@ -6,14 +6,14 @@
 //! it may retire several historical duplicates, so it has a `--dry-run` that
 //! writes nothing and a real run that appends one forget row per retired entry.
 //!
-//! It never rewrites the file and never deletes bytes. A compact run that is
-//! interrupted leaves some duplicates for the next run rather than a half-written
-//! log.
+//! It never rewrites the file for `list`/`remember`/`forget`/`compact`; only the
+//! explicit `purge` command physically removes forgotten/expired rows by
+//! rewriting the log atomically, and it always offers `--dry-run` first.
 
 use std::io::Write;
 use std::path::PathBuf;
 
-use h_agent_protocol::{memory_scope, MemoryList};
+use h_agent_protocol::{memory_scope, MemoryList, MemoryPurgeReport};
 use h_agent_server::memory_route::{self, CompactReport, Problem};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
@@ -25,12 +25,13 @@ commands:
   remember <text>      append one memory (optional --ttl-seconds N)
   forget <id>          append a forget row for one memory
   compact              forget older near-duplicates, keeping one per fact
+  purge                physically erase forgotten/expired entries from the log
 
 flags:
-  --scope global|project  which side to read or compact (default: global)
+  --scope global|project  which side to read, compact or purge (default: global)
   --workspace <path>      project workspace; required with --scope project
   --ttl-seconds <n>       remember: entry expires after n seconds (1..=31536000)
-  --dry-run               compact: print the plan; write nothing
+  --dry-run               compact/purge: print the plan; write nothing
   --json                  machine-readable output
   -h, --help              this message
 
@@ -38,6 +39,9 @@ compact keeps one entry per fact. If the newer entry is only a shorter version
 of an older one, the older, more detailed entry stays and the short one is
 retired. Every retirement is a new forget row; the original entries are never
 rewritten. --dry-run creates no directory and no lock file.
+
+purge is destructive: it rewrites memory.jsonl without the forgotten/expired
+entries and their forget markers, and renumbers the remaining rows densely.
 
 exit codes: 0 ok, 1 runtime failure, 2 usage
 ";
@@ -160,10 +164,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Ok(options) => options,
         Err(code) => return code,
     };
-    if options.dry_run && command != "compact" {
+    if options.dry_run && command != "compact" && command != "purge" {
         let _ = writeln!(
             stderr,
-            "h-agent memory {command}: --dry-run only applies to compact"
+            "h-agent memory {command}: --dry-run only applies to compact or purge"
         );
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
@@ -278,6 +282,25 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 Err(problem) => failure("compact", problem, stderr),
             }
         }
+        "purge" => {
+            if !options.positional.is_empty() {
+                let _ = writeln!(stderr, "h-agent memory purge: unexpected argument");
+                let _ = stderr.write_all(USAGE.as_bytes());
+                return EXIT_USAGE;
+            }
+            let dir = match data_dir(stderr, "purge") {
+                Ok(dir) => dir,
+                Err(code) => return code,
+            };
+            match memory_route::purge(&dir, &options.scope, &options.workspace, options.dry_run) {
+                Ok(report) if options.json => write_json(stdout, stderr, "memory purge", &report),
+                Ok(report) => {
+                    print_purge(stdout, &report);
+                    EXIT_OK
+                }
+                Err(problem) => failure("purge", problem, stderr),
+            }
+        }
         other => {
             let _ = writeln!(stderr, "h-agent memory: unknown command {other:?}");
             let _ = stderr.write_all(USAGE.as_bytes());
@@ -342,6 +365,27 @@ fn print_compact(stdout: &mut dyn Write, report: &CompactReport) {
             one_line(&item.kept_text)
         );
     }
+    if report.dry_run {
+        let _ = writeln!(stdout, "dry run: no rows written");
+    }
+}
+
+fn print_purge(stdout: &mut dyn Write, report: &MemoryPurgeReport) {
+    let _ = writeln!(stdout, "{}", report.path);
+    if report.removed == 0 {
+        let _ = writeln!(stdout, "nothing to purge ({} rows kept)", report.kept);
+        return;
+    }
+    let verb = if report.dry_run {
+        "would purge"
+    } else {
+        "purged"
+    };
+    let _ = writeln!(
+        stdout,
+        "{} {} entries ({} rows removed, {} kept)",
+        verb, report.removed, report.rows_removed, report.kept
+    );
     if report.dry_run {
         let _ = writeln!(stdout, "dry run: no rows written");
     }
@@ -454,6 +498,27 @@ mod tests {
         let text = String::from_utf8(out).expect("utf8");
         assert!(text.contains("would forget 1 of 2 (1 kept)"), "{text}");
         assert!(text.contains("-> keep #2"), "{text}");
+        assert!(text.contains("dry run: no rows written"), "{text}");
+    }
+
+    #[test]
+    fn human_purge_output_reports_counts_and_dry_run() {
+        let report = MemoryPurgeReport {
+            scope: "global".to_string(),
+            workspace: String::new(),
+            dry_run: true,
+            removed: 2,
+            rows_removed: 3,
+            kept: 4,
+            path: "memory.jsonl".to_string(),
+        };
+        let mut out = Vec::new();
+        print_purge(&mut out, &report);
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(
+            text.contains("would purge 2 entries (3 rows removed, 4 kept)"),
+            "{text}"
+        );
         assert!(text.contains("dry run: no rows written"), "{text}");
     }
 

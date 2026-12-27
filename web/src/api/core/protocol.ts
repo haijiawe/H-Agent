@@ -783,6 +783,24 @@ export interface MemoryCompactRequest {
   dryRun?: boolean;
 }
 
+/** MemoryPurgeRequest is POST /api/memory/purge. */
+export interface MemoryPurgeRequest {
+  scope: string;
+  workspace?: string;
+  dryRun?: boolean;
+}
+
+/** MemoryPurgeReport is POST /api/memory/purge: counts for a dry run or a real rewrite. */
+export interface MemoryPurgeReport {
+  scope: string;
+  workspace: string;
+  dryRun: boolean;
+  removed: number;
+  rowsRemoved: number;
+  kept: number;
+  path: string;
+}
+
 /** MemoryRememberRequest is POST /api/memory. */
 export interface MemoryRememberRequest {
   scope: string;

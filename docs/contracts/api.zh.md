@@ -251,6 +251,7 @@ the Rust signatures live in the crates' README.md files.
 | 120 | `POST` | `/api/plugins/import` | 用 `h-agent plugin import` 导入器检查（`dryRun`）或安装本地/远程插件包 | `200` |
 | 121 | `POST` | `/api/plugins/{name}/update` | 从导入记录的源码目录、归档或远程规格重新导入已导入的插件包 | `200` |
 | 122 | `GET` | `/api/memory/history` | 只读记忆审查：current 加 corrected、forgotten 与 expired 历史 | `200` |
+| 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3042,6 +3043,22 @@ shell。PTY 不写会话事件；要检查历史的客户端使用 §4.23 命令
 
 `state` 为 `current`、`corrected`（带 `supersededBy`）、`forgotten`（已知时带
 `forgottenAt`）或 `expired`（带 `expiredAt`）。条目按 `seq` 排序。该路由不写任何文件，只接受 `GET`。
+
+### 4.103 `POST /api/memory/purge`
+
+对一个 scope/workspace 的破坏性重写。请求体：`{scope, workspace?, dryRun?}`。
+审查状态为 `forgotten` 或 `expired` 的条目连同它们的 forget 标记行一起从
+JSONL 中删除；被更正的历史与其他作用域保留。剩余行保持顺序与 id，并从 `1`
+开始重新稠密编号。`dryRun: true` 只报告数量，不动文件。重写在与写入相同的
+跨进程锁内通过同目录临时文件加 rename 完成。
+
+```json
+{"scope":"global","workspace":"","dryRun":false,"removed":1,"rowsRemoved":2,"kept":4,"path":"…/memory/memory.jsonl"}
+```
+
+`removed` 是抹掉的记忆条目数，`rowsRemoved` 是随之删掉的 JSONL 行数（含 forget
+标记行），`kept` 是重写后文件里剩余的行数。未知 scope 或 project 没给 workspace 返回
+`422`，且不写任何东西。
 
 ## 5. 错误信封
 

@@ -413,7 +413,7 @@ usage:
   h-agent pr [flags]             render a PR draft from a session log
   h-agent github <command>       save or remove the GitHub token for PR publish
   h-agent index [flags]          rebuild or query the search index
-  h-agent memory <command>       list, forget, or compact the memory notebook
+  h-agent memory <command>       list, forget, compact, or purge the memory notebook
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace

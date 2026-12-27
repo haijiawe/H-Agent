@@ -627,6 +627,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "整理历史近义重复：dryRun 只预览，实际运行只追加 forget 行",
     },
     Route {
+        method: "POST",
+        path: "/api/memory/purge",
+        purpose: "物理清理 forgotten/expired 记忆：dryRun 只预览，实际运行重写 JSONL",
+    },
+    Route {
         method: "GET",
         path: "/api/periphery/connectors",
         purpose: "已安装的连接器清单与内置模板（清单 + 本机命令解析结果，不执行命令）",

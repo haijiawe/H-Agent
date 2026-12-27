@@ -636,6 +636,22 @@ export interface MemoryCompactRequest {
   dryRun: boolean;
 }
 
+export interface MemoryPurgeRequest {
+  scope: string;
+  workspace: string;
+  dryRun: boolean;
+}
+
+export interface MemoryPurgeReport {
+  scope: string;
+  workspace: string;
+  dryRun: boolean;
+  removed: number;
+  rowsRemoved: number;
+  kept: number;
+  path: string;
+}
+
 export interface SearchReport {
   query: string;
   sessions: number;

@@ -20,7 +20,7 @@
 //      token 现建一个客户端，测试直接给一个假的。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryReview, type MemoryScope } from '../../api/core/client';
+import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryPurgeReport, type MemoryReview, type MemoryScope } from '../../api/core/client';
 import { t as ui } from '../../i18n';
 import './morrow-memory.css';
 
@@ -45,6 +45,8 @@ export interface MemoryApi {
   compact?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryCompactReport>;
   /** 只读历史审查：current 加 corrected/forgotten/expired 历史。没有时面板不画历史入口。 */
   history?(scope: MemoryScope, workspace: string): Promise<MemoryReview>;
+  /** 预览或执行物理清理：重写 JSONL，抹掉 forgotten/expired 条目。没有时面板不画清理入口。 */
+  purge?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryPurgeReport>;
 }
 
 export interface MorrowMemoryProps {
@@ -120,6 +122,8 @@ export function MorrowMemory({
   const [editDraft, setEditDraft] = useState('');
   /** 预览到的整理计划；非 null 时画确认块，绝不直接落盘。 */
   const [compactPlan, setCompactPlan] = useState<MemoryCompactReport | null>(null);
+  /** 预览到的物理清理计划；非 null 时画确认块，绝不直接重写文件。 */
+  const [purgePlan, setPurgePlan] = useState<MemoryPurgeReport | null>(null);
   /** 重读的计数器：写完不加一条对应关系，直接让服务端把折叠后的结果再说一遍。 */
   const [nonce, setNonce] = useState(0);
   /** 搜索框：只过滤当前已读到的活条目，不重新请求。 */
@@ -137,12 +141,14 @@ export function MorrowMemory({
     if (blocked) {
       // 作用域被切到一个没有工作区的项目：旧计划属于另一个查询，不能再留着。
       setCompactPlan(null);
+      setPurgePlan(null);
       return;
     }
     let live = true;
     const api = source ?? defaultSource();
     setError(null);
     setCompactPlan(null);
+    setPurgePlan(null);
     api.memory(scope, scope === 'project' ? workspace : '').then(
       (list) => {
         if (!live) return;
@@ -170,6 +176,7 @@ export function MorrowMemory({
       setPendingId(null);
       setEditingId(null);
       setCompactPlan(null);
+      setPurgePlan(null);
       setActionError(null);
       setQuery('');
       setHistory(null);
@@ -294,6 +301,39 @@ export function MorrowMemory({
     }
   }, [saving, scope, source, workspace]);
 
+  const previewPurge = useCallback(async () => {
+    const api = source ?? defaultSource();
+    if (blocked || saving || api.purge === undefined) return;
+    setSaving(true);
+    setActionError(null);
+    setPurgePlan(null);
+    try {
+      const plan = await api.purge(scope, scope === 'project' ? workspace : '', true);
+      setPurgePlan(plan);
+    } catch (failure: unknown) {
+      setActionError(reason(failure));
+    } finally {
+      setSaving(false);
+    }
+  }, [blocked, saving, scope, source, workspace]);
+
+  const applyPurge = useCallback(async () => {
+    const api = source ?? defaultSource();
+    if (saving || api.purge === undefined) return;
+    setSaving(true);
+    setActionError(null);
+    try {
+      await api.purge(scope, scope === 'project' ? workspace : '', false);
+      setPurgePlan(null);
+      setHistory(null);
+      setNonce((n) => n + 1);
+    } catch (failure: unknown) {
+      setActionError(reason(failure));
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, scope, source, workspace]);
+
   const loadHistory = useCallback(async () => {
     const api = source ?? defaultSource();
     if (blocked || api.history === undefined) return;
@@ -366,7 +406,7 @@ export function MorrowMemory({
 
         {/* 整理入口只对能读到的列表开放。它先 dry-run，确认块里再决定是否落盘；
             没有 compact 方法的老替身不画入口，免得点出一个不存在的请求。 */}
-        {(source ?? defaultSource()).history !== undefined || (source ?? defaultSource()).compact !== undefined ? (
+        {(source ?? defaultSource()).history !== undefined || (source ?? defaultSource()).compact !== undefined || (source ?? defaultSource()).purge !== undefined ? (
           <div className="mo-mem-compact">
             {(source ?? defaultSource()).history === undefined ? null : (
               <button
@@ -392,6 +432,18 @@ export function MorrowMemory({
                 }}
               >
                 {ui('morrow.memory.compact')}
+              </button>
+            )}
+            {(source ?? defaultSource()).purge === undefined ? null : (
+              <button
+                type="button"
+                className="mo-mem-compact-btn mo-mem-purge-btn"
+                disabled={saving || report === null}
+                onClick={() => {
+                  void previewPurge();
+                }}
+              >
+                {ui('morrow.memory.purge')}
               </button>
             )}
           </div>
@@ -479,6 +531,43 @@ export function MorrowMemory({
                 type="button"
                 className="mo-mem-cancel"
                 onClick={() => setCompactPlan(null)}
+              >
+                {ui('morrow.memory.cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {purgePlan === null ? null : (
+          <div className="mo-mem-ask mo-mem-purge-plan" role="group" aria-label={ui('morrow.memory.purgeGroup')}>
+            {purgePlan.removed === 0 ? (
+              <p className="mo-mem-ask-text">{ui('morrow.memory.purgeNone')}</p>
+            ) : (
+              <p className="mo-mem-ask-text">
+                {ui('morrow.memory.purgePlan', {
+                  v1: String(purgePlan.removed),
+                  v2: String(purgePlan.rowsRemoved),
+                  v3: String(purgePlan.kept),
+                })}
+              </p>
+            )}
+            <div className="mo-mem-ask-actions">
+              {purgePlan.removed === 0 ? null : (
+                <button
+                  type="button"
+                  className="mo-mem-confirm mo-mem-purge-confirm"
+                  disabled={saving}
+                  onClick={() => {
+                    void applyPurge();
+                  }}
+                >
+                  {ui('morrow.memory.purgeConfirm')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="mo-mem-cancel"
+                onClick={() => setPurgePlan(null)}
               >
                 {ui('morrow.memory.cancel')}
               </button>

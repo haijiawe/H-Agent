@@ -70,7 +70,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
-| 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、面板改写/搜索/历史记录与来源/置信度/过期显示（`GET /api/memory/history`）、作用域（`global`/`project`）与 TTL（`ttlSeconds`/`--ttl-seconds`，过期后不再召回/返回/可忘） | 缺 `session` 短期作用域、真正从存储抹除（目前只追加 forget/过期行）、面板“为什么召回”、项目知识索引 |
+| 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`）与 TTL（`ttlSeconds`/`--ttl-seconds`） | 缺 `session` 短期作用域、面板“为什么召回”、项目知识索引 |
 | 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可对 `continuable` 子代理追加一轮、写取消标记，可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件 | 不能从界面新建子代理、重试或恢复子代理；重启后旧板仍只读 |
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。市场有已安装列表、索引搜索、安装与卸载。 | 缺浏览器插件安装、来源/签名校验、权限声明与失败回滚；MCP 缺持久连接日志与单工具授权 |
 | PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
@@ -467,8 +467,9 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   完全重复过滤，取消与失败回合跳过。`web` 在后台线程执行，回答不等待第二次调用；
   可用 `memory.autoExtract=false` 关闭。提取结果仍受 `remember` 的去重与只追加约束。
 - **已落 TTL**：`remember`（HTTP `ttlSeconds`、模型工具 `ttlSeconds`、CLI `h-agent memory remember <text> --ttl-seconds N`）可给条目设置 `1` 秒–365 天寿命，落盘为 `expiresAt`（Unix 毫秒）；超过后条目不再出现在 `report`/`recall`/系统提示与 `current` 里，`forget` 返回 `404`，历史审查列为 `expired` 并带 `expiredAt`，同一文本可重新记住；`0`、超过一年或溢出在写任何字节前返回 422/用法错误。
-- **仍待**：提取结果的“未完成事项”类型；`session` 作用域；真正的物理删除/清理（当前只追加 forget 与过期行，保留原行以便解释）。
-- 作用域：已支持 `global` / `project`；`session` 与“忘记后从存储字节里消失”的物理清理仍未做。
+- **已落物理清理**：`h-agent memory purge`、`POST /api/memory/purge` 与记忆面板“清理历史”走同一份计划——先用 `dryRun` 预览，确认后在同目录临时文件上原子重写 `memory.jsonl`，抹掉该 scope/workspace 中 `forgotten`/`expired` 的条目及其 forget 标记行，剩余行保持顺序并从 `1` 重新稠密编号；被更正的历史与其他作用域保留。模型工具不暴露该破坏性操作。
+- **仍待**：提取结果的“未完成事项”类型；`session` 作用域。
+- 作用域：已支持 `global` / `project`；`session` 短期作用域仍未做。
 - 记忆面板：列表、搜索、改写、整理重复、按需加载历史记录（`GET /api/memory/history`，含 corrected/forgotten/expired 状态）与来源会话/置信度/过期时间显示已有；"为什么召回"仍未显示。
 - 项目知识索引：把仓库文档、历史会话、技能说明纳入检索，回答带出处；不把整库
   塞进 system prompt。

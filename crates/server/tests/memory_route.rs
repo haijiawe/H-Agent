@@ -345,3 +345,56 @@ fn two_entries_survive_a_restart() {
         "{body}"
     );
 }
+
+#[test]
+fn purge_previews_then_physically_removes_forgotten_rows() {
+    let fixture = Fixture::start("agent-memory-route", "purge", "memory-route-test");
+    let (status, body) = fixture.remember("global", "", "keep this preference");
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = fixture.remember("global", "", "erase this secret");
+    assert_eq!(status, 201, "{body}");
+    let gone: Value = serde_json::from_str(&body).expect("json");
+    let gone_id = gone["id"].as_str().expect("id").to_string();
+    let (status, body) = fixture.call("POST", "/api/memory/forget", Some(&json!({"id": gone_id})));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(fixture.store_lines(), 3);
+
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory/purge",
+        Some(&json!({"scope": "global", "dryRun": true})),
+    );
+    assert_eq!(status, 200, "{body}");
+    let preview: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(preview["dryRun"], true, "{body}");
+    assert_eq!(preview["removed"], 1, "{body}");
+    assert_eq!(preview["rowsRemoved"], 2, "{body}");
+    assert_eq!(preview["kept"], 1, "{body}");
+    assert_eq!(fixture.store_lines(), 3, "dry run must write nothing");
+
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory/purge",
+        Some(&json!({"scope": "global", "dryRun": false})),
+    );
+    assert_eq!(status, 200, "{body}");
+    let applied: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(applied["dryRun"], false, "{body}");
+    assert_eq!(applied["removed"], 1, "{body}");
+    assert_eq!(applied["rowsRemoved"], 2, "{body}");
+    assert_eq!(fixture.store_lines(), 1);
+    let raw = fs::read_to_string(fixture.store_path()).expect("store");
+    assert!(!raw.contains("erase this secret"), "{raw}");
+    assert!(raw.contains("keep this preference"), "{raw}");
+
+    let (status, body) = fixture.list("scope=global");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(entries(&body).len(), 1, "{body}");
+    let (status, body) = fixture.call("GET", "/api/memory/history?scope=global", None);
+    assert_eq!(status, 200, "{body}");
+    let review: Value = serde_json::from_str(&body).expect("json");
+    assert!(
+        review["history"].as_array().expect("history").is_empty(),
+        "{body}"
+    );
+}

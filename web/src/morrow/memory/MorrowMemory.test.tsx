@@ -385,6 +385,37 @@ describe('MorrowMemory', () => {
     view.unmount();
   });
 
+  it('previews a destructive purge before rewriting the log', async () => {
+    const api = memoryApi([entry('a', 'keep this', 'global', 1)]);
+    const purge = vi.fn(async (_scope: string, _workspace: string, dryRun: boolean) => ({
+      scope: 'global',
+      workspace: '',
+      dryRun,
+      removed: dryRun ? 1 : 0,
+      rowsRemoved: dryRun ? 2 : 0,
+      kept: 1,
+      path: 'D:/data/memory/memory.jsonl',
+    }));
+    api.purge = purge;
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelector('.mo-mem-row') !== null);
+    const button = view.container.querySelector<HTMLButtonElement>('.mo-mem-purge-btn');
+    if (button === null) throw new Error('missing purge button');
+    interact(() => button.click());
+    await waitFor(() => view.container.querySelector('.mo-mem-purge-plan') !== null);
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenNthCalledWith(1, 'global', '', true);
+    expect(api.memory).toHaveBeenCalledTimes(1);
+    const confirm = view.container.querySelector<HTMLButtonElement>('.mo-mem-purge-confirm');
+    if (confirm === null) throw new Error('missing purge confirm');
+    interact(() => confirm.click());
+    await waitFor(() => purge.mock.calls.length === 2);
+    expect(purge).toHaveBeenNthCalledWith(2, 'global', '', false);
+    await waitFor(() => view.container.querySelector('.mo-mem-purge-plan') === null);
+    await waitFor(() => (api.memory as ReturnType<typeof vi.fn>).mock.calls.length === 2);
+    view.unmount();
+  });
+
   it('does not pretend a project scope with no workspace is an empty store', async () => {
     const api = memoryApi([]);
     const view = mount(<MorrowMemory source={api} scope="project" onClose={() => undefined} />);
