@@ -12,7 +12,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,6 +34,9 @@ pub const MAX_SAMPLE_ROWS: usize = 50;
 /// SQLite tables are read through a bounded SELECT; larger tables are refused
 /// for queries that would silently look complete.
 pub const MAX_SQLITE_ROWS: usize = 50_000;
+/// Wall-clock ceiling for one raw read-only SQL query when the caller has no
+/// tighter deadline; a progress handler interrupts runaway queries.
+pub const SQLITE_SQL_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 
@@ -149,15 +154,12 @@ impl Tool for DataInspectTool {
     }
 }
 
-/// Read and parse one data file for a tool: workspace-resolved path, size and
-/// UTF-8 guards, then the shared CSV/TSV/JSON/JSONL/Markdown parser or the
-/// read-only SQLite loader.
-pub(crate) fn load(
+/// Resolve a workspace-relative data path and require an existing regular file.
+pub(crate) fn resolve_existing_file(
     call: &Call,
     raw_path: &str,
     tool: &str,
-    table: Option<&str>,
-) -> std::result::Result<(PathBuf, Table), Result> {
+) -> std::result::Result<PathBuf, Result> {
     if raw_path.trim().is_empty() {
         return Err(Result::error(
             ERR_BAD_ARGS,
@@ -187,6 +189,25 @@ pub(crate) fn load(
             format!("{tool}: {:?} is not a regular file", raw_path),
         ));
     }
+    Ok(absolute)
+}
+
+/// Read and parse one data file for a tool: workspace-resolved path, size and
+/// UTF-8 guards, then the shared CSV/TSV/JSON/JSONL/Markdown parser or the
+/// read-only SQLite loader.
+pub(crate) fn load(
+    call: &Call,
+    raw_path: &str,
+    tool: &str,
+    table: Option<&str>,
+) -> std::result::Result<(PathBuf, Table), Result> {
+    let absolute = resolve_existing_file(call, raw_path, tool)?;
+    let meta = fs::metadata(&absolute).map_err(|error| {
+        Result::error(
+            CODE_IO_ERROR,
+            format!("{tool}: cannot stat {:?}: {error}", raw_path),
+        )
+    })?;
     if meta.len() > MAX_DATA_BYTES {
         return Err(Result::error(
             ERR_BAD_ARGS,
@@ -385,6 +406,177 @@ fn sqlite_cell(value: rusqlite::types::ValueRef<'_>) -> String {
         }
         ValueRef::Blob(bytes) => format!("<blob {} bytes>", bytes.len()),
     }
+}
+
+pub(crate) struct SqliteSqlResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub truncated: bool,
+}
+
+/// Run one read-only SQL statement against a SQLite file for `data_query`.
+///
+/// Defence in depth: read-only connection, `query_only`, defensive config, an
+/// authorizer that only allows SELECT/READ/FUNCTION/RECURSIVE, and a progress
+/// handler that interrupts runaway statements at the deadline or 5 s.
+pub(crate) fn run_sqlite_query(
+    call: &Call,
+    raw_path: &str,
+    sql: &str,
+) -> std::result::Result<SqliteSqlResult, Result> {
+    const TOOL: &str = "data_query";
+    let bad = |detail: String| Result::error(ERR_BAD_ARGS, format!("{TOOL}: {detail}"));
+    let sql = sql.trim();
+    if sql.is_empty() {
+        return Err(bad("sql is empty".into()));
+    }
+    if !single_statement(sql) {
+        return Err(bad("sql must contain exactly one statement".into()));
+    }
+    let absolute = resolve_existing_file(call, raw_path, TOOL)?;
+    let mut magic = [0u8; SQLITE_MAGIC.len()];
+    let mut file = fs::File::open(&absolute).map_err(|error| {
+        Result::error(
+            CODE_IO_ERROR,
+            format!("{TOOL}: cannot open {:?}: {error}", raw_path),
+        )
+    })?;
+    if file.read_exact(&mut magic).is_err() || magic != SQLITE_MAGIC {
+        return Err(Result::error(
+            CODE_DATA_UNSUPPORTED,
+            format!(
+                "{TOOL}: {:?} is not a SQLite database; sql is only valid for SQLite files",
+                raw_path
+            ),
+        ));
+    }
+    let mut connection = rusqlite::Connection::open_with_flags(
+        &absolute,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| {
+        Result::error(
+            CODE_DATA_MALFORMED,
+            format!("{TOOL}: cannot open SQLite database {raw_path:?}: {error}"),
+        )
+    })?;
+    let _ = connection.pragma_update(None, "query_only", "ON");
+    let _ = connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true);
+    let _ = connection.busy_timeout(Duration::from_secs(2));
+    let deadline = call
+        .deadline
+        .unwrap_or_else(|| Instant::now() + SQLITE_SQL_TIMEOUT);
+    connection
+        .progress_handler(10_000, Some(move || Instant::now() >= deadline))
+        .map_err(|error| bad(format!("cannot arm SQL time limit: {error}")))?;
+    {
+        use rusqlite::hooks::{AuthAction, Authorization};
+        connection
+            .authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| {
+                match ctx.action {
+                    AuthAction::Select
+                    | AuthAction::Read { .. }
+                    | AuthAction::Function { .. }
+                    | AuthAction::Recursive => Authorization::Allow,
+                    _ => Authorization::Deny,
+                }
+            }))
+            .map_err(|error| bad(format!("cannot arm read-only policy: {error}")))?;
+    }
+    let mut statement = connection.prepare(sql).map_err(|error| {
+        let text = error.to_string();
+        if text.contains("not authorized") {
+            bad("sql is read-only: only SELECT/WITH queries are allowed (writes, PRAGMA and ATTACH are denied)".into())
+        } else {
+            bad(format!("SQL error: {text}"))
+        }
+    })?;
+    let column_names: Vec<String> = statement.column_names().map(str::to_string).collect();
+    let map_read_error = |error: rusqlite::Error| {
+        if Instant::now() >= deadline {
+            bad(format!(
+                "SQL exceeded the {} s time limit; narrow the query or add an index",
+                SQLITE_SQL_TIMEOUT.as_secs()
+            ))
+        } else {
+            bad(format!("SQL error: {error}"))
+        }
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut truncated = false;
+    let mut cursor = statement.query([]).map_err(map_read_error)?;
+    while let Some(row) = cursor.next().map_err(map_read_error)? {
+        if rows.len() >= MAX_SQLITE_ROWS {
+            truncated = true;
+            break;
+        }
+        let mut cells = Vec::with_capacity(column_names.len());
+        for index in 0..column_names.len() {
+            let value = row
+                .get_ref(index)
+                .map_err(|error| bad(format!("cannot decode SQLite cell: {error}")))?;
+            cells.push(sqlite_cell(value));
+        }
+        rows.push(cells);
+    }
+    Ok(SqliteSqlResult {
+        columns: column_names,
+        rows,
+        truncated,
+    })
+}
+
+/// True when `sql` has at most one top-level statement: a single optional
+/// trailing semicolon followed only by whitespace or comments.
+fn single_statement(sql: &str) -> bool {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut index = 0;
+    let mut ended = false;
+    let skip_quoted = |start: usize, quote: char| -> usize {
+        let mut i = start + 1;
+        while i < chars.len() {
+            if chars[i] == quote {
+                if quote != ']' && chars.get(i + 1) == Some(&quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i += 1;
+        }
+        i
+    };
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '-' && chars.get(index + 1) == Some(&'-') {
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+        } else if ch == '/' && chars.get(index + 1) == Some(&'*') {
+            index += 2;
+            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
+                index += 1;
+            }
+            index = (index + 2).min(chars.len());
+        } else if ch == '\'' || ch == '"' || ch == '`' {
+            index = skip_quoted(index, ch);
+        } else if ch == '[' {
+            index = skip_quoted(index, ']');
+        } else if ch == ';' {
+            if ended {
+                return false;
+            }
+            ended = true;
+            index += 1;
+        } else {
+            if ended && !ch.is_whitespace() {
+                return false;
+            }
+            index += 1;
+        }
+    }
+    true
 }
 
 pub(crate) struct Table {

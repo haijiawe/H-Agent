@@ -32,7 +32,7 @@ rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 # `data_inspect`/`data_query` read SQLite files through the same bundled SQLite
 # already in the workspace dependency budget for `h-agent-store` (FTS5 index).
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 
 [lints]
 workspace = true
