@@ -67,7 +67,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测；每条内置线路的每个账号有独立令牌文件 | 逐线路模型目录、成本/上下文视图仍未做 |
 | Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片与模板填充、XLSX 列宽/表头/冻结、PPTX 备注与 `office_*` 工具面已落地；`doctor` 报 native | 缺页眉页脚生成/批注/数字格式/合并拆分、PPTX 图片与表格、批量转换与统一内置工具契约 |
-| 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 JSONL/大文件流式（当前受 32 MiB 上限约束）、PNG 图表与独立查询日志导出 |
+| 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 JSONL/大文件流式（当前受 32 MiB 上限约束）与 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
 | 记忆 | 能读、能召回、能写 | 缺自动提取、合并去重、作用域、TTL、遗忘与用户可见的编辑面 |
@@ -419,8 +419,8 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 2. **数据工具**
    - 新增 `data` 工具：`read`（CSV/JSON/JSONL/SQLite）、`query`（只读 SQL）、
      `chart`（SVG/PNG）、`summarize`（列类型、缺失、异常值）。
-   - 当前状态（2026-12-27）：`data_inspect` 与 `data_query` 已支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取（结构化过滤/分组/聚合，SQLite 只读连接 + `query_only`，读表上限 50000 行并显式注明）；`data_query` 另支持 SQLite 单条只读 SQL（authorizer 白名单、5 秒超时、`meta.sql` 回显）；`data_inspect` 另对数值列（≥4 个有限值）按 Tukey IQR 围栏给异常值计数/围栏/样例并写入 `meta.outliers`；`chart` 已支持纯 Rust SVG 柱状/折线/面积/饼图/流程图（无 PNG）；
-     仍缺流式大文件与独立查询日志导出。
+   - 当前状态（2026-12-27）：`data_inspect` 与 `data_query` 已支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取（结构化过滤/分组/聚合，SQLite 只读连接 + `query_only`，读表上限 50000 行并显式注明）；`data_query` 另支持 SQLite 单条只读 SQL（authorizer 白名单、5 秒超时、`meta.sql` 回显）；`data_inspect` 另对数值列（≥4 个有限值）按 Tukey IQR 围栏给异常值计数/围栏/样例并写入 `meta.outliers`；`h-agent trace <sessionId> --data-log <file>` 可导出每次 `data_inspect`/`data_query` 调用与结果 JSONL（含 `args` 与 `meta`，可复算）；`chart` 已支持纯 Rust SVG 柱状/折线/面积/饼图/流程图（无 PNG）；
+     仍缺流式大文件与 PNG 图表。
    - 查询在只读副本或只读连接上跑；默认限制行数、字节数和时间；结果带
      `rows`/`truncated`/`source`。
    - 图表输出到工作区，`present` 登记；数字与查询语句一起进日志，保证可复算。

@@ -1059,7 +1059,7 @@ SHA-256——它**不是** `tool/call`，因为没有模型参与，而 transcri
 任何事件，不拿锁，一个正在运行的会话可以在写入方还在追加时被跟踪。
 
 ```text
-h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
+h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>] [--data-log <file>] [--force]
 ```
 
 | 旗标 | 类型 | 默认 | 含义 |
@@ -1067,7 +1067,14 @@ h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
 | `--json` | bool | `false` | stdout 上输出一个 JSON 对象，而不是给人读的报告。 |
 | `--summary` | bool | `false` | 省略时间线。与 `--json` 同用时，`timeline` 与 `events` 成员缺席，而不是空数组。 |
 | `--data-dir` | string | 配置里的 `dataDir` | 从 `<dir>/sessions/` 读，而不是配置的数据目录。 |
+| `--data-log` | string | — | 把每次 `data_inspect`/`data_query` 调用及其结果导出为 JSONL 到 `<file>`（自动创建缺失的父目录；导出是唯一写入）。 |
+| `--force` | bool | `false` | 覆盖已存在的 `--data-log` 文件；不带时已存在会以退出码 `1` 拒绝。必须与 `--data-log` 同用。 |
 | `-h`, `--help` | flag | — | 在 stdout 上打印用法，退出 `0`。 |
+
+每条导出的 JSONL 记录包含 `v:1`、`session`、`callId`、`tool`、`turn`、`step`、
+`callSeq`、`args`；有结果时还包含 `resultSeq`、`ok`、可选 `code`、`output` 与对象
+`meta`（原始 SQL 含 `meta.sql`）。没有匹配结果的调用保留上述结果成员缺席，使中断的
+运行仍然可见。对同一会话日志导出是确定性的，可在同一数据源上重放以复算数字。
 
 给人读的报告以 `session <id>` 和 `log <path>` 开头，然后统计事件、回合、步、工具调用与
 工具错误、审批、`hook/rewrite` 记录、token 用量、未知事件类型、序号缺口与残缺尾巴。
@@ -1085,6 +1092,7 @@ JSON 对象有 `session`、`path`、`summary`，以及——除非 `--summary`�
 - `summary.tools`：`[{name, calls, errors, durationMs}]`，按调用数、再按名字排序。
 - `timeline`：`[{seq, turn, step, type, summary}]`，按文件顺序。
 - `events`：解析后的事件对象，未知类型也在内。
+- `dataLog`：传入 `--data-log` 时为 `{path, records}`，否则缺席。
 
 读取规则就是日志的规则。未知事件类型是数据：被计数、列进 `unknownTypes`，它自己的
 时间线行写 `unknown event type <type>`。未知格式版本（`v` ≠ 1）、`session` 不等于

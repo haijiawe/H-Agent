@@ -7,7 +7,7 @@
 //! version is an error (the log is not ours to read).
 
 use std::collections::BTreeMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,13 +20,15 @@ use crate::{default_data_dir, one_line, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
 pub const USAGE: &str = "usage: h-agent trace <sessionId> [flags]
 
-Print a summary and timeline of one session log. Read-only: the command never
-appends a record.
+Print a summary and timeline of one session log. Read-only for the session log:
+the command never appends a record.
 
 Flags:
-  --json            print one JSON object instead of the human report
-  --summary         omit the event timeline (and its JSON rows)
-  --data-dir <dir>  read sessions from <dir> instead of config.json's dataDir
+  --json              print one JSON object instead of the human report
+  --summary           omit the event timeline (and its JSON rows)
+  --data-dir <dir>    read sessions from <dir> instead of config.json's dataDir
+  --data-log <file>   export data_inspect/data_query calls and results as JSONL
+  --force             overwrite an existing --data-log file
 
 exit: 0 report written, 1 session log missing or unreadable, 2 usage error
 ";
@@ -36,6 +38,8 @@ struct Options {
     json: bool,
     summary_only: bool,
     data_dir: Option<PathBuf>,
+    data_log: Option<PathBuf>,
+    force: bool,
 }
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
@@ -43,6 +47,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     let mut json = false;
     let mut summary_only = false;
     let mut data_dir: Option<PathBuf> = None;
+    let mut data_log: Option<PathBuf> = None;
+    let mut force = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -50,12 +56,21 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         match arg.as_str() {
             "--json" => json = true,
             "--summary" => summary_only = true,
+            "--force" => force = true,
             "--data-dir" => {
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(stderr, "h-agent trace: --data-dir needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
                 };
                 data_dir = Some(PathBuf::from(value));
+                index += 1;
+            }
+            "--data-log" => {
+                let Some(value) = args.get(index) else {
+                    let _ = writeln!(stderr, "h-agent trace: --data-log needs a value\n\n{USAGE}");
+                    return Err(EXIT_USAGE);
+                };
+                data_log = Some(PathBuf::from(value));
                 index += 1;
             }
             other if other.starts_with('-') => {
@@ -85,11 +100,24 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         );
         return Err(EXIT_USAGE);
     }
+    if force && data_log.is_none() {
+        let _ = writeln!(stderr, "h-agent trace: --force needs --data-log\n\n{USAGE}");
+        return Err(EXIT_USAGE);
+    }
+    if data_log
+        .as_deref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        let _ = writeln!(stderr, "h-agent trace: --data-log path is empty\n\n{USAGE}");
+        return Err(EXIT_USAGE);
+    }
     Ok(Options {
         session,
         json,
         summary_only,
         data_dir,
+        data_log,
+        force,
     })
 }
 
@@ -128,7 +156,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return EXIT_FAILURE;
     }
     let collect_timeline = !options.summary_only;
-    let collect_events = options.json && collect_timeline;
+    let collect_events = options.data_log.is_some() || (options.json && collect_timeline);
     let data = match read_trace(&path, &options.session, collect_timeline, collect_events) {
         Ok(data) => data,
         Err(message) => {
@@ -136,6 +164,26 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             return EXIT_FAILURE;
         }
     };
+    let mut exported: Option<DataLogInfo> = None;
+    if let Some(target) = options.data_log.as_deref() {
+        if target.exists() && !options.force {
+            let _ = writeln!(
+                stderr,
+                "h-agent trace: data log already exists: {} (pass --force to overwrite)",
+                target.display()
+            );
+            return EXIT_FAILURE;
+        }
+        let records = extract_data_log(&options.session, &data.events);
+        if let Err(message) = write_data_log(target, &records) {
+            let _ = writeln!(stderr, "h-agent trace: {message}");
+            return EXIT_FAILURE;
+        }
+        exported = Some(DataLogInfo {
+            path: target.to_string_lossy().into_owned(),
+            records: records.len(),
+        });
+    }
     if options.json {
         let doc = JsonTrace {
             session: data.session,
@@ -143,11 +191,167 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             summary: data.summary,
             timeline: collect_timeline.then_some(data.timeline),
             events: collect_events.then_some(data.events),
+            data_log: exported.clone(),
         };
         return crate::write_json(stdout, stderr, "h-agent trace", &doc);
     }
     render_human(stdout, &data, &path, options.summary_only);
+    if let Some(info) = exported {
+        let _ = writeln!(
+            stdout,
+            "data log: {} record(s) -> {}",
+            info.records, info.path
+        );
+    }
     EXIT_OK
+}
+
+const DATA_TOOLS: [&str; 2] = ["data_inspect", "data_query"];
+
+/// One call/result pair exported for the data tools. The pair is joined by
+/// `callId`; a call with no result keeps `resultSeq`/`ok`/`output` absent so
+/// an interrupted run stays visible instead of being dropped.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataLogRecord {
+    v: u8,
+    session: String,
+    call_id: String,
+    tool: String,
+    turn: u32,
+    step: u32,
+    call_seq: u64,
+    args: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meta: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataLogInfo {
+    path: String,
+    records: usize,
+}
+
+fn extract_data_log(session: &str, events: &[Event]) -> Vec<DataLogRecord> {
+    let mut records: Vec<DataLogRecord> = Vec::new();
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    for event in events {
+        let Some(payload) = event.payload.as_ref() else {
+            continue;
+        };
+        if event.typ == "tool/call" {
+            let tool = payload.get("tool").and_then(Value::as_str).unwrap_or("");
+            if !DATA_TOOLS.contains(&tool) {
+                continue;
+            }
+            let call_id = payload
+                .get("callId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let position = records.len();
+            if !call_id.is_empty() {
+                index.entry(call_id.clone()).or_insert(position);
+            }
+            records.push(DataLogRecord {
+                v: 1,
+                session: session.to_string(),
+                call_id,
+                tool: tool.to_string(),
+                turn: event.turn,
+                step: event.step,
+                call_seq: event.seq,
+                args: payload.get("args").cloned().unwrap_or(Value::Null),
+                result_seq: None,
+                ok: None,
+                code: None,
+                output: None,
+                meta: None,
+            });
+        } else if event.typ == "tool/result" {
+            let call_id = payload
+                .get("callId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let tool = payload.get("tool").and_then(Value::as_str).unwrap_or("");
+            let position = index.get(&call_id).copied().or_else(|| {
+                if !DATA_TOOLS.contains(&tool) {
+                    return None;
+                }
+                let position = records.len();
+                if !call_id.is_empty() {
+                    index.insert(call_id.clone(), position);
+                }
+                records.push(DataLogRecord {
+                    v: 1,
+                    session: session.to_string(),
+                    call_id: call_id.clone(),
+                    tool: tool.to_string(),
+                    turn: event.turn,
+                    step: event.step,
+                    call_seq: 0,
+                    args: Value::Null,
+                    result_seq: None,
+                    ok: None,
+                    code: None,
+                    output: None,
+                    meta: None,
+                });
+                Some(position)
+            });
+            if let Some(position) = position {
+                let record = &mut records[position];
+                record.result_seq = Some(event.seq);
+                record.ok = payload.get("ok").and_then(Value::as_bool);
+                record.code = payload
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                record.output = payload
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                record.meta = payload
+                    .get("meta")
+                    .filter(|value| value.is_object())
+                    .cloned();
+            }
+        }
+    }
+    records
+}
+
+fn write_data_log(path: &Path, records: &[DataLogRecord]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "cannot create data log directory {}: {error}",
+                    parent.display()
+                )
+            })?;
+        }
+    }
+    let mut body = String::new();
+    for record in records {
+        body.push_str(
+            &serde_json::to_string(record)
+                .map_err(|error| format!("cannot encode data log record: {error}"))?,
+        );
+        body.push('\n');
+    }
+    fs::write(path, body)
+        .map_err(|error| format!("cannot write data log {}: {error}", path.display()))
 }
 
 /// The report for one log. Kept separate from `run` so tests can feed a file
@@ -298,6 +502,8 @@ struct JsonTrace {
     timeline: Option<Vec<TimelineRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     events: Option<Vec<Event>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_log: Option<DataLogInfo>,
 }
 
 fn read_trace(
@@ -1167,5 +1373,89 @@ mod tests {
         assert_eq!(options.session, "s1");
         assert!(options.json);
         assert_eq!(options.data_dir, Some(PathBuf::from("D:/data")));
+    }
+
+    #[test]
+    fn exports_data_tool_pairs_as_recomputable_jsonl() {
+        let events = vec![
+            event(
+                3,
+                EventType::TOOL_CALL,
+                1,
+                1,
+                json!({"callId": "q1", "tool": "data_query", "args": {"path": "shop.sqlite", "sql": "SELECT COUNT(*) AS n FROM orders"}}),
+            ),
+            event(
+                4,
+                EventType::TOOL_RESULT,
+                1,
+                1,
+                json!({"callId": "q1", "tool": "data_query", "ok": true, "output": "{\"n\":2}", "meta": {"rowsMatched": 1, "sql": "SELECT COUNT(*) AS n FROM orders"}}),
+            ),
+            event(
+                5,
+                EventType::TOOL_CALL,
+                1,
+                1,
+                json!({"callId": "i1", "tool": "data_inspect", "args": {"path": "orders.csv"}}),
+            ),
+            event(
+                6,
+                EventType::TOOL_CALL,
+                1,
+                1,
+                json!({"callId": "s1", "tool": "shell", "args": {"command": "git status"}}),
+            ),
+        ];
+        let records = extract_data_log("s_trace", &events);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].tool, "data_query");
+        assert_eq!(records[0].call_seq, 3);
+        assert_eq!(records[0].result_seq, Some(4));
+        assert_eq!(records[0].ok, Some(true));
+        assert_eq!(records[0].args["sql"], "SELECT COUNT(*) AS n FROM orders");
+        assert_eq!(
+            records[0].meta.as_ref().unwrap()["sql"],
+            "SELECT COUNT(*) AS n FROM orders"
+        );
+        assert_eq!(records[1].tool, "data_inspect");
+        assert_eq!(records[1].result_seq, None);
+        assert_eq!(records[1].ok, None);
+
+        let dir = std::env::temp_dir().join(format!("agent-trace-data-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("nested").join("data.jsonl");
+        write_data_log(&target, &records).expect("write data log");
+        let body = std::fs::read_to_string(&target).expect("read data log");
+        let lines: Vec<&str> = body.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let first: Value = serde_json::from_str(lines[0]).expect("json line");
+        assert_eq!(first["v"], 1);
+        assert_eq!(first["session"], "s_trace");
+        assert_eq!(first["callId"], "q1");
+        assert_eq!(first["resultSeq"], 4);
+        assert!(first.get("output").is_some());
+        let second: Value = serde_json::from_str(lines[1]).expect("json line");
+        assert!(second.get("resultSeq").is_none());
+        assert!(second.get("ok").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut err = Vec::new();
+        assert_eq!(
+            parse(&["s1".into(), "--force".into()], &mut err).err(),
+            Some(EXIT_USAGE)
+        );
+        let options = parse(
+            &[
+                "s1".into(),
+                "--data-log".into(),
+                "E:/tmp/data.jsonl".into(),
+                "--force".into(),
+            ],
+            &mut err,
+        )
+        .expect("parse data log");
+        assert_eq!(options.data_log, Some(PathBuf::from("E:/tmp/data.jsonl")));
+        assert!(options.force);
     }
 }

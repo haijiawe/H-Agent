@@ -1245,7 +1245,7 @@ It is strictly read-only: no event is appended, no lock is taken, and a running
 session may be traced while its writer is still appending.
 
 ```text
-h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
+h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>] [--data-log <file>] [--force]
 ```
 
 | Flag | Type | Default | Meaning |
@@ -1253,7 +1253,16 @@ h-agent trace <sessionId> [--json] [--summary] [--data-dir <dir>]
 | `--json` | bool | `false` | One JSON object on stdout instead of the human report. |
 | `--summary` | bool | `false` | Omit the timeline. With `--json` the `timeline` and `events` members are absent rather than empty. |
 | `--data-dir` | string | config `dataDir` | Read `<dir>/sessions/` instead of the configured data directory. |
+| `--data-log` | string | — | Export every `data_inspect`/`data_query` call and its result as JSONL to `<file>` (missing parent directories are created; the export is the only write). |
+| `--force` | bool | `false` | Overwrite an existing `--data-log` file; without it an existing file is refused with exit `1`. Requires `--data-log`. |
 | `-h`, `--help` | flag | — | Print usage on stdout, exit `0`. |
+
+Each exported JSONL record has `v:1`, `session`, `callId`, `tool`, `turn`, `step`,
+`callSeq`, `args`, and when the result was logged: `resultSeq`, `ok`, optional
+`code`, `output`, and object `meta` (including `meta.sql` for raw SQL). A call
+without a matching result keeps the result members absent, so an interrupted
+run stays visible. The export is deterministic for a given session log and can
+be replayed against the same source files to recompute the numbers.
 
 The human report starts with `session <id>` and `log <path>`, then counts events,
 turns, steps, tool calls and tool errors, approvals, `hook/rewrite` records, token
@@ -1274,6 +1283,7 @@ The JSON object has `session`, `path`, `summary`, and — unless `--summary` —
   name.
 - `timeline`: `[{seq, turn, step, type, summary}]`, in file order.
 - `events`: the parsed event objects, unknown types included.
+- `dataLog`: `{path, records}` when `--data-log` was given; otherwise absent.
 
 Reading rules are the log's rules. Unknown event types are data: they are
 counted, listed in `unknownTypes`, and their own timeline line says
