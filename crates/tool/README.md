@@ -22,7 +22,7 @@ gate: cargo run -q -p archcheck --offline
 
 `chart` 纯 Rust 字符串拼装独立 SVG（不启动浏览器、不依赖绘图库、不走网络）：`bar`/`line`/`area`/`pie` 取内联 `labels`+`values`/`series`，或 `file`+`x`/`y` 读同一套表格解析器；`flow` 把有序 `steps` 画成带箭头的框；支持 `title`、`width`/`height`（240–2000，默认 720×420）、`overwrite`。只写一个 `.svg` 文件（已存在且未 `overwrite` 返回 `chart_exists`），策略 `Write` 且写路径受工作区 containment 约束，`--ssh-fs` 下不注册；子代理只读白名单不包含它。
 
-`office_read`、`office_write`、`office_edit` 是本地原生 OOXML 工具，和 `h-agent office` 命令共用 `src/builtin/office/fmt.rs`：不依赖 Office、Python 或 LibreOffice，只处理 DOCX/XLSX/PPTX。`office_read` 返回文档段落/表格、工作表单元格（公式保留字符串，不重算）或幻灯片文字/备注；`office_write` 按 JSON 规格创建文件（DOCX 文本块/表格/图片/模板占位符、XLSX 列宽/表头加粗/冻结首行、PPTX 标题/要点/演讲者备注），默认拒绝覆盖已有文件；`office_edit` 只在现有文本元素内替换并逐字节保留其余包内部件。三者的路径都经共享工作区解析器（支持已批准的一次工作区外操作），`--ssh-fs` 下不注册，子代理只读白名单不包含它们。策略：`office_read` 为 `Read`（`workspace-write` 下只读放行），`office_write`/`office_edit` 为 `Write`（`workspace-write` 放行、`read-only` 拒绝）。
+`office_read`、`office_write`、`office_edit` 是本地原生 OOXML 工具，和 `h-agent office` 命令共用 `src/builtin/office/fmt.rs`：不依赖 Office、Python 或 LibreOffice，只处理 DOCX/XLSX/PPTX。`office_read` 返回文档段落/表格、工作表单元格（公式保留字符串，不重算）或幻灯片文字/备注；`office_write` 按 JSON 规格创建文件（DOCX 文本块/表格/图片/模板占位符、XLSX 列宽/表头加粗/冻结首行/数字格式、PPTX 标题/要点/图片/表格/演讲者备注），默认拒绝覆盖已有文件；`office_edit` 只在现有文本元素内替换并逐字节保留其余包内部件。三者的路径都经共享工作区解析器（支持已批准的一次工作区外操作），`--ssh-fs` 下不注册，子代理只读白名单不包含它们。策略：`office_read` 为 `Read`（`workspace-write` 下只读放行），`office_write`/`office_edit` 为 `Write`（`workspace-write` 放行、`read-only` 拒绝）。
 
 `read_pdf` 是本地工具：手写解析对象、对象流、页树与内容流，解 Flate/ASCIIHex/ASCII85/RunLength/LZW，按 `/ToUnicode` 还原文本；`pages` 是 1-based 选择，`max_chars` 默认 40000、上限 200000，文件上限 64 MiB。它拒绝加密 PDF，扫描件返回“没有可提取文本”并标 `likelyScanned`，不提供 OCR、解密或渲染；DCT/JPX/CCITT 图片滤镜只记 note。`--ssh-fs` 不注册它，远端 PDF 仍要另想办法。
 

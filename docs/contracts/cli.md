@@ -832,7 +832,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 9 | `lsp` | The LSP configuration only — no server is spawned. `skip` with no server configured, `warn` when entries were dropped, `ok` listing the accepted names. |
 | 10 | `proxy` | HTTP(S) proxy environment variables, if any. |
 | 11 | `pty` | PTY availability. `ok` on Windows (ConPTY wired) and on Linux/macOS (POSIX `openpty` wired), `warn` on any other platform; on Windows and Unix the tool itself is registered only in `full-access`. |
-| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write/read, PPTX title-and-bullet write/text/notes read, in-place text edit, DOCX images and template fill, and XLSX widths/header/freeze are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
+| 12 | `office` | Whether this machine can do document work. DOCX/XLSX write/read, PPTX title/bullets/image/table write and text/notes read, in-place text edit, DOCX images and template fill, and XLSX widths/header/freeze are compiled into `h-agent office`; `soffice` is probed for format conversion. `ok` when the converter answered; `warn` with the refusal sentence when it is missing; `skip` when the probe could not be decided (a timeout, a launcher that would not start, no time left in the budget). Never `fail`: an absent converter means conversion must refuse, which is not a broken harness. |
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
@@ -2325,9 +2325,10 @@ Supported today:
 - **PPTX**: read the text of each slide in `p:sldIdLst` order (falling back to
   `slideN.xml` numbering when the package has no presentation relationships)
   and its speaker notes (`notes`, one string per note paragraph); write one
-  title-and-bullets text slide per `slides` entry on a 16:9 blank layout, with
-  optional speaker `notes`. The writer still does not write images, tables or
-  themes.
+  slide per `slides` entry on a 16:9 blank layout — a `title` plus one body
+  (text `bullets`, one PNG/JPEG `image` with optional `widthCm`/`alt`, or one
+  `table` whose first row is bold), with optional speaker `notes`. The writer
+  still does not write themes.
 - **In-place text edit** (`edit`): replaces plain text `find` with `replace`
   inside the existing text elements of a package — DOCX `w:t` in the document,
   headers, footers, footnotes, endnotes and comments; XLSX shared strings and
@@ -2337,8 +2338,8 @@ Supported today:
   across runs is not stitched back together; `replace` may be empty.
 
 Not supported in this slice: generating headers/footers or comments, styles
-beyond the built-in DOCX heading 1–6 and table styles, PPTX
-media/tables/themes, and conversion to PDF/ODT. A conversion request is a
+beyond the built-in DOCX heading 1–6 and table styles, PPTX themes, and
+conversion to PDF/ODT. A conversion request is a
 refusal, not an empty file; `doctor` says whether LibreOffice is available for
 that separate path.
 
@@ -2381,7 +2382,14 @@ returned as strings beginning with `=`.
 ```json
 {"format":"pptx","slides":[
   {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"],
-   "notes":["Mention the one-off rebate."]}
+   "notes":["Mention the one-off rebate."]},
+  {"title":"Regional totals","table":{"rows":[["region","total"],["north","1250"]]}}
+]}
+```
+
+```json
+{"format":"pptx","slides":[
+  {"title":"Revenue chart","image":{"path":"assets/chart.png","widthCm":10,"alt":"Revenue"}}
 ]}
 ```
 
@@ -2409,16 +2417,22 @@ not `write` input. A DOCX spec with an empty `blocks` array is also
 document, so a typo cannot look like a successful write. A template fill takes
 `values` (at least one key) instead of `blocks`, and `template` with `blocks`,
 `template` on a non-DOCX format, or `values` without `template` is
-`office_spec`. Image and template paths are absolute or relative to the
-`.docx`'s directory in the CLI; the `office_write` tool resolves them against
+`office_spec`. Image and template paths are absolute or relative to the output
+file's directory in the CLI; the `office_write` tool resolves them against
 the workspace and refuses paths outside it.
 
-A PPTX write needs at least one slide; `slides` may omit `title` and may have
-an empty `bullets` array, and `notes` is optional. The writer emits 16:9 slides
-on a blank layout with text boxes (title 32 pt, bullets 20 pt); it does not copy
-a template, add images or tables, or preserve a house style. The spec's
-`format`, when present, must match the path extension; a mismatch is
-`office_format` and no file is created.
+A PPTX write needs at least one slide; `slides` may omit `title` and `notes` is
+optional. A slide body is at most one of text `bullets`, an `image` or a
+`table`: giving more than one, or a table with no rows, an empty row, a row
+whose length differs from the first row, more than 12 rows, or more than 8
+columns, is `office_spec` and no file is created. The writer emits 16:9 slides
+on a blank layout with text boxes (title 32 pt, bullets 20 pt) and, for a body
+image, a picture centred in the body box at its native 96 dpi size (or
+`widthCm`) shrunk proportionally to fit, embedded as `ppt/media/imageN.png` or
+`.jpeg`; a table gets equal-width columns, a bold first row and row heights
+clamped between 0.39 in and 0.71 in. It does not copy a template, write themes
+or preserve a house style. The spec's `format`, when present, must match the
+path extension; a mismatch is `office_format` and no file is created.
 
 A `pptx` spec with an empty `slides` array is `office_format` and no file is
 created.

@@ -325,11 +325,15 @@ fn pptx_round_trips_title_and_bullets() {
                 title: Some("Status".into()),
                 bullets: vec!["one".into(), "two & <three>".into()],
                 notes: Vec::new(),
+                image: None,
+                table: None,
             },
             Slide {
                 title: None,
                 bullets: vec!["second slide".into()],
                 notes: Vec::new(),
+                image: None,
+                table: None,
             },
         ],
         template: None,
@@ -802,11 +806,15 @@ fn pptx_writes_and_reads_speaker_notes() {
                 title: Some("Status".into()),
                 bullets: vec!["one".into()],
                 notes: vec!["remember & tell".into(), "second line".into()],
+                image: None,
+                table: None,
             },
             Slide {
                 title: None,
                 bullets: vec!["plain".into()],
                 notes: Vec::new(),
+                image: None,
+                table: None,
             },
         ],
         template: None,
@@ -895,6 +903,8 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
                 title: Some("Hello".into()),
                 bullets: vec!["Hello there".into()],
                 notes: vec!["Hello note".into()],
+                image: None,
+                table: None,
             }],
             template: None,
             values: BTreeMap::new(),
@@ -957,4 +967,221 @@ fn replace_in_text_elements_respects_tag_boundaries() {
         out.contains("<tableParts>"),
         "the longer tag must not be matched: {out}"
     );
+}
+
+#[test]
+fn pptx_embeds_images_and_tables_in_the_slide_body() {
+    let dir = temp_path("pptx-assets");
+    fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("wide.png");
+    let jpeg = dir.join("tall.jpeg");
+    fs::write(&png, fake_png(400, 200)).unwrap();
+    fs::write(&jpeg, fake_jpeg(100, 400)).unwrap();
+    let path = dir.join("deck.pptx");
+    let write_spec = WriteSpec {
+        format: None,
+        blocks: Vec::new(),
+        sheets: Vec::new(),
+        slides: vec![
+            Slide {
+                title: Some("Numbers".into()),
+                bullets: Vec::new(),
+                notes: Vec::new(),
+                image: None,
+                table: Some(SlideTable {
+                    rows: vec![
+                        vec!["Item".into(), "Cost & <note>".into()],
+                        vec!["Host".into(), "12".into()],
+                    ],
+                }),
+            },
+            Slide {
+                title: Some("Chart".into()),
+                bullets: Vec::new(),
+                notes: Vec::new(),
+                image: Some(SlideImage {
+                    path: png.display().to_string(),
+                    width_cm: None,
+                    alt: Some("Wide".into()),
+                }),
+                table: None,
+            },
+            Slide {
+                title: None,
+                bullets: Vec::new(),
+                notes: vec!["speak".into()],
+                image: Some(SlideImage {
+                    path: jpeg.display().to_string(),
+                    width_cm: Some(20.0),
+                    alt: None,
+                }),
+                table: None,
+            },
+        ],
+        template: None,
+        values: BTreeMap::new(),
+    };
+    write(&path, &write_spec).unwrap();
+
+    let names = zip_names(&path);
+    assert!(
+        names.contains(&"ppt/media/image1.png".to_string()),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"ppt/media/image2.jpeg".to_string()),
+        "{names:?}"
+    );
+    let types = zip_text(&path, "[Content_Types].xml");
+    assert!(types.contains(r#"Extension="png""#), "{types}");
+    assert!(types.contains(r#"Extension="jpeg""#), "{types}");
+
+    let slide1 = zip_text(&path, "ppt/slides/slide1.xml");
+    assert!(slide1.contains("<a:tbl>"), "{slide1}");
+    // 10,972,800 EMU split over two columns: 5,486,400 each.
+    assert_eq!(
+        slide1.matches(r#"<a:gridCol w="5486400"/>"#).count(),
+        2,
+        "{slide1}"
+    );
+    assert_eq!(slide1.matches(r#"sz="1400" b="1""#).count(), 2, "{slide1}");
+    assert!(slide1.contains("Cost &amp; &lt;note&gt;"), "{slide1}");
+    assert!(slide1.contains(r#"<a:t>Host</a:t>"#), "{slide1}");
+
+    let slide2 = zip_text(&path, "ppt/slides/slide2.xml");
+    assert!(slide2.contains("<p:pic>"), "{slide2}");
+    assert!(slide2.contains(r#"r:embed="rId2""#), "{slide2}");
+    assert!(slide2.contains(r#"descr="Wide""#), "{slide2}");
+    // 400x200 px at 96 dpi is 3,810,000 x 1,905,000 EMU.
+    assert!(
+        slide2.contains(r#"<a:ext cx="3810000" cy="1905000"/>"#),
+        "{slide2}"
+    );
+    let slide2_rels = zip_text(&path, "ppt/slides/_rels/slide2.xml.rels");
+    assert!(
+        slide2_rels.contains(r#"Id="rId2""#) && slide2_rels.contains("../media/image1.png"),
+        "{slide2_rels}"
+    );
+
+    // Slide 3 has notes, so its picture relationship follows the notes one.
+    let slide3 = zip_text(&path, "ppt/slides/slide3.xml");
+    assert!(slide3.contains(r#"r:embed="rId3""#), "{slide3}");
+    // widthCm 20 asks for a tall picture wider than the slide; it is shrunk to
+    // the body height (no title, so the full 5,486,400 EMU) and centred.
+    assert!(
+        slide3.contains(r#"<a:ext cx="1371600" cy="5486400"/>"#),
+        "{slide3}"
+    );
+    let slide3_rels = zip_text(&path, "ppt/slides/_rels/slide3.xml.rels");
+    assert!(
+        slide3_rels.contains(r#"Id="rId3""#) && slide3_rels.contains("../media/image2.jpeg"),
+        "{slide3_rels}"
+    );
+
+    let read_back = read(&path).unwrap();
+    assert_eq!(
+        read_back.slides[0].text,
+        vec!["Numbers", "Item", "Cost & <note>", "Host", "12"]
+    );
+    assert_eq!(read_back.slides[1].text, vec!["Chart"]);
+    assert_eq!(read_back.slides[2].notes, vec!["speak"]);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pptx_refuses_body_conflicts_and_bad_tables_without_writing() {
+    let dir = temp_path("pptx-bad");
+    fs::create_dir_all(&dir).unwrap();
+    let slide =
+        |bullets: Vec<String>, image: Option<SlideImage>, table: Option<SlideTable>| Slide {
+            title: Some("T".into()),
+            bullets,
+            notes: Vec::new(),
+            image,
+            table,
+        };
+    let picture = || SlideImage {
+        path: "unused.png".into(),
+        width_cm: None,
+        alt: None,
+    };
+    let table = |rows: Vec<Vec<String>>| SlideTable { rows };
+    let cases: Vec<(Slide, &str)> = vec![
+        (
+            slide(
+                vec!["bullet".into()],
+                None,
+                Some(table(vec![vec!["cell".into()]])),
+            ),
+            "not more than one",
+        ),
+        (
+            slide(vec!["bullet".into()], Some(picture()), None),
+            "not more than one",
+        ),
+        (
+            slide(
+                Vec::new(),
+                Some(picture()),
+                Some(table(vec![vec!["cell".into()]])),
+            ),
+            "not more than one",
+        ),
+        (
+            slide(Vec::new(), None, Some(table(Vec::new()))),
+            "at least one row",
+        ),
+        (
+            slide(Vec::new(), None, Some(table(vec![Vec::new()]))),
+            "at least one cell",
+        ),
+        (
+            slide(
+                Vec::new(),
+                None,
+                Some(table(vec![vec!["a".into(), "b".into()], vec!["c".into()]])),
+            ),
+            "expected 2",
+        ),
+        (
+            slide(Vec::new(), None, Some(table(vec![vec!["r".into()]; 13]))),
+            "row limit",
+        ),
+        (
+            slide(Vec::new(), None, Some(table(vec![vec!["c".into(); 9]]))),
+            "column limit",
+        ),
+        (
+            slide(
+                Vec::new(),
+                Some(SlideImage {
+                    path: "  ".into(),
+                    width_cm: None,
+                    alt: None,
+                }),
+                None,
+            ),
+            "must not be empty",
+        ),
+    ];
+    for (index, (bad_slide, expected)) in cases.into_iter().enumerate() {
+        let path = dir.join(format!("case{index}.pptx"));
+        let write_spec = WriteSpec {
+            format: None,
+            blocks: Vec::new(),
+            sheets: Vec::new(),
+            slides: vec![bad_slide],
+            template: None,
+            values: BTreeMap::new(),
+        };
+        let error = write(&path, &write_spec).unwrap_err();
+        assert_eq!(error.code(), CODE_OFFICE_SPEC, "case {index}");
+        assert!(
+            error.message.contains(expected),
+            "case {index}: {}",
+            error.message
+        );
+        assert!(!path.exists(), "case {index} wrote a file");
+    }
+    let _ = fs::remove_dir_all(dir);
 }

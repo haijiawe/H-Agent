@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -11,7 +11,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 在 `h-agent chat` / `h-agent web` 里优先用模型工具 `office_read({path, sheet?})`、
 `office_write({path, spec, overwrite?})` 与 `office_edit({path, find, replace})`：参数和结果与
 下面的 CLI 同构，`spec` 直接传 JSON 对象。`office_write` 默认拒绝覆盖已有文件（确认要覆盖时
-传 `overwrite: true`），`office_write` 里的图片与模板路径按工作区解析，工作区外的路径会被拒绝；
+传 `overwrite: true`），`office_write` 里的图片、幻灯片图片与模板路径按工作区解析，工作区外的路径会被拒绝；
 `office_edit` 在既有文件上原地替换文本。工具不可用（例如只启用了 shell 的宿主或独立脚本）
 时，再用下面的 `h-agent office` 命令。
 
@@ -21,8 +21,9 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
   替换 `{{key}}` 占位符（模板只读）；读段落、表格。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
-- **PPTX**：读每页文本与演讲者备注；写每页的标题、要点和可选的演讲者备注 `notes`，固定为
-  16:9、空白版式、纯文本，不写图片、表格或主题字体。
+- **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
+  PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
+  空白版式，不写主题字体。
 - **原地文本编辑**：`edit`（CLI）或 `office_edit`（工具）在现有包里把一段纯文本换成另一段，
   其它部件（样式、图片、主题、无关备注）逐字节保留。
 - **PDF/ODT/旧格式转换**：不在 `h-agent office` 里。只有 `h-agent doctor` 报告
@@ -139,7 +140,8 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 {"format":"pptx","slides":[
   {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"],
    "notes":["Mention the one-off rebate."]},
-  {"title":"Next step","bullets":["Hire two engineers"]}
+  {"title":"Regional totals","table":{"rows":[["region","total"],["north","1250"]]}},
+  {"title":"Revenue chart","image":{"path":"assets/chart.png","widthCm":10,"alt":"Revenue"}}
 ]}
 ```
 
@@ -148,16 +150,21 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 规则：
 
 - `slides` 至少一页；空数组返回 `office_format`，不创建文件。
-- 每个元素认 `title`（可省略）、`bullets`（字符串数组，可为空）和 `notes`（演讲者备注段落数组，可省）。
-- 输出固定为 16:9、空白版式、纯文本框；标题字号 32，要点字号 20；`notes` 写进每页自己的
-  备注页。
-- 不支持的图片、表格、超链接、主题字体、动画、母版定制不会被写入，也不要在报告里声称它们存在。
+- 每个元素认 `title`（可省略）、`bullets`、`image`（`path` 必填，可带 `widthCm`/`alt`）、
+  `table`（`rows`）和 `notes`（演讲者备注段落数组，可省）。正文 `bullets`/`image`/`table`
+  最多给一种，同时给多个返回 `office_spec`，不创建文件。
+- `image` 支持 PNG/JPEG（≤20 MiB）；不给 `widthCm` 时按 96 dpi 原始尺寸，比正文区大就等比
+  缩小并居中。`table` 每行单元格数必须一致且非空，最多 12 行、8 列，首行加粗。
+- 输出固定为 16:9、空白版式；标题字号 32，要点字号 20；图片作为 `ppt/media/imageN.*`
+  内嵌；`notes` 写进每页自己的备注页。
+- 不支持的超链接、主题字体、动画、母版定制不会被写入，也不要在报告里声称它们存在。
 - 写完读回：
 
       h-agent office read out.pptx --json
 
-  检查 `slides[].text`：第一项应是标题，后面依次是要点；有备注时 `slides[].notes` 应按写入顺序
-  读回；数量不对就说明没写全。
+  检查 `slides[].text`：第一项应是标题，后面依次是要点或表格单元格文本；有备注时
+  `slides[].notes` 应按写入顺序读回；数量不对就说明没写全。图片不会出现在 `text` 里，
+  需要时说明已按 `image` 写入，不要声称读回了图片。
 
 ## 6. 原地编辑文本（DOCX/XLSX/PPTX）
 
@@ -215,5 +222,5 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
   （按列、作用于表头以下的数值与公式）。其余不支持的能力——页眉页脚生成、批注、合并/拆分、
-  PPTX 图片与表格、跨 run 文本替换、PDF/ODT 转换——遇到时先说明
-  不支持，再给可验收的替代方案（例如只写文本与表格，或用 `h-agent office edit` 改单 run 文本）。
+  跨 run 文本替换、PDF/ODT 转换——遇到时先说明
+  不支持，再给可验收的替代方案（例如用 `h-agent office edit` 改单 run 文本）。

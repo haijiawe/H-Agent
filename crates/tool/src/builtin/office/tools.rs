@@ -187,7 +187,7 @@ impl Tool for OfficeWriteTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WRITE_NAME.into(),
-            description: "Create a DOCX, XLSX or PPTX file from a JSON write spec with the native OOXML writer; returns a JSON summary. DOCX: {\"format\":\"docx\",\"blocks\":[...]} with blocks {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"assets/logo.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG/JPEG, workspace-relative path, width optional); or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} to fill {{name}} placeholders in a copy of a .docx.\n\nXLSX: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true,\"numberFormats\":[\"\",\"#,##0.00\"]}]} (cells: strings, numbers, booleans, null or formulas as '=' strings; formulas not recalculated; numberFormats give per-column display formats to numbers/formulas below a header).\n\nPPTX: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]} (title-and-bullet text slides on a blank 16:9 layout; optional speaker notes; no images, tables or themes).\n\nFormat must match the path extension. Refuses to overwrite unless overwrite is true. Does not convert to PDF/ODT; invalid specs write nothing.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"format\":\"docx\",\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
+            description: "Create a DOCX, XLSX or PPTX file from a JSON write spec with native OOXML; returns a JSON summary. DOCX: {\"format\":\"docx\",\"blocks\":[...]} with blocks {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"assets/logo.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG/JPEG, workspace-relative path, width optional); or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} to fill {{name}} placeholders in a copy of a .docx.\n\nXLSX: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true,\"numberFormats\":[\"\",\"#,##0.00\"]}]} (cells: strings, numbers, booleans, null or '=' formulas; formulas not recalculated; numberFormats format numeric/formula cells below a header).\n\nPPTX: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]}; a slide body is bullets, {\"image\":{\"path\":\"assets/a.png\",\"widthCm\":8,\"alt\":\"...\"}} or {\"table\":{\"rows\":[[\"a\",\"b\"],[\"1\",\"2\"]]}} (16:9, header row bold, PNG/JPEG; no themes).\n\nFormat must match the path extension. Refuses to overwrite unless overwrite is true. Does not convert to PDF/ODT; invalid specs write nothing.\n\nExample: {\"path\":\"out/report.docx\",\"spec\":{\"blocks\":[{\"type\":\"paragraph\",\"text\":\"Hello\"}]}}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -294,6 +294,14 @@ fn resolve_spec_paths(call: &Call, spec: &mut WriteSpec) -> std::result::Result<
         if !trimmed.is_empty() && !Path::new(trimmed).is_absolute() {
             let resolved = resolve_path(call, trimmed)?;
             *template = resolved.to_string_lossy().into_owned();
+        }
+    }
+    for slide in &mut spec.slides {
+        if let Some(image) = slide.image.as_mut() {
+            if !Path::new(image.path.as_str()).is_absolute() {
+                let resolved = resolve_path(call, &image.path)?;
+                image.path = resolved.to_string_lossy().into_owned();
+            }
         }
     }
     Ok(())
@@ -573,6 +581,57 @@ mod tests {
                 "the edit must keep embedded media"
             );
         }
+
+        // A PPTX slide body can be an image resolved against the workspace, or a
+        // table whose cells read back as slide text.
+        let pptx = OfficeWriteTool.call(Call::new(
+            "c4-pptx",
+            WRITE_NAME,
+            json!({
+                "path": "out/deck.pptx",
+                "spec": {
+                    "format": "pptx",
+                    "slides": [
+                        {"title": "Logo", "image": {"path": "assets/logo.png", "alt": "Logo"}},
+                        {"title": "Grid", "table": {"rows": [["Name", "Count"], ["Ada", "2"]]}}
+                    ]
+                }
+            }),
+            dir.clone(),
+        ));
+        assert!(!pptx.is_error, "{}", pptx.output);
+        {
+            let file = fs::File::open(ws.join("out/deck.pptx")).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
+            assert!(archive.by_name("ppt/media/image1.png").is_ok());
+        }
+        let deck = OfficeReadTool.call(Call::new(
+            "c4-deck",
+            READ_NAME,
+            json!({"path": "out/deck.pptx"}),
+            dir.clone(),
+        ));
+        assert!(!deck.is_error, "{}", deck.output);
+        let deck: serde_json::Value = serde_json::from_str(&deck.output).expect("json");
+        assert_eq!(
+            deck["slides"][1]["text"],
+            json!(["Grid", "Name", "Count", "Ada", "2"])
+        );
+        let slide_escape = OfficeWriteTool.call(Call::new(
+            "c4-slide-escape",
+            WRITE_NAME,
+            json!({
+                "path": "out/slide-escape.pptx",
+                "spec": {
+                    "format": "pptx",
+                    "slides": [{"title": "Bad", "image": {"path": "../escape.png"}}]
+                }
+            }),
+            dir.clone(),
+        ));
+        assert!(slide_escape.is_error);
+        assert_eq!(slide_escape.code, CODE_OUTSIDE_WORKSPACE);
+        assert!(!ws.join("out/slide-escape.pptx").exists());
 
         // An image outside the workspace is refused rather than embedded.
         let outside = OfficeWriteTool.call(Call::new(

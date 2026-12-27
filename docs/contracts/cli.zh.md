@@ -701,7 +701,7 @@ flag：
 | 9 | `lsp` | 只看 LSP 配置——不拉起任何服务器。没有配置服务器时是 `skip`，有条目被丢弃时是 `warn`，`ok` 时列出被接受的名字。 |
 | 10 | `proxy` | HTTP(S) 代理环境变量，如果有。 |
 | 11 | `pty` | PTY 可用性。Windows 报 `ok`（ConPTY 已接线），Linux/macOS 报 `ok`（POSIX `openpty` 已接线），其他平台报 `warn`；两边都只在 `full-access` 注册工具。 |
-| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写、PPTX 标题/要点写入与文本/备注读取、原地文本编辑、DOCX 图片与模板填充、XLSX 列宽/表头/冻结已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
+| 12 | `office` | 这台机器能不能做文档工作。DOCX/XLSX 读写、PPTX 标题/要点/图片/表格写入与文本/备注读取、原地文本编辑、DOCX 图片与模板填充、XLSX 列宽/表头/冻结已编进 `h-agent office`；只有格式转换会探测 `soffice`。转换器有回应时是 `ok`；缺失时是 `warn`，并带上那句拒绝的话；某个探针定不下来时（超时、启动器起不来、预算里没时间了）是 `skip`。从不是 `fail`：缺转换器意味着转换必须拒绝，而那不是 harness 坏了。 |
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
@@ -1945,9 +1945,10 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
   `widths`（字符数，从左到右）、表头首行加粗 `header`、冻结首行 `freezeHeader` 和按列的数字格式
   `numberFormats`；读 inlineStr、sharedStrings、数字、布尔和公式。
 - **PPTX**：按 `p:sldIdLst` 的演示顺序读每页文本（包内没有 presentation 关系时退回
-  按 `slideN.xml` 编号）以及演讲者备注（`notes`，每段备注一个字符串）；写 `slides`
-  spec 里每页的标题与要点，固定 16:9、空白版式、纯文本，可带演讲者 `notes`。写入器
-  仍不写图片、表格或主题。
+  按 `slideN.xml` 编号）以及演讲者备注（`notes`，每段备注一个字符串）；在 16:9 空白版式上
+  为 `slides` 里每一页写一页幻灯片——`title` 加一种正文（文本 `bullets`、一张可带
+  `widthCm`/`alt` 的 PNG/JPEG `image`，或一张首行加粗的 `table`），可带演讲者 `notes`。
+  写入器仍不写主题。
 - **原地文本编辑**（`edit`）：在包的现有文本元素里把纯文本 `find` 替换成 `replace`——
   DOCX 的正文、页眉、页脚、脚注、尾注、批注里的 `w:t`；XLSX 的 sharedStrings 与工作表
   inlineStr（`t`）；PPTX 的幻灯片与备注文本（`a:t`）。其它部件（样式、图片、主题、
@@ -1955,7 +1956,7 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
   短语不会被重新拼起来；`replace` 可以为空。
 
 这一片不支持的：生成页眉页脚或批注、内置 DOCX
-标题 1–6 与表格样式之外的样式、PPTX 的媒体/表格/主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
+标题 1–6 与表格样式之外的样式、PPTX 主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
 `doctor` 会报告那条独立路径所需的 LibreOffice 是否可用。
 
 `read` 接受 `.docx`、`.xlsx` 和 `.pptx`，格式从扩展名推断。成功时打印摘要；加
@@ -1995,7 +1996,14 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 ```json
 {"format":"pptx","slides":[
   {"title":"Quarterly report","bullets":["Revenue up 12%","Costs flat"],
-   "notes":["Mention the one-off rebate."]}
+   "notes":["Mention the one-off rebate."]},
+  {"title":"Regional totals","table":{"rows":[["region","total"],["north","1250"]]}}
+]}
+```
+
+```json
+{"format":"pptx","slides":[
+  {"title":"Revenue chart","image":{"path":"assets/chart.png","widthCm":10,"alt":"Revenue"}}
 ]}
 ```
 
@@ -2015,13 +2023,17 @@ spec 顶层只接受 `format`、`blocks`、`sheets`、`slides`、`template` 和 
 `office_spec`，除非它用了 `template`：命令拒绝写一个空文档，避免一个拼写错误看起来像
 一次成功的写入。模板填充用 `values`（至少一个键）代替 `blocks`；`template` 与 `blocks`
 同时出现、`template` 用在非 DOCX 格式上，或 `values` 没有 `template`，都是
-`office_spec`。在 CLI 里图片与模板路径是绝对路径或相对于 `.docx` 所在目录；
+`office_spec`。在 CLI 里图片与模板路径是绝对路径或相对于输出文件所在目录；
 `office_write` 工具按工作区解析它们，并拒绝工作区外的路径。
 
-写 PPTX 至少需要一页；`slides` 可以省略 `title`，`bullets` 可以是空数组，`notes` 可省。
-写入器在空白版式上生成 16:9 的文本框（标题 32 pt、要点 20 pt）；它不复制模板、不添加
-图片或表格，也不保留企业主题。spec 里的 `format` 如果存在，必须与路径扩展名一致；不一致返回 `office_format`，不创建
-文件。
+写 PPTX 至少需要一页；`slides` 可以省略 `title`，`notes` 可省。一页的正文最多是
+`bullets`、`image`、`table` 三者之一：同时给多个，或表格没有行、有空行、某行长度与首行
+不同、超过 12 行或超过 8 列，都是 `office_spec`，不创建文件。写入器在空白版式上生成
+16:9 幻灯片（标题 32 pt、要点 20 pt）；正文图片按 96 dpi 原始尺寸（或 `widthCm`）居中放进
+标题下方的正文区，超出时等比缩小，并作为 `ppt/media/imageN.png` 或 `.jpeg` 内嵌；表格
+等宽分列、首行加粗，行高限制在 0.39–0.71 in 之间。它不复制模板、不写主题，也不保留
+企业样式。spec 里的 `format` 如果存在，必须与路径扩展名一致；不一致返回 `office_format`，
+不创建文件。
 
 `pptx` 的 spec 如果 `slides` 为空，返回 `office_format`，不创建文件。
 

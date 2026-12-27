@@ -17,6 +17,7 @@
 //! parsing; this module owns the file format and the error codes.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -45,12 +46,19 @@ const MAX_ROWS: usize = 100_000;
 /// An embedded image is capped so a single picture cannot make a document
 /// unopenable or exhaust memory while it is read.
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
-/// `1 cm` in English Metric Units, the unit `wp:extent` uses.
+/// 1 cm in English Metric Units, the unit `wp:extent` and DrawingML `ext` use.
 const EMU_PER_CM: f64 = 360_000.0;
 /// 96 dpi: `1 px` in EMU when no width is given.
 const EMU_PER_PIXEL: f64 = 9_525.0;
 /// 6.5 in of text column: the widest an image may be on the default page.
 const MAX_IMAGE_WIDTH_EMU: f64 = 5_943_600.0;
+/// Slide content box left edge and width; title occupies the band above it.
+const PPTX_CONTENT_X: i64 = 609_600;
+const PPTX_CONTENT_WIDTH: i64 = 10_972_800;
+/// A slide table is a summary, not a spreadsheet: more rows or columns than
+/// this cannot stay legible at slide scale and is refused instead of tiny.
+const MAX_PPTX_TABLE_ROWS: usize = 12;
+const MAX_PPTX_TABLE_COLS: usize = 8;
 
 static OFFICE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -205,6 +213,33 @@ pub struct Slide {
     /// Speaker notes, one paragraph per entry.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Body picture (PNG or JPEG), scaled to fit the slide content area.
+    #[serde(default)]
+    pub image: Option<SlideImage>,
+    /// Body table; the first row is the bold header row.
+    #[serde(default)]
+    pub table: Option<SlideTable>,
+}
+
+/// A picture placed in a slide's body area. `path` is absolute, relative to
+/// the .pptx's directory, or (through the tool) workspace-relative.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideImage {
+    pub path: String,
+    /// Width in centimetres; without it the picture is scaled to fit.
+    #[serde(default)]
+    pub width_cm: Option<f64>,
+    #[serde(default)]
+    pub alt: Option<String>,
+}
+
+/// A table placed in a slide's body area. Every row needs the same number of
+/// cells; the first row is drawn as the header.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideTable {
+    pub rows: Vec<Vec<String>>,
 }
 
 /// Result of an in-place text edit (`edit_replace`).
@@ -810,11 +845,7 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
                 }
                 let media_name = format!("image{image_count}.{ext}");
                 let rel_id = format!("rId{}", rels.len() + 1);
-                rels.push((
-                    rel_id.clone(),
-                    format!("media/{media_name}"),
-                    REL_DOCX_IMAGE,
-                ));
+                rels.push((rel_id.clone(), format!("media/{media_name}"), REL_IMAGE));
                 let cx = match width_cm {
                     Some(cm) if cm.is_finite() && *cm > 0.0 => *cm * EMU_PER_CM,
                     _ => px_w as f64 * EMU_PER_PIXEL,
@@ -879,8 +910,7 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
 
 const REL_DOCX_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-const REL_DOCX_IMAGE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 fn docx_document_rels(rels: &[(String, String, &'static str)]) -> String {
     let mut out = String::from(
@@ -1219,6 +1249,124 @@ fn write_xlsx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
     })
 }
 
+/// A picture shape ready to be written into one slide.
+struct PptxImage {
+    rel_id: String,
+    name: String,
+    alt: String,
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+}
+
+fn validate_pptx_slides(slides: &[Slide]) -> OfficeResult<()> {
+    for (index, slide) in slides.iter().enumerate() {
+        let number = index + 1;
+        let bodies = usize::from(!slide.bullets.is_empty())
+            + usize::from(slide.image.is_some())
+            + usize::from(slide.table.is_some());
+        if bodies > 1 {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!(
+                    "slide {number}: a slide body is bullets, an image or a table, not more than one"
+                ),
+            ));
+        }
+        if let Some(image) = &slide.image {
+            if image.path.trim().is_empty() {
+                return Err(OfficeError::new(
+                    CODE_OFFICE_SPEC,
+                    format!("slide {number}: image.path must not be empty"),
+                ));
+            }
+        }
+        if let Some(table) = &slide.table {
+            validate_slide_table(table, number)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_slide_table(table: &SlideTable, number: usize) -> OfficeResult<()> {
+    if table.rows.is_empty() {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            format!("slide {number}: table needs at least one row"),
+        ));
+    }
+    if table.rows.len() > MAX_PPTX_TABLE_ROWS {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            format!(
+                "slide {number}: table has {} rows, above the {MAX_PPTX_TABLE_ROWS} row limit",
+                table.rows.len()
+            ),
+        ));
+    }
+    let cols = table.rows[0].len();
+    if cols == 0 {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            format!("slide {number}: table needs at least one cell per row"),
+        ));
+    }
+    if cols > MAX_PPTX_TABLE_COLS {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            format!(
+                "slide {number}: table has {cols} columns, above the {MAX_PPTX_TABLE_COLS} column limit"
+            ),
+        ));
+    }
+    for (row_index, row) in table.rows.iter().enumerate() {
+        if row.len() != cols {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!(
+                    "slide {number}: table row {} has {} cells, expected {cols}",
+                    row_index + 1,
+                    row.len()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The body box under the title (or the whole slide when there is no title),
+/// in EMU: `(x, y, width, height)`.
+fn pptx_content_box(has_title: bool) -> (i64, i64, i64, i64) {
+    if has_title {
+        (PPTX_CONTENT_X, 1_600_200, PPTX_CONTENT_WIDTH, 4_525_963)
+    } else {
+        (PPTX_CONTENT_X, 685_800, PPTX_CONTENT_WIDTH, 5_486_400)
+    }
+}
+
+/// Scale the image to its native 96 dpi size (or `width_cm`), shrink it to fit
+/// the body box without distorting the aspect ratio, and centre it there.
+fn pptx_image_placement(
+    px_w: u32,
+    px_h: u32,
+    has_title: bool,
+    width_cm: Option<f64>,
+) -> (i64, i64, i64, i64) {
+    let (bx, by, bw, bh) = pptx_content_box(has_title);
+    let mut cx = match width_cm {
+        Some(cm) if cm.is_finite() && cm > 0.0 => cm * EMU_PER_CM,
+        _ => px_w as f64 * EMU_PER_PIXEL,
+    };
+    let mut cy = cx * px_h as f64 / px_w as f64;
+    let scale = (bw as f64 / cx).min(bh as f64 / cy).min(1.0);
+    cx = (cx * scale).max(1.0).round();
+    cy = (cy * scale).max(1.0).round();
+    let x = bx + ((bw as f64 - cx) / 2.0).round() as i64;
+    let y = by + ((bh as f64 - cy) / 2.0).round() as i64;
+    (x, y, cx as i64, cy as i64)
+}
+
 fn write_pptx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
     if spec.slides.is_empty() {
         return Err(OfficeError::new(
@@ -1226,89 +1374,164 @@ fn write_pptx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             "a PPTX write needs at least one slide",
         ));
     }
+    validate_pptx_slides(&spec.slides)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("."));
     let count = spec.slides.len();
     let note_counts: Vec<usize> = spec.slides.iter().map(|slide| slide.notes.len()).collect();
     let notes: usize = note_counts.iter().filter(|entries| **entries > 0).count();
     let has_notes = notes > 0;
-    let mut files = vec![
-        (
-            "[Content_Types].xml".to_string(),
-            content_types_pptx(count, &note_counts),
-        ),
-        ("_rels/.rels".to_string(), root_rels_pptx().to_string()),
-        (
-            "ppt/presentation.xml".to_string(),
-            pptx_presentation_xml(count, has_notes),
-        ),
-        (
-            "ppt/_rels/presentation.xml.rels".to_string(),
-            pptx_presentation_rels(count, has_notes),
-        ),
-        (
-            "ppt/presProps.xml".to_string(),
-            pptx_pres_props().to_string(),
-        ),
-        (
-            "ppt/viewProps.xml".to_string(),
-            pptx_view_props().to_string(),
-        ),
-        (
-            "ppt/tableStyles.xml".to_string(),
-            pptx_table_styles().to_string(),
-        ),
-        ("ppt/theme/theme1.xml".to_string(), pptx_theme().to_string()),
-        (
-            "ppt/slideMasters/slideMaster1.xml".to_string(),
-            pptx_slide_master().to_string(),
-        ),
-        (
-            "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(),
-            pptx_slide_master_rels().to_string(),
-        ),
-        (
-            "ppt/slideLayouts/slideLayout1.xml".to_string(),
-            pptx_slide_layout().to_string(),
-        ),
-        (
-            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(),
-            pptx_slide_layout_rels().to_string(),
-        ),
-        ("docProps/core.xml".to_string(), core_props().to_string()),
-        ("docProps/app.xml".to_string(), pptx_app_props(count, notes)),
-    ];
-    if has_notes {
-        files.push((
-            "ppt/notesMasters/notesMaster1.xml".to_string(),
-            pptx_notes_master().to_string(),
-        ));
-        files.push((
-            "ppt/notesMasters/_rels/notesMaster1.xml.rels".to_string(),
-            pptx_notes_master_rels().to_string(),
-        ));
-    }
+    let mut slide_files: Vec<(String, String)> = Vec::new();
+    let mut media: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut image_count = 0usize;
+    let mut has_png = false;
+    let mut has_jpeg = false;
     for (index, slide) in spec.slides.iter().enumerate() {
         let number = index + 1;
         let has_slide_notes = !slide.notes.is_empty();
-        files.push((
+        let mut picture: Option<PptxImage> = None;
+        let mut image_rel: Option<(String, String)> = None;
+        if let Some(image) = &slide.image {
+            let image_path = if Path::new(&image.path).is_absolute() {
+                PathBuf::from(&image.path)
+            } else {
+                base.join(&image.path)
+            };
+            let (bytes, kind) = read_embed_image(&image_path)?;
+            let (px_w, px_h) = image_size(&bytes, kind).ok_or_else(|| {
+                OfficeError::new(
+                    CODE_OFFICE_MALFORMED,
+                    format!(
+                        "cannot read the pixel size of {}; is it a complete PNG/JPEG?",
+                        image_path.display()
+                    ),
+                )
+            })?;
+            if px_w == 0 || px_h == 0 {
+                return Err(OfficeError::new(
+                    CODE_OFFICE_MALFORMED,
+                    format!("image {} has zero width or height", image_path.display()),
+                ));
+            }
+            image_count += 1;
+            let ext = kind.extension();
+            match kind {
+                ImageKind::Png => has_png = true,
+                ImageKind::Jpeg => has_jpeg = true,
+            }
+            let media_name = format!("image{image_count}.{ext}");
+            let rel_id = if has_slide_notes {
+                "rId3".to_string()
+            } else {
+                "rId2".to_string()
+            };
+            let (x, y, cx, cy) =
+                pptx_image_placement(px_w, px_h, slide.title.is_some(), image.width_cm);
+            picture = Some(PptxImage {
+                rel_id: rel_id.clone(),
+                name: media_name.clone(),
+                alt: image.alt.clone().unwrap_or_default(),
+                x,
+                y,
+                cx,
+                cy,
+            });
+            image_rel = Some((rel_id, format!("../media/{media_name}")));
+            media.push((format!("ppt/media/{media_name}"), bytes));
+        }
+        slide_files.push((
             format!("ppt/slides/slide{number}.xml"),
-            pptx_slide_xml(slide),
+            pptx_slide_xml(slide, picture.as_ref()),
         ));
-        files.push((
+        slide_files.push((
             format!("ppt/slides/_rels/slide{number}.xml.rels"),
-            pptx_slide_rels(number, has_slide_notes),
+            pptx_slide_rels(number, has_slide_notes, image_rel.as_ref()),
         ));
         if has_slide_notes {
-            files.push((
+            slide_files.push((
                 format!("ppt/notesSlides/notesSlide{number}.xml"),
                 pptx_notes_slide_xml(&slide.notes),
             ));
-            files.push((
+            slide_files.push((
                 format!("ppt/notesSlides/_rels/notesSlide{number}.xml.rels"),
                 pptx_notes_slide_rels(number),
             ));
         }
     }
-    write_zip(path, files)?;
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        (
+            "[Content_Types].xml".to_string(),
+            content_types_pptx(count, &note_counts, has_png, has_jpeg).into_bytes(),
+        ),
+        (
+            "_rels/.rels".to_string(),
+            root_rels_pptx().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/presentation.xml".to_string(),
+            pptx_presentation_xml(count, has_notes).into_bytes(),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels".to_string(),
+            pptx_presentation_rels(count, has_notes).into_bytes(),
+        ),
+        (
+            "ppt/presProps.xml".to_string(),
+            pptx_pres_props().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/viewProps.xml".to_string(),
+            pptx_view_props().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/tableStyles.xml".to_string(),
+            pptx_table_styles().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/theme/theme1.xml".to_string(),
+            pptx_theme().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml".to_string(),
+            pptx_slide_master().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(),
+            pptx_slide_master_rels().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml".to_string(),
+            pptx_slide_layout().as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(),
+            pptx_slide_layout_rels().as_bytes().to_vec(),
+        ),
+        (
+            "docProps/core.xml".to_string(),
+            core_props().as_bytes().to_vec(),
+        ),
+        (
+            "docProps/app.xml".to_string(),
+            pptx_app_props(count, notes).into_bytes(),
+        ),
+    ];
+    if has_notes {
+        files.push((
+            "ppt/notesMasters/notesMaster1.xml".to_string(),
+            pptx_notes_master().as_bytes().to_vec(),
+        ));
+        files.push((
+            "ppt/notesMasters/_rels/notesMaster1.xml.rels".to_string(),
+            pptx_notes_master_rels().as_bytes().to_vec(),
+        ));
+    }
+    files.extend(
+        slide_files
+            .into_iter()
+            .map(|(name, body)| (name, body.into_bytes())),
+    );
+    files.extend(media);
+    write_zip_bytes(path, files)?;
     let bytes = fs::metadata(path)
         .map_err(|err| OfficeError::new(CODE_OFFICE_IO, format!("metadata: {err}")))?
         .len();
@@ -1320,7 +1543,7 @@ fn write_pptx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
     })
 }
 
-fn pptx_slide_xml(slide: &Slide) -> String {
+fn pptx_slide_xml(slide: &Slide, picture: Option<&PptxImage>) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
     );
@@ -1347,7 +1570,75 @@ fn pptx_slide_xml(slide: &Slide) -> String {
         }
         out.push_str("</p:txBody></p:sp>");
     }
+    if let Some(table) = &slide.table {
+        out.push_str(&pptx_table_xml(table, slide.title.is_some()));
+    }
+    if let Some(picture) = picture {
+        out.push_str(&pptx_picture_xml(picture));
+    }
     out.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>");
+    out
+}
+
+fn pptx_picture_xml(picture: &PptxImage) -> String {
+    let name = escape_xml(&picture.name);
+    let alt = escape_xml(&picture.alt);
+    let rel_id = &picture.rel_id;
+    format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="{name}" descr="{alt}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        x = picture.x,
+        y = picture.y,
+        cx = picture.cx,
+        cy = picture.cy,
+    )
+}
+
+fn pptx_table_xml(table: &SlideTable, has_title: bool) -> String {
+    let (bx, by, bw, bh) = pptx_content_box(has_title);
+    let rows = table.rows.len();
+    let cols = table.rows[0].len();
+    let col_w = bw / cols as i64;
+    let row_h = (bh / rows as i64).clamp(360_000, 650_000);
+    let total_h = row_h * rows as i64;
+    let font = if rows <= 6 {
+        1_400
+    } else if rows <= 9 {
+        1_200
+    } else {
+        1_000
+    };
+    let mut out = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table 4"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{bx}" y="{by}"/><a:ext cx="{bw}" cy="{total_h}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}</a:tableStyleId></a:tblPr><a:tblGrid>"#
+    );
+    for column in 0..cols {
+        let width = if column + 1 == cols {
+            bw - col_w * (cols as i64 - 1)
+        } else {
+            col_w
+        };
+        out.push_str(&format!(r#"<a:gridCol w="{width}"/>"#));
+    }
+    out.push_str("</a:tblGrid>");
+    for (row_index, row) in table.rows.iter().enumerate() {
+        out.push_str(&format!(r#"<a:tr h="{row_h}">"#));
+        let header = row_index == 0;
+        for cell in row {
+            out.push_str(
+                r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US""#,
+            );
+            let _ = write!(out, r#" sz="{font}""#);
+            if header {
+                out.push_str(r#" b="1""#);
+            }
+            let _ = write!(
+                out,
+                r#"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr anchor="ctr"/></a:tc>"#,
+                escape_xml(cell)
+            );
+        }
+        out.push_str("</a:tr>");
+    }
+    out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     out
 }
 
@@ -1412,13 +1703,18 @@ fn pptx_slide_layout_rels() -> &'static str {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#
 }
 
-fn pptx_slide_rels(number: usize, has_notes: bool) -> String {
+fn pptx_slide_rels(number: usize, has_notes: bool, image: Option<&(String, String)>) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
     );
     if has_notes {
         out.push_str(&format!(
             r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide{number}.xml"/>"#
+        ));
+    }
+    if let Some((rel_id, target)) = image {
+        out.push_str(&format!(
+            r#"<Relationship Id="{rel_id}" Type="{REL_IMAGE}" Target="{target}"/>"#
         ));
     }
     out.push_str("</Relationships>");
@@ -1468,9 +1764,23 @@ fn pptx_theme() -> &'static str {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="H"><a:themeElements><a:clrScheme name="H"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F2937"/></a:dk2><a:lt2><a:srgbClr val="E5E7EB"/></a:lt2><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="EA580C"/></a:accent2><a:accent3><a:srgbClr val="6B7280"/></a:accent3><a:accent4><a:srgbClr val="CA8A04"/></a:accent4><a:accent5><a:srgbClr val="0891B2"/></a:accent5><a:accent6><a:srgbClr val="16A34A"/></a:accent6><a:hlink><a:srgbClr val="2563EB"/></a:hlink><a:folHlink><a:srgbClr val="9333EA"/></a:folHlink></a:clrScheme><a:fontScheme name="H"><a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="H"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"><a:tint val="50000"/></a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val="phClr"><a:shade val="50000"/></a:schemeClr></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"><a:tint val="95000"/></a:schemeClr></a:solidFill><a:solidFill><a:schemeClr val="phClr"><a:shade val="90000"/></a:schemeClr></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>"#
 }
 
-fn content_types_pptx(slides: usize, note_counts: &[usize]) -> String {
+fn content_types_pptx(
+    slides: usize,
+    note_counts: &[usize],
+    has_png: bool,
+    has_jpeg: bool,
+) -> String {
     let mut out = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/presProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presProps+xml"/><Override PartName="/ppt/viewProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"#,
+    );
+    if has_png {
+        out.push_str(r#"<Default Extension="png" ContentType="image/png"/>"#);
+    }
+    if has_jpeg {
+        out.push_str(r#"<Default Extension="jpeg" ContentType="image/jpeg"/>"#);
+    }
+    out.push_str(
+        r#"<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/presProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presProps+xml"/><Override PartName="/ppt/viewProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#,
     );
     if note_counts.iter().any(|count| *count > 0) {
         out.push_str(

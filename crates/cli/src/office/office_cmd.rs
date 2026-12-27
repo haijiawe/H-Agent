@@ -532,4 +532,84 @@ mod tests {
         let _ = fs::remove_file(&xlsx);
         let _ = fs::remove_file(&spec);
     }
+
+    #[test]
+    fn write_pptx_accepts_image_and_table_and_refuses_a_mixed_body() {
+        let dir = temp_xlsx().with_extension("pptx-dir");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let png = dir.join("pic.png");
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&2u32.to_be_bytes());
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        fs::write(&png, bytes).expect("write png");
+        let spec = dir.join("deck.json");
+        fs::write(
+            &spec,
+            r#"{"format":"pptx","slides":[
+                {"title":"Logo","image":{"path":"pic.png","widthCm":4,"alt":"mark"}},
+                {"title":"Grid","table":{"rows":[["A","B"],["1","2"]]}}
+            ]}"#,
+        )
+        .expect("write spec");
+        let deck = dir.join("deck.pptx");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                deck.to_string_lossy().into_owned(),
+                "--spec".into(),
+                spec.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "read".into(),
+                deck.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid read report");
+        assert_eq!(
+            report["slides"][1]["text"],
+            serde_json::json!(["Grid", "A", "B", "1", "2"])
+        );
+
+        let bad = dir.join("mixed.pptx");
+        fs::write(
+            &spec,
+            r#"{"format":"pptx","slides":[{"title":"T","bullets":["a"],"table":{"rows":[["x"]]}}]}"#,
+        )
+        .expect("write bad spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                bad.to_string_lossy().into_owned(),
+                "--spec".into(),
+                spec.to_string_lossy().into_owned(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let message = String::from_utf8_lossy(&err);
+        assert!(message.contains("office_spec"), "{message}");
+        assert!(message.contains("not more than one"), "{message}");
+        assert!(!bad.exists(), "a refused spec writes no file");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
