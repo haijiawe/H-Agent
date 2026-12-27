@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行，PPTX 标题/要点/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -20,7 +20,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 - **DOCX**：写段落、标题、表格、PNG/JPEG 内嵌图片；或把一个已有 `.docx` 当模板，用 `values`
   替换 `{{key}}` 占位符（模板只读）；读段落、表格。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
-  表头首行加粗 `header`、冻结首行 `freezeHeader`；读回这些值。
+  表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、要点和可选的演讲者备注 `notes`，固定为
   16:9、空白版式、纯文本，不写图片、表格或主题字体。
 - **原地文本编辑**：`edit`（CLI）或 `office_edit`（工具）在现有包里把一段纯文本换成另一段，
@@ -112,7 +112,8 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 {"format":"xlsx","sheets":[
   {"name":"Summary","rows":[["region","total"],["north",1250],
                             ["formula","=SUM(B2:B2)"]],
-   "widths":[24,12],"header":true,"freezeHeader":true}
+   "widths":[24,12],"header":true,"freezeHeader":true,
+   "numberFormats":["","#,##0.00"]}
 ]}
 ```
 
@@ -125,8 +126,12 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 - `name` 省略时用 `Sheet1`；多工作表按数组顺序写。
 - `widths` 可省，是以字符为单位的列宽数组，按从左到右写入 `<cols>`。
 - `header: true` 把首行加粗；`freezeHeader: true` 冻结首行。两者可省略，默认不加。
-- 写入器不设置数字格式。`1250` 读回来是数字，不会自动变成 `#,##0`、日期或货币。
-  需要格式时，明确告诉用户这一片还不支持，不要把 `1250` 说成“已格式化为 1,250”。
+- `numberFormats` 可省，是与列对齐的数字格式代码数组（如 `["","#,##0.00","0.0%"]`）；空字符串
+  或空白表示 General。首个非空格式按出现顺序拿到 `numFmtId` 164 起，各自生成一个单元格样式，
+  作用于该列**表头以下**的数字与公式单元格；表头保持加粗，文本、布尔与空单元格不加数字格式。
+- 格式码去掉首尾空白后必须是 1–64 个可打印 ASCII 字符，一个工作簿最多 200 种不同格式；不合规
+  返回 `office_spec`，不创建文件。读回仍是原始数值与公式，格式化只是 Excel 的显示层。
+- 不给 `numberFormats` 时不要声称数字已被格式化为 `#,##0`、日期或货币。
 
 ## 5. 写和读 PPTX
 
@@ -208,6 +213,7 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 一个文档一个 spec，写进工作区，跑一次；不要做 GUI 自动化。
 - 除非命令真的跑过，否则绝不说某份文档被创建、被编辑、被转换或被验证过。
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
-- 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG。其余不支持的能力——页眉页脚生成、
-  批注、数字格式、合并/拆分、PPTX 图片与表格、跨 run 文本替换、PDF/ODT 转换——遇到时先说明
+- 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
+  （按列、作用于表头以下的数值与公式）。其余不支持的能力——页眉页脚生成、批注、合并/拆分、
+  PPTX 图片与表格、跨 run 文本替换、PDF/ODT 转换——遇到时先说明
   不支持，再给可验收的替代方案（例如只写文本与表格，或用 `h-agent office edit` 改单 run 文本）。

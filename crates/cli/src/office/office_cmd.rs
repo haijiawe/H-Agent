@@ -464,4 +464,72 @@ mod tests {
         let _ = fs::remove_file(&xlsx);
         let _ = fs::remove_file(&spec);
     }
+
+    #[test]
+    fn write_accepts_number_formats_and_refuses_a_bad_code_without_writing() {
+        let xlsx = temp_xlsx();
+        let spec = xlsx.with_extension("json");
+        let path = xlsx.to_string_lossy().into_owned();
+        let spec_path = spec.to_string_lossy().into_owned();
+
+        fs::write(
+            &spec,
+            r##"{"format":"xlsx","sheets":[{"name":"S","rows":[["x"],[1250]],"header":true,"numberFormats":["#,##0.00"]}]}"##,
+        )
+        .expect("write good spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                path.clone(),
+                "--spec".into(),
+                spec_path.clone(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "read".into(),
+                path.clone(),
+                "--sheet".into(),
+                "S".into(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid read report");
+        assert_eq!(report["sheets"][0]["rows"][1][0], "1250");
+
+        let bad = xlsx.with_extension("bad.xlsx");
+        let bad_path = bad.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"xlsx","sheets":[{"name":"S","rows":[[1]],"numberFormats":["0.00\u0007"]}]}"#,
+        )
+        .expect("write bad spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &["write".into(), bad_path.clone(), "--spec".into(), spec_path],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let message = String::from_utf8_lossy(&err);
+        assert!(message.contains("office_spec"), "{message}");
+        assert!(message.contains("numberFormats"), "{message}");
+        assert!(!bad.exists(), "a refused spec writes no file");
+
+        let _ = fs::remove_file(&xlsx);
+        let _ = fs::remove_file(&spec);
+    }
 }

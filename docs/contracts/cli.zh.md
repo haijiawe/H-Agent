@@ -1942,8 +1942,8 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
   已有 `.docx` 当模板复制，把它的 XML 部件里的 `{{key}}` 占位符替换成 `values`
   （模板只读）。读段落和表格。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null 和公式字符串，另可带列宽
-  `widths`（字符数，从左到右）、表头首行加粗 `header` 和冻结首行 `freezeHeader`；
-  读 inlineStr、sharedStrings、数字、布尔和公式。
+  `widths`（字符数，从左到右）、表头首行加粗 `header`、冻结首行 `freezeHeader` 和按列的数字格式
+  `numberFormats`；读 inlineStr、sharedStrings、数字、布尔和公式。
 - **PPTX**：按 `p:sldIdLst` 的演示顺序读每页文本（包内没有 presentation 关系时退回
   按 `slideN.xml` 编号）以及演讲者备注（`notes`，每段备注一个字符串）；写 `slides`
   spec 里每页的标题与要点，固定 16:9、空白版式、纯文本，可带演讲者 `notes`。写入器
@@ -1954,7 +1954,7 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
   无关备注）逐字节原样保留。匹配按单个文本元素进行，所以被第三方编辑器拆到多个 run 的
   短语不会被重新拼起来；`replace` 可以为空。
 
-这一片不支持的：生成页眉页脚或批注、数字格式、内置 DOCX
+这一片不支持的：生成页眉页脚或批注、内置 DOCX
 标题 1–6 与表格样式之外的样式、PPTX 的媒体/表格/主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
 `doctor` 会报告那条独立路径所需的 LibreOffice 是否可用。
 
@@ -1987,7 +1987,8 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 {"format":"xlsx","sheets":[
   {"name":"Summary","rows":[["region","total"],["north",1250],
                             ["formula","=SUM(B2:B2)"]],
-   "widths":[24,12],"header":true,"freezeHeader":true}
+   "widths":[24,12],"header":true,"freezeHeader":true,
+   "numberFormats":["","#,##0.00"]}
 ]}
 ```
 
@@ -1999,7 +2000,14 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 ```
 
 以 `=` 开头的字符串会写成公式，而不是预先算好的值。`null` 留一个空单元格；布尔写成
-布尔。写入器不添加数字格式，所以数字读回来仍是数字，不会变成格式化日期或货币。
+布尔。不给 `numberFormats` 时写入器不添加数字格式，数字读回来仍是数字，不会变成格式化日期或货币。
+
+XLSX 的 `numberFormats` 可省，是与列对齐的数字格式代码数组（OOXML `formatCode`，如
+`"#,##0.00"`、`"0.0%"`、`"yyyy-mm-dd"`）；空字符串或空白表示 General。首个非空格式按出现
+顺序拿到自定义 `numFmtId` 164、165…，每种格式生成一个 `cellXfs` 样式，并作用于该列**表头
+以下**的数字与公式单元格；表头仍保持加粗样式，文本、布尔与空单元格不加数字格式样式。读回
+仍是原始数值与公式，不按格式字符串化。每个格式码去掉首尾空白后必须是 1–64 个可打印 ASCII
+字符，一个工作簿最多 200 种不同格式；不合规返回 `office_spec` 且不创建文件。
 
 spec 顶层只接受 `format`、`blocks`、`sheets`、`slides`、`template` 和 `values`；任何
 其他字段都是 `office_spec`，不创建文件。特别是 `paragraphs` 与 `tables` 是

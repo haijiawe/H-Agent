@@ -66,7 +66,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测；每条内置线路的每个账号有独立令牌文件 | 逐线路模型目录、成本/上下文视图仍未做 |
-| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片与模板填充、XLSX 列宽/表头/冻结、PPTX 备注与 `office_*` 工具面已落地；`doctor` 报 native | 缺页眉页脚生成/批注/数字格式/合并拆分、PPTX 图片与表格、批量转换与统一内置工具契约 |
+| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片与模板填充、XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注与 `office_*` 工具面已落地；`doctor` 报 native | 缺页眉页脚生成/批注/合并拆分、PPTX 图片与表格、批量转换 |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
@@ -114,7 +114,7 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 - **真实包验证**：本机生成的 PPTX 已用 `python-pptx 1.0.2` 作为结构 oracle 打开，
   两页标题和要点均能读出；它只用于验证，不是运行时依赖。
 
-还没做：页眉页脚生成、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换；
+还没做：页眉页脚生成、批注、合并/拆分、PPTX 图片与表格、PDF/ODT 转换；
 把同一库再包成内置 `office` 工具（2026-12-22 已补齐：`office_read`/`office_write`/`office_edit`
 下沉到 `h-agent-tool` 的 `builtin::office`，进入本地无条件工具集，不再由 chat/web 单独接线）。跨平台按已拍板范围后置。
 
@@ -122,11 +122,25 @@ OOXML 包，XML 直接生成与解析，不启动 Python、LibreOffice 或 Offic
 占位符填充；XLSX 列宽、表头加粗、冻结首行；PPTX 演讲者备注读写；`edit_replace` 原地文本
 替换（`h-agent office edit` 与 `office_edit` 工具）；同时 `data_query` 与纯 Rust SVG `chart`
 进入本地无条件工具集，`market` 支持 `kind: plugin/skill/workbench` 三类 bundle。
-仍未做：跨 run 文本替换、批注、数字格式、合并/拆分、PPTX 图片与表格、PDF/ODT 转换。
+仍未做：跨 run 文本替换、批注、合并/拆分、PPTX 图片与表格、PDF/ODT 转换。
 
 **2026-12-22 增补**：`office_read`/`office_write`/`office_edit` 与原生 OOXML 层下沉到
 `crates/tool/src/builtin/office/`，进入本地无条件工具集（21→24），runtime/SDK/HTTP/chat/web
 共享同一实现与同一注册点；`--ssh-fs` 下不注册。
+
+**2026-12-28 增补（XLSX 数字格式）**：`Sheet` 新增可选 `numberFormats`（与列对齐的 OOXML
+`formatCode` 数组，空/空白表示 General）。写入前在 `xlsx_number_formats` 校验全部格式码
+（去掉首尾空白后 1–64 个可打印 ASCII 字符，一个工作簿最多 200 种不同格式，超限或非法返回
+`office_spec` 且不落盘）；不同格式按首次出现顺序分配 `numFmtId` 164、165…，`xl/styles.xml`
+动态生成 `<numFmts>` 与对应 `cellXfs`（索引 2 起；索引 0/1 仍是默认与加粗表头）。样式只作用于
+该列**表头以下**的数值与公式单元格（表头保持加粗样式，文本、布尔、空单元格不加数字格式），
+多个工作表共享同一 `numFmtId`/样式索引；`read` 仍返回原始数值与公式。`office_write` 工具
+描述同步说明（压缩了冗长措辞以守住 650 token 单工具预算），`skills/office/SKILL.md`、
+`docs/contracts/cli.md`/`cli.zh.md` 对账。测试：`fmt.rs` 单测
+`xlsx_number_formats_reach_styles_and_numeric_cells_only`、
+`xlsx_number_format_outside_printable_ascii_is_refused_before_writing`，CLI 单测
+`write_accepts_number_formats_and_refuses_a_bad_code_without_writing`。
+仍未做：合并/拆分、批注、页眉页脚生成、PPTX 图片与表格、PDF/ODT 转换。
 
 结论：**内核成熟，通用产品面仍是半成品。** 这不是“再补几个工具”的问题，而是
 持久执行、Provider 管理、通用工具契约和验收体系四件事没有收口。
@@ -407,13 +421,15 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      `convert`，支持 `.docx`/`.xlsx`/`.pptx`/PDF 导出；参数是文档结构，不是一段
      Python 代码。
    - 当前状态（2026-12-20）：`read`/`write`/`edit` 已可用（`convert` 仍走 LibreOffice）；
-     仍缺合并/拆分、批注、页眉页脚生成、数字格式与统一内置 `office` 工具契约。
+     仍缺合并/拆分、批注、页眉页脚生成与统一内置 `office` 工具契约（工具契约 2026-12-22
+     已补齐，XLSX 数字格式 2026-12-28 已落地，见 §1.4 增补）。
    - `skills/office/SKILL.md` 继续作为操作说明，但改成调用 `h-agent office`；等 CLI
      稳定后，再把同一库包成内置 `office` 工具（可选），不先维护两套接口。
    - 容器层用 Rust 实现 ZIP/OOXML 读写，落在 `zip` crate 的 `deflate-flate2`
      feature 上；XML 直接生成与解析，没有引入 `quick-xml`、Office 引擎或 GUI 依赖。
    - 第一段覆盖最常用的可验收子集：DOCX 的段落/标题/表格，XLSX 的
-     工作表/值/公式，PPTX 的标题/要点文本；数字格式、模板和版式定制仍属后续。
+     工作表/值/公式，PPTX 的标题/要点文本；数字格式（2026-12-28）与模板（2026-12-20）已由
+     后续增补落地，版式定制仍属后续。
      读取要能读回自己写出的文件，并给出结构计数。
    - 第二段补编辑现有文件、模板、图片、合并/拆分、批注与页眉页脚；不支持的 OOXML
      特性要明确报 `office_unsupported`，不能静默丢内容。

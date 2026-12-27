@@ -2319,8 +2319,9 @@ Supported today:
   is only read). Read paragraphs and tables.
 - **XLSX**: write multiple sheets with strings, numbers, booleans, nulls and
   formula strings, plus optional column `widths` (in characters, left to
-  right), a bold `header` first row and a frozen first row (`freezeHeader`);
-  read inline strings, shared strings, numbers, booleans and formulas.
+  right), a bold `header` first row, a frozen first row (`freezeHeader`) and
+  per-column number formats (`numberFormats`); read inline strings, shared
+  strings, numbers, booleans and formulas.
 - **PPTX**: read the text of each slide in `p:sldIdLst` order (falling back to
   `slideN.xml` numbering when the package has no presentation relationships)
   and its speaker notes (`notes`, one string per note paragraph); write one
@@ -2335,8 +2336,8 @@ Supported today:
   for byte. Matching is per text element, so a phrase another editor split
   across runs is not stitched back together; `replace` may be empty.
 
-Not supported in this slice: generating headers/footers or comments, number
-formats, styles beyond the built-in DOCX heading 1–6 and table styles, PPTX
+Not supported in this slice: generating headers/footers or comments, styles
+beyond the built-in DOCX heading 1–6 and table styles, PPTX
 media/tables/themes, and conversion to PDF/ODT. A conversion request is a
 refusal, not an empty file; `doctor` says whether LibreOffice is available for
 that separate path.
@@ -2372,7 +2373,8 @@ returned as strings beginning with `=`.
 {"format":"xlsx","sheets":[
   {"name":"Summary","rows":[["region","total"],["north",1250],
                             ["formula","=SUM(B2:B2)"]],
-   "widths":[24,12],"header":true,"freezeHeader":true}
+   "widths":[24,12],"header":true,"freezeHeader":true,
+   "numberFormats":["","#,##0.00"]}
 ]}
 ```
 
@@ -2384,9 +2386,20 @@ returned as strings beginning with `=`.
 ```
 
 A string beginning with `=` becomes a formula, not a precomputed value.
-`null` leaves an empty cell; booleans are written as booleans. The writer does
-not add a number format, so a number is read back as a number, not as a
-formatted date or currency.
+`null` leaves an empty cell; booleans are written as booleans. Without
+`numberFormats` the writer adds no number format, so a number is read back as a
+number, not as a formatted date or currency.
+
+For XLSX, `numberFormats` is optional: an array aligned with the columns holding
+number format codes (OOXML `formatCode`, e.g. `"#,##0.00"`, `"0.0%"`,
+`"yyyy-mm-dd"`); an empty or blank string means General. The first distinct
+non-blank formats take custom `numFmtId`s 164, 165, … in order, each gets its own
+`cellXfs` style, and that style applies to numeric and formula cells in the
+column below a header row; the header keeps the bold style, and text, booleans
+and blanks take no number-format style. Reads still return the raw numbers and
+formulas. Each code, after trimming surrounding whitespace, must be 1–64
+printable ASCII characters, and a workbook may declare at most 200 distinct
+formats; a bad code is `office_spec` and no file is created.
 
 The spec object accepts only `format`, `blocks`, `sheets`, `slides`, `template`
 and `values`; any other top-level field is `office_spec` and no file is

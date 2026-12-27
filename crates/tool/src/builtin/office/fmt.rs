@@ -185,6 +185,10 @@ pub struct Sheet {
     /// Freeze the first row (`<pane ySplit="1" .../>`).
     #[serde(default)]
     pub freeze_header: bool,
+    /// Column number format codes (OOXML `formatCode`, e.g. `"#,##0.00"`,
+    /// `"0.0%"`, `"yyyy-mm-dd"`), left to right. Empty or blank means General.
+    #[serde(default)]
+    pub number_formats: Vec<String>,
 }
 
 fn default_sheet_name() -> String {
@@ -245,7 +249,8 @@ pub fn read(path: &Path) -> OfficeResult<OfficeSummary> {
 ///
 /// DOCX: heading/paragraph/table/image blocks, or a `template` + `values` fill
 /// that copies an existing .docx replacing `{{key}}` placeholders. XLSX: sheets
-/// with optional column `widths`, bold `header` row and `freezeHeader`. PPTX:
+/// with optional column `widths`, `numberFormats`, bold `header` row and
+/// `freezeHeader`. PPTX:
 /// title-and-bullet text slides with optional speaker `notes` on a blank 16:9
 /// layout. A feature this writer cannot represent is refused, never dropped.
 pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
@@ -1168,10 +1173,14 @@ fn write_xlsx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             widths: Vec::new(),
             header: false,
             freeze_header: false,
+            number_formats: Vec::new(),
         }]
     } else {
         spec.sheets.clone()
     };
+    // Validate every format code before anything is written, so a bad spec
+    // leaves no half-made package behind.
+    let formats = xlsx_number_formats(&sheets)?;
     let mut files = vec![
         (
             "[Content_Types].xml".to_string(),
@@ -1183,12 +1192,12 @@ fn write_xlsx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             "xl/_rels/workbook.xml.rels".to_string(),
             workbook_rels(sheets.len()),
         ),
-        ("xl/styles.xml".to_string(), xlsx_styles().to_string()),
+        ("xl/styles.xml".to_string(), xlsx_styles(&formats)),
     ];
     for (index, sheet) in sheets.iter().enumerate() {
         files.push((
             format!("xl/worksheets/sheet{}.xml", index + 1),
-            sheet_xml(sheet),
+            sheet_xml(sheet, &formats),
         ));
     }
     write_zip(path, files)?;
@@ -1495,7 +1504,7 @@ fn pptx_app_props(slides: usize, notes: usize) -> String {
     )
 }
 
-fn sheet_xml(sheet: &Sheet) -> String {
+fn sheet_xml(sheet: &Sheet, formats: &[String]) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
     );
@@ -1530,15 +1539,39 @@ fn sheet_xml(sheet: &Sheet) -> String {
     out.push_str("<sheetData>");
     for (row_index, row) in sheet.rows.iter().enumerate() {
         out.push_str(&format!(r#"<row r="{}">"#, row_index + 1));
-        let style = (sheet.header && row_index == 0).then_some(1u8);
+        let header_style = (sheet.header && row_index == 0).then_some(1u8);
         for (col_index, value) in row.iter().enumerate() {
             let reference = format!("{}{}", column_name(col_index), row_index + 1);
+            let style = header_style
+                .or_else(|| column_number_style(&sheet.number_formats, col_index, value, formats));
             out.push_str(&cell_xml(&reference, value, style));
         }
         out.push_str("</row>");
     }
     out.push_str("</sheetData></worksheet>");
     out
+}
+
+/// Style index carrying a column's number format, when the column names one
+/// and the cell holds a number or a formula. Text, booleans and blanks stay on
+/// the default style: a number format would not change how they display.
+fn column_number_style(
+    codes: &[String],
+    column: usize,
+    value: &Value,
+    formats: &[String],
+) -> Option<u8> {
+    let code = codes.get(column)?.trim();
+    if code.is_empty() {
+        return None;
+    }
+    let numeric = matches!(value, Value::Number(_))
+        || matches!(value, Value::String(text) if text.starts_with('='));
+    if !numeric {
+        return None;
+    }
+    let position = formats.iter().position(|format| format == code)?;
+    u8::try_from(2 + position).ok()
 }
 
 fn cell_xml(reference: &str, value: &Value, style: Option<u8>) -> String {
@@ -1931,8 +1964,86 @@ fn workbook_rels(sheets: usize) -> String {
     out
 }
 
-fn xlsx_styles() -> &'static str {
-    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
+/// Most distinct custom number formats one workbook may declare. Custom
+/// formats start at `numFmtId` 164; this cap keeps the generated style index
+/// inside one byte (2 built-in styles + 200 = 202 < 255).
+const MAX_XLSX_NUMBER_FORMATS: usize = 200;
+/// Longest number format code accepted in a write spec.
+const MAX_NUMBER_FORMAT_CHARS: usize = 64;
+
+/// Collect and validate the distinct number format codes a workbook uses, in
+/// first-appearance order. An empty or blank entry means General.
+fn xlsx_number_formats(sheets: &[Sheet]) -> OfficeResult<Vec<String>> {
+    let mut formats: Vec<String> = Vec::new();
+    for sheet in sheets {
+        for raw in &sheet.number_formats {
+            let code = raw.trim();
+            if code.is_empty() {
+                continue;
+            }
+            if code.chars().count() > MAX_NUMBER_FORMAT_CHARS
+                || !code.chars().all(|ch| (' '..='~').contains(&ch))
+            {
+                return Err(OfficeError::new(
+                    CODE_OFFICE_SPEC,
+                    format!(
+                        "sheet {:?}: numberFormats entry must be 1-{MAX_NUMBER_FORMAT_CHARS} printable ASCII characters, got {raw:?}",
+                        sheet.name
+                    ),
+                ));
+            }
+            if formats.iter().any(|existing| existing == code) {
+                continue;
+            }
+            if formats.len() >= MAX_XLSX_NUMBER_FORMATS {
+                return Err(OfficeError::new(
+                    CODE_OFFICE_SPEC,
+                    format!(
+                        "a workbook may declare at most {MAX_XLSX_NUMBER_FORMATS} custom number formats"
+                    ),
+                ));
+            }
+            formats.push(code.to_string());
+        }
+    }
+    Ok(formats)
+}
+
+/// Build `xl/styles.xml`. Cell styles: 0 = default, 1 = bold header, then one
+/// style per custom number format (indices 2..), each pointing at its
+/// `numFmtId` 164.. so `column_number_style` can pick it by position.
+fn xlsx_styles(formats: &[String]) -> String {
+    let mut out = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    );
+    if !formats.is_empty() {
+        out.push_str(&format!(r#"<numFmts count="{}">"#, formats.len()));
+        for (index, code) in formats.iter().enumerate() {
+            out.push_str(&format!(
+                r#"<numFmt numFmtId="{}" formatCode="{}"/>"#,
+                164 + index,
+                escape_xml(code)
+            ));
+        }
+        out.push_str("</numFmts>");
+    }
+    out.push_str(
+        r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+    );
+    out.push_str(&format!(r#"<cellXfs count="{}">"#, 2 + formats.len()));
+    out.push_str(
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>"#,
+    );
+    for index in 0..formats.len() {
+        out.push_str(&format!(
+            r#"<xf numFmtId="{}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+            164 + index
+        ));
+    }
+    out.push_str(
+        r#"</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+    );
+    out
 }
 
 fn elements<'a>(xml: &'a str, open: &str, close: &str) -> Vec<&'a str> {
@@ -2054,771 +2165,5 @@ fn unescape_xml(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_path(ext: &str) -> std::path::PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("agent-office-{stamp}.{ext}"))
-    }
-
-    fn slide(text: &str) -> String {
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
-        )
-    }
-
-    #[test]
-    fn a_docx_spec_cannot_silently_ignore_top_level_paragraphs() {
-        let text = r#"{"format":"docx","paragraphs":["hello"],"tables":[{"rows":[["a"]]}]}"#;
-        let error = serde_json::from_str::<WriteSpec>(text).expect_err("unknown fields");
-        let message = error.to_string();
-        assert!(message.contains("unknown field"), "{message}");
-        assert!(message.contains("paragraphs"), "{message}");
-    }
-
-    #[test]
-    fn an_empty_spec_is_refused_before_it_writes_an_empty_file() {
-        let path = temp_path("docx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        let error = write(&path, &spec).expect_err("nothing to write");
-        assert_eq!(error.code(), CODE_OFFICE_SPEC);
-        assert!(error.to_string().contains("at least one block"), "{error}");
-        assert!(!path.exists(), "a refused write must not create a file");
-    }
-
-    #[test]
-    fn docx_round_trips_paragraphs_and_tables() {
-        let path = temp_path("docx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: vec![
-                Block::Heading {
-                    text: "Quarterly report".into(),
-                    level: 1,
-                },
-                Block::Paragraph {
-                    text: "First line & <tag>".into(),
-                    style: None,
-                },
-                Block::Table {
-                    rows: vec![
-                        vec!["region".into(), "total".into()],
-                        vec!["north".into(), "1250".into()],
-                    ],
-                },
-            ],
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        write(&path, &spec).unwrap();
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.format, "docx");
-        assert_eq!(
-            summary.paragraphs,
-            vec!["Quarterly report", "First line & <tag>"]
-        );
-        assert_eq!(summary.tables.len(), 1);
-        assert_eq!(summary.tables[0][1], vec!["north", "1250"]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn xlsx_round_trips_values_and_formulas() {
-        let path = temp_path("xlsx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: vec![
-                Sheet {
-                    name: "Summary".into(),
-                    rows: vec![
-                        vec![json!("region"), json!("total")],
-                        vec![json!("north"), json!(1250)],
-                        vec![json!("sum"), json!("=SUM(B2:B3)")],
-                        vec![json!("flag"), json!(true)],
-                    ],
-                    widths: Vec::new(),
-                    header: false,
-                    freeze_header: false,
-                },
-                Sheet {
-                    name: "Notes".into(),
-                    rows: vec![vec![json!("ok")]],
-                    widths: Vec::new(),
-                    header: false,
-                    freeze_header: false,
-                },
-            ],
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        write(&path, &spec).unwrap();
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.format, "xlsx");
-        assert_eq!(summary.sheets.len(), 2);
-        assert_eq!(summary.sheets[0].name, "Summary");
-        assert_eq!(summary.sheets[0].rows[1], vec!["north", "1250"]);
-        assert_eq!(summary.sheets[0].rows[2][1], "=SUM(B2:B3)");
-        assert_eq!(summary.sheets[0].rows[3][1], "true");
-        assert_eq!(summary.sheets[1].name, "Notes");
-        assert_eq!(summary.sheets[1].rows, vec![vec!["ok"]]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn xlsx_reads_shared_strings_and_the_workbook_sheet_name() {
-        let path = temp_path("xlsx");
-        write_zip(
-            &path,
-            vec![
-                (
-                    "xl/workbook.xml".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Shared" sheetId="1" r:id="rId1"/></sheets></workbook>"#
-                        .into(),
-                ),
-                (
-                    "xl/_rels/workbook.xml.rels".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#
-                        .into(),
-                ),
-                (
-                    "xl/sharedStrings.xml".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Hello</t></si><si><t>World</t></si></sst>"#
-                        .into(),
-                ),
-                (
-                    "xl/worksheets/sheet1.xml".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2"><v>42</v></c><c r="B2" t="b"><v>1</v></c></row></sheetData></worksheet>"#
-                        .into(),
-                ),
-            ],
-        )
-        .unwrap();
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.sheets.len(), 1);
-        assert_eq!(summary.sheets[0].name, "Shared");
-        assert_eq!(
-            summary.sheets[0].rows,
-            vec![
-                vec!["Hello".to_string(), "World".to_string()],
-                vec!["42".to_string(), "true".to_string()]
-            ]
-        );
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn the_total_xml_budget_is_shared_across_parts() {
-        let path = temp_path("docx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: vec![Block::Paragraph {
-                text: "one part".into(),
-                style: None,
-            }],
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        write(&path, &spec).expect("write docx");
-        let mut archive = open_zip(&path).expect("open");
-        // Another part already consumed nearly the whole package budget; a
-        // small part must still be refused because the sum crossed the cap.
-        let mut total = MAX_TOTAL_XML_BYTES - 1;
-        let error = read_text_part_budget(&mut archive, "word/document.xml", &mut total)
-            .expect_err("a shared budget must count the earlier parts");
-        assert!(
-            error.message.contains("package XML exceeds"),
-            "{}",
-            error.message
-        );
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn an_xlsx_with_too_many_sheets_is_refused() {
-        let path = temp_path("xlsx");
-        let sheets = (0..=MAX_SHEETS)
-            .map(|index| Sheet {
-                name: format!("S{index}"),
-                rows: vec![vec![json!(index)]],
-                widths: Vec::new(),
-                header: false,
-                freeze_header: false,
-            })
-            .collect();
-        write(
-            &path,
-            &WriteSpec {
-                format: None,
-                blocks: Vec::new(),
-                sheets,
-                slides: Vec::new(),
-                template: None,
-                values: BTreeMap::new(),
-            },
-        )
-        .expect("write many-sheet package");
-        let error = read(&path).expect_err("too many sheets must be refused");
-        assert_eq!(error.code(), CODE_OFFICE_MALFORMED);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_failed_zip_write_leaves_the_old_target_untouched() {
-        let path = temp_path("docx");
-        fs::write(&path, b"old package").expect("seed");
-        let too_long = "x".repeat(70_000);
-        let error = write_zip(&path, vec![(too_long, "body".into())])
-            .expect_err("an over-long entry name must fail");
-        assert_eq!(error.code(), CODE_OFFICE_IO);
-        assert_eq!(
-            fs::read(&path).expect("old target"),
-            b"old package",
-            "a failed write truncated the old target"
-        );
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_spec_format_must_match_the_path_extension() {
-        let path = temp_path("xlsx");
-        let spec = WriteSpec {
-            format: Some("docx".into()),
-            blocks: vec![Block::Paragraph {
-                text: "hello".into(),
-                style: None,
-            }],
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        let error = write(&path, &spec).expect_err("mismatched format must be refused");
-        assert_eq!(error.code(), CODE_OFFICE_FORMAT);
-        assert!(!path.exists(), "a refused write must not create a file");
-    }
-
-    #[test]
-    fn pptx_reads_text_in_slide_number_order() {
-        let path = temp_path("pptx");
-        write_zip(
-            &path,
-            vec![
-                (
-                    "ppt/slides/slide2.xml".to_string(),
-                    slide("Second &amp; last"),
-                ),
-                ("ppt/slides/slide1.xml".to_string(), slide("First")),
-            ],
-        )
-        .unwrap();
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.format, "pptx");
-        assert_eq!(summary.slides.len(), 2);
-        assert_eq!(summary.slides[0].index, 1);
-        assert_eq!(summary.slides[0].text, vec!["First"]);
-        assert_eq!(summary.slides[1].index, 2);
-        assert_eq!(summary.slides[1].text, vec!["Second & last"]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn pptx_reads_slides_in_presentation_order() {
-        let path = temp_path("pptx");
-        write_zip(
-            &path,
-            vec![
-                (
-                    "ppt/presentation.xml".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>"#
-                        .into(),
-                ),
-                (
-                    "ppt/_rels/presentation.xml.rels".into(),
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/></Relationships>"#
-                        .into(),
-                ),
-                ("ppt/slides/slide1.xml".into(), slide("First")),
-                ("ppt/slides/slide2.xml".into(), slide("Second")),
-            ],
-        )
-        .unwrap();
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.slides[0].text, vec!["Second"]);
-        assert_eq!(summary.slides[1].text, vec!["First"]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn pptx_round_trips_title_and_bullets() {
-        let path = temp_path("pptx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: Vec::new(),
-            slides: vec![
-                Slide {
-                    title: Some("Status".into()),
-                    bullets: vec!["one".into(), "two & <three>".into()],
-                    notes: Vec::new(),
-                },
-                Slide {
-                    title: None,
-                    bullets: vec!["second slide".into()],
-                    notes: Vec::new(),
-                },
-            ],
-            template: None,
-            values: BTreeMap::new(),
-        };
-        let summary = write(&path, &spec).unwrap();
-        assert_eq!(summary.format, "pptx");
-        assert!(summary.bytes > 0);
-        let read_back = read(&path).unwrap();
-        assert_eq!(read_back.slides.len(), 2);
-        assert_eq!(
-            read_back.slides[0].text,
-            vec!["Status", "one", "two & <three>"]
-        );
-        assert_eq!(read_back.slides[1].text, vec!["second slide"]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn pptx_write_requires_a_slide() {
-        let path = temp_path("pptx");
-        let spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        let error = write(&path, &spec).unwrap_err();
-        assert_eq!(error.code(), CODE_OFFICE_FORMAT);
-        assert!(!path.exists());
-    }
-
-    fn zip_text(path: &Path, name: &str) -> String {
-        let mut archive = open_zip(path).expect("open");
-        let mut total = 0;
-        read_text_part_budget(&mut archive, name, &mut total).expect("read part")
-    }
-
-    fn zip_names(path: &Path) -> Vec<String> {
-        let archive = open_zip(path).expect("open");
-        archive
-            .file_names()
-            .filter_map(|name| name.ok().map(|name| name.into_owned()))
-            .collect()
-    }
-
-    /// A header-only PNG: the writer reads the signature and IHDR only.
-    fn fake_png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        bytes.extend_from_slice(&13u32.to_be_bytes());
-        bytes.extend_from_slice(b"IHDR");
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
-        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-        bytes
-    }
-
-    /// SOI + SOF0 with a 4x2 frame; enough for the JPEG size walk.
-    fn fake_jpeg(width: u16, height: u16) -> Vec<u8> {
-        let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08];
-        bytes.extend_from_slice(&height.to_be_bytes());
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
-        bytes
-    }
-
-    fn spec(blocks: Vec<Block>) -> WriteSpec {
-        WriteSpec {
-            format: None,
-            blocks,
-            sheets: Vec::new(),
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        }
-    }
-
-    #[test]
-    fn docx_embeds_png_and_jpeg_images() {
-        let png_path = temp_path("png");
-        let jpeg_path = temp_path("jpeg");
-        fs::write(&png_path, fake_png(2, 1)).unwrap();
-        fs::write(&jpeg_path, fake_jpeg(4, 2)).unwrap();
-        let path = temp_path("docx");
-        let write_spec = spec(vec![
-            Block::Paragraph {
-                text: "before".into(),
-                style: None,
-            },
-            Block::Image {
-                path: png_path.display().to_string(),
-                width_cm: Some(6.0),
-                alt: Some("Logo".into()),
-            },
-            Block::Image {
-                path: jpeg_path.display().to_string(),
-                width_cm: None,
-                alt: None,
-            },
-        ]);
-        write(&path, &write_spec).unwrap();
-        let names = zip_names(&path);
-        assert!(
-            names.contains(&"word/media/image1.png".to_string()),
-            "{names:?}"
-        );
-        assert!(
-            names.contains(&"word/media/image2.jpeg".to_string()),
-            "{names:?}"
-        );
-        let document = zip_text(&path, "word/document.xml");
-        assert_eq!(document.matches("<w:drawing>").count(), 2);
-        assert!(document.contains(r#"r:embed="rId2""#), "{document}");
-        assert!(document.contains(r#"r:embed="rId3""#), "{document}");
-        assert!(document.contains(r#"descr="Logo""#));
-        // 6 cm in EMU, height follows the 2:1 pixel aspect.
-        assert!(
-            document.contains(r#"<wp:extent cx="2160000" cy="1080000"/>"#),
-            "{document}"
-        );
-        // 4 px at 96 dpi = 38100 EMU, height 19050.
-        assert!(
-            document.contains(r#"<wp:extent cx="38100" cy="19050"/>"#),
-            "{document}"
-        );
-        let rels = zip_text(&path, "word/_rels/document.xml.rels");
-        assert!(rels.contains("media/image1.png"), "{rels}");
-        assert!(rels.contains("media/image2.jpeg"), "{rels}");
-        let types = zip_text(&path, "[Content_Types].xml");
-        assert!(types.contains(r#"Extension="png""#));
-        assert!(types.contains(r#"Extension="jpeg""#));
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.paragraphs, vec!["before"]);
-        for file in [png_path, jpeg_path, path] {
-            let _ = fs::remove_file(file);
-        }
-    }
-
-    #[test]
-    fn docx_template_fills_values_and_keeps_other_parts() {
-        let template = temp_path("docx");
-        let mut files: Vec<(String, Vec<u8>)> = vec![
-            (
-                "[Content_Types].xml".into(),
-                content_types_docx(true, false).into_bytes(),
-            ),
-            ("_rels/.rels".into(), root_rels_docx().as_bytes().to_vec()),
-            (
-                "word/document.xml".into(),
-                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">Hello {{name}}, total {{total}}.</w:t></w:r></w:p></w:body></w:document>"#
-                    .as_bytes()
-                    .to_vec(),
-            ),
-            (
-                "word/styles.xml".into(),
-                docx_styles().as_bytes().to_vec(),
-            ),
-            (
-                "word/media/keep.png".into(),
-                vec![0, 159, 146, 150, 1, 2, 3],
-            ),
-        ];
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        write_zip_bytes(&template, files).unwrap();
-        let out = temp_path("docx");
-        let mut values = BTreeMap::new();
-        values.insert("name".to_string(), "Ada & <b>".to_string());
-        values.insert("total".to_string(), "42".to_string());
-        let summary = write(
-            &out,
-            &WriteSpec {
-                format: None,
-                blocks: Vec::new(),
-                sheets: Vec::new(),
-                slides: Vec::new(),
-                template: Some(template.display().to_string()),
-                values,
-            },
-        )
-        .unwrap();
-        assert_eq!(summary.replaced, Some(2));
-        let read_back = read(&out).unwrap();
-        assert_eq!(read_back.paragraphs, vec!["Hello Ada & <b>, total 42."]);
-        let mut archive = open_zip(&out).unwrap();
-        let mut total = 0u64;
-        let kept = read_part_budget(&mut archive, "word/media/keep.png", &mut total).unwrap();
-        assert_eq!(kept, vec![0, 159, 146, 150, 1, 2, 3]);
-        drop(archive);
-        let names = zip_names(&out);
-        assert!(names.contains(&"word/media/keep.png".to_string()));
-        // The template itself is untouched.
-        let untouched = read(&template).unwrap();
-        assert!(untouched.paragraphs[0].contains("{{name}}"));
-        // Blocks and a template cannot be combined.
-        let error = write(
-            &out,
-            &WriteSpec {
-                format: None,
-                blocks: vec![Block::Paragraph {
-                    text: "x".into(),
-                    style: None,
-                }],
-                sheets: Vec::new(),
-                slides: Vec::new(),
-                template: Some(template.display().to_string()),
-                values: BTreeMap::new(),
-            },
-        )
-        .unwrap_err();
-        assert_eq!(error.code(), CODE_OFFICE_SPEC);
-        let _ = fs::remove_file(template);
-        let _ = fs::remove_file(out);
-    }
-
-    #[test]
-    fn xlsx_header_widths_and_freeze_header_reach_the_sheet_xml() {
-        let path = temp_path("xlsx");
-        let write_spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: vec![Sheet {
-                name: "Data".into(),
-                rows: vec![
-                    vec![json!("name"), json!("score")],
-                    vec![json!("ada"), json!(9)],
-                ],
-                widths: vec![18.0, 12.5, -3.0],
-                header: true,
-                freeze_header: true,
-            }],
-            slides: Vec::new(),
-            template: None,
-            values: BTreeMap::new(),
-        };
-        write(&path, &write_spec).unwrap();
-        let sheet = zip_text(&path, "xl/worksheets/sheet1.xml");
-        assert!(
-            sheet.contains(
-                r#"<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>"#
-            ),
-            "{sheet}"
-        );
-        assert!(
-            sheet.contains(r#"<col min="1" max="1" width="18" customWidth="1"/>"#),
-            "{sheet}"
-        );
-        assert!(
-            sheet.contains(r#"<col min="2" max="2" width="12.5" customWidth="1"/>"#),
-            "{sheet}"
-        );
-        assert!(
-            sheet.contains(r#"<col min="3" max="3" width="0" customWidth="1"/>"#),
-            "{sheet}"
-        );
-        assert!(
-            sheet.contains(r#"<c r="A1" s="1" t="inlineStr">"#),
-            "{sheet}"
-        );
-        assert!(sheet.contains(r#"<c r="A2" t="inlineStr">"#), "{sheet}");
-        let styles = zip_text(&path, "xl/styles.xml");
-        assert!(styles.contains(r#"<fonts count="2">"#));
-        assert!(styles.contains("<b/>"));
-        let summary = read(&path).unwrap();
-        assert_eq!(summary.sheets[0].rows[1], vec!["ada", "9"]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn pptx_writes_and_reads_speaker_notes() {
-        let path = temp_path("pptx");
-        let write_spec = WriteSpec {
-            format: None,
-            blocks: Vec::new(),
-            sheets: Vec::new(),
-            slides: vec![
-                Slide {
-                    title: Some("Status".into()),
-                    bullets: vec!["one".into()],
-                    notes: vec!["remember & tell".into(), "second line".into()],
-                },
-                Slide {
-                    title: None,
-                    bullets: vec!["plain".into()],
-                    notes: Vec::new(),
-                },
-            ],
-            template: None,
-            values: BTreeMap::new(),
-        };
-        write(&path, &write_spec).unwrap();
-        let names = zip_names(&path);
-        assert!(names.contains(&"ppt/notesSlides/notesSlide1.xml".to_string()));
-        assert!(!names.contains(&"ppt/notesSlides/notesSlide2.xml".to_string()));
-        assert!(names.contains(&"ppt/notesMasters/notesMaster1.xml".to_string()));
-        let presentation = zip_text(&path, "ppt/presentation.xml");
-        assert!(
-            presentation.contains(
-                r#"<p:notesMasterIdLst><p:notesMasterId r:id="rId7"/></p:notesMasterIdLst>"#
-            ),
-            "{presentation}"
-        );
-        let rels = zip_text(&path, "ppt/_rels/presentation.xml.rels");
-        assert!(
-            rels.contains(r#"Id="rId7""#) && rels.contains("notesMasters/notesMaster1.xml"),
-            "{rels}"
-        );
-        let slide1_rels = zip_text(&path, "ppt/slides/_rels/slide1.xml.rels");
-        assert!(
-            slide1_rels.contains("../notesSlides/notesSlide1.xml"),
-            "{slide1_rels}"
-        );
-        let slide2_rels = zip_text(&path, "ppt/slides/_rels/slide2.xml.rels");
-        assert!(!slide2_rels.contains("notesSlide"), "{slide2_rels}");
-        let types = zip_text(&path, "[Content_Types].xml");
-        assert!(types.contains("/ppt/notesMasters/notesMaster1.xml"));
-        assert!(types.contains("/ppt/notesSlides/notesSlide1.xml"));
-        assert!(!types.contains("notesSlide2"));
-        let app = zip_text(&path, "docProps/app.xml");
-        assert!(app.contains("<Notes>1</Notes>"), "{app}");
-        let read_back = read(&path).unwrap();
-        assert_eq!(read_back.slides[0].text, vec!["Status", "one"]);
-        assert_eq!(
-            read_back.slides[0].notes,
-            vec!["remember & tell", "second line"]
-        );
-        assert!(read_back.slides[1].notes.is_empty());
-        let json = serde_json::to_value(&read_back).unwrap();
-        assert!(json["slides"][0]["notes"].is_array());
-        assert!(json["slides"][1].get("notes").is_none());
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
-        let docx = temp_path("docx");
-        let write_spec = spec(vec![
-            Block::Paragraph {
-                text: "Hello world".into(),
-                style: None,
-            },
-            Block::Table {
-                rows: vec![vec!["Hello".into()], vec!["other".into()]],
-            },
-        ]);
-        write(&docx, &write_spec).unwrap();
-        let edited = edit_replace(&docx, "Hello", "Hi").unwrap();
-        assert_eq!(edited.format, "docx");
-        assert_eq!(edited.replacements, 2);
-        assert_eq!(edited.parts_changed, 1);
-        let read_back = read(&docx).unwrap();
-        assert_eq!(read_back.paragraphs[0], "Hi world");
-        assert_eq!(read_back.tables[0][0][0], "Hi");
-        let before = fs::read(&docx).unwrap();
-        let unchanged = edit_replace(&docx, "zzz", "x").unwrap();
-        assert_eq!(unchanged.replacements, 0);
-        assert_eq!(unchanged.parts_changed, 0);
-        assert_eq!(
-            fs::read(&docx).unwrap(),
-            before,
-            "a no-op edit rewrites nothing"
-        );
-
-        let pptx = temp_path("pptx");
-        write(
-            &pptx,
-            &WriteSpec {
-                format: None,
-                blocks: Vec::new(),
-                sheets: Vec::new(),
-                slides: vec![Slide {
-                    title: Some("Hello".into()),
-                    bullets: vec!["Hello there".into()],
-                    notes: vec!["Hello note".into()],
-                }],
-                template: None,
-                values: BTreeMap::new(),
-            },
-        )
-        .unwrap();
-        let edited = edit_replace(&pptx, "Hello", "Bye").unwrap();
-        assert_eq!(edited.replacements, 3);
-        assert_eq!(edited.parts_changed, 2);
-        let read_back = read(&pptx).unwrap();
-        assert_eq!(read_back.slides[0].text, vec!["Bye", "Bye there"]);
-        assert_eq!(read_back.slides[0].notes, vec!["Bye note"]);
-
-        let xlsx = temp_path("xlsx");
-        write(
-            &xlsx,
-            &WriteSpec {
-                format: None,
-                blocks: Vec::new(),
-                sheets: vec![Sheet {
-                    name: "S1".into(),
-                    rows: vec![vec![json!("Hello"), json!(1)]],
-                    widths: Vec::new(),
-                    header: false,
-                    freeze_header: false,
-                }],
-                slides: Vec::new(),
-                template: None,
-                values: BTreeMap::new(),
-            },
-        )
-        .unwrap();
-        let edited = edit_replace(&xlsx, "Hello", "Hi").unwrap();
-        assert_eq!(edited.replacements, 1);
-        let read_back = read(&xlsx).unwrap();
-        assert_eq!(read_back.sheets[0].rows, vec![vec!["Hi", "1"]]);
-
-        let error = edit_replace(&docx, "", "x").unwrap_err();
-        assert_eq!(error.code(), CODE_OFFICE_SPEC);
-        for file in [docx, pptx, xlsx] {
-            let _ = fs::remove_file(file);
-        }
-    }
-
-    #[test]
-    fn replace_in_text_elements_respects_tag_boundaries() {
-        let xml = r#"<w:tbl><w:t>Hello</w:t><w:t xml:space="preserve">Hello</w:t><w:t/></w:tbl>"#;
-        let (out, hits) = replace_in_text_elements(xml, "w:t", "Hello", "Hi");
-        assert_eq!(hits, 2);
-        assert_eq!(
-            out,
-            r#"<w:tbl><w:t>Hi</w:t><w:t xml:space="preserve">Hi</w:t><w:t/></w:tbl>"#
-        );
-        let xlsx = r#"<c r="A1" t="inlineStr"><is><tableParts><t>42</t></tableParts></is></c>"#;
-        let (out, hits) = replace_in_text_elements(xlsx, "t", "42", "43");
-        assert_eq!(hits, 1);
-        assert!(out.contains("<t>43</t>"), "{out}");
-        assert!(
-            out.contains("<tableParts>"),
-            "the longer tag must not be matched: {out}"
-        );
-    }
-}
+#[path = "fmt/tests.rs"]
+mod tests;
