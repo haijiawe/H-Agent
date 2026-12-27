@@ -461,7 +461,7 @@ fn series_from_file(
     x: Option<&str>,
     y: Option<&OneOrMany>,
 ) -> std::result::Result<SeriesData, String> {
-    let (_, table) = load(call, file, "chart").map_err(|result| {
+    let (_, table) = load(call, file, "chart", None).map_err(|result| {
         // `load` already chose the right code (not found, malformed, ...); the
         // caller wraps errors as bad arguments, so strip nothing and keep the
         // text — it already names the tool and the path.

@@ -1,5 +1,6 @@
-//! `data_query`: filter, group, aggregate, project and sort one CSV/TSV/JSON or
-//! Markdown table with a bounded, deterministic engine.
+//! `data_query`: filter, group, aggregate, project and sort one CSV/TSV/JSON,
+//! JSONL or Markdown table (or one SQLite table/view) with a bounded,
+//! deterministic engine.
 //!
 //! The parser is `data_inspect`'s (`super::load`), so the columns and inferred
 //! types the model sees when it inspects a file are the ones this tool reads.
@@ -26,6 +27,8 @@ pub struct DataQueryTool;
 #[derive(Deserialize)]
 struct QueryArgs {
     path: String,
+    #[serde(default)]
+    table: Option<String>,
     #[serde(default, rename = "where")]
     filters: Vec<FilterArg>,
     #[serde(default, rename = "groupBy")]
@@ -96,11 +99,11 @@ impl Tool for DataQueryTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "data_query".into(),
-            description: "Query a CSV, TSV, JSON or Markdown table: filter (`where`), `groupBy` + \
+            description: "Query a CSV, TSV, JSON, JSONL or Markdown table, or a SQLite table: filter (`where`), `groupBy` + \
                 `aggregates` (count, count_distinct, sum, avg, min, max, median), `select`, \
                 `sort`, `limit`/`offset`. Operators: = != < <= > >= contains in empty not_empty. \
-                Aggregates replace select and output group keys plus one column per aggregate. \
-                Default output is an aligned text table; format=json returns a JSON array. \
+                Aggregates replace select and yield group keys plus one column each. \
+                Default: aligned text table; format=json gives a JSON array. \
                 Read-only. Example: {\"path\":\"orders.csv\",\"where\":[{\"column\":\"status\",\
                 \"op\":\"=\",\"value\":\"paid\"}],\"groupBy\":\"region\",\"aggregates\":\
                 [{\"column\":\"total\",\"op\":\"sum\",\"as\":\"revenue\"}],\"sort\":\
@@ -109,7 +112,8 @@ impl Tool for DataQueryTool {
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "CSV, TSV, JSON or Markdown table path relative to the workspace root."},
+                    "path": {"type": "string", "description": "CSV, TSV, JSON, JSONL, Markdown or SQLite file, workspace-relative."},
+                    "table": {"type": "string", "description": "SQLite table/view; optional, first table by default."},
                     "where": {
                         "type": "array",
                         "description": "Row filters, combined with AND.",
@@ -139,7 +143,7 @@ impl Tool for DataQueryTool {
                             "required": ["op"]
                         }
                     },
-                    "select": {"type": "array", "items": {"type": "string"}, "description": "Columns to keep, in order. Not combinable with aggregates."},
+                    "select": {"type": "array", "items": {"type": "string"}, "description": "Columns to keep, in order; not with aggregates."},
                     "sort": {
                         "type": "array",
                         "description": "Sort keys, applied in order; empty cells always sort last.",
@@ -168,7 +172,7 @@ impl Tool for DataQueryTool {
             Ok(args) => args,
             Err(result) => return result,
         };
-        let (_, table) = match load(&call, &args.path, "data_query") {
+        let (_, table) = match load(&call, &args.path, "data_query", args.table.as_deref()) {
             Ok(loaded) => loaded,
             Err(result) => return result,
         };
@@ -1138,6 +1142,67 @@ mod tests {
         ));
         assert!(!result.is_error, "{}", result.output);
         assert_eq!(result.output, "name,qty\nnut,6\nbolt,4\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queries_jsonl_and_sqlite_tables_with_the_same_engine() {
+        let dir = scratch("jsonl-sqlite");
+        std::fs::write(
+            dir.join("orders.jsonl"),
+            concat!(
+                "{\"region\":\"north\",\"total\":10}\n",
+                "{\"region\":\"north\",\"total\":5.5}\n",
+                "{\"region\":\"south\",\"total\":4}\n"
+            ),
+        )
+        .expect("write jsonl");
+        let jsonl = DataQueryTool.call(call(
+            &dir,
+            json!({
+                "path": "orders.jsonl",
+                "groupBy": "region",
+                "aggregates": [{"column": "total", "op": "sum", "as": "revenue"}],
+                "sort": [{"column": "revenue", "desc": true}],
+                "format": "json"
+            }),
+        ));
+        assert!(!jsonl.is_error, "{}", jsonl.output);
+        let rows: Value = serde_json::from_str(&jsonl.output).expect("json");
+        assert_eq!(rows[0]["region"], "north");
+        assert_eq!(rows[0]["revenue"], 15.5);
+        assert_eq!(rows[1]["revenue"], 4);
+
+        let path = dir.join("shop.sqlite");
+        let connection = rusqlite::Connection::open(&path).expect("create sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE orders (id INTEGER, region TEXT, total REAL);\
+                 INSERT INTO orders VALUES (1, 'north', 12.5), (2, 'north', 7.5), (3, 'south', 5);\
+                 CREATE TABLE other (x TEXT); INSERT INTO other VALUES ('a');",
+            )
+            .expect("schema");
+        drop(connection);
+        let sqlite = DataQueryTool.call(call(
+            &dir,
+            json!({
+                "path": "shop.sqlite",
+                "where": [{"column": "region", "op": "=", "value": "north"}],
+                "aggregates": [{"column": "total", "op": "sum", "as": "revenue"}],
+                "format": "json"
+            }),
+        ));
+        assert!(!sqlite.is_error, "{}", sqlite.output);
+        let rows: Value = serde_json::from_str(&sqlite.output).expect("json");
+        assert_eq!(rows[0]["revenue"], 20);
+        assert_eq!(sqlite.meta["rowsMatched"], 2);
+
+        let other = DataQueryTool.call(call(
+            &dir,
+            json!({"path": "shop.sqlite", "table": "other", "select": ["x"]}),
+        ));
+        assert!(!other.is_error, "{}", other.output);
+        assert!(other.output.contains("1 of 1 matched"), "{}", other.output);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

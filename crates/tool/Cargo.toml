@@ -30,6 +30,9 @@ rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 # crate gives runtime, SDK and every host one implementation and one registry
 # entry. It uses the existing flate2 backend above, adding no new zip library.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+# `data_inspect`/`data_query` read SQLite files through the same bundled SQLite
+# already in the workspace dependency budget for `h-agent-store` (FTS5 index).
+rusqlite.workspace = true
 
 [lints]
 workspace = true

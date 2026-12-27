@@ -1,6 +1,7 @@
-//! `data_inspect` and `data_query`: read a CSV, TSV, JSON or Markdown table,
-//! describe its shape, and run bounded filter / group / aggregate / sort
-//! queries over it without a shell round trip.
+//! `data_inspect` and `data_query`: read a CSV, TSV, JSON, JSONL or Markdown
+//! table, or one table/view of a SQLite database, describe its shape, and run
+//! bounded filter / group / aggregate / sort queries over it without a shell
+//! round trip.
 //!
 //! `data_inspect` deliberately describes instead of querying. A model that can
 //! see column names, inferred types, null counts and a bounded sample knows
@@ -28,6 +29,11 @@ pub const MAX_DATA_BYTES: u64 = 32 << 20;
 pub const DEFAULT_SAMPLE_ROWS: usize = 8;
 /// Hard ceiling for one call.
 pub const MAX_SAMPLE_ROWS: usize = 50;
+/// SQLite tables are read through a bounded SELECT; larger tables are refused
+/// for queries that would silently look complete.
+pub const MAX_SQLITE_ROWS: usize = 50_000;
+
+const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 
 pub const CODE_DATA_MALFORMED: &str = "data_malformed";
 pub const CODE_DATA_UNSUPPORTED: &str = "data_unsupported";
@@ -39,6 +45,8 @@ struct InspectArgs {
     path: String,
     #[serde(default)]
     rows: Option<usize>,
+    #[serde(default)]
+    table: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,15 +107,16 @@ impl Tool for DataInspectTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "data_inspect".into(),
-            description: "Describe a CSV, TSV, JSON or Markdown table before querying it: \
-                row count, column names, inferred types, null counts and a bounded sample. \
-                Reads one file; paths are workspace-relative. Example: \
-                {\"path\":\"exports/orders.csv\",\"rows\":5}"
+            description: "Describe a CSV, TSV, JSON, JSONL or Markdown table, or one table/view \
+                of a SQLite database, before querying it: row count, column names, inferred types, \
+                null counts and a bounded sample. Reads one file read-only; paths are \
+                workspace-relative. Example: {\"path\":\"exports/orders.csv\",\"rows\":5}"
                 .into(),
             schema: json!({
                 "type":"object",
                 "properties":{
-                    "path":{"type":"string","description":"CSV, TSV, JSON or Markdown table path relative to the workspace root."},
+                    "path":{"type":"string","description":"CSV, TSV, JSON, JSONL or Markdown table, or SQLite database path relative to the workspace root."},
+                    "table":{"type":"string","description":"SQLite table or view name. Optional even for SQLite: defaults to the first table and the note lists all of them."},
                     "rows":{"type":"integer","minimum":1,"maximum":MAX_SAMPLE_ROWS,"description":"Sample rows to show. Default 8; the result says when the file has more."},
                     "escalate":{"type":"boolean","description":"Ask the operator to allow this one read of a path outside the workspace."}
                 },
@@ -126,10 +135,11 @@ impl Tool for DataInspectTool {
             .rows
             .unwrap_or(DEFAULT_SAMPLE_ROWS)
             .clamp(1, MAX_SAMPLE_ROWS);
-        let (_absolute, table) = match load(&call, &args.path, "data_inspect") {
-            Ok(loaded) => loaded,
-            Err(result) => return result,
-        };
+        let (_absolute, table) =
+            match load(&call, &args.path, "data_inspect", args.table.as_deref()) {
+                Ok(loaded) => loaded,
+                Err(result) => return result,
+            };
         let (body, shown) = render(&args.path, &table, rows);
         Result::ok(body)
             .with_meta("format", json!(table.format))
@@ -140,11 +150,13 @@ impl Tool for DataInspectTool {
 }
 
 /// Read and parse one data file for a tool: workspace-resolved path, size and
-/// UTF-8 guards, then the shared CSV/TSV/JSON/Markdown parser.
+/// UTF-8 guards, then the shared CSV/TSV/JSON/JSONL/Markdown parser or the
+/// read-only SQLite loader.
 pub(crate) fn load(
     call: &Call,
     raw_path: &str,
     tool: &str,
+    table: Option<&str>,
 ) -> std::result::Result<(PathBuf, Table), Result> {
     if raw_path.trim().is_empty() {
         return Err(Result::error(
@@ -195,6 +207,12 @@ pub(crate) fn load(
             ));
         }
     };
+    if bytes.starts_with(SQLITE_MAGIC) {
+        return match load_sqlite(&absolute, raw_path, tool, table) {
+            Ok(table) => Ok((absolute, table)),
+            Err(result) => Err(result),
+        };
+    }
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => {
@@ -213,6 +231,162 @@ pub(crate) fn load(
     }
 }
 
+fn load_sqlite(
+    absolute: &Path,
+    raw_path: &str,
+    tool: &str,
+    wanted: Option<&str>,
+) -> std::result::Result<Table, Result> {
+    let failure = |kind: &str, detail: String| Result::error(kind, format!("{tool}: {detail}"));
+    let connection = rusqlite::Connection::open_with_flags(
+        absolute,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| {
+        failure(
+            CODE_DATA_MALFORMED,
+            format!("cannot open SQLite database {raw_path:?}: {error}"),
+        )
+    })?;
+    // Defence in depth: the connection is already read-only.
+    let _ = connection.pragma_update(None, "query_only", "ON");
+
+    let table_names: Vec<String> = {
+        let mut statement = connection
+            .prepare(
+                "SELECT name FROM sqlite_master \
+                 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+                 ORDER BY name",
+            )
+            .map_err(|error| {
+                failure(
+                    CODE_DATA_MALFORMED,
+                    format!("{raw_path:?} is not a readable SQLite database: {error}"),
+                )
+            })?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| {
+                failure(CODE_DATA_MALFORMED, format!("cannot list tables: {error}"))
+            })?;
+        let mut names = Vec::new();
+        for name in rows {
+            names.push(name.map_err(|error| {
+                failure(CODE_DATA_MALFORMED, format!("cannot list tables: {error}"))
+            })?);
+        }
+        names
+    };
+    if table_names.is_empty() {
+        return Err(failure(
+            CODE_DATA_UNSUPPORTED,
+            format!("{raw_path:?} has no user tables or views"),
+        ));
+    }
+    let chosen = match wanted.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => {
+            if !table_names.iter().any(|known| known == name) {
+                return Err(failure(
+                    CODE_DATA_UNSUPPORTED,
+                    format!(
+                        "SQLite table/view {name:?} not found in {raw_path:?}; available: {}",
+                        table_names.join(", ")
+                    ),
+                ));
+            }
+            name.to_string()
+        }
+        None => table_names[0].clone(),
+    };
+    let quoted = format!("\"{}\"", chosen.replace('"', "\"\""));
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT * FROM {quoted} LIMIT {}",
+            MAX_SQLITE_ROWS + 1
+        ))
+        .map_err(|error| {
+            failure(
+                CODE_DATA_MALFORMED,
+                format!("cannot read SQLite table {chosen:?}: {error}"),
+            )
+        })?;
+    let column_names: Vec<String> = statement.column_names().map(str::to_string).collect();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut truncated = false;
+    let mut cursor = statement.query([]).map_err(|error| {
+        failure(
+            CODE_DATA_MALFORMED,
+            format!("cannot query SQLite table {chosen:?}: {error}"),
+        )
+    })?;
+    while let Some(row) = cursor.next().map_err(|error| {
+        failure(
+            CODE_DATA_MALFORMED,
+            format!("cannot read SQLite table {chosen:?}: {error}"),
+        )
+    })? {
+        if rows.len() >= MAX_SQLITE_ROWS {
+            truncated = true;
+            break;
+        }
+        let mut cells = Vec::with_capacity(column_names.len());
+        for index in 0..column_names.len() {
+            let value = row.get_ref(index).map_err(|error| {
+                failure(
+                    CODE_DATA_MALFORMED,
+                    format!("cannot decode SQLite cell: {error}"),
+                )
+            })?;
+            cells.push(sqlite_cell(value));
+        }
+        rows.push(cells);
+    }
+    drop(cursor);
+    drop(statement);
+    drop(connection);
+
+    let columns = describe_columns(&column_names, &rows);
+    let mut notes = vec![format!(
+        "SQLite table {chosen:?}; available: {}",
+        table_names.join(", ")
+    )];
+    if truncated {
+        notes.push(format!(
+            "only the first {MAX_SQLITE_ROWS} rows were read; aggregate results cover that prefix"
+        ));
+    }
+    Ok(Table {
+        format: "sqlite",
+        rows: rows.len(),
+        columns,
+        sample: rows,
+        notes,
+    })
+}
+
+fn sqlite_cell(value: rusqlite::types::ValueRef<'_>) -> String {
+    use rusqlite::types::ValueRef;
+    match value {
+        ValueRef::Null => String::new(),
+        ValueRef::Integer(number) => number.to_string(),
+        ValueRef::Real(number) => {
+            if number == 0.0 {
+                "0".into()
+            } else if number.fract() == 0.0 && number.abs() < 1e15 {
+                format!("{}", number as i64)
+            } else {
+                number.to_string()
+            }
+        }
+        ValueRef::Text(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        ValueRef::Blob(bytes) if bytes.len() <= 32 => {
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("x'{hex}'")
+        }
+        ValueRef::Blob(bytes) => format!("<blob {} bytes>", bytes.len()),
+    }
+}
+
 pub(crate) struct Table {
     pub(crate) format: &'static str,
     pub(crate) rows: usize,
@@ -228,6 +402,9 @@ fn inspect(path: &Path, text: &str) -> std::result::Result<Table, String> {
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    if extension == "jsonl" || extension == "ndjson" {
+        return inspect_jsonl(trimmed);
+    }
     if trimmed.starts_with('{') || trimmed.starts_with('[') || extension == "json" {
         return inspect_json(trimmed);
     }
@@ -244,56 +421,7 @@ fn inspect_json(text: &str) -> std::result::Result<Table, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("data_inspect: bad JSON: {error}"))?;
     match value {
-        Value::Array(items) => {
-            if items.iter().all(Value::is_object) {
-                let objects: Vec<&serde_json::Map<String, Value>> =
-                    items.iter().filter_map(|item| item.as_object()).collect();
-                let mut names: Vec<String> = Vec::new();
-                for object in &objects {
-                    for key in object.keys() {
-                        if !names.iter().any(|known| known == key) {
-                            names.push(key.clone());
-                        }
-                    }
-                }
-                let sample: Vec<Vec<String>> = objects
-                    .iter()
-                    .map(|object| {
-                        names
-                            .iter()
-                            .map(|name| scalar_text(object.get(name).unwrap_or(&Value::Null)))
-                            .collect()
-                    })
-                    .collect();
-                let columns = describe_columns(&names, &sample);
-                return Ok(Table {
-                    format: "json-array",
-                    rows: objects.len(),
-                    columns,
-                    sample,
-                    notes: Vec::new(),
-                });
-            }
-            let cells: Vec<Vec<String>> = items
-                .iter()
-                .map(|item| match item {
-                    Value::Array(row) => row.iter().map(scalar_text).collect(),
-                    other => vec![scalar_text(other)],
-                })
-                .collect();
-            let width = cells.iter().map(Vec::len).max().unwrap_or(0);
-            let names: Vec<String> = (0..width)
-                .map(|index| format!("col{}", index + 1))
-                .collect();
-            let columns = describe_columns(&names, &cells);
-            Ok(Table {
-                format: "json-array",
-                rows: cells.len(),
-                columns,
-                sample: cells,
-                notes: vec!["array items were not objects; columns are positional".into()],
-            })
-        }
+        Value::Array(items) => Ok(table_from_array(items, "json-array")),
         Value::Object(object) => {
             let names: Vec<String> = object.keys().cloned().collect();
             let sample = vec![names
@@ -323,6 +451,80 @@ fn inspect_json(text: &str) -> std::result::Result<Table, String> {
             sample: vec![vec![scalar_text(&other)]],
             notes: vec!["the document is a single scalar".into()],
         }),
+    }
+}
+
+fn inspect_jsonl(text: &str) -> std::result::Result<Table, String> {
+    let mut items = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let value: Value = serde_json::from_str(line).map_err(|error| {
+            format!(
+                "data_inspect: JSONL line {}: invalid JSON: {error}",
+                index + 1
+            )
+        })?;
+        items.push(value);
+    }
+    if items.is_empty() {
+        return Err("data_inspect: a JSONL file needs at least one JSON value".into());
+    }
+    let mut table = table_from_array(items, "jsonl");
+    table.notes.push("one JSON value per line".into());
+    Ok(table)
+}
+
+fn table_from_array(items: Vec<Value>, format: &'static str) -> Table {
+    if items.iter().all(Value::is_object) {
+        let objects: Vec<&serde_json::Map<String, Value>> =
+            items.iter().filter_map(|item| item.as_object()).collect();
+        let mut names: Vec<String> = Vec::new();
+        for object in &objects {
+            for key in object.keys() {
+                if !names.iter().any(|known| known == key) {
+                    names.push(key.clone());
+                }
+            }
+        }
+        let sample: Vec<Vec<String>> = objects
+            .iter()
+            .map(|object| {
+                names
+                    .iter()
+                    .map(|name| scalar_text(object.get(name).unwrap_or(&Value::Null)))
+                    .collect()
+            })
+            .collect();
+        let columns = describe_columns(&names, &sample);
+        return Table {
+            format,
+            rows: objects.len(),
+            columns,
+            sample,
+            notes: Vec::new(),
+        };
+    }
+    let cells: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| match item {
+            Value::Array(row) => row.iter().map(scalar_text).collect(),
+            other => vec![scalar_text(other)],
+        })
+        .collect();
+    let width = cells.iter().map(Vec::len).max().unwrap_or(0);
+    let names: Vec<String> = (0..width)
+        .map(|index| format!("col{}", index + 1))
+        .collect();
+    let columns = describe_columns(&names, &cells);
+    Table {
+        format,
+        rows: cells.len(),
+        columns,
+        sample: cells,
+        notes: vec!["array items were not objects; columns are positional".into()],
     }
 }
 
@@ -649,6 +851,95 @@ mod tests {
         let result = DataInspectTool.call(call(&dir, json!({"path":"empty.csv"})));
         assert!(result.is_error);
         assert_eq!(result.code, CODE_DATA_MALFORMED);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn describes_jsonl_objects_with_heterogeneous_keys_and_rejects_bad_lines() {
+        let dir = scratch("jsonl");
+        fs::write(
+            dir.join("events.jsonl"),
+            concat!(
+                "{\"id\":1,\"name\":\"Ada\"}\n",
+                "{\"id\":2,\"city\":\"Lyon\"}\n",
+                "\n",
+                "{\"id\":3,\"name\":\"Cy\",\"city\":\"Oslo\"}\n"
+            ),
+        )
+        .expect("write");
+        let result = DataInspectTool.call(call(&dir, json!({"path":"events.jsonl"})));
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.meta["format"], "jsonl");
+        assert_eq!(result.meta["rows"], 3);
+        assert!(result.output.contains("format: jsonl"), "{}", result.output);
+        assert!(
+            result.output.contains("name: text; 1 null(s)"),
+            "{}",
+            result.output
+        );
+        assert!(
+            result.output.contains("city: text; 1 null(s)"),
+            "{}",
+            result.output
+        );
+        assert!(result.output.contains("one JSON value per line"));
+
+        fs::write(dir.join("bad.jsonl"), "{\"id\":1}\nnot json\n").expect("write");
+        let bad = DataInspectTool.call(call(&dir, json!({"path":"bad.jsonl"})));
+        assert!(bad.is_error);
+        assert_eq!(bad.code, CODE_DATA_MALFORMED);
+        assert!(bad.output.contains("JSONL line 2"), "{}", bad.output);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn describes_sqlite_tables_read_only_and_selects_by_name() {
+        let dir = scratch("sqlite");
+        let path = dir.join("shop.sqlite");
+        let connection = rusqlite::Connection::open(&path).expect("create sqlite");
+        connection
+            .execute_batch(
+                "CREATE TABLE orders (id INTEGER, region TEXT, total REAL);\
+                 INSERT INTO orders VALUES (1, 'north', 12.5), (2, 'south', 7.0);\
+                 CREATE VIEW paid AS SELECT id, total FROM orders WHERE total > 10;",
+            )
+            .expect("schema");
+        drop(connection);
+        let original = fs::read(&path).expect("read bytes");
+
+        let result = DataInspectTool.call(call(&dir, json!({"path":"shop.sqlite"})));
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.meta["format"], "sqlite");
+        assert_eq!(result.meta["rows"], 2);
+        assert!(
+            result.output.contains("format: sqlite"),
+            "{}",
+            result.output
+        );
+        assert!(result.output.contains("id: integer"), "{}", result.output);
+        assert!(result.output.contains("total: number"), "{}", result.output);
+        assert!(
+            result
+                .output
+                .contains("SQLite table \"orders\"; available: orders, paid"),
+            "{}",
+            result.output
+        );
+
+        let view = DataInspectTool.call(call(
+            &dir,
+            json!({"path":"shop.sqlite","table":"paid","rows":5}),
+        ));
+        assert!(!view.is_error, "{}", view.output);
+        assert_eq!(view.meta["rows"], 1);
+        assert!(view.output.contains("12.5"), "{}", view.output);
+
+        let missing =
+            DataInspectTool.call(call(&dir, json!({"path":"shop.sqlite","table":"nope"})));
+        assert!(missing.is_error);
+        assert_eq!(missing.code, CODE_DATA_UNSUPPORTED);
+        assert!(missing.output.contains("available: orders, paid"));
+        assert_eq!(fs::read(&path).expect("read bytes"), original);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -594,6 +594,7 @@ dependencies = [
  "h-agent-run",
  "regex",
  "rquickjs",
+ "rusqlite",
  "serde",
  "serde_json",
  "zip",
