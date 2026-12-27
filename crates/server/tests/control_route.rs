@@ -133,7 +133,12 @@ impl Admin for FakeAdmin {
         Ok(self.plugin_catalog(true))
     }
 
-    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<MutationReply, Problem> {
+    fn set_plugin_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+        _trust_native_ui: bool,
+    ) -> Result<MutationReply, Problem> {
         match name {
             "weather" => {
                 self.plugin_toggles
@@ -188,6 +193,7 @@ impl Admin for FakeAdmin {
             plugin_dir: format!("C:/plugins/{}", request.path.trim()),
             dry_run: request.dry_run,
             partial: false,
+            native_ui: false,
             skills: vec!["demo-skill".into()],
             experts: Vec::new(),
             mcp_servers: Vec::new(),
@@ -197,7 +203,11 @@ impl Admin for FakeAdmin {
         })
     }
 
-    fn update_plugin(&self, name: &str) -> Result<PluginUpdateReply, Problem> {
+    fn update_plugin(
+        &self,
+        name: &str,
+        _trust_native_ui: bool,
+    ) -> Result<PluginUpdateReply, Problem> {
         match name {
             "weather" => {
                 self.plugin_updates
@@ -209,6 +219,7 @@ impl Admin for FakeAdmin {
                     version: "1.2.0".into(),
                     description: "forecast".into(),
                     partial: false,
+                    native_ui: false,
                     warnings: Vec::new(),
                     compatibility: None,
                 })

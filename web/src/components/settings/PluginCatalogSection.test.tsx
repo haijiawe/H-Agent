@@ -115,3 +115,76 @@ describe('PluginCatalogSection 停用清理', () => {
     view.unmount();
   });
 });
+
+const nativeUiPlugin: PluginInfo = {
+  id: 'native-plugin',
+  name: '原生界面插件',
+  source: 'process',
+  status: 'ready',
+  enabled: false,
+  description: '原生 UI 示例',
+  version: '2.0.0',
+  client: { entry: 'index.js', revision: 'rev-native' },
+};
+
+describe('PluginCatalogSection 原生 UI 高信任确认', () => {
+  beforeEach(() => {
+    mocks.pluginCatalog.mockReset();
+    mocks.setPluginEnabled.mockReset();
+    mocks.reloadPluginCatalog.mockReset();
+    mocks.callPluginTool.mockReset();
+  });
+
+  it('shows the native UI trust badge and requires explicit confirmation before enabling', async () => {
+    mocks.pluginCatalog
+      .mockResolvedValueOnce({ plugins: [nativeUiPlugin] })
+      .mockResolvedValue({ plugins: [{ ...nativeUiPlugin, enabled: true }] });
+    mocks.setPluginEnabled.mockResolvedValue(undefined);
+
+    const view = mount(<PluginCatalogSection />);
+    const row = () => view.container.querySelector<HTMLElement>('[data-testid="settings-plugin-card"][data-plugin="native-plugin"]');
+    await settle(() => row() !== null);
+    expect(view.container.querySelector('[data-testid="settings-plugin-native-ui-native-plugin"]')).not.toBeNull();
+
+    const toggle = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-toggle-native-plugin"]');
+    if (toggle === null) throw new Error('missing plugin toggle');
+    interact(() => toggle.click());
+    const dialog = () => view.container.querySelector<HTMLElement>('[data-testid="settings-plugin-native-confirm"]');
+    expect(dialog()?.getAttribute('role')).toBe('alertdialog');
+    expect(dialog()?.textContent).toContain('不受 iframe 沙箱隔离');
+    expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
+
+    const cancel = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-native-confirm-cancel"]');
+    if (cancel === null) throw new Error('missing cancel button');
+    interact(() => cancel.click());
+    expect(dialog()).toBeNull();
+    expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
+
+    interact(() => toggle.click());
+    const confirm = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-native-confirm-confirm"]');
+    if (confirm === null) throw new Error('missing confirm button');
+    interact(() => confirm.click());
+    await settle(() =>
+      view.container.querySelector('[data-testid="settings-plugin-toggle-native-plugin"]')?.getAttribute('aria-checked') === 'true',
+    );
+    expect(mocks.setPluginEnabled).toHaveBeenCalledWith('native-plugin', true, true);
+    expect(view.container.querySelector('[data-testid="settings-plugin-native-confirm"]')).toBeNull();
+    view.unmount();
+  });
+
+  it('keeps the dialog closed when a native UI failure is reported by the server', async () => {
+    mocks.pluginCatalog.mockResolvedValue({ plugins: [nativeUiPlugin] });
+    mocks.setPluginEnabled.mockRejectedValue(new Error('trustNativeUi required'));
+    const view = mount(<PluginCatalogSection />);
+    const toggle = () => view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-toggle-native-plugin"]');
+    await settle(() => toggle() !== null);
+    interact(() => toggle()?.click());
+    const confirm = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-native-confirm-confirm"]');
+    if (confirm === null) throw new Error('missing confirm button');
+    interact(() => confirm.click());
+    await settle(() => view.container.textContent?.includes('trustNativeUi required') === true);
+    expect(view.container.querySelector('[data-testid="settings-plugin-error"]')?.textContent).toContain('trustNativeUi required');
+    expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+    view.unmount();
+  });
+});

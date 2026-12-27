@@ -1030,6 +1030,43 @@
   box-shadow: var(--shadow-dialog);
 }
 
+.settings-plugin-native-badge {
+  color: var(--warn, var(--accent));
+  font-weight: 600;
+}
+
+.settings-plugin-native-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, 100%);
+  padding: 22px 24px;
+  border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent);
+  border-radius: var(--ui-radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-dialog);
+}
+
+.settings-plugin-native-confirm h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.settings-plugin-native-confirm p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.settings-plugin-native-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .settings-plugin-panel-head {
   display: flex;
   flex: 0 0 auto;

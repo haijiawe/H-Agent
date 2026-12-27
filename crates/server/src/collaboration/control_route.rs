@@ -122,7 +122,9 @@ pub struct PluginCallRequest {
 
 /// `POST /api/plugins/import`: the same importer as `h-agent plugin import`.
 /// `dryRun: true` inspects a package without writing anything; `force: true`
-/// replaces a directory an earlier import created.
+/// replaces a directory an earlier import created. `trustNativeUi: true` is
+/// the explicit high-trust confirmation required to install a package whose
+/// native UI module runs inside the host page realm.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginImportRequest {
@@ -133,6 +135,18 @@ pub struct PluginImportRequest {
     pub force: bool,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default)]
+    pub trust_native_ui: bool,
+}
+
+/// Optional body for `POST /api/plugins/{name}/enable` and
+/// `POST /api/plugins/{name}/update`. It carries only the explicit high-trust
+/// confirmation for packages that contribute a native host-page UI module.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTrustRequest {
+    #[serde(default)]
+    pub trust_native_ui: bool,
 }
 
 /// Explainable compatibility verdict attached to plugin import/update replies.
@@ -159,6 +173,9 @@ pub struct PluginImportReply {
     pub plugin_dir: String,
     pub dry_run: bool,
     pub partial: bool,
+    /// True when the package contributes a native same-origin UI module.
+    #[serde(default)]
+    pub native_ui: bool,
     #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
@@ -181,6 +198,9 @@ pub struct PluginUpdateReply {
     pub version: String,
     pub description: String,
     pub partial: bool,
+    /// True when the installed package contributes a native same-origin UI module.
+    #[serde(default)]
+    pub native_ui: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -878,8 +898,14 @@ pub trait Admin: Send + Sync {
 
     /// Toggle a process or market plugin in `config.json` `plugins.enabled`.
     /// Built-in preset modules are composed by a mode; UI-only plugins are
-    /// always served and have no process to stop.
-    fn set_plugin_enabled(&self, _name: &str, _enabled: bool) -> Result<MutationReply, Problem> {
+    /// always served and have no process to stop. Enabling a plugin that
+    /// contributes a native host-page UI module requires `trust_native_ui`.
+    fn set_plugin_enabled(
+        &self,
+        _name: &str,
+        _enabled: bool,
+        _trust_native_ui: bool,
+    ) -> Result<MutationReply, Problem> {
         Err(Problem::Io(
             "plugin toggling is not available in this process".to_string(),
         ))
@@ -911,8 +937,13 @@ pub trait Admin: Send + Sync {
 
     /// Re-import an imported plugin package from the local source directory
     /// recorded in its `.h-agent-import.json`. Packages not installed by the
-    /// importer are refused (`422`).
-    fn update_plugin(&self, _name: &str) -> Result<PluginUpdateReply, Problem> {
+    /// importer are refused (`422`). Updating a package that contributes a
+    /// native host-page UI module requires `trust_native_ui`.
+    fn update_plugin(
+        &self,
+        _name: &str,
+        _trust_native_ui: bool,
+    ) -> Result<PluginUpdateReply, Problem> {
         Err(Problem::Io(
             "plugin updating is not available in this process".to_string(),
         ))

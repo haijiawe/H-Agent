@@ -1,14 +1,17 @@
 name: release
 
-# Run on version tags, or manually from the Actions tab (a dry run: it builds,
-# checks and uploads artifacts but does NOT publish a release).
+# Run on version tags, or manually from the Actions tab (always a dry run: the
+# manual dispatch build, checks and uploads artifacts but NEVER publishes,
+# even when dispatched from a tag ref).
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
+# Read-only by default. Only the `release` job may write (to create the GitHub
+# release); build jobs and third-party action steps never receive write scope.
 permissions:
-  contents: write # required by `gh release create`
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -262,6 +265,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Only this job needs write scope (`gh release create`). It is never
+    # granted to the build matrix or to a manual dry run's publish step.
+    permissions:
+      contents: write
     defaults:
       run:
         shell: bash
@@ -302,7 +309,10 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub release
-        if: github.ref_type == 'tag'
+        # Publishing requires the push event itself to be a tag push. A manual
+        # workflow_dispatch run is always a dry run, including when it is
+        # dispatched against a tag ref.
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
         env:
           # Only the built-in token; no PAT, no extra secrets.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

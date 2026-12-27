@@ -953,7 +953,12 @@ impl Admin for Control {
         Ok(catalog)
     }
 
-    fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<MutationReply, Problem> {
+    fn set_plugin_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+        trust_native_ui: bool,
+    ) -> Result<MutationReply, Problem> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Problem::Invalid("a plugin name is required".to_string()));
@@ -981,6 +986,11 @@ impl Admin for Control {
                     "plugin {name:?} from source {other:?} cannot be toggled"
                 )));
             }
+        }
+        if enabled && plugin.client.is_some() && !trust_native_ui {
+            return Err(Problem::Invalid(
+                crate::pluginimport::native_ui_trust_error(name),
+            ));
         }
         let config_path = self.config_file().map_err(Problem::Io)?;
         let target = name.to_string();
@@ -1141,6 +1151,7 @@ impl Admin for Control {
             name_override: request.name.trim().to_string(),
             force: request.force,
             dry_run: request.dry_run,
+            trust_native_ui: request.trust_native_ui,
         };
         let report =
             crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
@@ -1161,6 +1172,7 @@ impl Admin for Control {
             plugin_dir: report.plugin_dir,
             dry_run: report.dry_run,
             partial: report.partial,
+            native_ui: report.native_ui,
             skills: report.skills,
             experts: report.experts,
             mcp_servers: report.mcp_servers,
@@ -1169,7 +1181,11 @@ impl Admin for Control {
         })
     }
 
-    fn update_plugin(&self, name: &str) -> Result<PluginUpdateReply, Problem> {
+    fn update_plugin(
+        &self,
+        name: &str,
+        trust_native_ui: bool,
+    ) -> Result<PluginUpdateReply, Problem> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Problem::Invalid("a plugin name is required".to_string()));
@@ -1207,6 +1223,7 @@ impl Admin for Control {
             name_override: name.to_string(),
             force: true,
             dry_run: false,
+            trust_native_ui,
         };
         let report =
             crate::pluginimport::import_plugin(&options).map_err(map_plugin_import_error)?;
@@ -1221,6 +1238,7 @@ impl Admin for Control {
             version: report.version,
             description: report.description,
             partial: report.partial,
+            native_ui: report.native_ui,
             warnings: report.warnings,
         })
     }
@@ -1904,7 +1922,9 @@ mod tests {
         assert!(!panel.enabled);
 
         let before = crate::capabilities_epoch::current();
-        let reply = control.set_plugin_enabled("panel", true).expect("enable");
+        let reply = control
+            .set_plugin_enabled("panel", true, false)
+            .expect("enable");
         assert!(reply.enabled);
         assert_eq!(reply.name, "panel");
         assert!(crate::capabilities_epoch::current() > before);
@@ -1925,7 +1945,7 @@ mod tests {
 
         // Enabling an already enabled plugin is idempotent.
         control
-            .set_plugin_enabled("panel", true)
+            .set_plugin_enabled("panel", true, false)
             .expect("enable again");
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
@@ -1934,7 +1954,9 @@ mod tests {
             serde_json::json!(["other", "panel"])
         );
 
-        let reply = control.set_plugin_enabled("panel", false).expect("disable");
+        let reply = control
+            .set_plugin_enabled("panel", false, false)
+            .expect("disable");
         assert!(!reply.enabled);
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
@@ -1947,13 +1969,80 @@ mod tests {
         );
 
         assert!(matches!(
-            control.set_plugin_enabled("files", false),
+            control.set_plugin_enabled("files", false, false),
             Err(Problem::Invalid(_))
         ));
         assert!(matches!(
-            control.set_plugin_enabled("ghost", true),
+            control.set_plugin_enabled("ghost", true, false),
             Err(NOT_FOUND)
         ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enabling_native_ui_requires_explicit_high_trust_confirmation() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-control-native-ui-{}-{}",
+            std::process::id(),
+            h_agent_core::new_id().unwrap_or_else(|_| "test".into())
+        ));
+        let plugin_root = root.join("plugins");
+        let plugin_dir = plugin_root.join("nativeui");
+        fs::create_dir_all(plugin_dir.join("client")).expect("plugin dirs");
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{
+              "name": "nativeui",
+              "version": "1.0.0",
+              "description": "native UI plugin",
+              "runtime": "node",
+              "entry": "index.js",
+              "contributes": {"client": {"entry": "index.js"}}
+            }"#,
+        )
+        .expect("manifest");
+        fs::write(plugin_dir.join("index.js"), "// stub\n").expect("entry");
+        fs::write(plugin_dir.join("client/index.js"), "export default {};\n").expect("client");
+        let config_path = root.join("config.json");
+        fs::write(&config_path, r#"{"plugins":{"enabled":[]}}"#).expect("config");
+
+        let control = Control {
+            data_dir: root.clone(),
+            program: PathBuf::from("h-agent"),
+            model: String::new(),
+            workspace: PathBuf::new(),
+            packs: None,
+            plugin_root: plugin_root.clone(),
+            config_path: Some(config_path.clone()),
+            plugin_hosts: Mutex::new(HashMap::new()),
+            plugin_isolation: false,
+            teams: Mutex::new(HashMap::new()),
+            prompts: Mutex::new(Vec::new()),
+        };
+
+        let refused = control
+            .set_plugin_enabled("nativeui", true, false)
+            .expect_err("native UI requires explicit confirmation");
+        assert!(
+            matches!(&refused, Problem::Invalid(message) if message.contains("trustNativeUi")),
+            "{refused:?}"
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(saved["plugins"]["enabled"], serde_json::json!([]));
+
+        let reply = control
+            .set_plugin_enabled("nativeui", true, true)
+            .expect("trusted enable");
+        assert!(reply.enabled);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&config_path).expect("read config")).expect("json");
+        assert_eq!(saved["plugins"]["enabled"], serde_json::json!(["nativeui"]));
+
+        // Disabling is always allowed without the trust flag.
+        control
+            .set_plugin_enabled("nativeui", false, false)
+            .expect("disable");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2087,6 +2176,7 @@ mod tests {
             name: String::new(),
             force,
             dry_run,
+            trust_native_ui: false,
         };
 
         // Dry run reports the identity, writes nothing and leaves the epoch alone.
@@ -2138,7 +2228,7 @@ mod tests {
 
         // Updating re-imports from the recorded source and picks up the new version.
         fs::write(source.join("plugin.json"), manifest("2.0.0")).expect("manifest v2");
-        let updated = control.update_plugin("demo").expect("update");
+        let updated = control.update_plugin("demo", false).expect("update");
         assert_eq!(updated.name, "demo");
         assert_eq!(updated.version, "2.0.0");
         let listed = control.plugins().expect("catalog");
@@ -2160,14 +2250,17 @@ mod tests {
         .expect("handmade manifest");
         fs::write(handmade.join("index.js"), "// handmade\n").expect("handmade entry");
         assert!(matches!(
-            control.update_plugin("handmade"),
+            control.update_plugin("handmade", false),
             Err(Problem::Invalid(_))
         ));
         assert!(matches!(
-            control.update_plugin("files"),
+            control.update_plugin("files", false),
             Err(Problem::Invalid(_))
         ));
-        assert!(matches!(control.update_plugin("ghost"), Err(NOT_FOUND)));
+        assert!(matches!(
+            control.update_plugin("ghost", false),
+            Err(NOT_FOUND)
+        ));
         assert!(matches!(
             control.import_plugin(&PluginImportRequest {
                 path: "  ".into(),

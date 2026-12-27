@@ -79,6 +79,9 @@ flags:
   --as <name>          install an imported plugin under this H-Agent name
   --dry-run            let `import` report what it would do without writing
   --force              let `new`/`import` replace a directory that already exists
+  --trust-native-ui    confirm that an imported plugin's native UI module may
+                       run inside the host page (high trust: it is not sandboxed
+                       by an iframe); required for real imports of such plugins
   --unsandboxed        load the plugin without the OS sandbox (environment
                        isolation only; start/call/dev/providers/auth are
                        sandboxed according to manifest permissions by default
@@ -127,6 +130,7 @@ struct Options {
     rename: String,
     force: bool,
     dry_run: bool,
+    trust_native_ui: bool,
     ui: bool,
     once: bool,
     unsandboxed: bool,
@@ -186,6 +190,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "as" => opt.rename = parser.value(&flag)?,
             "force" if flag.inline.is_none() => opt.force = true,
             "dry-run" if flag.inline.is_none() => opt.dry_run = true,
+            "trust-native-ui" if flag.inline.is_none() => opt.trust_native_ui = true,
             "ui" if flag.inline.is_none() => opt.ui = true,
             "once" if flag.inline.is_none() => opt.once = true,
             "sandboxed" if flag.inline.is_none() => {}
@@ -351,6 +356,7 @@ fn import_plugin(
         name_override: opt.rename.clone(),
         force: opt.force,
         dry_run: opt.dry_run,
+        trust_native_ui: opt.trust_native_ui,
     };
     let report = match crate::pluginimport::import_plugin(&options) {
         Ok(report) => report,
@@ -369,6 +375,20 @@ fn import_plugin(
         "{verb} {} plugin {:?} {} into {}",
         report.source, report.name, report.version, report.plugin_dir
     );
+    if report.native_ui {
+        let action = if report.dry_run {
+            "contains"
+        } else {
+            "installed with"
+        };
+        let _ = writeln!(
+            stderr,
+            "h-agent plugin import: warning: this plugin {action} a native UI module \
+             (contributes.client) that runs inside the host page realm with built-in UI \
+             privileges, not in an iframe sandbox; enable it only after the explicit \
+             high-trust confirmation"
+        );
+    }
     if !report.skills.is_empty() {
         let _ = writeln!(stdout, "  skills: {}", report.skills.join(", "));
     }

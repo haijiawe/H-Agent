@@ -174,3 +174,71 @@ test('test modules may unwrap without failing production rules', (t) => {
   const result = run(root);
   assert.equal(result.status, 0);
 });
+
+const RELEASE_WORKFLOW = [
+  'name: release',
+  'on:',
+  '  push:',
+  '    tags: ["v*"]',
+  '  workflow_dispatch:',
+  'permissions:',
+  '  contents: read',
+  'jobs:',
+  '  build:',
+  '    runs-on: ubuntu-latest',
+  '  release:',
+  '    needs: build',
+  '    runs-on: ubuntu-latest',
+  '    permissions:',
+  '      contents: write',
+  '    steps:',
+  '      - name: Publish GitHub release',
+  "        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}",
+  '        run: echo publish',
+  '',
+].join('\n');
+
+function releaseFixture(t, contents) {
+  return fixture(t, { '.github/workflows/release.yml': contents });
+}
+
+test('release workflow rejects manual tag dispatch and limits write permission', (t) => {
+  const result = run(releaseFixture(t, RELEASE_WORKFLOW));
+  assert.equal(result.status, 0, result.stdout);
+});
+
+test('release workflow fails when publish condition accepts workflow_dispatch on a tag', (t) => {
+  const result = run(
+    releaseFixture(
+      t,
+      RELEASE_WORKFLOW.replace(
+        "if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}",
+        "if: github.ref_type == 'tag'",
+      ),
+    ),
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /publish condition allows workflow_dispatch\/tag/);
+});
+
+test('release workflow fails when top-level token has write scope', (t) => {
+  const result = run(
+    releaseFixture(
+      t,
+      RELEASE_WORKFLOW.replace('  contents: read\njobs:', '  contents: write\njobs:'),
+    ),
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /top-level permissions must be contents: read/);
+});
+
+test('release workflow fails when only the build job is read-only but release is not write', (t) => {
+  const result = run(
+    releaseFixture(
+      t,
+      RELEASE_WORKFLOW.replace('    permissions:\n      contents: write\n', ''),
+    ),
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /release job must declare permissions: contents: write/);
+});

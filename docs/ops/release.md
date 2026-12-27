@@ -12,7 +12,7 @@
 | `h-agent-linux-amd64` | `ubuntu-latest`（`x86_64-unknown-linux-gnu`） | 是 | 是，按字节标记校验过 |
 | `h-agent-darwin-arm64` | `macos-latest`（`aarch64-apple-darwin`） | 是 | 是，按字节标记校验过 |
 
-`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 与 `NOTICE` 也会随同一份 release 发布，以满足 PolyForm Noncommercial License 1.0.0 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布）。
+`SHA256SUMS` 文件由这三个磁盘上的产物生成，在 CI 里校验；`LICENSE` 与 `NOTICE` 也会随同一份 release 发布，以满足 PolyForm Noncommercial License 1.0.0 的条款随附要求。打标签时用 `gh release create --verify-tag` 创建 release；`workflow_dispatch` 运行只构建、校验并上传产物（它从不发布，即使从 tag 引用手动触发也不发布）。工作流顶层 `permissions` 为只读 `contents: read`，只有 `release` 作业单独声明 `contents: write`。
 
 ## 2. 主张与不主张
 
@@ -23,7 +23,7 @@
 - `SHA256SUMS` 与上传的文件一致；在发布任何东西之前，校验那一步会用 `sha256sum --check` 再验一遍。
 - release 里带着 `LICENSE` 全文与 `NOTICE`，下载者能读到非商业许可条款、版权与商业授权联系方式。
 - `h-agent-windows-amd64.exe` 在 `Verify binary (Windows)` 通过后，由 `Sign binary (Windows)` 用作者自签名证书（`CN=HAIJIAWE`）做 SHA-256 代码签名（带 RFC 3161 时间戳）；CI 断言签名者证书主体为 `CN=HAIJIAWE*`，并确认签名后的二进制仍能跑出预期 `--version`。仓库 secret 缺失时该步骤硬失败，不会静默发布未签名的 Windows 二进制。
-- 发布只用内置的 `GITHUB_TOKEN`，并以 `v*` 标签为门槛。
+- 发布只用内置的 `GITHUB_TOKEN`，只有 `push` 事件且 `ref_type == 'tag'` 时才可发布，并保留版本匹配校验；写权限仅授予 `release` 作业，构建作业只有只读权限。`scripts/checks/check-quality.cjs` 会对该发布条件跑离线事件真值表（push/tag、手动 tag、push 分支、手动分支），手动 tag 若会发布则门禁失败。
 
 **不主张**（别从产物里读出比这更多的东西）：
 

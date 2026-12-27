@@ -8,6 +8,9 @@ pub(super) fn import_plugin_from(
     recorded_source: &Path,
 ) -> Result<ImportReport, String> {
     let mut plan = plan_import(source, options)?;
+    if plan.native_ui && !options.dry_run && !options.trust_native_ui {
+        return Err(native_ui_trust_error(&plan.name));
+    }
     let target = options.plugin_root.join(&plan.name);
     let existing = read_record(&target);
     let old_mcp = existing
@@ -75,6 +78,7 @@ pub(super) fn import_plugin_from(
         plugin_dir: target.to_string_lossy().into_owned(),
         dry_run: options.dry_run,
         partial: plan.partial,
+        native_ui: plan.native_ui,
         skills: report_skills.clone(),
         experts: report_experts.clone(),
         mcp_servers: report_mcp.clone(),
@@ -647,6 +651,18 @@ pub(super) fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result
         }
     }
     Ok(())
+}
+
+/// Refusal text shared by imports and enable/update paths for a package that
+/// ships a native same-origin UI module.
+pub fn native_ui_trust_error(name: &str) -> String {
+    format!(
+        "plugin {name:?} contributes a native UI module that runs inside the host page \
+         with the same access as built-in UI (it is not confined by an iframe sandbox). \
+         Refusing to install or enable it without explicit high-trust confirmation: \
+         re-run with --trust-native-ui (CLI) or trustNativeUi: true (API/UI) only if you \
+         trust this package's code"
+    )
 }
 
 pub(super) fn generated_permissions(plan: &Plan) -> Vec<&'static str> {

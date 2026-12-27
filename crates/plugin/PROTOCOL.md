@@ -45,7 +45,7 @@ Node 父进程到 Node 子进程，见 `docs/decisions/09-platform-tier.md` §2.
 | `entry` | node/python/exec 必需 | 相对插件目录的路径，且不得离开该目录；`command` runtime 不需要 |
 | `command` | `command` runtime 必需 | 非空字符串数组，每项不含控制字符；直接作为子进程 argv，不经过 shell |
 | `contributes.ui` | 否 | 一个界面贡献：`{ "entry": "index.html", "title": "面板标题" }`；`entry` 相对 `<插件目录>/ui/`，不得逃逸。兼容顶层 `ui` 写法（旧 `ui-plugins/` 布局） |
-| `contributes.client` | 否 | 原生客户端模块贡献：`{ "entry": "client.js", "css": "client.css" }`；`entry`/`css` 相对 `<插件目录>/client/`，必须是存在的安全相对路径。宿主通过 `GET /api/periphery/client` 列表与 `GET /api/periphery/client/<name>/<asset>` 同源分发，不套 iframe 沙箱 CSP。`GET /api/periphery/client/*` 与静态 `ui` 资源一样无需 Bearer 令牌（浏览器 `import()` 无法附带认证头；资源是已安装插件代码，不含用户数据），插件的工具调用与 HTTP 路由仍需正常鉴权 |
+| `contributes.client` | 否 | 原生客户端模块贡献：`{ "entry": "client.js", "css": "client.css" }`；`entry`/`css` 相对 `<插件目录>/client/`，必须是存在的安全相对路径。宿主通过 `GET /api/periphery/client` 列表与 `GET /api/periphery/client/<name>/<asset>` 同源分发，不套 iframe 沙箱 CSP。`GET /api/periphery/client/*` 与静态 `ui` 资源一样无需 Bearer 令牌（浏览器 `import()` 无法附带认证头；资源是已安装插件代码，不含用户数据），插件的工具调用与 HTTP 路由仍需正常鉴权。原生 UI 在宿主页面 realm 内运行，拥有与内置界面相同的访问能力：真实导入与启用都需要显式高信任确认（CLI `--trust-native-ui`、API/HTTP `trustNativeUi: true`、设置页确认层），未确认时 import/update/enable 均拒绝；`dryRun` 与 `PluginImportReply`/`PluginUpdateReply` 用 `nativeUi` 报告该能力，停用不需要确认 |
 | `permissions` | 否 | 权限声明数组；接受 `read_prompt`、`read_tool`、`read_env`、`network`、`filesystem`、`spawn`，或通配 `"*"` 表示全部授予；默认空。`"*"` 是显式放开，不是默认值 |
 
 一个包可以同时是工具插件和界面插件：`runtime`/`entry` 提供 stdio 工具，`contributes.ui`
@@ -482,8 +482,16 @@ UTF-8 边界截断）。结果：
 
 ### 原生客户端模块（`contributes.client`）
 
-`contributes.client` 是插件对宿主前端的**原生 ES 模块**贡献，不经过 iframe。宿主在设置页
-插件列表加载/切换/重载后派发 `h-agent:plugins-changed`，Web 端 `pluginRuntime` 重新读取
+`contributes.client` 是插件对宿主前端的**原生 ES 模块**贡献，不经过 iframe。它运行在宿主页面
+realm 内，与内置界面拥有相同的访问能力（可调用宿主接口和已认证 API），因此安装与启用都要求
+**显式高信任确认**，而不是普通 `contributes.ui` 面板的受限 iframe 沙箱：
+
+- CLI：`h-agent plugin import <path> --trust-native-ui`（不带该标志时真实导入会拒绝并说明风险；`--dry-run` 仍可报告 `nativeUi: true`）。
+- HTTP：`POST /api/plugins/import`、`POST /api/plugins/{name}/update` 与 `POST /api/plugins/{name}/enable` 接受 `trustNativeUi: true`；缺少时按高信任说明拒绝（`422`），停用不受限。
+- 设置页：带 `client` 的插件显示“原生 UI（宿主页面内运行 · 高信任）”标记，点击启用先弹出 `role="alertdialog"` 确认层，说明其与普通 iframe 面板的权限差异；取消则不发送请求，确认后才带 `trustNativeUi: true` 启用。
+- DSH 兼容适配器只转发操作者显式传入的 `trustNativeUi`，不会自动授予；未传入时错误会回传给操作者。
+
+宿主在设置页插件列表加载/切换/重载后派发 `h-agent:plugins-changed`，Web 端 `pluginRuntime` 重新读取
 `GET /api/plugins`，对每个 `enabled !== false` 且带 `client` 的插件动态
 `import(<baseUrl>/api/periphery/client/<id>/<entry>)`，注入可选 CSS，并调用模块导出的
 `activate(ctx)`（或 default）。模块卸载时调用注册函数返回的 disposer 并移除 link。

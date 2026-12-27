@@ -474,6 +474,8 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 声明隔离插件子进程（AppContainer/Landlock/Seatbelt 等）；需要 OS 隔离却装不上时 fail closed（模式里该插件被跳过并在备注说明，`h-agent plugin` 命令直接失败）；只有显式 `--unsandboxed`、宿主没接执行沙箱、或带超时的真实启动探测失败时才退回只做环境隔离并在运行时备注说明。
 未知格式或重复 id 在读取包时拒绝。
 
+带 `contributes.client` 的原生 UI（含由 DSH 客户端 bundle 生成的适配器）与上面的受限 iframe 面板不同：它作为同源 ES 模块直接运行在宿主页面里，拥有与内置界面相同的访问能力，不在 iframe 沙箱中。因此它按**高信任**处理：设置页插件列表会显示原生 UI 徽标，点击启用时先弹出确认层说明与普通面板的权限差异，确认后前端才带 `trustNativeUi: true` 调 `POST /api/plugins/{name}/enable`；直接调 API 或 CLI 导入这类包/更新到这类包同样要求显式 `trustNativeUi: true` 或 `--trust-native-ui`，否则服务端拒绝（停用不受限）。`h-agent plugin import --dry-run` 与回复里的 `nativeUi` 字段可让客户端先识别再询问用户。
+
 `creator` 是**创造模式**：拥有全部工具，并用 `plugin-dev` 插件指导新建/修改插件与模式。它写进
 `<dataDir>/workbenches/` 或 `<dataDir>/plugins/` 的文件，在下一轮对话自动生效——Web 宿主每轮比较能力文件
 指纹并重建常驻宿主；插件 `ui/` 静态资源以 `no-store` 提供，目录里的 `ui.revision` 随文件变化，设置页在面板打开期间轮询目录并让 iframe 原地重载（`h-agent plugin dev` 修改代码/面板也会触发同样的刷新）。原生 `contributes.client` 也会写入 `client.revision`：Web 运行时在同一入口内容变化时先撤销上一代模块/样式，再用带 `?v=<revision>` 的模块、CSS 与相对 import 地址加载新代；管理端调用缓存同样按安装目录修订换代，旧 v1 清单（没有 `revision`）仍可运行。插件热更新由创造模式自己

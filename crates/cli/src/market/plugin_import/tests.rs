@@ -26,6 +26,7 @@ fn options(source: &Path, root: &Path) -> ImportOptions {
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     }
 }
 
@@ -921,7 +922,14 @@ fn dsh_client_bundle_becomes_native_ui_adapter_and_preserves_dynamic_disabled() 
     write(&source.join("lib/chunk.js"), "export const value = 1;\n");
     let bundle = "window.__ModuleLoader__.load({id:\"@acme/dsh-ui\",factory:function(require){var module={exports:{}};module.exports={apply:function(){}};return module.exports;},meta:function(){return {stylesheets:{\"demo.css\":{text:function(){return \".demo{}\";}}}};}});\n";
     write(&source.join("lib/client.js"), bundle);
-    let report = import_plugin(&options(&source, &root)).expect("client import");
+    let refused = import_plugin(&options(&source, &root))
+        .expect_err("a DSH client becomes native UI and needs explicit confirmation");
+    assert!(refused.contains("trust-native-ui"), "{refused}");
+    assert!(!root.join("plugins/acme-dsh-ui").exists());
+    let mut trusted = options(&source, &root);
+    trusted.trust_native_ui = true;
+    let report = import_plugin(&trusted).expect("client import");
+    assert!(report.native_ui);
     assert!(
         !report.partial,
         "client-only bundle should import cleanly: {:?}",
@@ -992,7 +1000,9 @@ fn dsh_client_bundle_becomes_native_ui_adapter_and_preserves_dynamic_disabled() 
         &source.join("client.js"),
         "import { jsx } from 'react/jsx-runtime';\nexport function apply() {}\n",
     );
-    let report = import_plugin(&options(&source, &root)).expect("esm client import");
+    let mut esm = options(&source, &root);
+    esm.trust_native_ui = true;
+    let report = import_plugin(&esm).expect("esm client import");
     assert!(
         !report.partial,
         "bare ESM imports should be bridged: {:?}",
@@ -1894,5 +1904,52 @@ fn concurrent_same_name_imports_are_serialized_and_leave_one_consistent_install(
         .filter(|name| name.ends_with(".tmp") || name.contains("txn"))
         .collect();
     assert!(leftovers.is_empty(), "staging leftovers: {leftovers:?}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn native_ui_requires_explicit_high_trust_and_dry_run_reports_it() {
+    let root = scratch("native-ui-trust");
+    let source = root.join("source");
+    write(
+        &source.join("plugin.json"),
+        r#"{
+          "name":"native-ui-demo",
+          "version":"1.0.0",
+          "description":"Native UI plugin",
+          "runtime":"node",
+          "entry":"index.js",
+          "contributes":{"client":{"entry":"index.js"}}
+        }"#,
+    );
+    write(&source.join("index.js"), "// host entry\n");
+    write(&source.join("client/index.js"), "export default {};\n");
+
+    let mut preview = options(&source, &root);
+    preview.dry_run = true;
+    let report = import_plugin(&preview).expect("dry run");
+    assert!(report.dry_run);
+    assert!(
+        report.native_ui,
+        "dry run must report the native UI contribution"
+    );
+    assert!(!root.join("plugins/native-ui-demo").exists());
+
+    let refused = import_plugin(&options(&source, &root))
+        .expect_err("real import of a native UI must require explicit confirmation");
+    assert!(refused.contains("trust-native-ui"), "{refused}");
+    assert!(refused.contains("iframe sandbox"), "{refused}");
+    assert!(
+        !root.join("plugins/native-ui-demo").exists(),
+        "refused import must write nothing"
+    );
+
+    let mut trusted = options(&source, &root);
+    trusted.trust_native_ui = true;
+    let installed = import_plugin(&trusted).expect("trusted import");
+    assert!(installed.native_ui);
+    assert!(root
+        .join("plugins/native-ui-demo/client/index.js")
+        .is_file());
     let _ = fs::remove_dir_all(&root);
 }

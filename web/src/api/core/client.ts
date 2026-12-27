@@ -745,7 +745,7 @@ export interface AgentApi {
   /** Rescan modes and plugins; the next turn rebuilds its capability surface. */
   reloadPlugins?(): Promise<PluginCatalog>;
   /** Toggle a process/market plugin in `config.json` `plugins.enabled`. */
-  setPluginEnabled?(name: string, enabled: boolean): Promise<MutationReply>;
+  setPluginEnabled?(name: string, enabled: boolean, trustNativeUi?: boolean): Promise<MutationReply>;
   /** Call one tool on an installed process plugin for its own UI panel. */
   callPlugin?(
     name: string,
@@ -1944,10 +1944,12 @@ export class AgentClient implements AgentApi {
     });
   }
 
-  setPluginEnabled(name: string, enabled: boolean): Promise<MutationReply> {
+  setPluginEnabled(name: string, enabled: boolean, trustNativeUi = false): Promise<MutationReply> {
     return this.request<unknown>(
       `/api/plugins/${encodeURIComponent(name)}/${enabled ? 'enable' : 'disable'}`,
-      { method: 'POST' },
+      trustNativeUi
+        ? { method: 'POST', body: JSON.stringify({ trustNativeUi: true }) }
+        : { method: 'POST' },
     ).then((value) => {
       const reply = parseMutation(value);
       if (reply === null) {

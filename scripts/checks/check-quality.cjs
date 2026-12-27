@@ -402,8 +402,85 @@ function enforceBudget(name, actual, ceiling) {
   if (actual > ceiling) findings.push(`budget ${name}: ${actual} > ${ceiling}`);
 }
 
+// The release workflow is a privileged artifact: a manual dry run must never
+// publish even when dispatched from a tag ref, and write scope belongs only to
+// the publish job. Evaluate the publish condition over an offline event truth
+// table instead of trusting a workflow run.
+function publishConditionAllows(condition, eventName, refType) {
+  if (typeof condition !== 'string') return false;
+  const expression = condition
+    .trim()
+    .replace(/^\$\{\{\s*/, '')
+    .replace(/\s*\}\}$/, '')
+    .replace(/\s+/g, ' ');
+  const clauses = expression.split('&&').map((clause) => clause.trim()).filter(Boolean);
+  if (clauses.length === 0) return false;
+  for (const clause of clauses) {
+    const eventMatch = /^github\.event_name == '([^']+)'$/.exec(clause);
+    if (eventMatch) {
+      if (eventMatch[1] !== eventName) return false;
+      continue;
+    }
+    const refMatch = /^github\.ref_type == '([^']+)'$/.exec(clause);
+    if (refMatch) {
+      if (refMatch[1] !== refType) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function scanWorkflows() {
+  const file = path.join(root, '.github', 'workflows', 'release.yml');
+  if (!fs.existsSync(file)) return;
+  const rel = relative(file);
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const jobsAt = text.indexOf('\njobs:\n');
+  if (jobsAt < 0) {
+    findings.push(`${rel}: missing jobs section`);
+    return;
+  }
+  const header = text.slice(0, jobsAt);
+  if (!/^permissions:\n\s+contents:\s*read\s*$/m.test(header) || /^\s+contents:\s*write\s*$/m.test(header)) {
+    findings.push(`${rel}: top-level permissions must be contents: read so build jobs cannot write`);
+  }
+  const releaseMatch = /\n  release:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(text.slice(jobsAt));
+  if (!releaseMatch) {
+    findings.push(`${rel}: missing release job`);
+    return;
+  }
+  const releaseJob = releaseMatch[1];
+  if (!/^    permissions:\n      contents:\s*write\s*$/m.test(releaseJob)) {
+    findings.push(`${rel}: release job must declare permissions: contents: write for publishing`);
+  }
+  const publishAt = releaseJob.indexOf('- name: Publish GitHub release');
+  const conditionMatch = publishAt < 0
+    ? null
+    : /^\s+if:\s*(.+)$/m.exec(releaseJob.slice(publishAt));
+  if (conditionMatch === null) {
+    findings.push(`${rel}: Publish GitHub release step must guard publishing with an if condition`);
+    return;
+  }
+  const matrix = [
+    ['push', 'tag', true],
+    ['workflow_dispatch', 'tag', false],
+    ['push', 'branch', false],
+    ['workflow_dispatch', 'branch', false],
+  ];
+  for (const [eventName, refType, expected] of matrix) {
+    const actual = publishConditionAllows(conditionMatch[1], eventName, refType);
+    if (actual !== expected) {
+      findings.push(
+        `${rel}: publish condition allows ${eventName}/${refType}: expected ${expected}, got ${actual}`,
+      );
+    }
+  }
+}
+
 scanRust();
 scanWeb();
+scanWorkflows();
 enforceBudget('expects', stats.expects, BUDGETS.expects);
 enforceBudget('panics', stats.panics, BUDGETS.panics);
 enforceBudget('allows', stats.allows, BUDGETS.allows);

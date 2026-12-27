@@ -2841,6 +2841,9 @@ flags:
   --description <text> one-line description for `new`
   --as <name>          install an imported plugin under this H-Agent name
   --dry-run            let `import` report what it would do without writing
+  --trust-native-ui    let `import`/`update` accept a plugin with a native
+                       host-page UI module (contributes.client); high trust:
+                       it runs in the host page, not in an iframe sandbox
   --force              let `new`/`import` replace a directory that already
                        exists (for `import`, only a directory created by an
                        earlier import)
@@ -3169,7 +3172,14 @@ directory under the data dir; the import record keeps the original spec, so
 http/https/ssh/git protocols and never prompt interactively.
 
 `--dry-run` plans and reports without writing the plugin directory, skills,
-`config.json` or the transaction journal. `--as <name>` overrides the derived
+`config.json` or the transaction journal. A package with a native host-page UI
+module (`contributes.client`, including DSH client bundles that import generates
+a native client adapter for) is high trust: its UI code runs in the host page
+realm with built-in UI privileges, not in an iframe sandbox. Such a package is
+reported with `nativeUi: true`; dry-run still succeeds, but a real import is
+refused unless `--trust-native-ui` is given (text mode also warns after a
+trusted import), and enabling it through the API/UI requires the same explicit
+`trustNativeUi: true` confirmation. `--as <name>` overrides the derived
 name for non-native layouts. `--force` replaces a directory previously created
 by `plugin import`, rolling back the plugin, skills and config patch if any
 commit step fails; owned skills dropped by the new version are removed, and
@@ -3186,8 +3196,9 @@ conflict for the operator. If cleanup fails after a commit, the import still
 succeeds but reports a warning and keeps the `Committed` journal for retry.
 
 With `--json`, stdout is one object:
-`{source, name, version, description, pluginDir, dryRun, partial, skills,
-mcpServers, hooks, context, skipped, warnings}`.
+`{source, name, version, description, pluginDir, dryRun, partial, nativeUi, skills,
+mcpServers, hooks, context, skipped, warnings}`. `nativeUi` is true when the
+package contributes a native host-page UI module.
 
 ### stdout / stderr
 

@@ -37,6 +37,11 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
             manifest.homepage.clone(),
         );
         plan.version_source = "manifest:plugin.json".to_string();
+        plan.native_ui =
+            crate::periphery::ui_plugins::client_for_plugin_dir(source, &plan.name).is_some();
+        if plan.native_ui {
+            plan.push_detection("client:contributes.client (native UI, host page realm)");
+        }
         plan.push_detection("layout:h-agent");
         plan.push_detection("manifest:plugin.json");
         plan.push_detection("native:v1 runtime manifest");
@@ -183,6 +188,10 @@ pub(super) fn plan_import(source: &Path, options: &ImportOptions) -> Result<Plan
         _ => {}
     }
     record_adaptation_diagnostics(kind, manifest, &mut plan);
+    if plan.dsh_client.is_some() {
+        plan.native_ui = true;
+        plan.push_detection("client:generated DSH adapter (native UI, host page realm)");
+    }
 
     if plan.skills.is_empty()
         && plan.experts.is_empty()

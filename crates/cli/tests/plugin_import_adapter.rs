@@ -52,6 +52,7 @@ fn import_source(source: &Path, root: &Path, name_override: &str) -> PathBuf {
         name_override: name_override.to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     };
     let report = import_plugin(&options).expect("plugin import");
     PathBuf::from(report.plugin_dir).join("adapter.mjs")
@@ -1063,6 +1064,7 @@ fn imported_dsh_client_ui_runs_react_bundle_and_maps_slots() {
         name_override: "ui-kit".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: true,
     })
     .expect("client import");
     assert!(!report.partial, "warnings: {:?}", report.warnings);
@@ -1814,6 +1816,7 @@ export async function apply(ctx) {
         name_override: "esm-ui".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: true,
     })
     .expect("esm client import");
     assert!(!report.partial, "warnings: {:?}", report.warnings);
@@ -2053,6 +2056,7 @@ fn imports_local_tar_gz_archive_and_reimports_from_recorded_archive() {
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     };
     let report = import_plugin(&options).expect("import archive");
     assert_eq!(report.name, "archive-demo");
@@ -2185,6 +2189,7 @@ export function apply(ctx: any) {
         name_override: "host-shims".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     };
     let report = import_plugin(&options).expect("host shim import");
     assert!(!report.partial, "warnings: {:?}", report.warnings);
@@ -2394,6 +2399,7 @@ fn imported_dsh_client_ui_bridges_remote_host_options_and_class_plugins() {
         name_override: "remote-bridge".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: true,
     })
     .expect("bridge import");
     assert!(!report.partial, "warnings: {:?}", report.warnings);
@@ -2446,6 +2452,7 @@ fn imported_dsh_client_ui_bridges_remote_host_options_and_class_plugins() {
         name_override: "service-class".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: true,
     })
     .expect("class plugin import");
     assert!(!report.partial, "warnings: {:?}", report.warnings);
@@ -2613,6 +2620,7 @@ fn imports_dsh_client_bundle_from_tar_gz_archive() {
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: true,
     };
     let report = import_plugin(&options).expect("import archived DSH client");
     assert_eq!(report.name, "acme-archive-ui");
@@ -2643,6 +2651,7 @@ fn import_report(source: &Path, root: &Path) -> h_agent_cli::pluginimport::Impor
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     };
     import_plugin(&options).expect("plugin import")
 }
@@ -3250,6 +3259,7 @@ fn imports_jetbrains_dify_and_coze_declarative_exports() {
         name_override: "acme-jetbrains".to_string(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     })
     .expect("JetBrains import");
     assert_eq!(report.source, "jetbrains");
@@ -3310,6 +3320,7 @@ workflow:
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     })
     .expect("Dify import");
     assert_eq!(report.source, "dify");
@@ -3356,6 +3367,7 @@ workflow:
         name_override: String::new(),
         force: false,
         dry_run: false,
+        trust_native_ui: false,
     })
     .expect("Coze import");
     assert_eq!(report.source, "coze");

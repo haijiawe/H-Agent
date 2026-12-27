@@ -71,11 +71,15 @@ export function PluginCatalogSection({
   const [error, setError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
+  // Native UI runs inside the host page instead of the iframe sandbox, so
+  // enabling one starts a separate explicit high-trust confirmation.
+  const [confirmNativePlugin, setConfirmNativePlugin] = useState<PluginInfo | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<PluginGroupKey, boolean>>({
     builtin: true,
     external: false,
   });
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelNativeButtonRef = useRef<HTMLButtonElement | null>(null);
   const panelFrameRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
@@ -93,6 +97,21 @@ export function PluginCatalogSection({
       document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [openPlugin]);
+
+  useEffect(() => {
+    if (confirmNativePlugin === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setConfirmNativePlugin(null);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    cancelNativeButtonRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [confirmNativePlugin]);
 
   // 插件停用等同 DSH 卸载插件：清掉已经打开的静态界面层，不留下可交互残留。
   useEffect(() => {
@@ -248,11 +267,16 @@ export function PluginCatalogSection({
     setCollapsedGroups((current) => ({ ...current, [key]: !current[key] }));
   };
 
-  const togglePlugin = async (plugin: PluginInfo, enabled: boolean): Promise<void> => {
+  const togglePlugin = async (
+    plugin: PluginInfo,
+    enabled: boolean,
+    trustNativeUi = false,
+  ): Promise<void> => {
     setToggling(plugin.id);
     setError(null);
     try {
-      await setPluginEnabled(plugin.id, enabled);
+      if (trustNativeUi) await setPluginEnabled(plugin.id, enabled, true);
+      else await setPluginEnabled(plugin.id, enabled);
       if (!enabled) {
         setOpenPlugin((current) => (current !== null && current.id === plugin.id ? null : current));
       }
@@ -263,6 +287,13 @@ export function PluginCatalogSection({
     } finally {
       setToggling(null);
     }
+  };
+
+  const confirmNativeEnable = async (): Promise<void> => {
+    const plugin = confirmNativePlugin;
+    if (plugin === null) return;
+    setConfirmNativePlugin(null);
+    await togglePlugin(plugin, true, true);
   };
 
   const plugins: PluginInfo[] = catalog?.plugins ?? [];
@@ -380,8 +411,9 @@ export function PluginCatalogSection({
                     const hasTools = plugin.tools !== undefined && plugin.tools.length > 0;
                     const hasPermissions =
                       plugin.permissions !== undefined && plugin.permissions.length > 0;
+                    const hasNativeUi = plugin.client !== undefined;
                     const uiAvailable = plugin.enabled && plugin.ui !== undefined;
-                    const hasMeta = hasTools || hasPermissions || uiAvailable;
+                    const hasMeta = hasTools || hasPermissions || uiAvailable || hasNativeUi;
                     const hasPanel = uiAvailable;
                     const panelTitle = plugin.ui?.title || plugin.ui?.entry || plugin.name;
                     const toggleable = plugin.source === 'process' || plugin.source === 'market';
@@ -484,6 +516,10 @@ export function PluginCatalogSection({
                                   disabled={toggling !== null}
                                   onClick={(event) => {
                                     event.stopPropagation();
+                                    if (!plugin.enabled && hasNativeUi) {
+                                      setConfirmNativePlugin(plugin);
+                                      return;
+                                    }
                                     void togglePlugin(plugin, !plugin.enabled);
                                   }}
                                   onKeyDown={(event) => event.stopPropagation()}
@@ -524,6 +560,15 @@ export function PluginCatalogSection({
                                 {t('界面面板 {v1}', { v1: plugin.ui.title || plugin.ui.entry })}
                               </span>
                             )}
+                            {hasNativeUi && (
+                              <span
+                                className="settings-plugin-native-badge"
+                                data-testid={`settings-plugin-native-ui-${plugin.id}`}
+                                title={t('原生 UI 在宿主页面内运行，拥有与内置界面相同的访问能力，不受 iframe 沙箱隔离')}
+                              >
+                                {t('原生 UI（宿主页面内运行 · 高信任）')}
+                              </span>
+                            )}
                           </div>
                         )}
                         {(extensionCounts.length > 0 || runtime.contributions.some((item) => item.plugin === plugin.id && item.slot === 'plugins.item')) && (
@@ -549,6 +594,56 @@ export function PluginCatalogSection({
               </section>
             );
           })}
+        </div>
+      )}
+      {confirmNativePlugin !== null && (
+        <div
+          className="settings-plugin-panel-layer"
+          data-testid="settings-plugin-native-confirm-layer"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmNativePlugin(null);
+          }}
+        >
+          <section
+            className="settings-plugin-native-confirm"
+            data-testid="settings-plugin-native-confirm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="settings-plugin-native-confirm-title"
+            aria-describedby="settings-plugin-native-confirm-desc"
+          >
+            <h3 id="settings-plugin-native-confirm-title">{t('启用原生 UI 插件？')}</h3>
+            <p id="settings-plugin-native-confirm-desc">
+              {t(
+                '{v1} 的原生界面会直接运行在当前页面内，与内置界面拥有相同的访问能力（可调用宿主接口和已认证 API），不受 iframe 沙箱隔离。只在你信任这个插件的代码来源时继续。',
+                { v1: confirmNativePlugin.name },
+              )}
+            </p>
+            <p className="settings-note">
+              {t('普通面板（界面面板）运行在受限 iframe 沙箱中；原生 UI 的权限更高，因此需要单独确认。')}
+            </p>
+            <div className="settings-plugin-native-confirm-actions">
+              <button
+                type="button"
+                className="button"
+                data-testid="settings-plugin-native-confirm-cancel"
+                onClick={() => setConfirmNativePlugin(null)}
+                ref={cancelNativeButtonRef}
+              >
+                {t('取消')}
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                data-testid="settings-plugin-native-confirm-confirm"
+                disabled={toggling !== null}
+                onClick={() => void confirmNativeEnable()}
+              >
+                {t('信任并启用')}
+              </button>
+            </div>
+          </section>
         </div>
       )}
       {openPlugin !== null && openPlugin.enabled && openPlugin.ui !== undefined && (

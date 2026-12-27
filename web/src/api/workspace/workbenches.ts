@@ -248,11 +248,13 @@ export async function reloadPluginCatalog(): Promise<PluginCatalog> {
 export async function setPluginEnabled(
   name: string,
   enabled: boolean,
+  trustNativeUi = false,
 ): Promise<MutationReply> {
   const api = http();
   if (!api.setPluginEnabled) {
     throw new Error('plugin toggling is not available in this client');
   }
+  if (trustNativeUi) return api.setPluginEnabled(name, enabled, true);
   return api.setPluginEnabled(name, enabled);
 }
 

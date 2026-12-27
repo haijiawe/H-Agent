@@ -332,9 +332,14 @@ impl Server {
         name: &str,
         enabled: bool,
     ) -> ApiResult<Response> {
-        self.toggle_capability(request, name, enabled, |admin, name, enabled| {
-            admin.set_plugin_enabled(name, enabled)
-        })
+        self.prepare_post(request)?;
+        let body: Option<crate::control_route::PluginTrustRequest> = self.parse_json(request)?;
+        let trust_native_ui = body.is_some_and(|value| value.trust_native_ui);
+        let admin = self.capability_admin()?;
+        let reply = admin
+            .set_plugin_enabled(name, enabled, trust_native_ui)
+            .map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
     }
 
     pub(in crate::server) fn handle_plugin_remove(
@@ -354,8 +359,12 @@ impl Server {
         name: &str,
     ) -> ApiResult<Response> {
         self.prepare_post(request)?;
+        let body: Option<crate::control_route::PluginTrustRequest> = self.parse_json(request)?;
+        let trust_native_ui = body.is_some_and(|value| value.trust_native_ui);
         let admin = self.capability_admin()?;
-        let reply = admin.update_plugin(name).map_err(control_failure)?;
+        let reply = admin
+            .update_plugin(name, trust_native_ui)
+            .map_err(control_failure)?;
         Ok(Response::json(200, &reply))
     }
 

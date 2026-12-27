@@ -3100,11 +3100,14 @@ export async function activate(haCtx) {
         remoteAnswer(async () => (await hAgentPlugins()).map(dshBundleView).filter((item) => item.name !== '')),
       listPlugins: () =>
         remoteAnswer(async () => (await hAgentPlugins()).map(dshPluginLiveView).filter((item) => item.entryId !== '')),
-      async setBundleEnabled(name, enabled) {
+      async setBundleEnabled(name, enabled, trustNativeUi) {
+        const trusted = enabled === true && trustNativeUi === true;
         const answer = await remoteAnswer(() =>
           hAgentRequest(
             `/api/plugins/${encodeURIComponent(String(name))}/${enabled ? 'enable' : 'disable'}`,
-            { method: 'POST' },
+            trusted
+              ? { method: 'POST', body: JSON.stringify({ trustNativeUi: true }) }
+              : { method: 'POST' },
           ),
         );
         if (!answer.ok) return answer;
@@ -3120,8 +3123,8 @@ export async function activate(haCtx) {
         announcePluginChange({ name: target, enabled: false, removed: true });
         return { ok: true, value: { application: 'applied' } };
       },
-      setPluginEnabled(entryId, enabled) {
-        return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled);
+      setPluginEnabled(entryId, enabled, trustNativeUi) {
+        return dshRemoteService.pluginManager.setBundleEnabled(entryId, enabled, trustNativeUi);
       },
       registries: () =>
         remoteAnswer(async () => ({
@@ -3303,11 +3306,16 @@ export async function activate(haCtx) {
             );
           }
           const source = sourceWithRegistry(parsed.source, parsed.kind, settings.registry);
+          // Native UI (including generated DSH client adapters) runs inside the
+          // host page, not an iframe sandbox. Only forward an explicit
+          // high-trust acknowledgement supplied by the operator; never grant it
+          // implicitly.
+          const trustNativeUi = settings.trustNativeUi === true;
           let report;
           try {
             report = await hAgentRequest('/api/plugins/import', {
               method: 'POST',
-              body: JSON.stringify({ path: source, force: false }),
+              body: JSON.stringify({ path: source, force: false, trustNativeUi }),
             });
           } catch (error) {
             const message = error && error.message ? String(error.message) : String(error);
@@ -3322,7 +3330,10 @@ export async function activate(haCtx) {
           const enabled = settings.enabled === true;
           if (enabled && bundle !== '') {
             try {
-              await hAgentRequest(`/api/plugins/${encodeURIComponent(bundle)}/enable`, { method: 'POST' });
+              await hAgentRequest(`/api/plugins/${encodeURIComponent(bundle)}/enable`, {
+                method: 'POST',
+                body: JSON.stringify({ trustNativeUi }),
+              });
             } catch (error) {
               return {
                 application: 'failed',
@@ -3352,6 +3363,7 @@ export async function activate(haCtx) {
         remoteAnswer(async () => {
           const target = String(name ?? '').trim();
           const settings = options && typeof options === 'object' ? options : {};
+          const trustNativeUi = settings.trustNativeUi === true;
           try {
             let report;
             const pinned =
@@ -3367,11 +3379,12 @@ export async function activate(haCtx) {
                 : pinned;
               report = await hAgentRequest('/api/plugins/import', {
                 method: 'POST',
-                body: JSON.stringify({ path: source, name: target, force: true }),
+                body: JSON.stringify({ path: source, name: target, force: true, trustNativeUi }),
               });
             } else {
               report = await hAgentRequest(`/api/plugins/${encodeURIComponent(target)}/update`, {
                 method: 'POST',
+                body: JSON.stringify({ trustNativeUi }),
               });
             }
             const bundle = String((report && report.name) || target);

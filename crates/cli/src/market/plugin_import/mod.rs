@@ -168,6 +168,10 @@ pub struct ImportOptions {
     pub name_override: String,
     pub force: bool,
     pub dry_run: bool,
+    /// Explicit confirmation that a package's native UI module may run in the
+    /// host page realm. Native UI is not confined by the iframe sandbox, so a
+    /// real import refuses one unless the operator acknowledged the risk.
+    pub trust_native_ui: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -195,6 +199,10 @@ pub struct ImportReport {
     pub plugin_dir: String,
     pub dry_run: bool,
     pub partial: bool,
+    /// True when the package contributes a native same-origin UI module
+    /// (`contributes.client`) that runs in the host page rather than in a
+    /// sandboxed iframe.
+    pub native_ui: bool,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
     pub mcp_servers: Vec<String>,
@@ -410,6 +418,10 @@ struct Plan {
     commands: Vec<ImportedCommand>,
     dsh_runtime: Vec<DshRuntimeEntry>,
     dsh_client: Option<DshClientPlan>,
+    /// True when the imported package will expose a native client module. For
+    /// native packages this probes `contributes.client`; for DSH-compatible
+    /// packages a generated client adapter is written.
+    native_ui: bool,
     vendor_runtime: Option<VendorRuntimePlan>,
     skipped: Vec<String>,
     warnings: Vec<String>,
@@ -445,6 +457,7 @@ impl Plan {
             commands: Vec::new(),
             dsh_runtime: Vec::new(),
             dsh_client: None,
+            native_ui: false,
             vendor_runtime: None,
             skipped: Vec::new(),
             warnings: Vec::new(),
@@ -765,6 +778,7 @@ use parsing::*;
 use plan::*;
 use remote::*;
 use shims::*;
+pub use staging::native_ui_trust_error;
 use staging::*;
 use transaction::*;
 use util::*;

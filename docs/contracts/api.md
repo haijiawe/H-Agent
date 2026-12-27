@@ -1649,8 +1649,14 @@ same namespace.
   result, preserve unrelated keys and bump the capability epoch. They answer
   `MutationReply` (`{name,enabled,message}`) and never start or stop a process
   synchronously. Built-in modules (`422`), UI-only plugins (`422`) and unknown
-  names (`404`) are refused. A mode's explicit `plugins:` entries remain
-  authoritative and still load even when they are not globally enabled.
+  names (`404`) are refused. A plugin that contributes a native host-page UI
+  module (`client` in the catalog, from `contributes.client`) requires the
+  high-trust opt-in: `POST /enable` must carry the JSON body
+  `{trustNativeUi: true}` (the body is optional for every other plugin), or it
+  answers `422` explaining that native UI runs in the host page realm without
+  an iframe sandbox. Disabling never requires the flag. A mode's explicit
+  `plugins:` entries remain authoritative and still load even when they are not
+  globally enabled.
 - `POST /api/plugins/{name}/remove` (same Origin guard) uninstalls a `process`
   or `market` package and answers `MutationReply`
   (`{name,enabled:false,message}`). A `process` package is deleted only when
@@ -1664,11 +1670,18 @@ same namespace.
   servers imported alongside a plugin live in their own stores and are left in
   place.
 - `POST /api/plugins/import` (same Origin guard, JSON body
-  `{path, name?, force?, dryRun?}`) runs the same importer as
+  `{path, name?, force?, dryRun?, trustNativeUi?}`) runs the same importer as
   `h-agent plugin import` (the path may be a plugin directory, a local
   `.tar` / `.tar.gz` / `.tgz` archive, or a remote npm/git/tarball URL spec;
   remote specs are fetched and verified during import) and answers `PluginImportReply`
-  (`{name,version,description,pluginDir,dryRun,partial,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  (`{name,version,description,pluginDir,dryRun,partial,nativeUi,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  `nativeUi` reports whether the package contributes a native same-origin UI
+  module (`contributes.client`, including the generated adapter for DSH client
+  bundles). Such modules run inside the host page with built-in UI privileges,
+  not in an iframe sandbox: a real import refuses one (`422`) unless the body
+  carries `trustNativeUi: true`; `dryRun: true` reports `nativeUi` without
+  writing and without requiring trust, so a client can ask for explicit
+  confirmation first.
   `compatibility` is `{level,evidence,gaps,versionSource,partial}`: `level` is
   `native`, `declarative`, `compatible`, `subset` or `reference`; `evidence`
   lists the matched layout/manifest/runtime markers; `gaps` lists capabilities
@@ -1681,13 +1694,16 @@ same namespace.
   installing it; a real import rescans the pack set, drops a cached host for the
   same name and bumps the capability epoch. Importing over an existing package
   without `force` answers `409`; an empty path answers `422`.
-- `POST /api/plugins/{name}/update` (same Origin guard) re-imports an imported
-  `process` package with `force: true` from the source directory, archive, or remote spec recorded
-  in its `.h-agent-import.json`, drops the cached host, rescans packs, bumps the
+- `POST /api/plugins/{name}/update` (same Origin guard, optional JSON body
+  `{trustNativeUi?}`) re-imports an imported `process` package with
+  `force: true` from the source directory, archive, or remote spec recorded in
+  its `.h-agent-import.json`, drops the cached host, rescans packs, bumps the
   capability epoch and answers `PluginUpdateReply`
-  (`{name,version,description,partial,warnings,compatibility}`).
-  Packages without an import record — hand-built packages, market bundles and
-  built-ins — are refused (`422`); unknown names answer `404`.
+  (`{name,version,description,partial,nativeUi,warnings,compatibility}`).
+  Updating to a package with native UI requires `trustNativeUi: true`, the same
+  high-trust confirmation as import and enable. Packages without an import
+  record — hand-built packages, market bundles and built-ins — are refused
+  (`422`); unknown names answer `404`.
 - `POST /api/plugins/{name}/call` (same Origin guard) runs one tool on behalf of
   that plugin's own UI panel. The body is `{tool,arguments}` and the reply is
   `{output,isError}` — the plugin's `tools/call` result. Only `process`/`market`

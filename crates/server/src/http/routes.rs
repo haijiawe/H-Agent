@@ -759,7 +759,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/plugins/{name}/enable",
-        purpose: "把进程/市集插件写入 config.json 的 plugins.enabled（全局启用），推进能力纪元",
+        purpose: "把进程/市集插件写入 config.json 的 plugins.enabled（全局启用），推进能力纪元；带原生 UI 模块的插件需要请求体 trustNativeUi: true 显式确认",
     },
     Route {
         method: "POST",
@@ -769,7 +769,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/plugins/import",
-        purpose: "用与 h-agent plugin import 相同的导入器检查（dryRun）或安装本地插件包；真实导入会重扫包并推进能力纪元",
+        purpose: "用与 h-agent plugin import 相同的导入器检查（dryRun）或安装本地插件包；真实导入会重扫包并推进能力纪元，带原生 UI 的包需要 trustNativeUi: true 显式确认",
     },
     Route {
         method: "POST",
@@ -779,7 +779,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/plugins/{name}/update",
-        purpose: "从 .h-agent-import.json 记录的本地源码目录重新导入插件包（force），推进能力纪元",
+        purpose: "从 .h-agent-import.json 记录的本地源码目录重新导入插件包（force），推进能力纪元；带原生 UI 的包需要请求体 trustNativeUi: true 显式确认",
     },
     Route {
         method: "POST",
