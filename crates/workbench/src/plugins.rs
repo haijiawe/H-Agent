@@ -67,6 +67,7 @@ pub const BUILTIN: &[PresetPlugin] = &[
         tools: &[
             "web_fetch",
             "web_search",
+            "research",
             "browser_check",
             "browser_session",
             "repo_map",

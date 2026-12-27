@@ -10,7 +10,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 
-use h_agent_tool::{Call, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT};
+use h_agent_tool::{
+    Call, ResearchTool, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT,
+};
 use serde_json::json;
 
 fn serve<F>(responses: usize, handler: F) -> String
@@ -299,4 +301,169 @@ fn search_turns_an_error_status_into_an_error_result() {
     assert!(result.is_error);
     assert_eq!(result.code, "rate_limited");
     assert!(result.output.contains("429"), "{}", result.output);
+}
+
+// ------------------------------------------------------------------ research
+
+fn research(base: &str, key: &str) -> ResearchTool {
+    ResearchTool::new(
+        h_agent_tool::DefaultLimits,
+        client(),
+        SearchConfig {
+            kind: h_agent_tool::SearchKind::Json,
+            endpoint: format!("{base}/search"),
+            key: key.to_string(),
+        },
+    )
+}
+
+#[test]
+fn research_searches_fetches_cites_and_marks_failures() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        let mut searches = 0usize;
+        for _ in 0..6 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = if searches == 0 {
+                    format!(
+                        r#"{{"results":[{{"title":"Alpha One","url":"{origin}/a","snippet":"s"}},{{"title":"Gone","url":"{origin}/missing"}},{{"title":"Alpha Again","url":"{origin}/a#frag"}}]}}"#
+                    )
+                } else {
+                    format!(
+                        r#"{{"results":[{{"title":"Mirror of A","url":"{origin}/mirror"}},{{"title":"Beta Two","url":"{origin}/b"}}]}}"#
+                    )
+                };
+                searches += 1;
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                match path.as_str() {
+                    "/a" | "/mirror" => response(
+                        "200 OK",
+                        &[
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Connection", "close"),
+                        ],
+                        "<html><body><h1>Alpha Page</h1><p>the alpha fact</p></body></html>",
+                    ),
+                    "/b" => response(
+                        "200 OK",
+                        &[("Content-Type", "text/plain"), ("Connection", "close")],
+                        "beta body unique",
+                    ),
+                    _ => response(
+                        "404 Not Found",
+                        &[("Content-Type", "text/plain"), ("Connection", "close")],
+                        "gone",
+                    ),
+                }
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "alpha; beta" })));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+
+    assert!(out.contains("# Research report: alpha; beta"), "{out}");
+    assert!(out.contains("## Query plan\n1. alpha\n2. beta\n"), "{out}");
+    // The numbered sources are the two pages with content, one per query.
+    assert!(out.contains("### [1] Alpha One"), "{out}");
+    assert!(out.contains(&format!("- URL: {base}/a\n")), "{out}");
+    assert!(out.contains("- Status: ok (HTTP 200)"), "{out}");
+    assert!(out.contains("- Found via: alpha"), "{out}");
+    assert!(
+        out.contains("- Fetched: 20"),
+        "the fetch time must be stamped: {out}"
+    );
+    assert!(out.contains("the alpha fact"), "{out}");
+    assert!(out.contains("### [2] Beta Two"), "{out}");
+    assert!(out.contains(&format!("- URL: {base}/b\n")), "{out}");
+    assert!(out.contains("- Found via: beta"), "{out}");
+    assert!(out.contains("beta body unique"), "{out}");
+    // The 404 is listed as failed with its status, not summarized or numbered.
+    assert!(
+        out.contains(&format!(
+            "## Failed sources\n- {base}/missing — HTTP 404 (found via \"alpha\")\n"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("### [3]"), "{out}");
+    // The mirror served identical text: collapsed to a duplicate note.
+    assert!(
+        out.contains(&format!(
+            "- {base}/mirror — same text as [1] (found via \"beta\")"
+        )),
+        "{out}"
+    );
+    assert_eq!(result.meta.get("count"), Some(&json!(2)));
+    assert_eq!(result.meta.get("failed"), Some(&json!(1)));
+}
+
+#[test]
+fn research_fails_only_when_every_search_fails() {
+    let base = serve(1, |_, _| {
+        response(
+            "500 Internal Server Error",
+            &[("Connection", "close")],
+            "search is down",
+        )
+    });
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "anything" })));
+    assert!(result.is_error, "{}", result.output);
+    assert_eq!(result.code, h_agent_net::status_slug(500));
+    assert!(result.output.contains("500"), "{}", result.output);
+}
+
+#[test]
+fn research_reports_no_results_without_inventing_sources() {
+    let base = serve(1, |_, _| {
+        response(
+            "200 OK",
+            &[
+                ("Content-Type", "application/json"),
+                ("Connection", "close"),
+            ],
+            r#"{"results":[]}"#,
+        )
+    });
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "nothing matches" })));
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result
+            .output
+            .contains("(none: no search result could be fetched)"),
+        "{}",
+        result.output
+    );
+    assert!(!result.output.contains("### ["), "{}", result.output);
+    assert_eq!(result.meta.get("count"), Some(&json!(0)));
+    assert_eq!(result.meta.get("failed"), Some(&json!(0)));
+}
+
+#[test]
+fn research_refuses_an_empty_question() {
+    let tool = research("http://127.0.0.1:9", "");
+    let result = tool.call(call("research", json!({ "query": "  " })));
+    assert!(result.is_error);
+    assert_eq!(result.code, h_agent_tool::ERR_BAD_ARGS);
 }

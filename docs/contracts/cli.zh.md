@@ -397,7 +397,9 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 - 当 `skills.roots` 产出至少一个可用的 `SKILL.md` 时的 `skill`；
 - 当 `subagent.maxDepth` 大于零时的 `subagent`；
 - 当网络客户端能被构建出来时的 `web_fetch`，以及当 `search.endpoint` 被设置或
-  `search.provider` 为 `duckduckgo`/`bing` 时（§2.5）的 `web_search`；
+  `search.provider` 为 `duckduckgo`/`bing` 时（§2.5）的 `web_search`；`research`
+  （搜索 + 抓取 → 带引用的 Markdown 报告）随 `web_search` 一起注册，因为它编排的就是
+  这个搜索端点；
 - 永远有的 `present`，因为每个命令都有一个数据目录来记录一个被展示的文件；
 - 当 `plugins.enabled` 列出一个能加载的插件时，每个插件工具一个工具，命名
   `<plugin>.<tool>`；任何模式下策略都是 `ask`；
@@ -433,7 +435,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 | `compress`、`decompress`、`search_context`、`session_trace` | allow | allow | allow |
 | `skill` | allow | allow | allow |
 | `subagent` | **ask** | **ask** | **ask** |
-| `web_fetch`、`web_search` | **ask** | **ask** | allow |
+| `web_fetch`、`web_search`、`research` | **ask** | **ask** | allow |
 | 未列出的任何工具 | deny | deny | allow |
 
 `read_media` 的 `allow` 只覆盖容器元数据。调用里带 `frames` 或 `transcript` 时，
@@ -576,9 +578,9 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 模式来自 `config.json` 里的 `sandbox`（`read-only`、`workspace-write`、`full-access`；默认
 `workspace-write`），而 `--sandbox` 为一次调用覆盖它。它在 stderr 上以 `sandbox={mode}` 报告。
 
-`web_fetch` 与 `web_search` 在两种受限模式下特意是 `ask`：沙箱禁止子进程的网络，但这两个是
-**在** harness 进程里跑的，而 harness 进程不受沙箱约束，所以审批提示是一个模型选定的 URL 与
-操作者的网络之间唯一的东西。`full-access` 跳过它，因为操作者已经说了这一轮可以干任何事。
+`web_fetch`、`web_search` 与 `research` 在两种受限模式下特意是 `ask`：沙箱禁止子进程的网络，但
+这三个是**在** harness 进程里跑的，而 harness 进程不受沙箱约束，所以审批提示是一个模型选定的
+URL 与操作者的网络之间唯一的东西。`full-access` 跳过它，因为操作者已经说了这一轮可以干任何事。
 
 模型可以在一步里要几个工具；agent 在这一轮内部执行它们，并追加 `tool/call` 与 `tool/result`
 事件。一个失败了的、被拒绝的、或者超时了的工具是**数据**：结果里带着原因，模型看得见，这一轮

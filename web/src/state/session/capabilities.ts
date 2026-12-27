@@ -141,6 +141,7 @@ export function groupOf(name: string): CapabilityGroup {
       return 'notes';
     case 'web_fetch':
     case 'web_search':
+    case 'research':
     case 'browser_check':
     case 'browser_session':
       return 'network';

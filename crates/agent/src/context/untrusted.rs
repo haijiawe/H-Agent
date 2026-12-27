@@ -38,6 +38,9 @@ pub const EXACT: &[&str] = &[
     "session_find",
     "skill",
     "subagent",
+    // Orchestrates `web_search` + `web_fetch` and returns their excerpts, so
+    // its output is outsider-written text just like theirs.
+    "research",
 ];
 
 /// Spellings from before the `fs_*`/`read_pdf` renaming, plus the bare
@@ -139,6 +142,7 @@ mod tests {
             "mcp__server__tool",
             "web_fetch",
             "web_search",
+            "research",
             "browser_session",
             "browser_check",
         ] {

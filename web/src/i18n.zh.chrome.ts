@@ -90,6 +90,7 @@ export const ZH_CHROME: Record<string, string> = {
   "tool.goal_end": "结束目标",
   "tool.web_fetch": "抓取网页",
   "tool.web_search": "搜索网络",
+  "tool.research": "调研（搜索并抓取来源）",
   "tool.tool_search": "查找工具",
   "tool.batch": "批量调用",
   "tool.environment": "环境",

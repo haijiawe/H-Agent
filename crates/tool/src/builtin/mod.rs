@@ -87,6 +87,8 @@ pub mod office;
 pub mod browser;
 #[path = "web/browser_session.rs"]
 pub mod browser_session;
+#[path = "web/research.rs"]
+pub mod research;
 #[path = "web/web.rs"]
 pub mod web;
 
@@ -161,6 +163,7 @@ pub use remote_fs::{
     RemoteStat,
 };
 pub use repo_map::RepoMapTool;
+pub use research::ResearchTool;
 pub use session::SessionTrace;
 pub use session_find::SessionFind;
 pub use session_summary::SessionSummary;
@@ -182,9 +185,11 @@ pub use worktree::{RemoteWorktreeTool, WorktreeTool};
 #[derive(Default)]
 pub struct Options {
     pub limits: Limits,
-    /// Network client. Without it, `web_fetch` and `web_search` are absent.
+    /// Network client. Without it, `web_fetch`, `web_search` and `research`
+    /// are absent.
     pub net: Option<Arc<h_agent_net::Client>>,
-    /// Search endpoint and key. Both must be present for `web_search`.
+    /// Search endpoint and key. Both must be present for `web_search` and
+    /// `research` (which orchestrates search and fetch).
     pub search: Option<SearchConfig>,
     /// Where `present` writes its manifest.
     pub data_dir: PathBuf,
@@ -453,6 +458,11 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         tools.push(Arc::new(WebFetchTool::new(limits, Arc::clone(client))));
         if let Some(search) = &options.search {
             tools.push(Arc::new(WebSearchTool::new(
+                limits,
+                Arc::clone(client),
+                search.clone(),
+            )));
+            tools.push(Arc::new(ResearchTool::new(
                 limits,
                 Arc::clone(client),
                 search.clone(),

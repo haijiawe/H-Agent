@@ -40,7 +40,7 @@ pub struct SearchConfig {
 }
 
 /// Map a transport error to the code the model sees.
-fn transport_code(message: &str) -> &'static str {
+pub(crate) fn transport_code(message: &str) -> &'static str {
     if message.contains("deadline") || message.contains("timed out") {
         CODE_TIMEOUT
     } else {
@@ -53,7 +53,7 @@ fn transport_code(message: &str) -> &'static str {
 /// Decided by the declared content type first, because that is what the server
 /// meant; the sniff is the fallback for servers that send `text/plain` for a
 /// page, which is common enough to be worth one line.
-fn looks_like_html(content_type: Option<&str>, body: &str) -> bool {
+pub(crate) fn looks_like_html(content_type: Option<&str>, body: &str) -> bool {
     match content_type {
         Some(value) => {
             let value = value.to_ascii_lowercase();
@@ -69,6 +69,44 @@ fn looks_like_html(content_type: Option<&str>, body: &str) -> bool {
 }
 
 // ---------------------------------------------------------------- web_fetch
+
+/// One HTTP response, already decoded and reduced to text.
+///
+/// Shared by `web_fetch` and `research`: the two differ in what they do with
+/// the page (print it, or excerpt and cite it), not in how they retrieve it.
+pub(crate) struct Fetched {
+    pub(crate) status: u16,
+    /// Final URL after redirects.
+    pub(crate) url: String,
+    pub(crate) body: String,
+    pub(crate) truncated: bool,
+}
+
+/// GET one URL. `Ok` means the transport worked — the status may still be a
+/// 404, which is data; `Err` carries the transport message (DNS, TLS,
+/// connection, deadline) the caller turns into a tool error.
+pub(crate) fn fetch_page(
+    client: &h_agent_net::Client,
+    url: &str,
+    raw: bool,
+) -> std::result::Result<Fetched, String> {
+    let response = client
+        .get(url)
+        .map_err(|error| error.message().to_string())?;
+    let body = response.text();
+    let content_type = response.header("content-type");
+    let rendered = if raw || !looks_like_html(content_type, &body) {
+        body
+    } else {
+        h_agent_net::to_text(&body)
+    };
+    Ok(Fetched {
+        status: response.status,
+        url: response.url,
+        body: rendered,
+        truncated: response.truncated,
+    })
+}
 
 #[derive(serde::Deserialize)]
 struct FetchArgs {
@@ -140,28 +178,20 @@ huge page is truncated with the reason stated rather than silently cut."
             );
         }
 
-        let response = match self.client.get(&args.url) {
-            Ok(response) => response,
-            Err(error) => return Result::error(transport_code(error.message()), error.message()),
+        let page = match fetch_page(&self.client, &args.url, args.raw) {
+            Ok(page) => page,
+            Err(message) => return Result::error(transport_code(&message), message),
         };
 
-        let body = response.text();
-        let content_type = response.header("content-type");
-        let rendered = if args.raw || !looks_like_html(content_type, &body) {
-            body
-        } else {
-            h_agent_net::to_text(&body)
-        };
-
-        let mut output = format!("{} {}\n\n{}", response.status, response.url, rendered);
-        if response.truncated {
+        let mut output = format!("{} {}\n\n{}", page.status, page.url, page.body);
+        if page.truncated {
             output.push_str("\n\n[truncated: the body exceeded the byte budget]");
         }
         let (output, truncated) = truncate(&output, self.limits);
 
-        let mut result = Result::ok(output).with_meta("status", json!(response.status));
-        result = result.with_meta("url", json!(response.url));
-        if response.truncated || truncated {
+        let mut result = Result::ok(output).with_meta("status", json!(page.status));
+        result = result.with_meta("url", json!(page.url));
+        if page.truncated || truncated {
             result = result.with_meta("truncated", json!(true));
         }
         result
@@ -178,10 +208,10 @@ struct SearchArgs {
 }
 
 /// One search hit, in whatever field names the endpoint used.
-struct Hit {
-    title: String,
-    url: String,
-    snippet: String,
+pub(crate) struct Hit {
+    pub(crate) title: String,
+    pub(crate) url: String,
+    pub(crate) snippet: String,
 }
 
 /// The `web_search` tool.
@@ -220,7 +250,7 @@ fn field(object: &serde_json::Map<String, Value>, names: &[&str]) -> String {
 /// `content`). Reading a list of shapes generously is cheaper than making the
 /// operator configure a schema, and an unrecognised shape is reported instead of
 /// being rendered as an empty answer that looks like "no results".
-fn parse_hits(value: &Value) -> Option<Vec<Hit>> {
+pub(crate) fn parse_hits(value: &Value) -> Option<Vec<Hit>> {
     let mut list: Option<&Vec<Value>> = None;
     if let Some(array) = value.as_array() {
         list = Some(array);
@@ -308,17 +338,29 @@ first part of the body so you can see what it actually said."
             return Result::error(ERR_BAD_ARGS, "web_search: query must not be empty");
         }
         let count = args.count.unwrap_or(0).min(20);
-
-        match self.config.kind {
-            SearchKind::Json => self.search_json(&args.query, count),
-            SearchKind::DuckDuckGo => self.search_duckduckgo(&args.query, count),
-            SearchKind::Bing => self.search_bing(&args.query, count),
+        match self.hits(&args.query, count) {
+            Ok(hits) => render_hits(hits, self.limits),
+            Err(error) => error,
         }
     }
 }
 
 impl WebSearchTool {
-    fn search_json(&self, query: &str, count: u32) -> Result {
+    /// The hits behind the rendered list.
+    ///
+    /// `research` calls this directly so it can fetch and cite each result
+    /// instead of parsing text back out of `call`'s output. Errors are the same
+    /// tool results `call` returns: an endpoint that is down, rate-limited, or
+    /// answering with an unrecognised shape is reported, never silently empty.
+    pub(crate) fn hits(&self, query: &str, count: u32) -> std::result::Result<Vec<Hit>, Result> {
+        match self.config.kind {
+            SearchKind::Json => self.search_json(query, count),
+            SearchKind::DuckDuckGo => self.search_duckduckgo(query, count),
+            SearchKind::Bing => self.search_bing(query, count),
+        }
+    }
+
+    fn search_json(&self, query: &str, count: u32) -> std::result::Result<Vec<Hit>, Result> {
         let mut payload = json!({ "query": query });
         if count > 0 {
             payload["count"] = json!(count);
@@ -339,46 +381,50 @@ impl WebSearchTool {
             body.as_bytes(),
         ) {
             Ok(response) => response,
-            Err(error) => return Result::error(transport_code(error.message()), error.message()),
+            Err(error) => {
+                return Err(Result::error(
+                    transport_code(error.message()),
+                    error.message(),
+                ));
+            }
         };
 
         if !response.is_success() {
-            return Result::error(
+            return Err(Result::error(
                 h_agent_net::status_slug(response.status),
                 response.error_summary(),
             )
-            .with_meta("status", json!(response.status));
+            .with_meta("status", json!(response.status)));
         }
 
         let text = response.text();
         let value: Value = match serde_json::from_str(&text) {
             Ok(value) => value,
             Err(error) => {
-                return Result::error(
+                return Err(Result::error(
                     WEB_CODE_BAD_CONTENT,
                     format!("web_search: the endpoint did not return JSON ({error})"),
                 )
-                .with_meta("status", json!(response.status));
+                .with_meta("status", json!(response.status)));
             }
         };
 
-        let hits = match parse_hits(&value) {
-            Some(hits) => hits,
+        match parse_hits(&value) {
+            Some(hits) => Ok(hits),
             None => {
                 let head: String = text.chars().take(400).collect();
-                return Result::error(
+                Err(Result::error(
                     WEB_CODE_BAD_CONTENT,
                     format!(
                         "web_search: no result list in the answer; first 400 characters:\n{head}"
                     ),
                 )
-                .with_meta("status", json!(response.status));
+                .with_meta("status", json!(response.status)))
             }
-        };
-        render_hits(hits, self.limits)
+        }
     }
 
-    fn search_duckduckgo(&self, query: &str, count: u32) -> Result {
+    fn search_duckduckgo(&self, query: &str, count: u32) -> std::result::Result<Vec<Hit>, Result> {
         self.search_page(
             query,
             count,
@@ -389,7 +435,7 @@ impl WebSearchTool {
         )
     }
 
-    fn search_bing(&self, query: &str, count: u32) -> Result {
+    fn search_bing(&self, query: &str, count: u32) -> std::result::Result<Vec<Hit>, Result> {
         self.search_page(
             query,
             count,
@@ -400,9 +446,9 @@ impl WebSearchTool {
         )
     }
 
-    /// Fetch one HTML search-results page, parse it, and render the hits.
-    /// DuckDuckGo and Bing differ only in default endpoint, the optional
-    /// `Accept-Language` header, the parser and the provider name in errors.
+    /// Fetch one HTML search-results page and parse the hits. DuckDuckGo and
+    /// Bing differ only in default endpoint, the optional `Accept-Language`
+    /// header, the parser and the provider name in errors.
     fn search_page(
         &self,
         query: &str,
@@ -411,7 +457,7 @@ impl WebSearchTool {
         accept_language: Option<&str>,
         provider: &str,
         parse: fn(&str) -> Vec<Hit>,
-    ) -> Result {
+    ) -> std::result::Result<Vec<Hit>, Result> {
         let endpoint = if self.config.endpoint.is_empty() {
             default_endpoint
         } else {
@@ -436,35 +482,40 @@ impl WebSearchTool {
         }
         let response = match self.client.get_with_headers(&url, &headers) {
             Ok(response) => response,
-            Err(error) => return Result::error(transport_code(error.message()), error.message()),
+            Err(error) => {
+                return Err(Result::error(
+                    transport_code(error.message()),
+                    error.message(),
+                ));
+            }
         };
         if !response.is_success() {
-            return Result::error(
+            return Err(Result::error(
                 h_agent_net::status_slug(response.status),
                 response.error_summary(),
             )
-            .with_meta("status", json!(response.status));
+            .with_meta("status", json!(response.status)));
         }
         let text = response.text();
         let mut hits = parse(&text);
         if hits.is_empty() {
             if text.to_ascii_lowercase().contains("no results") {
-                return Result::ok("no results").with_meta("count", json!(0));
+                return Ok(Vec::new());
             }
             let head: String = text.chars().take(400).collect();
-            return Result::error(
+            return Err(Result::error(
                 WEB_CODE_BAD_CONTENT,
                 format!(
                     "web_search: {provider} returned no result links (likely a bot check); \
                      first 400 characters:\n{head}"
                 ),
             )
-            .with_meta("status", json!(response.status));
+            .with_meta("status", json!(response.status)));
         }
         if count > 0 {
             hits.truncate(count as usize);
         }
-        render_hits(hits, self.limits)
+        Ok(hits)
     }
 }
 

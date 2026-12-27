@@ -43,7 +43,7 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
 
 const WRITE_TOOLS = ['fs_write', 'fs_edit', 'fs_apply_patch', 'write_file', 'edit_file', 'apply_patch'];
 const READ_TOOLS = ['fs_read', 'fs_glob', 'fs_grep', 'read_image', 'read_pdf', 'read_file', 'list_dir'];
-const NETWORK_TOOLS = ['fetch', 'web_fetch', 'search_web', 'web_search', 'browser', 'browser_session', 'http'];
+const NETWORK_TOOLS = ['fetch', 'web_fetch', 'search_web', 'web_search', 'research', 'browser', 'browser_session', 'http'];
 const DELETE_TOOLS = ['delete_file', 'remove_file', 'rm'];
 const SHELL_TOOLS = ['shell', 'terminal', 'pty'];
 const FILE_TOOLS = new Set([...WRITE_TOOLS, ...READ_TOOLS, 'delete_file', 'remove_file']);

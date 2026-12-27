@@ -533,6 +533,7 @@ fn research_and_finance_templates_compose_existing_tools_without_loop_changes() 
         "fs_apply_patch",
         "web_search",
         "web_fetch",
+        "research",
         "read_pdf",
         "read_image",
         "data_inspect",

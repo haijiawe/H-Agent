@@ -997,7 +997,7 @@ fn the_hand_written_name_lists_name_tools_this_build_wires() {
     // A host without a network client wires neither network tool, and this
     // fixture has none. Plan mode still names them: a mode says what may run,
     // not what one host happens to carry.
-    let needs_network = ["web_fetch", "web_search"];
+    let needs_network = ["web_fetch", "web_search", "research"];
     for name in h_agent_agent::PLAN_TOOLS {
         if needs_network.contains(&name) {
             continue;

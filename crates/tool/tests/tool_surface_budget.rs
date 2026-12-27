@@ -25,8 +25,8 @@ use h_agent_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, ChartTool, CheckpointTool, DataQueryTool,
     EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool,
     LspTool, OfficeEditTool, OfficeReadTool, OfficeWriteTool, PresentTool, ProgressTool, PtyTool,
-    ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, SearchConfig, SessionTrace, ShellTool,
-    TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
+    ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, ResearchTool, SearchConfig,
+    SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
 };
 use h_agent_tool::lsp::LspServer;
 use h_agent_tool::truncate::Limits;
@@ -67,6 +67,10 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   estimated). They are the same native OOXML capability every host now
 ///   shares, not new prose; the ceiling moves to 10600 and is not a reserve
 ///   for future tools.
+/// - 2026-12-27: `research` joins behind the same `net` + `search` capability
+///   as `web_search` (34 tools, 10797 estimated). It orchestrates the two web
+///   tools into a cited report, a new general-research capability rather than
+///   prose; the ceiling moves to 10800 and is not a reserve for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -74,7 +78,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 10_600;
+const SURFACE_TOKEN_CEILING: usize = 10_800;
 
 /// Ceiling for one tool's name + description + schema.
 ///
@@ -174,6 +178,11 @@ fn surface() -> Vec<Arc<dyn Tool>> {
         Arc::new(JobTool::new(limits, Some(Arc::clone(&sandbox)))),
         Arc::new(WebFetchTool::new(limits, Arc::clone(&client))),
         Arc::new(WebSearchTool::new(
+            limits,
+            Arc::clone(&client),
+            search.clone(),
+        )),
+        Arc::new(ResearchTool::new(
             limits,
             Arc::clone(&client),
             search.clone(),

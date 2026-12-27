@@ -410,6 +410,10 @@ const DECLARED: &[(&str, Class, &str)] = &[
     ("worktree", Class::Worktree, ""),
     ("web_fetch", Class::Network, ""),
     ("web_search", Class::Network, ""),
+    // `research` orchestrates search + fetch and only reads pages, but it
+    // reaches the public network, so it asks in the same modes as the two it
+    // wraps rather than being smuggled in under their rule.
+    ("research", Class::Network, ""),
     ("browser_check", Class::Network, ""),
     ("browser_session", Class::Network, ""),
     ("pty", Class::Desktop, ""),
@@ -1273,6 +1277,11 @@ mod tests {
         assert_eq!(read_only.decide(&call("web_fetch")).0, Decision::Ask);
         assert_eq!(read_only.decide(&call("web_search")).0, Decision::Ask);
         assert_eq!(
+            read_only.decide(&call("research")).0,
+            Decision::Ask,
+            "research reaches the public network like the two tools it wraps"
+        );
+        assert_eq!(
             read_only.decide(&call("browser_check")).0,
             Decision::Ask,
             "a browser starts outside the shell sandbox, so it needs the operator"
@@ -1310,6 +1319,7 @@ mod tests {
         assert_eq!(workspace.decide(&call("present")).0, Decision::Allow);
         assert_eq!(workspace.decide(&call("web_fetch")).0, Decision::Ask);
         assert_eq!(workspace.decide(&call("web_search")).0, Decision::Ask);
+        assert_eq!(workspace.decide(&call("research")).0, Decision::Ask);
         assert_eq!(workspace.decide(&call("browser_check")).0, Decision::Ask);
         assert_eq!(workspace.decide(&call("worktree")).0, Decision::Ask);
         // The enforcer confines the child, so the prompt is not the boundary.

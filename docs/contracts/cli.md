@@ -460,6 +460,8 @@ list, not a memorised number, is the authority on what this turn can do.
 - `subagent` when `subagent.maxDepth` is greater than zero;
 - `web_fetch` when a network client could be built, and `web_search` as well when
   `search.endpoint` is set or `search.provider` is `duckduckgo`/`bing` (§2.5);
+  `research` (search + fetch → cited Markdown report) registers together with
+  `web_search`, since it orchestrates that endpoint;
 - `present` always, because every command has a data directory to log a
   presented file in;
 - one tool per plugin tool, named `<plugin>.<tool>`, when `plugins.enabled` lists
@@ -499,7 +501,7 @@ and `subagent` bridges.
 | `compress`, `decompress`, `search_context`, `session_trace` | allow | allow | allow |
 | `skill` | allow | allow | allow |
 | `subagent` | **ask** | **ask** | **ask** |
-| `web_fetch`, `web_search` | **ask** | **ask** | allow |
+| `web_fetch`, `web_search`, `research` | **ask** | **ask** | allow |
 | anything not listed | deny | deny | allow |
 
 `read_media` is `allow` for container metadata only. When the call asks for
@@ -691,10 +693,10 @@ The mode comes from `sandbox` in `config.json` (`read-only`, `workspace-write`,
 `full-access`; default `workspace-write`), and `--sandbox` overrides it for one
 invocation. It is reported on stderr as `sandbox={mode}`.
 
-`web_fetch` and `web_search` are `ask` in both confined modes on purpose: the
-sandbox forbids the child process's network, but these two run **in** the harness
-process, which is not sandboxed, so the approval prompt is the only thing between
-a model-chosen URL and the operator's network. `full-access` skips it because the
+`web_fetch`, `web_search` and `research` are `ask` in both confined modes on
+purpose: the sandbox forbids the child process's network, but these three run
+**in** the harness process, which is not sandboxed, so the approval prompt is the
+only thing between a model-chosen URL and the operator's network. `full-access` skips it because the
 operator has already said the turn may do anything.
 
 The model may ask for several tools in one step; the agent executes them inside

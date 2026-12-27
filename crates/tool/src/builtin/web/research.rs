@@ -1,0 +1,775 @@
+//! `research`: a bounded research pass over the public web.
+//!
+//! One call does what a turn would otherwise spell out step by step: take the
+//! question (or the search plan the model wrote), search each query, fetch the
+//! most distinct results, reduce each page to text, and return a Markdown
+//! dossier whose every source carries its URL, title and fetch time. It is
+//! deliberately not an autonomous agent: it does not follow links, log in, or
+//! rank pages by authority. A source it cannot open is listed as failed with
+//! the reason; it never writes around a missing source.
+
+use std::sync::Arc;
+
+use h_agent_llm::ToolSpec;
+use serde_json::json;
+
+use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
+use crate::truncate::{truncate, Limits};
+use crate::Tool;
+
+use super::web::{fetch_page, Hit, SearchConfig, WebSearchTool};
+
+/// Sources fetched when the model does not say how many.
+const DEFAULT_MAX_SOURCES: u32 = 4;
+/// Upper bound: more pages than this is a report the caller cannot read in one
+/// step, and every fetched page is budget spent whether it is cited or not.
+const MAX_SOURCES: u32 = 8;
+/// One query, or the whole question, is a plan; more than this many searches
+/// stops being a plan and starts being a crawl.
+const MAX_PLAN_QUERIES: usize = 4;
+/// Hits asked of the search tool per query: enough to survive URL duplicates.
+const HITS_PER_QUERY: u32 = 8;
+/// Characters kept from each page. The model can call `web_fetch` on a cited
+/// URL when it needs more of one page.
+const EXCERPT_CHARS: usize = 1_200;
+/// Characters of the excerpt used to recognise the same text served under a
+/// second URL.
+const FINGERPRINT_CHARS: usize = 400;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResearchArgs {
+    query: String,
+    #[serde(default)]
+    queries: Option<Vec<String>>,
+    #[serde(default)]
+    max_sources: Option<u32>,
+}
+
+/// The `research` tool.
+pub struct ResearchTool {
+    limits: Limits,
+    client: Arc<h_agent_net::Client>,
+    config: SearchConfig,
+}
+
+impl ResearchTool {
+    pub fn new(limits: Limits, client: Arc<h_agent_net::Client>, config: SearchConfig) -> Self {
+        Self {
+            limits,
+            client,
+            config,
+        }
+    }
+}
+
+struct Candidate {
+    title: String,
+    url: String,
+    query: String,
+}
+
+enum Outcome {
+    Ok {
+        status: u16,
+        excerpt: String,
+        clipped: bool,
+        /// Index of the earlier source this page repeats, when two URLs served
+        /// the same text.
+        duplicate_of: Option<usize>,
+    },
+    Failed(String),
+}
+
+struct Source {
+    title: String,
+    url: String,
+    fetched_at: i64,
+    query: String,
+    outcome: Outcome,
+}
+
+impl Tool for ResearchTool {
+    /// Reads what outsiders wrote, so the loop labels the output.
+    fn untrusted(&self) -> bool {
+        true
+    }
+
+    /// Observing only: nothing here writes, and two research passes do not
+    /// share state beyond the HTTP client.
+    fn parallel_safe(&self) -> bool {
+        true
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "research".to_string(),
+            description: "Run a small research pass: plan queries, search the web, fetch the top \
+distinct sources, and return a Markdown report whose sources each carry a URL, title, fetch \
+time and a short excerpt.\n\n\
+When to use: the question needs several pages compared or cited, not one lookup. Pass \
+`queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
+at most 4 searches.\n\n\
+Duplicate URLs and identical page text are collapsed. A source that cannot be opened is \
+listed as failed with the reason and gets no excerpt — never summarize or invent it. Pages \
+are fetched without logging in; hand account-only sites to browser_session."
+                .to_string(),
+            schema: json!({
+                "type":"object",
+                "properties":{
+                    "query":{"type":"string","description":"The research question."},
+                    "queries":{
+                        "type":"array",
+                        "items":{"type":"string"},
+                        "description":"Optional search plan: up to 4 distinct queries. Defaults to splitting query on ';', newlines or '|'."
+                    },
+                    "maxSources":{"type":"integer","description":"How many distinct results to fetch and excerpt. Defaults to 4; clamped to 1-8."}
+                },
+                "required":["query"],
+                "additionalProperties":false
+            }),
+        }
+    }
+
+    fn call(&self, call: Call) -> Result {
+        let args: ResearchArgs = match decode_args(&call) {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        let query = args.query.trim();
+        if query.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "research: query must not be empty");
+        }
+        let plan = plan_queries(query, args.queries.as_deref());
+        if plan.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "research: the query plan is empty");
+        }
+        let max_sources = args
+            .max_sources
+            .unwrap_or(DEFAULT_MAX_SOURCES)
+            .clamp(1, MAX_SOURCES) as usize;
+        self.run(query, &plan, max_sources)
+    }
+}
+
+impl ResearchTool {
+    fn run(&self, query: &str, plan: &[String], max_sources: usize) -> Result {
+        let search = WebSearchTool::new(self.limits, Arc::clone(&self.client), self.config.clone());
+        let mut per_query: Vec<Vec<Candidate>> = Vec::with_capacity(plan.len());
+        let mut search_failures: Vec<(String, String)> = Vec::new();
+        let mut first_error: Option<Result> = None;
+        let mut searched = 0usize;
+        for planned in plan {
+            match search.hits(planned, HITS_PER_QUERY) {
+                Ok(hits) => {
+                    searched += 1;
+                    let mut seen: Vec<String> = Vec::new();
+                    let mut list = Vec::new();
+                    for Hit { title, url, .. } in hits {
+                        let url = url.trim().to_string();
+                        if !(url.starts_with("http://") || url.starts_with("https://")) {
+                            continue;
+                        }
+                        let key = url_key(&url);
+                        if seen.contains(&key) {
+                            continue;
+                        }
+                        seen.push(key);
+                        list.push(Candidate {
+                            title,
+                            url,
+                            query: planned.clone(),
+                        });
+                    }
+                    per_query.push(list);
+                }
+                Err(error) => {
+                    search_failures.push((planned.clone(), error.output.clone()));
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                    per_query.push(Vec::new());
+                }
+            }
+        }
+        // Only when every search failed is the call itself an error: one dead
+        // query out of three still leaves a report worth returning.
+        if searched == 0 {
+            if let Some(error) = first_error {
+                return error;
+            }
+        }
+
+        let picked = pick(&per_query, max_sources);
+        let sources = self.fetch_all(&picked);
+        render(query, plan, &sources, &search_failures, self.limits)
+    }
+
+    fn fetch_all(&self, candidates: &[&Candidate]) -> Vec<Source> {
+        let mut sources: Vec<Source> = Vec::with_capacity(candidates.len());
+        let mut final_keys: Vec<(String, usize)> = Vec::new();
+        let mut fingerprints: Vec<(String, usize)> = Vec::new();
+        for candidate in candidates {
+            match fetch_page(&self.client, &candidate.url, false) {
+                Ok(page) if (200..300).contains(&page.status) => {
+                    let final_url = if page.url.trim().is_empty() {
+                        candidate.url.clone()
+                    } else {
+                        page.url.trim().to_string()
+                    };
+                    let (text, clipped) = excerpt(&page.body, EXCERPT_CHARS);
+                    let final_key = url_key(&final_url);
+                    let fingerprint = fingerprint_of(&text);
+                    let duplicate = final_keys
+                        .iter()
+                        .find(|entry| entry.0 == final_key)
+                        .map(|entry| entry.1)
+                        .or_else(|| {
+                            if fingerprint.is_empty() {
+                                None
+                            } else {
+                                fingerprints
+                                    .iter()
+                                    .find(|entry| entry.0 == fingerprint)
+                                    .map(|entry| entry.1)
+                            }
+                        });
+                    let index = sources.len();
+                    if duplicate.is_none() {
+                        final_keys.push((final_key, index));
+                        if !fingerprint.is_empty() {
+                            fingerprints.push((fingerprint, index));
+                        }
+                    }
+                    let title = display_title(&candidate.title, &final_url);
+                    sources.push(Source {
+                        title,
+                        url: final_url,
+                        fetched_at: h_agent_core::now_millis(),
+                        query: candidate.query.clone(),
+                        outcome: Outcome::Ok {
+                            status: page.status,
+                            excerpt: text,
+                            clipped,
+                            duplicate_of: duplicate,
+                        },
+                    });
+                }
+                Ok(page) => sources.push(failed(candidate, format!("HTTP {}", page.status))),
+                Err(message) => sources.push(failed(candidate, message)),
+            }
+        }
+        sources
+    }
+}
+
+fn failed(candidate: &Candidate, reason: String) -> Source {
+    Source {
+        title: display_title(&candidate.title, &candidate.url),
+        url: candidate.url.clone(),
+        fetched_at: h_agent_core::now_millis(),
+        query: candidate.query.clone(),
+        outcome: Outcome::Failed(reason),
+    }
+}
+
+fn display_title(title: &str, url: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        url.to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+/// Turn the request into the search plan printed at the top of the report.
+///
+/// An explicit plan from the model wins (trimmed, deduped, capped). Without
+/// one the question is split on `;`, full-width `；`, newlines or `|`, so
+/// "alpha; beta" is two searches rather than one literal string no index
+/// matches.
+fn plan_queries(query: &str, explicit: Option<&[String]>) -> Vec<String> {
+    let mut plan: Vec<String> = Vec::new();
+    if let Some(list) = explicit {
+        for candidate in list {
+            push_query(&mut plan, candidate);
+        }
+    }
+    if plan.is_empty() {
+        for part in query.split([';', '；', '\n', '\r', '|']) {
+            push_query(&mut plan, part);
+        }
+    }
+    if plan.is_empty() {
+        let trimmed = query.trim();
+        if !trimmed.is_empty() {
+            plan.push(trimmed.to_string());
+        }
+    }
+    plan
+}
+
+fn push_query(plan: &mut Vec<String>, candidate: &str) {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() || plan.len() >= MAX_PLAN_QUERIES {
+        return;
+    }
+    if plan.iter().any(|q| q.eq_ignore_ascii_case(trimmed)) {
+        return;
+    }
+    plan.push(trimmed.to_string());
+}
+
+/// A stable key for "the same page": scheme and host are case-insensitive, the
+/// fragment names a position inside the page rather than the page, and a
+/// trailing slash does not make a different document.
+fn url_key(url: &str) -> String {
+    let trimmed = url.trim();
+    let without_fragment = trimmed.split('#').next().unwrap_or(trimmed);
+    let mut key = String::with_capacity(without_fragment.len());
+    let mut rest = without_fragment;
+    if let Some((scheme, tail)) = without_fragment.split_once("://") {
+        key.push_str(&scheme.to_ascii_lowercase());
+        key.push_str("://");
+        let split = tail.find('/').unwrap_or(tail.len());
+        key.push_str(&tail[..split].to_ascii_lowercase());
+        rest = &tail[split..];
+    }
+    key.push_str(rest.trim_end_matches('/'));
+    key
+}
+
+/// Pick up to `max_sources` candidates, round-robin across the plan's queries
+/// so one sub-question's first hit cannot crowd out the others.
+fn pick(per_query: &[Vec<Candidate>], max_sources: usize) -> Vec<&Candidate> {
+    let mut picked: Vec<&Candidate> = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    let mut depth = 0usize;
+    loop {
+        let mut progressed = false;
+        for list in per_query {
+            let Some(candidate) = list.get(depth) else {
+                continue;
+            };
+            progressed = true;
+            if picked.len() >= max_sources {
+                continue;
+            }
+            let key = url_key(&candidate.url);
+            if taken.contains(&key) {
+                continue;
+            }
+            taken.push(key);
+            picked.push(candidate);
+        }
+        if !progressed || picked.len() >= max_sources {
+            break;
+        }
+        depth += 1;
+    }
+    picked
+}
+
+/// Reduce a page to its first `max_chars` characters with every whitespace run
+/// collapsed to one space. Returns whether anything was left out.
+fn excerpt(text: &str, max_chars: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            if count >= max_chars {
+                return (out, true);
+            }
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        if count >= max_chars {
+            return (out, true);
+        }
+        out.push(ch);
+        count += 1;
+    }
+    (out, false)
+}
+
+/// The part of an excerpt that identifies its text: case-folded so mirrors
+/// that only change capitalisation still collide.
+fn fingerprint_of(excerpt: &str) -> String {
+    excerpt
+        .chars()
+        .take(FINGERPRINT_CHARS)
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Format Unix milliseconds as `YYYY-MM-DDTHH:MM:SSZ`.
+///
+/// Days-to-civil is Howard Hinnant's algorithm: exact for the proleptic
+/// Gregorian calendar, no dependency, and no locale to disagree about.
+fn iso8601_utc(millis: i64) -> String {
+    let seconds = millis.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let secs = seconds.rem_euclid(86_400);
+    let hour = secs / 3600;
+    let minute = (secs % 3600) / 60;
+    let second = secs % 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn render(
+    query: &str,
+    plan: &[String],
+    sources: &[Source],
+    search_failures: &[(String, String)],
+    limits: Limits,
+) -> Result {
+    let mut output = String::new();
+    output.push_str(&format!("# Research report: {query}\n\n"));
+    output.push_str("## Query plan\n");
+    for (index, planned) in plan.iter().enumerate() {
+        output.push_str(&format!("{}. {planned}\n", index + 1));
+    }
+    output.push('\n');
+
+    // Citation numbers are 1-based and only ever name a source with content:
+    // a failed page or a duplicate is never something to cite as evidence.
+    let mut numbers: Vec<Option<usize>> = vec![None; sources.len()];
+    let mut next = 0usize;
+    for (index, source) in sources.iter().enumerate() {
+        if let Outcome::Ok {
+            duplicate_of: None, ..
+        } = &source.outcome
+        {
+            next += 1;
+            numbers[index] = Some(next);
+        }
+    }
+
+    output.push_str("## Sources\n");
+    let mut cited = 0usize;
+    for (index, source) in sources.iter().enumerate() {
+        let Outcome::Ok {
+            status,
+            excerpt,
+            clipped,
+            duplicate_of: None,
+        } = &source.outcome
+        else {
+            continue;
+        };
+        let Some(number) = numbers[index] else {
+            continue;
+        };
+        cited += 1;
+        output.push_str(&format!("\n### [{number}] {}\n", source.title));
+        output.push_str(&format!("- URL: {}\n", source.url));
+        output.push_str(&format!(
+            "- Fetched: {} (unix ms {})\n",
+            iso8601_utc(source.fetched_at),
+            source.fetched_at
+        ));
+        output.push_str(&format!("- Status: ok (HTTP {status})\n"));
+        output.push_str(&format!("- Found via: {}\n", source.query));
+        output.push_str("- Excerpt:\n");
+        if excerpt.is_empty() {
+            output.push_str("(no text was extracted)\n");
+        } else {
+            output.push_str(excerpt);
+            if *clipped {
+                output.push_str(&format!(
+                    "\n[excerpt clipped at {EXCERPT_CHARS} characters]"
+                ));
+            }
+            output.push('\n');
+        }
+    }
+    if cited == 0 {
+        output.push_str("(none: no search result could be fetched)\n");
+    }
+
+    let failed: Vec<&Source> = sources
+        .iter()
+        .filter(|source| matches!(source.outcome, Outcome::Failed(_)))
+        .collect();
+    if !failed.is_empty() {
+        output.push_str("\n## Failed sources\n");
+        for source in &failed {
+            if let Outcome::Failed(reason) = &source.outcome {
+                output.push_str(&format!(
+                    "- {} — {} (found via \"{}\")\n",
+                    source.url,
+                    reason.replace(['\n', '\r'], " "),
+                    source.query
+                ));
+            }
+        }
+    }
+
+    let duplicates: Vec<(usize, &Source)> = sources
+        .iter()
+        .filter_map(|source| match &source.outcome {
+            Outcome::Ok {
+                duplicate_of: Some(first),
+                ..
+            } => Some((*first, source)),
+            _ => None,
+        })
+        .collect();
+    if !duplicates.is_empty() {
+        output.push_str("\n## Duplicates\n");
+        for (first, source) in &duplicates {
+            let label = numbers
+                .get(*first)
+                .copied()
+                .flatten()
+                .map(|number| format!("[{number}]"))
+                .unwrap_or_else(|| "an earlier source".to_string());
+            output.push_str(&format!(
+                "- {} — same text as {label} (found via \"{}\")\n",
+                source.url, source.query
+            ));
+        }
+    }
+
+    if !search_failures.is_empty() {
+        output.push_str("\n## Search failures\n");
+        for (planned, message) in search_failures {
+            output.push_str(&format!(
+                "- \"{planned}\": {}\n",
+                message.replace(['\n', '\r'], " ")
+            ));
+        }
+    }
+
+    let ok_count = sources
+        .iter()
+        .filter(|source| {
+            matches!(
+                source.outcome,
+                Outcome::Ok {
+                    duplicate_of: None,
+                    ..
+                }
+            )
+        })
+        .count();
+    let failed_count = sources
+        .iter()
+        .filter(|source| matches!(source.outcome, Outcome::Failed(_)))
+        .count();
+    output.push_str("\n## Notes\n");
+    output.push_str(
+        "- Cite claims with the source URL or [n]. A failed source has no excerpt on purpose: \
+do not state its content as fact.\n",
+    );
+    output.push_str(
+        "- Pages were fetched once, without logging in; account-only pages need browser_session.\n",
+    );
+
+    let (output, truncated) = truncate(&output, limits);
+    let mut result = Result::ok(output).with_meta("count", json!(ok_count));
+    result = result.with_meta("failed", json!(failed_count));
+    if truncated {
+        result = result.with_meta("truncated", json!(true));
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn a_plan_splits_the_question_and_drops_duplicates() {
+        let plan = plan_queries("alpha; beta\nALPHA | gamma；delta; epsilon", None);
+        assert_eq!(plan, texts(&["alpha", "beta", "gamma", "delta"]));
+        let explicit = plan_queries("ignored", Some(&texts(&[" one ", "", "one", "two"])));
+        assert_eq!(explicit, texts(&["one", "two"]));
+        assert_eq!(plan_queries("  ", None), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_url_key_ignores_case_fragments_and_trailing_slashes() {
+        assert_eq!(
+            url_key("HTTPS://Example.COM/Docs/#intro"),
+            url_key("https://example.com/Docs")
+        );
+        assert_eq!(
+            url_key("https://example.com/a?x=1/"),
+            url_key("https://example.com/a?x=1")
+        );
+        assert_ne!(
+            url_key("https://example.com/a"),
+            url_key("https://example.com/b")
+        );
+    }
+
+    #[test]
+    fn the_excerpt_collapses_whitespace_and_says_when_it_clipped() {
+        let (text, clipped) = excerpt("  one\n\n two\tthree  ", 20);
+        assert_eq!(text, "one two three");
+        assert!(!clipped);
+        let (text, clipped) = excerpt("abcdef ghij", 8);
+        assert_eq!(text, "abcdef g");
+        assert!(clipped);
+        let (text, clipped) = excerpt("abcdef", 6);
+        assert_eq!(text, "abcdef");
+        assert!(!clipped);
+    }
+
+    #[test]
+    fn iso8601_formats_known_instants() {
+        assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso8601_utc(1_798_329_600_000), "2026-12-27T00:00:00Z");
+    }
+
+    #[test]
+    fn picking_takes_one_source_from_each_query_before_a_second_from_any() {
+        let per_query = vec![
+            vec![
+                Candidate {
+                    title: "a".into(),
+                    url: "https://a.example".into(),
+                    query: "q1".into(),
+                },
+                Candidate {
+                    title: "a2".into(),
+                    url: "https://a.example/2".into(),
+                    query: "q1".into(),
+                },
+            ],
+            vec![Candidate {
+                title: "b".into(),
+                url: "https://b.example".into(),
+                query: "q2".into(),
+            }],
+        ];
+        let picked: Vec<&str> = pick(&per_query, 2)
+            .iter()
+            .map(|candidate| candidate.title.as_str())
+            .collect();
+        assert_eq!(picked, ["a", "b"]);
+        let all: Vec<&str> = pick(&per_query, 8)
+            .iter()
+            .map(|candidate| candidate.title.as_str())
+            .collect();
+        assert_eq!(all, ["a", "b", "a2"]);
+    }
+
+    fn ok_source(title: &str, url: &str, body: &str, duplicate_of: Option<usize>) -> Source {
+        Source {
+            title: title.to_string(),
+            url: url.to_string(),
+            fetched_at: 0,
+            query: "q".to_string(),
+            outcome: Outcome::Ok {
+                status: 200,
+                excerpt: body.to_string(),
+                clipped: false,
+                duplicate_of,
+            },
+        }
+    }
+
+    fn failed_source(url: &str, reason: &str) -> Source {
+        Source {
+            title: url.to_string(),
+            url: url.to_string(),
+            fetched_at: 0,
+            query: "q".to_string(),
+            outcome: Outcome::Failed(reason.to_string()),
+        }
+    }
+
+    #[test]
+    fn the_report_numbers_only_sources_with_content() {
+        let sources = vec![
+            ok_source("A", "https://a.example", "alpha body", None),
+            failed_source("https://missing.example", "HTTP 404"),
+            ok_source("A copy", "https://mirror.example", "alpha body", Some(0)),
+            ok_source("B", "https://b.example", "beta body", None),
+        ];
+        let plan = texts(&["q"]);
+        let result = render("q", &plan, &sources, &[], Limits::default());
+        assert!(!result.is_error, "{}", result.output);
+        let out = result.output;
+        assert!(out.contains("### [1] A"), "{out}");
+        assert!(out.contains("### [2] B"), "{out}");
+        assert!(!out.contains("### [3]"), "{out}");
+        assert!(out.contains("- URL: https://a.example"), "{out}");
+        assert!(out.contains("- Fetched: 1970-01-01T00:00:00Z"), "{out}");
+        assert!(out.contains("- Status: ok (HTTP 200)"), "{out}");
+        assert!(
+            out.contains("## Failed sources\n- https://missing.example — HTTP 404"),
+            "{out}"
+        );
+        assert!(
+            out.contains("- https://mirror.example — same text as [1]"),
+            "{out}"
+        );
+        // The failed page's body never appears, and it is not numbered.
+        assert!(!out.contains("[3]"), "{out}");
+        assert_eq!(result.meta.get("count"), Some(&json!(2)));
+        assert_eq!(result.meta.get("failed"), Some(&json!(1)));
+    }
+
+    #[test]
+    fn the_report_lists_search_failures_without_hiding_them() {
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &[],
+            &[("q".to_string(), "web_search: endpoint down".to_string())],
+            Limits::default(),
+        );
+        assert!(!result.is_error, "{}", result.output);
+        assert!(
+            result
+                .output
+                .contains("(none: no search result could be fetched)"),
+            "{}",
+            result.output
+        );
+        assert!(
+            result
+                .output
+                .contains("## Search failures\n- \"q\": web_search: endpoint down"),
+            "{}",
+            result.output
+        );
+        assert_eq!(result.meta.get("count"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn a_constructed_hit_keeps_its_url() {
+        let value = json!({ "results": [{ "title": "T", "url": "https://x.example" }] });
+        let hits = super::super::web::parse_hits(&value).unwrap_or_default();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits.first().map(|hit| hit.url.as_str()),
+            Some("https://x.example")
+        );
+    }
+}

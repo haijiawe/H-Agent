@@ -66,6 +66,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = Object.freeze({
   session_trace: 'tool.session_trace',
   web_fetch: 'tool.web_fetch',
   web_search: 'tool.web_search',
+  research: 'tool.research',
   tool_search: 'tool.tool_search',
   batch: 'tool.batch',
   environment: 'tool.environment',
@@ -142,6 +143,8 @@ export function toolGlyph(tool: string): string {
       return '≋';
     case 'web_fetch':
       return '↧';
+    case 'research':
+      return '⌕';
     case 'batch':
       return '≡';
     case 'environment':

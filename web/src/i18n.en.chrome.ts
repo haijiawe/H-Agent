@@ -59,6 +59,7 @@ export const EN_BY_ZH_CHROME: Record<string, string> = {
   "询问用户": "Ask user",
   "结束目标": "End goal",
   "搜索网络": "Search web",
+  "调研（搜索并抓取来源）": "Research (search and fetch sources)",
   "团队任务": "Team tasks",
   "… 已隐藏 {count} 行 …": "… {count} lines hidden …",
   "等待审批": "Waiting for approval",
