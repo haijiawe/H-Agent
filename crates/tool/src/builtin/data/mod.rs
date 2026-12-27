@@ -13,7 +13,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,9 @@ pub const MAX_SAMPLE_ROWS: usize = 50;
 /// SQLite tables are read through a bounded SELECT; larger tables are refused
 /// for queries that would silently look complete.
 pub const MAX_SQLITE_ROWS: usize = 50_000;
+/// Text tables above `MAX_DATA_BYTES` are streamed row by row into the same
+/// bounded prefix: this many data rows at most, with a note saying so.
+pub const MAX_STREAM_ROWS: usize = 50_000;
 /// Wall-clock ceiling for one raw read-only SQL query when the caller has no
 /// tighter deadline; a progress handler interrupts runaway queries.
 pub const SQLITE_SQL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -211,7 +214,16 @@ pub(crate) fn load(
             format!("{tool}: cannot stat {:?}: {error}", raw_path),
         )
     })?;
+    let extension = absolute
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if meta.len() > MAX_DATA_BYTES {
+        if matches!(extension.as_str(), "csv" | "tsv" | "jsonl" | "ndjson") {
+            let table = load_streamed(&absolute, raw_path, tool, &extension)?;
+            return Ok((absolute, table));
+        }
         return Err(Result::error(
             ERR_BAD_ARGS,
             format!(
@@ -253,6 +265,173 @@ pub(crate) fn load(
             message.replacen("data_inspect:", &format!("{tool}:"), 1),
         )),
     }
+}
+
+fn load_streamed(
+    absolute: &Path,
+    raw_path: &str,
+    tool: &str,
+    extension: &str,
+) -> std::result::Result<Table, Result> {
+    let failure = |kind: &str, detail: String| Result::error(kind, format!("{tool}: {detail}"));
+    let file = fs::File::open(absolute).map_err(|error| {
+        failure(
+            CODE_IO_ERROR,
+            format!("cannot open {:?}: {error}", raw_path),
+        )
+    })?;
+    let reader = BufReader::new(file);
+    let (mut table, truncated) = match extension {
+        "jsonl" | "ndjson" => {
+            stream_jsonl(reader, MAX_STREAM_ROWS).map_err(|(kind, detail)| failure(kind, detail))?
+        }
+        "tsv" => stream_delimited(reader, b'\t', "tsv", MAX_STREAM_ROWS)
+            .map_err(|(kind, detail)| failure(kind, detail))?,
+        _ => stream_delimited(reader, b',', "csv", MAX_STREAM_ROWS)
+            .map_err(|(kind, detail)| failure(kind, detail))?,
+    };
+    if truncated {
+        table.notes.push(format!(
+            "streamed large file: only the first {MAX_STREAM_ROWS} rows were read; aggregates, outliers and samples cover that prefix (the file has more rows)"
+        ));
+    } else {
+        table.notes.push(format!(
+            "streamed large file: read all {} rows without buffering the whole file",
+            table.rows
+        ));
+    }
+    Ok(table)
+}
+
+fn stream_jsonl(
+    reader: impl BufRead,
+    max_rows: usize,
+) -> std::result::Result<(Table, bool), (&'static str, String)> {
+    let mut reader = reader;
+    let mut items: Vec<Value> = Vec::new();
+    let mut line = String::new();
+    let mut line_no = 0usize;
+    let mut truncated = false;
+    loop {
+        line.clear();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|error| (CODE_IO_ERROR, format!("cannot read: {error}")))?;
+        if read == 0 {
+            break;
+        }
+        line_no += 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if items.len() >= max_rows {
+            truncated = true;
+            break;
+        }
+        let value: Value = serde_json::from_str(trimmed).map_err(|error| {
+            (
+                CODE_DATA_MALFORMED,
+                format!("JSONL line {line_no}: invalid JSON: {error}"),
+            )
+        })?;
+        items.push(value);
+    }
+    if items.is_empty() {
+        return Err((
+            CODE_DATA_MALFORMED,
+            "a JSONL file needs at least one JSON value".into(),
+        ));
+    }
+    let mut table = table_from_array(items, "jsonl");
+    table.notes.push("one JSON value per line".into());
+    Ok((table, truncated))
+}
+
+fn finish_stream_field(
+    row: &mut Vec<String>,
+    field: &mut Vec<u8>,
+) -> std::result::Result<(), (&'static str, String)> {
+    let text = std::str::from_utf8(field)
+        .map_err(|_| (CODE_DATA_UNSUPPORTED, "file is not UTF-8 text".to_string()))?
+        .trim()
+        .to_string();
+    field.clear();
+    row.push(text);
+    Ok(())
+}
+
+fn stream_delimited(
+    reader: impl BufRead,
+    delimiter: u8,
+    format: &'static str,
+    max_rows: usize,
+) -> std::result::Result<(Table, bool), (&'static str, String)> {
+    let mut bytes = reader.bytes().peekable();
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field: Vec<u8> = Vec::new();
+    let mut quoted = false;
+    while let Some(next) = bytes.next() {
+        let byte = next.map_err(|error| (CODE_IO_ERROR, format!("cannot read: {error}")))?;
+        if quoted && byte == b'"' && bytes.peek().is_some_and(|peek| matches!(peek, Ok(b'"'))) {
+            bytes.next();
+            field.push(b'"');
+            continue;
+        }
+        if byte == b'"' {
+            quoted = !quoted;
+            continue;
+        }
+        if byte == delimiter && !quoted {
+            finish_stream_field(&mut row, &mut field)?;
+            continue;
+        }
+        if byte == b'\r' && !quoted {
+            continue;
+        }
+        if byte == b'\n' && !quoted {
+            finish_stream_field(&mut row, &mut field)?;
+            let blank = row.len() == 1 && row[0].is_empty();
+            if blank {
+                row.clear();
+            } else {
+                records.push(std::mem::take(&mut row));
+                if records.len() >= max_rows + 2 {
+                    break;
+                }
+            }
+            continue;
+        }
+        field.push(byte);
+    }
+    if !field.is_empty() || !row.is_empty() {
+        finish_stream_field(&mut row, &mut field)?;
+        records.push(row);
+    }
+    if records.len() < 2 {
+        return Err((
+            CODE_DATA_MALFORMED,
+            format!("a {format} file needs a header and at least one row"),
+        ));
+    }
+    let mut rows = records;
+    let names = rows.remove(0);
+    let truncated = rows.len() > max_rows;
+    if truncated {
+        rows.truncate(max_rows);
+    }
+    let columns = describe_columns(&names, &rows);
+    Ok((
+        Table {
+            format,
+            rows: rows.len(),
+            columns,
+            sample: rows,
+            notes: Vec::new(),
+        },
+        truncated,
+    ))
 }
 
 fn load_sqlite(
@@ -1233,6 +1412,39 @@ mod tests {
             result.output
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn streams_large_csv_and_jsonl_with_quotes_and_row_cap() {
+        let csv = "id,note\n1,\"a, b\"\n2,\"line1\nline2\"\n3,plain\n";
+        let (table, truncated) =
+            stream_delimited(csv.as_bytes(), b',', "csv", 2).expect("stream csv");
+        assert!(truncated);
+        assert_eq!(table.rows, 2);
+        assert_eq!(table.sample[0][1], "a, b");
+        assert_eq!(table.sample[1][1], "line1\nline2");
+        let (all, truncated) =
+            stream_delimited(csv.as_bytes(), b',', "csv", 10).expect("stream csv all");
+        assert!(!truncated);
+        assert_eq!(all.rows, 3);
+        assert_eq!(all.sample[2][1], "plain");
+
+        let jsonl = "{\"id\":1}\n\n{\"id\":2,\"extra\":\"x\"}\n{\"id\":3}\n";
+        let (table, truncated) = stream_jsonl(jsonl.as_bytes(), 2).expect("stream jsonl");
+        assert!(truncated);
+        assert_eq!(table.rows, 2);
+        assert_eq!(table.columns.len(), 2);
+        assert!(table.sample[1][1].contains("x"));
+        let (all, truncated) = stream_jsonl(jsonl.as_bytes(), 10).expect("stream jsonl all");
+        assert!(!truncated);
+        assert_eq!(all.rows, 3);
+
+        let error = match stream_jsonl("{\"id\":1}\nnot json\n".as_bytes(), 10) {
+            Err(error) => error,
+            Ok(_) => panic!("bad line should fail"),
+        };
+        assert_eq!(error.0, CODE_DATA_MALFORMED);
+        assert!(error.1.contains("JSONL line 2"), "{error:?}");
     }
 
     #[test]

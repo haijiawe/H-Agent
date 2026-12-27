@@ -19,8 +19,8 @@
 | `fs_grep` | 按正则搜索文件内容；可对一次工作区外搜索请求审批 |
 | `read_image` | 把一张图片读进对话；可对一次工作区外读取请求审批 |
 | `read_pdf` | 提取 PDF 的文本层，可用 `pages` 选页、`max_chars` 限预算；加密文件拒绝，扫描件明确说没有文本；不做 OCR、解密或页面渲染 |
-| `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 CSV/TSV/JSON/JSONL/Markdown 表，或用只读连接读 SQLite 表/视图（`table` 可选，默认第一张用户表，最多 50000 行并标明前缀）；返回行列数、列名、推断类型、空值计数、数值列 IQR 异常值摘要（`meta.outliers`）与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
-| `data_query` | 查询同一批 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：`where` 过滤（`= != < <= > >= contains in empty not_empty`）、`groupBy` + `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`）、`select`、`sort`、`limit`/`offset`；SQLite 也可用 `sql` 传单条只读 `SELECT`/`WITH`（5 秒超时、最多 50000 行并标 `truncated`、`meta.sql` 回显）；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，每次最多返回 500 行；只读、不写文件，只在本地注册 |
+| `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 CSV/TSV/JSON/JSONL/Markdown 表（更大的 CSV/TSV/JSONL/NDJSON 逐行流式读前 50000 行并标前缀），或用只读连接读 SQLite 表/视图（`table` 可选，默认第一张用户表，最多 50000 行并标明前缀）；返回行列数、列名、推断类型、空值计数、数值列 IQR 异常值摘要（`meta.outliers`）与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
+| `data_query` | 查询同一批 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图（超过 32 MiB 的 CSV/TSV/JSONL/NDJSON 流式读前 50000 行前缀）：`where` 过滤（`= != < <= > >= contains in empty not_empty`）、`groupBy` + `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`）、`select`、`sort`、`limit`/`offset`；SQLite 也可用 `sql` 传单条只读 `SELECT`/`WITH`（5 秒超时、最多 50000 行并标 `truncated`、`meta.sql` 回显）；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，每次最多返回 500 行；只读、不写文件，只在本地注册 |
 | `chart` | 纯 Rust 把柱状/折线/面积/饼图（`bar`/`line`/`area`/`pie`，数据来自内联 `labels`+`values`/`series` 或 `file`+`x`/`y`）或流程图（`flow`，有序 `steps` 画成带箭头的框）写成独立 SVG 文件；不启动浏览器、不依赖绘图库；只写一个新 `.svg`，已存在时除非 `overwrite:true` 否则拒绝；只在本地注册 |
 | `office_read` | 用原生 OOXML 读取 DOCX/XLSX/PPTX 并返回 JSON 摘要：段落/表格、工作表单元格（公式保留字符串，不重算，可用 `sheet` 选表）、幻灯片文字与备注；只读、不转换 PDF/ODT、不渲染页面；只在本地注册 |
 | `office_write` | 用原生 OOXML 按 JSON 规格创建 DOCX/XLSX/PPTX：DOCX 文本块/表格/图片或模板占位符填充、XLSX 工作表（列宽/表头加粗/冻结首行）、PPTX 标题/要点/演讲者备注；默认拒绝覆盖已有文件（需 `overwrite:true`）；只在本地注册 |
