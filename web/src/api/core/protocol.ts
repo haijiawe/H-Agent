@@ -795,6 +795,28 @@ export interface MemoryRememberRequest {
   ttlSeconds?: number;
 }
 
+/** Lifecycle state of one memory record in GET /api/memory/history. */
+export type MemoryRecordState = 'current' | 'corrected' | 'forgotten' | 'expired';
+
+/** One memory entry with its review state and provenance. */
+export interface MemoryRecord {
+  entry: MemoryEntry;
+  state: MemoryRecordState;
+  supersededBy?: string;
+  forgottenAt?: number;
+  expiredAt?: number;
+  detail: string;
+}
+
+/** MemoryReview is GET /api/memory/history. */
+export interface MemoryReview {
+  scope: string;
+  workspace: string;
+  current: MemoryRecord[];
+  history: MemoryRecord[];
+  path: string;
+}
+
 /** MemoryForgetRequest is POST /api/memory/forget. */
 export interface MemoryForgetRequest {
   id: string;

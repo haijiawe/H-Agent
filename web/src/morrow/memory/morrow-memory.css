@@ -381,3 +381,60 @@
   color: var(--text-3);
   font-size: var(--fs-sm);
 }
+
+/* 搜索框：只过滤已读到的活条目，不重新请求 */
+.morrow-root .mo-mem-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+}
+
+.morrow-root .mo-mem-history {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.morrow-root .mo-mem-history-title {
+  margin: 0 0 6px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.morrow-root .mo-mem-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.morrow-root .mo-mem-history-row {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.morrow-root .mo-mem-history-row:first-child {
+  border-top: none;
+}
+
+.morrow-root .mo-mem-badge {
+  display: inline-block;
+  padding: 0 6px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+}
+
+.morrow-root .mo-mem-history-text {
+  color: var(--text);
+  font-size: var(--fs-sm);
+}

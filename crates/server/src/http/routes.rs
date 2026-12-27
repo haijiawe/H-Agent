@@ -607,6 +607,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "折出活着的记忆（`?scope=global|project`，project 还需要 `workspace`）",
     },
     Route {
+        method: "GET",
+        path: "/api/memory/history",
+        purpose: "只读审查一个作用域的记忆：区分 current、corrected、forgotten 与 expired",
+    },
+    Route {
         method: "POST",
         path: "/api/memory",
         purpose: "记住一件事：向记忆日志追加一行",

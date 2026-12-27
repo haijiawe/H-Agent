@@ -271,6 +271,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 119 | `POST` | `/api/plugins/{name}/remove` | Uninstall a process/market plugin package: delete its directory and drop its switch | `200` |
 | 120 | `POST` | `/api/plugins/import` | Inspect (`dryRun`) or install a local or remote plugin package with the `h-agent plugin import` importer | `200` |
 | 121 | `POST` | `/api/plugins/{name}/update` | Re-import an imported plugin package from its recorded source directory, archive, or remote spec | `200` |
+| 122 | `GET` | `/api/memory/history` | Read-only memory review: current plus corrected, forgotten and expired records | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3663,6 +3664,20 @@ session inspector:
   current session may use it — read-only session refusals still apply per route.
 - `404 not_found` for an unknown session. The route writes nothing and accepts
   only `GET`.
+
+### 4.102 `GET /api/memory/history`
+
+Read-only memory review for one scope/workspace, the same fold the model tool's
+`history` action uses. Query: `scope` (`global` or `project`, default `global`) and
+`workspace` (required in meaning for `project`).
+
+```json
+{"scope":"global","workspace":"","current":[{"entry":{"v":1,"seq":3,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"…"},"state":"current","detail":"current global memory"}],"history":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787100000,"scope":"global","workspace":"","text":"…","expiresAt":1794787160000},"state":"expired","expiredAt":1794787160000,"detail":"expired at 1794787160000"}],"path":"…/memory/memory.jsonl"}
+```
+
+`state` is `current`, `corrected` (with `supersededBy`), `forgotten` (with
+`forgottenAt` when known) or `expired` (with `expiredAt`). Entries are sorted by
+`seq`. The route writes nothing and accepts only `GET`.
 
 ## 5. Error envelope
 

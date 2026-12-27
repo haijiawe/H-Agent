@@ -69,6 +69,41 @@ fn a_remembered_entry_with_ttl_seconds_expires_and_bad_ttl_writes_nothing() {
 }
 
 #[test]
+fn memory_history_separates_current_expired_and_corrected_records() {
+    let fixture = Fixture::start("agent-memory-route", "history", "memory-route-test");
+    let (status, body) = fixture.remember("global", "", "the build uses MSVC");
+    assert_eq!(status, 201, "{body}");
+    let first: Value = serde_json::from_str(&body).expect("json");
+    let first_id = first["id"].as_str().expect("id").to_string();
+    let (status, body) = fixture.remember("global", "", "the build uses GNU");
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "global", "text": "one minute note", "ttlSeconds": 60})),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    let (status, body) = fixture.call("GET", "/api/memory/history?scope=global", None);
+    assert_eq!(status, 200, "{body}");
+    let review: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        review["current"].as_array().expect("current").len(),
+        2,
+        "{body}"
+    );
+    let history = review["history"].as_array().expect("history");
+    assert!(
+        history
+            .iter()
+            .any(|record| record["entry"]["id"] == first_id.as_str()
+                && record["state"] == "corrected"
+                && record["supersededBy"] != Value::Null),
+        "{body}"
+    );
+}
+
+#[test]
 fn repeating_a_live_text_is_an_upsert_without_a_second_line() {
     let fixture = Fixture::start("agent-memory-route", "dedup", "memory-route-test");
     let (status, body) = fixture.remember("global", "", "the build uses MSVC");

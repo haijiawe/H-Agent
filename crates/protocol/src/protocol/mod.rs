@@ -1214,6 +1214,48 @@ pub struct MemoryEntry {
     pub expires_at: Option<i64>,
 }
 
+/// One entry's place in the review view: current, replaced by a correction,
+/// explicitly forgotten, or past its TTL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryRecordState {
+    Current,
+    Corrected,
+    Forgotten,
+    Expired,
+}
+
+/// A memory entry with provenance, scope and lifecycle state. History records
+/// are evidence of what was believed before; only `Current` records are live
+/// preferences/facts that recall may present as current.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRecord {
+    pub entry: MemoryEntry,
+    pub state: MemoryRecordState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgotten_at: Option<i64>,
+    /// Unix ms at which a TTL-bearing entry stopped being live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_at: Option<i64>,
+    pub detail: String,
+}
+
+/// Read-only provenance review for one scope/workspace. `current` is the same
+/// live set recall sees; `history` separates corrected/forgotten/expired
+/// entries so old facts remain explainable without being recalled as current.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryReview {
+    pub scope: String,
+    pub workspace: String,
+    pub current: Vec<MemoryRecord>,
+    pub history: Vec<MemoryRecord>,
+    pub path: String,
+}
+
 /// `POST /api/memory/forget` 追加的那一行。
 ///
 /// 它有自己的 `id`（这一行是新记录），`forget` 指向被忘记的那条 entry。把两者

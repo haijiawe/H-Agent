@@ -313,6 +313,78 @@ describe('MorrowMemory', () => {
     view.unmount();
   });
 
+  it('shows source session, confidence and expiry on a live entry', async () => {
+    const withMeta = {
+      ...entry('a', '先跑 tsc', 'global', 1),
+      sourceSession: 'sess-42',
+      confidence: 80,
+      expiresAt: 1_760_000_060_000,
+    };
+    const api = memoryApi([withMeta]);
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelector('.mo-mem-row') !== null);
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('来源会话 sess-42');
+    expect(text).toContain('置信度 80%');
+    expect(text).toContain('到期');
+    view.unmount();
+  });
+
+  it('filters live entries by the search box without re-reading the store', async () => {
+    const api = memoryApi([entry('a', '先跑 tsc', 'global', 1), entry('b', '提交信息用中文', 'global', 2)]);
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-row').length === 2);
+    const search = view.container.querySelector<HTMLInputElement>('.mo-mem-search');
+    if (search === null) throw new Error('missing search input');
+    typeInto(search, 'tsc');
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-row').length === 1);
+    expect(view.container.textContent ?? '').toContain('先跑 tsc');
+    expect(view.container.textContent ?? '').not.toContain('提交信息用中文');
+    typeInto(search, '不存在的词');
+    await waitFor(() => view.container.querySelector('.mo-mem-empty') !== null);
+    expect(view.container.textContent ?? '').toContain('没有匹配');
+    expect(api.memory).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it('loads history on demand and shows expired and forgotten records', async () => {
+    const api = memoryApi([entry('live', '还在用', 'global', 3)]);
+    const expired = { ...entry('old', '过期的事', 'global', 1), expiresAt: 1_760_000_010_000 };
+    api.history = vi.fn(async () => ({
+      scope: 'global',
+      workspace: '',
+      current: [{ entry: entry('live', '还在用', 'global', 3), state: 'current' as const, detail: 'current global memory' }],
+      history: [
+        {
+          entry: expired,
+          state: 'expired' as const,
+          expiredAt: 1_760_000_010_000,
+          detail: 'expired at 1760000010000',
+        },
+        {
+          entry: entry('gone', '忘掉的事', 'global', 2),
+          state: 'forgotten' as const,
+          forgottenAt: 1_760_000_020_000,
+          detail: 'historical evidence forgotten at 1760000020000',
+        },
+      ],
+      path: 'D:/data/memory/memory.jsonl',
+    }));
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelector('.mo-mem-row') !== null);
+    const button = view.container.querySelector<HTMLButtonElement>('.mo-mem-history-btn');
+    if (button === null) throw new Error('missing history button');
+    interact(() => button.click());
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-history-row').length === 2);
+    expect(api.history).toHaveBeenCalledWith('global', '');
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('已过期');
+    expect(text).toContain('已忘记');
+    expect(text).toContain('过期的事');
+    expect(text).toContain('expired at 1760000010000');
+    view.unmount();
+  });
+
   it('does not pretend a project scope with no workspace is an empty store', async () => {
     const api = memoryApi([]);
     const view = mount(<MorrowMemory source={api} scope="project" onClose={() => undefined} />);

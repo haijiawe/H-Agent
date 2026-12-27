@@ -24,7 +24,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use h_agent_core::new_id;
-use h_agent_protocol::{memory_scope, MemoryEntry, MemoryForgetRow, MemoryList};
+use h_agent_protocol::{
+    memory_scope, MemoryEntry, MemoryForgetRow, MemoryList, MemoryRecord, MemoryRecordState,
+    MemoryReview,
+};
 use serde::{Deserialize, Serialize};
 
 /// 这份文件的版本。法则 2：未知的**版本**是错误，未知的**成员**是数据。
@@ -151,48 +154,6 @@ fn lock_for_write(data_dir: &Path) -> Result<WriteLock, Problem> {
     file.lock()
         .map_err(|error| Problem::Io(format!("{FILE}.lock: {error}")))?;
     Ok(WriteLock(file))
-}
-
-/// One entry's place in the review view: current, replaced by a correction, or
-/// explicitly forgotten.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MemoryRecordState {
-    Current,
-    Corrected,
-    Forgotten,
-    Expired,
-}
-
-/// A memory entry with provenance, scope and lifecycle state. History records
-/// are evidence of what was believed before; only `Current` records are live
-/// preferences/facts that recall may present as current.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryRecord {
-    pub entry: MemoryEntry,
-    pub state: MemoryRecordState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub superseded_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forgotten_at: Option<i64>,
-    /// Unix ms at which a TTL-bearing entry stopped being live.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expired_at: Option<i64>,
-    pub detail: String,
-}
-
-/// Read-only provenance review for one scope/workspace. `current` is the same
-/// live set recall sees; `history` separates corrected/forgotten entries so
-/// old facts remain explainable without being recalled as current preferences.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryReview {
-    pub scope: String,
-    pub workspace: String,
-    pub current: Vec<MemoryRecord>,
-    pub history: Vec<MemoryRecord>,
-    pub path: String,
 }
 
 /// Fold the log into current, corrected and forgotten records for one

@@ -20,7 +20,7 @@
 //      token 现建一个客户端，测试直接给一个假的。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryScope } from '../../api/core/client';
+import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryReview, type MemoryScope } from '../../api/core/client';
 import { t as ui } from '../../i18n';
 import './morrow-memory.css';
 
@@ -43,6 +43,8 @@ export interface MemoryApi {
    * 老测试替身可以没有这个方法；没有时面板不画整理入口。
    */
   compact?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryCompactReport>;
+  /** 只读历史审查：current 加 corrected/forgotten/expired 历史。没有时面板不画历史入口。 */
+  history?(scope: MemoryScope, workspace: string): Promise<MemoryReview>;
 }
 
 export interface MorrowMemoryProps {
@@ -89,6 +91,13 @@ const SCOPE_TITLE: Record<MemoryScope, string> = {
   global: 'morrow.memory.scope.global',
 };
 
+const RECORD_STATE_TITLE: Record<MemoryReview['history'][number]['state'], string> = {
+  current: 'morrow.memory.state.current',
+  corrected: 'morrow.memory.state.corrected',
+  forgotten: 'morrow.memory.state.forgotten',
+  expired: 'morrow.memory.state.expired',
+};
+
 export function MorrowMemory({
   scope: initialScope = 'global',
   workspace = '',
@@ -113,6 +122,12 @@ export function MorrowMemory({
   const [compactPlan, setCompactPlan] = useState<MemoryCompactReport | null>(null);
   /** 重读的计数器：写完不加一条对应关系，直接让服务端把折叠后的结果再说一遍。 */
   const [nonce, setNonce] = useState(0);
+  /** 搜索框：只过滤当前已读到的活条目，不重新请求。 */
+  const [query, setQuery] = useState('');
+  /** 历史审查结果；null 表示还没请求过。 */
+  const [history, setHistory] = useState<MemoryReview | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // 项目记忆按工作区查。没有工作区路径就不发请求：那个「空」是假的空，正是这份
   // 面板最不该说出口的一句话。
@@ -156,6 +171,9 @@ export function MorrowMemory({
       setEditingId(null);
       setCompactPlan(null);
       setActionError(null);
+      setQuery('');
+      setHistory(null);
+      setHistoryError(null);
     },
     [scope],
   );
@@ -276,7 +294,32 @@ export function MorrowMemory({
     }
   }, [saving, scope, source, workspace]);
 
+  const loadHistory = useCallback(async () => {
+    const api = source ?? defaultSource();
+    if (blocked || api.history === undefined) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const review = await api.history(scope, scope === 'project' ? workspace : '');
+      setHistory(review);
+    } catch (failure: unknown) {
+      setHistoryError(reason(failure));
+      setHistory(null);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [blocked, scope, source, workspace]);
+
   const entries = report === null ? [] : report.entries;
+  const needle = query.trim().toLowerCase();
+  const visibleEntries =
+    needle === ''
+      ? entries
+      : entries.filter(
+          (entry) =>
+            entry.text.toLowerCase().includes(needle) ||
+            (entry.sourceSession ?? '').toLowerCase().includes(needle),
+        );
 
   return (
     <section className="mo-canvas-track" aria-label={ui('morrow.memory.aria')}>
@@ -323,20 +366,78 @@ export function MorrowMemory({
 
         {/* 整理入口只对能读到的列表开放。它先 dry-run，确认块里再决定是否落盘；
             没有 compact 方法的老替身不画入口，免得点出一个不存在的请求。 */}
-        {!blocked && (source ?? defaultSource()).compact !== undefined ? (
+        {(source ?? defaultSource()).history !== undefined || (source ?? defaultSource()).compact !== undefined ? (
           <div className="mo-mem-compact">
-            <button
-              type="button"
-              className="mo-mem-compact-btn"
-              disabled={saving || report === null}
-              onClick={() => {
-                void previewCompact();
-              }}
-            >
-              {ui('morrow.memory.compact')}
-            </button>
+            {(source ?? defaultSource()).history === undefined ? null : (
+              <button
+                type="button"
+                className="mo-mem-compact-btn mo-mem-history-btn"
+                disabled={historyLoading || report === null || saving}
+                onClick={() => {
+                  void loadHistory();
+                }}
+              >
+                {history === null
+                  ? ui('morrow.memory.history')
+                  : ui('morrow.memory.historyRefresh')}
+              </button>
+            )}
+            {(source ?? defaultSource()).compact === undefined ? null : (
+              <button
+                type="button"
+                className="mo-mem-compact-btn"
+                disabled={saving || report === null}
+                onClick={() => {
+                  void previewCompact();
+                }}
+              >
+                {ui('morrow.memory.compact')}
+              </button>
+            )}
           </div>
         ) : null}
+
+        {historyError === null ? null : (
+          <p className="mo-mem-action-error" role="status">
+            {ui('morrow.memory.historyError', { v1: historyError })}
+          </p>
+        )}
+        {history === null ? null : (
+          <div className="mo-mem-history">
+            <p className="mo-mem-history-title">
+              {ui('morrow.memory.historyTitle', { v1: String(history.history.length) })}
+            </p>
+            {history.history.length === 0 ? (
+              <p className="mo-mem-note">{ui('morrow.memory.historyEmpty')}</p>
+            ) : (
+              <ul className="mo-mem-history-list">
+                {history.history.map((record) => (
+                  <li key={record.entry.id} className="mo-mem-history-row">
+                    <span className="mo-mem-badge">
+                      {ui(RECORD_STATE_TITLE[record.state])}
+                    </span>{' '}
+                    <span className="mo-mem-history-text">{record.entry.text}</span>
+                    <span className="mo-mem-meta mo-mono">
+                      #{record.entry.seq} · {formatWhen(record.entry.ts)}
+                      {record.entry.sourceSession === undefined
+                        ? ''
+                        : ' · ' + ui('morrow.memory.source', { v1: record.entry.sourceSession })}
+                      {record.entry.confidence === undefined
+                        ? ''
+                        : ' · ' +
+                          ui('morrow.memory.confidence', { v1: String(record.entry.confidence) })}
+                      {record.entry.expiresAt === undefined
+                        ? ''
+                        : ' · ' +
+                          ui('morrow.memory.expires', { v1: formatWhen(record.entry.expiresAt) })}
+                    </span>
+                    <p className="mo-mem-hint">{record.detail}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {compactPlan === null ? null : (
           <div className="mo-mem-ask mo-mem-compact-plan" role="group" aria-label={ui('morrow.memory.compactGroup')}>
@@ -407,6 +508,16 @@ export function MorrowMemory({
         ) : (
           <>
             <p className="mo-mem-path mo-mono">{report.path === '' ? '' : report.path}</p>
+            {entries.length === 0 ? null : (
+              <input
+                type="search"
+                className="mo-mem-search"
+                value={query}
+                aria-label={ui('morrow.memory.searchAria')}
+                placeholder={ui('morrow.memory.searchPlaceholder')}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            )}
             {entries.length === 0 ? (
               <p className="mo-mem-empty">
                 {ui('morrow.memory.emptySelf')}
@@ -414,9 +525,11 @@ export function MorrowMemory({
                   ? ui('morrow.memory.emptyHintProject')
                   : ui('morrow.memory.emptyHintGlobal')}
               </p>
+            ) : visibleEntries.length === 0 ? (
+              <p className="mo-mem-empty">{ui('morrow.memory.searchEmpty')}</p>
             ) : (
               <ul className="mo-mem-list">
-                {entries.map((entry: MemoryEntry) => (
+                {visibleEntries.map((entry: MemoryEntry) => (
                   <li key={entry.id} className="mo-mem-row">
                     {editingId === entry.id ? (
                       <div className="mo-mem-editor">
@@ -477,6 +590,16 @@ export function MorrowMemory({
                       #{entry.seq} · {formatWhen(entry.ts)}
                       {entry.workspace === '' ? '' : ' · ' + entry.workspace}
                       {entry.supersedes === undefined ? '' : ' · ' + ui('morrow.memory.supersedes')}
+                      {entry.sourceSession === undefined
+                        ? ''
+                        : ' · ' + ui('morrow.memory.source', { v1: entry.sourceSession })}
+                      {entry.confidence === undefined
+                        ? ''
+                        : ' · ' +
+                          ui('morrow.memory.confidence', { v1: String(entry.confidence) })}
+                      {entry.expiresAt === undefined
+                        ? ''
+                        : ' · ' + ui('morrow.memory.expires', { v1: formatWhen(entry.expiresAt) })}
                     </span>
                     {pendingId === entry.id ? (
                       <div className="mo-mem-ask" role="group" aria-label={ui('morrow.memory.confirmGroup')}>

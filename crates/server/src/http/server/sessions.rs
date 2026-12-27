@@ -1095,6 +1095,15 @@ impl Server {
                 .map(|entry| Response::json(201, &entry))
                 .map_err(memory_failure)
             }
+            (2, "GET") if segments[1] == "history" => {
+                let scope = request
+                    .query("scope")
+                    .unwrap_or(h_agent_protocol::memory_scope::GLOBAL);
+                let workspace = request.query("workspace").unwrap_or("");
+                crate::memory_route::review(&data_dir, scope, workspace)
+                    .map(|review| Response::json(200, &review))
+                    .map_err(memory_failure)
+            }
             (2, "POST") if segments[1] == "forget" => {
                 self.prepare_post(request)?;
                 let body: MemoryForgetRequest = self.parse_json(request)?.ok_or_else(|| {

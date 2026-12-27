@@ -194,6 +194,8 @@ import type {
   MemoryList,
   MemoryCompactReport,
   MemoryCompactRequest,
+  MemoryRecord,
+  MemoryReview,
   Plan,
   SearchReport,
 } from './types';
@@ -208,6 +210,8 @@ export type {
   MemoryForgetRow,
   MemoryList,
   MemoryCompactReport,
+  MemoryRecord,
+  MemoryReview,
   Plan,
   PlanItem,
   SearchHit,
@@ -383,6 +387,9 @@ function memoryEntry(value: unknown): MemoryEntry | null {
   const id = memoryText(row.id);
   if (id === '') return null;
   const supersedes = memoryText(row.supersedes);
+  const sourceSession = memoryText(row.sourceSession);
+  const confidence = typeof row.confidence === 'number' && Number.isFinite(row.confidence) ? row.confidence : undefined;
+  const expiresAt = typeof row.expiresAt === 'number' && Number.isFinite(row.expiresAt) ? row.expiresAt : undefined;
   return {
     v: memoryNumber(row.v),
     seq: memoryNumber(row.seq),
@@ -392,6 +399,9 @@ function memoryEntry(value: unknown): MemoryEntry | null {
     workspace: memoryText(row.workspace),
     text: memoryText(row.text),
     ...(supersedes === '' ? {} : { supersedes }),
+    ...(sourceSession === '' ? {} : { sourceSession }),
+    ...(confidence === undefined ? {} : { confidence }),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 }
 
@@ -405,6 +415,49 @@ export function parseMemoryList(value: unknown): MemoryList {
     if (entry !== null) entries.push(entry);
   }
   return { entries, path: memoryText(body.path) };
+}
+
+function memoryRecord(value: unknown): MemoryRecord | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const row = value as Record<string, unknown>;
+  const entry = memoryEntry(row.entry);
+  const state = memoryText(row.state);
+  if (entry === null) return null;
+  if (state !== 'current' && state !== 'corrected' && state !== 'forgotten' && state !== 'expired') {
+    return null;
+  }
+  const supersededBy = memoryText(row.supersededBy);
+  const forgottenAt = memoryNumber(row.forgottenAt);
+  const expiredAt = memoryNumber(row.expiredAt);
+  return {
+    entry,
+    state,
+    ...(supersededBy === '' ? {} : { supersededBy }),
+    ...(forgottenAt > 0 ? { forgottenAt } : {}),
+    ...(expiredAt > 0 ? { expiredAt } : {}),
+    detail: memoryText(row.detail),
+  };
+}
+
+/** 解码 `GET /api/memory/history`；坏行跳过，不抛错。 */
+export function parseMemoryReview(value: unknown): MemoryReview {
+  const body = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const records = (raw: unknown): MemoryRecord[] => {
+    const rows = Array.isArray(raw) ? raw : [];
+    const out: MemoryRecord[] = [];
+    for (const row of rows) {
+      const record = memoryRecord(row);
+      if (record !== null) out.push(record);
+    }
+    return out;
+  };
+  return {
+    scope: memoryText(body.scope),
+    workspace: memoryText(body.workspace),
+    current: records(body.current),
+    history: records(body.history),
+    path: memoryText(body.path),
+  };
 }
 
 /** 一条命中：与 crates/server/src/workspace_route.rs 的 `Hit` 同形（api.md §4.22）。 */
@@ -757,6 +810,8 @@ export interface AgentApi {
    * 永远不会出现，而空列表会被读者读成「什么都没记住」。
    */
   memory(scope: MemoryScope, workspace?: string): Promise<MemoryList>;
+  /** 只读历史审查：current 加 corrected/forgotten/expired 历史。 */
+  memoryHistory?(scope: MemoryScope, workspace?: string): Promise<MemoryReview>;
   /**
    * 工作区里 git 认得的一处改动，或一个文件的 unified diff。
    *
@@ -2023,6 +2078,12 @@ export class AgentClient implements AgentApi {
     // 解析而不是断言：这条路由比冻结的 protocol 模块新，而一个只认识旧字段的
     // 服务端不该让整块面板拿到 undefined。
     return this.request<unknown>('/api/memory?' + query.toString()).then(parseMemoryList);
+  }
+
+  memoryHistory(scope: MemoryScope, workspace = ''): Promise<MemoryReview> {
+    const query = new URLSearchParams({ scope });
+    if (scope === 'project') query.set('workspace', workspace);
+    return this.request<unknown>('/api/memory/history?' + query.toString()).then(parseMemoryReview);
   }
 
   remember(scope: MemoryScope, text: string, workspace = ''): Promise<MemoryEntry> {

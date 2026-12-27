@@ -568,6 +568,23 @@ export interface MemoryEntry {
   expiresAt?: number;
 }
 
+export interface MemoryRecord {
+  entry: MemoryEntry;
+  state: MemoryRecordState;
+  supersededBy?: string;
+  forgottenAt?: number;
+  expiredAt?: number;
+  detail: string;
+}
+
+export interface MemoryReview {
+  scope: string;
+  workspace: string;
+  current: MemoryRecord[];
+  history: MemoryRecord[];
+  path: string;
+}
+
 export interface MemoryForgetRow {
   v: number;
   seq: number;

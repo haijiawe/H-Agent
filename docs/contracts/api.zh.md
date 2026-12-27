@@ -250,6 +250,7 @@ the Rust signatures live in the crates' README.md files.
 | 119 | `POST` | `/api/plugins/{name}/remove` | 卸载一个进程/市集插件包：删除安装目录并移除全局开关 | `200` |
 | 120 | `POST` | `/api/plugins/import` | 用 `h-agent plugin import` 导入器检查（`dryRun`）或安装本地/远程插件包 | `200` |
 | 121 | `POST` | `/api/plugins/{name}/update` | 从导入记录的源码目录、归档或远程规格重新导入已导入的插件包 | `200` |
+| 122 | `GET` | `/api/memory/history` | 只读记忆审查：current 加 corrected、forgotten 与 expired 历史 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3029,6 +3030,18 @@ shell。PTY 不写会话事件；要检查历史的客户端使用 §4.23 命令
 - `terminal.command` 表示 §4.23 命令终端是否接入；`terminal.interactive` 表示 §4.100
   是否接入。两者都不表示当前会话一定能用 —— 只读会话的拒绝仍按路由生效。
 - 未知会话返回 `404 not_found`。该路由不写入任何内容，只接受 `GET`。
+
+### 4.102 `GET /api/memory/history`
+
+某个 scope / workspace 的只读记忆审查，与模型工具 `history` 动作使用同一份折叠结果。查询参数：
+`scope`（`global` 或 `project`，默认 `global`）与 `workspace`（`project` 作用域下有意义）。
+
+```json
+{"scope":"global","workspace":"","current":[{"entry":{"v":1,"seq":3,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"…"},"state":"current","detail":"current global memory"}],"history":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787100000,"scope":"global","workspace":"","text":"…","expiresAt":1794787160000},"state":"expired","expiredAt":1794787160000,"detail":"expired at 1794787160000"}],"path":"…/memory/memory.jsonl"}
+```
+
+`state` 为 `current`、`corrected`（带 `supersededBy`）、`forgotten`（已知时带
+`forgottenAt`）或 `expired`（带 `expiredAt`）。条目按 `seq` 排序。该路由不写任何文件，只接受 `GET`。
 
 ## 5. 错误信封
 
