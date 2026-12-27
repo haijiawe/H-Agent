@@ -770,14 +770,18 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(250));
+        // Stay busy well past the original lease deadline: a working heartbeat
+        // keeps the claim alive, a missing one lets recovery reopen it. The
+        // lease is 500ms so a busy CI runner pausing the heartbeat thread for
+        // tens of milliseconds does not accidentally let the lease lapse.
+        std::thread::sleep(Duration::from_millis(900));
         let reopened = other.recover_expired_leases(h_agent_core::now_millis().max(0) as u64)?;
         *sink.lock().expect("seen") = Some(reopened.is_empty());
         Ok(WorkerResult::ok("done"))
     });
     let plan = Plan::new(&dir)
         .worker(WorkerSpec::new("alpha", "work").task("t1"))
-        .task_lease_ms(100);
+        .task_lease_ms(500);
     let report = run(&plan, &board, &runner);
     assert!(report.ok(), "{report:?}");
     assert_eq!(*seen.lock().expect("seen"), Some(true));
