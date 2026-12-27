@@ -19,6 +19,9 @@ export interface InboxItem {
   at?: number;
 }
 
+/** One of the two durable input queues. */
+export type InboxQueue = 'nextTurn' | 'nextStep';
+
 /** Both queues in the order the loop will consume them. */
 export interface InboxReport {
   nextTurn: InboxItem[];

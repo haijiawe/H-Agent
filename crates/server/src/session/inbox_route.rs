@@ -1,9 +1,9 @@
 //! One session's durable input queues, as a read-only wire shape plus the one
-//! write request that removes a still-pending message.
+//! write request that removes or moves a still-pending message.
 //!
 //! Layer L3. The queue is not server state: it is folded from `agent/inbox`
 //! rows by `h_agent_agent::inbox`, the same fold the turn loop uses. This module
-//! only names the shape the browser reads and the id it may cancel.
+//! only names the shape the browser reads and the id it may cancel or move.
 //!
 //! Two boundaries are deliberate:
 //!
@@ -51,12 +51,33 @@ pub struct CancelRequest {
     pub id: String,
 }
 
+/// Which durable queue a move destination names on the wire. `nextTurn` /
+/// `nextStep` mirror the response fields of `GET …/inbox`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveQueue {
+    NextTurn,
+    NextStep,
+}
+
+impl MoveQueue {
+    pub fn target(self) -> h_agent_agent::inbox::Target {
+        match self {
+            Self::NextTurn => h_agent_agent::inbox::Target::NextTurn,
+            Self::NextStep => h_agent_agent::inbox::Target::NextStep,
+        }
+    }
+}
+
 /// `POST /api/sessions/{id}/inbox/move`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveRequest {
     pub id: String,
     pub to_index: usize,
+    /// Destination queue; omitted means reorder inside the current queue.
+    #[serde(default)]
+    pub to_queue: Option<MoveQueue>,
 }
 
 /// `POST /api/sessions/{id}/inbox/pause`.
@@ -108,8 +129,9 @@ pub struct PauseReply {
     pub seq: u64,
 }
 
-/// The answer to a successful move. `seq` is the one splice row that reordered
-/// the queue.
+/// The answer to a successful move. `seq` is the last appended splice row: one
+/// row for a same-queue reorder, two rows (remove + insert) for a cross-queue
+/// move. `toIndex` is relative to the destination queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveReply {

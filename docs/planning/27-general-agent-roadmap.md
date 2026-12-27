@@ -427,16 +427,18 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      文本与 `lastSeq`；会话工具里的「队列」面板每 4 秒重读一次。
    - 已落地 `POST /api/sessions/{id}/inbox/cancel`：按 id 撤掉一条还没被领取
      的消息，追加一行 `agent/inbox` splice；未知或已领取的 id 回 404，不是整队清空。
-   - 已落地 `POST /api/sessions/{id}/inbox/move`：在同一条队列里用一行 splice
-     重排，未知/越界/原地移动不落行；跨 `next-turn` 与 `next-step` 的搬动被拒绝。
+   - 已落地 `POST /api/sessions/{id}/inbox/move`：默认同队列用一行 splice 重排；
+     带 `toQueue`（`nextTurn` / `nextStep`）时按“原队列移除 + 目标队列插入”两行
+     搬到另一条队列的指定插入位置（可追加到末尾或放进空队列），保留 id、来源与
+     到达时间；未知、越界或非法目标不落行。面板提供“移到下一步 / 移到下一轮”入口。
    - 已落地 `POST /api/sessions/{id}/inbox/pause`：暂停/恢复是 `agent/inbox` 的
      一行控制行 `{"paused": bool}`，`GET …/inbox` 回 `paused`；暂停期间队列照常
      列出，但 `kick` 与回合内 `next-step` 注入都领取不到，已运行的回合不被取消。
      已经是目标状态时返回 `seq: 0` 且不落行。
    - 已落地来源与时间：`agent/inbox` 的新行带 `source`，折叠把信封 `ts` 记为
      `at`，`GET …/inbox` 与面板都显示；旧行省略这两项，不猜“user”也不补 1970。
-     移动原样保留两个字段。
-   - 尚未落地：跨队列搬迁。那会改变模型何时看到消息，和排序、暂停都是两回事。
+     移动（含跨队列）原样保留两个字段。
+   - 跨队列搬迁已于 2026-12-28 落地；本节队列可见性缺口清空。
 
 **验收**：在一个回合中途 kill 宿主，重启后会话能显示“未收尾”并安全恢复；不会
 重复写同一个文件；Provider 写入后重启 `h-agent web`，日志记录新线路名但不记录密钥；

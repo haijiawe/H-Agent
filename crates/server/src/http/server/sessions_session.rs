@@ -276,13 +276,15 @@ impl Server {
         ))
     }
 
-    /// Move one still-pending message inside its own queue.
+    /// Move one still-pending message.
     ///
-    /// The fold and the splice run under the same session lock as cancel, for the
-    /// same reason: the destination index is relative to the snapshot the route
-    /// just read. A cross-queue move is refused rather than guessed -- moving a
-    /// `next-step` message to `next-turn` would change when the model sees it,
-    /// and that is a different promise than reordering.
+    /// Without `toQueue` this reorders inside the message's own queue with one
+    /// splice row. With `toQueue` naming the other queue it removes the message
+    /// from its current queue and inserts the same `Msg` into the destination at
+    /// `toIndex`, which is an insertion point (`0..=destination length`, so the
+    /// end and an empty destination are valid). Both rows are appended under the
+    /// same session lock as cancel, so a concurrent claim cannot make the
+    /// splice address the wrong snapshot.
     pub(in crate::server) fn handle_inbox_move(
         &self,
         request: &Request,
@@ -308,6 +310,42 @@ impl Server {
                 "no such pending message",
             ));
         };
+        if let Some(destination) = body.to_queue.map(crate::inbox_route::MoveQueue::target) {
+            if destination != target {
+                let len = state.inbox.queue(destination).len();
+                if body.to_index > len {
+                    return Err(ApiFailure::new(
+                        422,
+                        code::UNPROCESSABLE,
+                        format!("toIndex must be at most {len} when moving to the other queue"),
+                    ));
+                }
+                let Some(events) = h_agent_agent::inbox::move_to_queue(
+                    id,
+                    &state.inbox,
+                    &message_id,
+                    destination,
+                    body.to_index,
+                ) else {
+                    return Err(ApiFailure::new(
+                        404,
+                        code::NOT_FOUND,
+                        "no such pending message",
+                    ));
+                };
+                let seq = self.append_inbox_rows(id, &events, "move")?;
+                drop(_guard);
+                drop(_slot);
+                return Ok(Response::json(
+                    200,
+                    &crate::inbox_route::MoveReply {
+                        id: message_id.to_string(),
+                        to_index: body.to_index,
+                        seq,
+                    },
+                ));
+            }
+        }
         let len = state.inbox.queue(target).len();
         if body.to_index >= len {
             return Err(ApiFailure::new(

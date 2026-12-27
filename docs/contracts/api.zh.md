@@ -181,7 +181,7 @@ the Rust signatures live in the crates' README.md files.
 | 52 | `DELETE` | `/api/sessions/{id}/checkpoints/{checkpointId}` | 丢弃一个恢复点 | `200` |
 | 53 | `PATCH` | `/api/schedules/{id}` | 修改一条定时任务的规则、提示词、起始时刻或暂停状态 | `200` |
 | 54 | `POST` | `/api/schedules/{id}/run` | 为下一条 tick 排队一次手工运行 | `200` |
-| 55 | `POST` | `/api/sessions/{id}/inbox/move` | 在同一条队列里移动一条待处理消息 | `200` |
+| 55 | `POST` | `/api/sessions/{id}/inbox/move` | 在同一条队列里移动，或把待处理消息搬到另一条队列 | `200` |
 | 56 | `POST` | `/api/sessions/{id}/inbox/pause` | 暂停或恢复两条队列的投递 | `200` |
 | 57 | `GET` | `/api/sessions/{id}/delivery` | CLI 最近为这个会话记录的 verify 与 PR 报告 | `200` |
 | 58 | `POST` | `/api/collaboration/teams.ts` | 用名册里的一支队伍开一块新板并派工 | `202` |
@@ -1777,8 +1777,8 @@ active，也不带 `nextRound`。
   两个数组总是存在。空数组是「没有待处理」这个事实，不是 `404`。
 - 一条消息只在被轮次领取之前是**待处理**的。领取之后它就不再出现在这个投影里；
   记录里仍有它产生的 `user/message`。
-- `id` 是不透明字符串，也是 `POST …/inbox/cancel` 与 `POST …/inbox/move`
-  唯一接受的成员。`text` 是排进队列时写下的提示原文。
+- `id` 是不透明字符串，是 `POST …/inbox/cancel` 接受的成员，也是
+  `POST …/inbox/move` 定位的那一行。`text` 是排进队列时写下的提示原文。
 - `source` 说明提示从哪来（`web`、`subagent`、`cli` 等）；`at` 是它进入队列的
   时间，毫秒 Unix 时间戳，取自那一行 `agent/inbox` 的信封。字段出现之前写下的
   旧行**两者都省略**：服务端不猜“user”，也不编一个 1970 的时间。移动消息会
@@ -2082,27 +2082,40 @@ argv 元素，不是 shell 文本。
 
 ### 4.56 `POST /api/sessions/{id}/inbox/move`
 
-把一条还没被领取的消息移到**它自己那条队列**里的另一个位置。请求正文：
+把一条还没被领取的消息移到它当前队列里的另一个位置；带 `toQueue` 时改为搬到
+另一条队列。请求正文：
 
 ```json
 {"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toIndex": 0}
 ```
 
-成功时恰好追加一行 `agent/inbox` splice，把旧位置到新位置之间的整段替换成重排后
-的同一批消息，然后返回 `200`：
+要搬到另一条队列时加上 `"toQueue": "nextStep"`（或 `"nextTurn"`）：
+
+```json
+{"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toQueue": "nextStep", "toIndex": 1}
+```
+
+同队列移动恰好追加一行 `agent/inbox` splice，把旧位置到新位置之间的整段替换成
+重排后的同一批消息。跨队列移动按顺序追加两行：先从原队列以 `outcome:"canceled"`
+移除该消息，再把同一个 `Msg`（保留 `id`、`text`、`source`、`at`、`plan` 与
+`attachments`）插入目标队列。两种成功都返回 `200`：
 
 ```json
 {"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toIndex": 0, "seq": 19}
 ```
 
-- `toIndex` 从 0 开始，相对 id 已经所在的那条队列。这条路由不会把消息在
-  `nextTurn` 与 `nextStep` 之间搬动：那会改变模型**何时**看到它，和排序是两回事。
-- 未知或已被领取的 id 是 `404 not_found`。`toIndex` 越界或等于当前索引是
-  `422 unprocessable_entity`。被拒绝的移动一行都不追加。
+- `toIndex` 从 0 开始。不带 `toQueue`，或 `toQueue` 等于消息当前所在队列时，
+  它相对当前队列，必须小于队列长度且不等于当前索引。`toQueue` 指向另一条队列时，
+  它是从 `0` 到目标队列长度（含）的插入位置，所以可以追加到末尾，也可以放进
+  空队列。跨队列会改变模型**何时**看到消息：`nextTurn` 排到后面的新回合，
+  `nextStep` 在下一次模型调用前注入。
+- 未知或已被领取的 id 是 `404 not_found`。同队列索引越界或等于当前索引是
+  `422 unprocessable_entity`；跨队列索引超过目标队列长度也是 `422`。`toQueue`
+  不是 `nextTurn` 或 `nextStep` 是 `400 bad_request`。被拒绝的移动一行都不追加。
 - `id` 缺失或为空白是 `422 unprocessable_entity`。非 `POST` 是 `405`，`Allow`
   为 `POST`。
-- 折叠、目标索引检查与追加在同一把会话写锁下，所以并发领取不会让 splice 指向
-  错误的位置。
+- 折叠、目标检查与每一次追加在同一把会话写锁下，所以并发领取不会让 splice 指向
+  错误的位置。`seq` 是最后追加的那一行（跨队列时是插入行），大于之前的日志序号。
 
 ### 4.57 `POST /api/sessions/{id}/inbox/pause`
 

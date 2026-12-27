@@ -355,6 +355,35 @@ mod tests {
     }
 
     #[test]
+    fn moving_an_input_across_queues_is_not_a_cancellation() {
+        let msg = Msg::new("change queue").expect("id");
+        let mut inbox = Inbox::default();
+        let enqueue = inbox::enqueue("s1", inbox::Target::NextTurn, &inbox, &msg);
+        inbox::apply(&mut inbox, &enqueue);
+        let moved =
+            inbox::move_to_queue("s1", &inbox, &msg.id, inbox::Target::NextStep, 0).expect("move");
+        let mut events = vec![event(
+            1,
+            &enqueue.typ,
+            0,
+            enqueue.payload.clone().expect("payload"),
+        )];
+        for (offset, row) in moved.iter().enumerate() {
+            events.push(event(
+                2 + offset as u64,
+                &row.typ,
+                0,
+                row.payload.clone().expect("payload"),
+            ));
+        }
+        let work = ConsumedWork::fold(&events);
+        assert!(work.canceled_inputs.is_empty());
+        assert!(work.inbox.next_turn.is_empty());
+        assert_eq!(work.inbox.next_step.len(), 1);
+        assert_eq!(work.inbox.next_step[0].id, msg.id);
+    }
+
+    #[test]
     fn a_claimed_input_is_not_reported_as_canceled() {
         let msg = Msg::new("run me").expect("id");
         let mut inbox = Inbox::default();

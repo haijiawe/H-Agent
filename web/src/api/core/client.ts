@@ -105,6 +105,7 @@ import {
   type InboxEditReply,
   type InboxMoveReply,
   type InboxPauseReply,
+  type InboxQueue,
   type InboxReport,
   type InboxSteerReply,
 } from '../control/inbox';
@@ -701,8 +702,13 @@ export interface AgentApi {
   inbox(id: string): Promise<InboxReport>;
   /** Remove one still-pending message by id; never clears the queue. */
   cancelInbox(id: string, messageId: string): Promise<InboxCancelReply>;
-  /** Move one pending message to another index in its own queue. */
-  moveInbox(id: string, messageId: string, toIndex: number): Promise<InboxMoveReply>;
+  /** Reorder inside one queue, or move into `toQueue` at an insertion index. */
+  moveInbox(
+    id: string,
+    messageId: string,
+    toIndex: number,
+    toQueue?: InboxQueue,
+  ): Promise<InboxMoveReply>;
   /** Pause or resume delivery for both queues. */
   pauseInbox(id: string, paused: boolean): Promise<InboxPauseReply>;
   /** Rewrite one pending message's text in place. */
@@ -1439,12 +1445,21 @@ export class AgentClient implements AgentApi {
     ).then(parseInboxCancel);
   }
 
-  moveInbox(id: string, messageId: string, toIndex: number): Promise<InboxMoveReply> {
+  moveInbox(
+    id: string,
+    messageId: string,
+    toIndex: number,
+    toQueue?: InboxQueue,
+  ): Promise<InboxMoveReply> {
     return this.request<unknown>(
       `/api/sessions/${encodeURIComponent(id)}/inbox/move`,
       {
         method: 'POST',
-        body: JSON.stringify({ id: messageId, toIndex }),
+        body: JSON.stringify(
+          toQueue === undefined
+            ? { id: messageId, toIndex }
+            : { id: messageId, toIndex, toQueue },
+        ),
       },
     ).then(parseInboxMove);
   }

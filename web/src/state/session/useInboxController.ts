@@ -6,7 +6,7 @@
 // surfaces cannot drift on error handling, polling fallback or busy state.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentApi } from '../../api/core/client';
-import type { InboxReport } from '../../api/control/inbox';
+import type { InboxQueue, InboxReport } from '../../api/control/inbox';
 
 function failureText(failure: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
@@ -23,7 +23,7 @@ export interface InboxController {
   pausing: boolean;
   load(): Promise<void>;
   cancel(id: string): Promise<boolean>;
-  move(id: string, toIndex: number): Promise<boolean>;
+  move(id: string, toIndex: number, toQueue?: InboxQueue): Promise<boolean>;
   edit(id: string, text: string): Promise<boolean>;
   steer(id: string): Promise<boolean>;
   pause(next: boolean): Promise<boolean>;
@@ -125,10 +125,14 @@ export function useInboxController(
     [api, perform, sessionId],
   );
   const move = useCallback(
-    (id: string, toIndex: number) =>
+    (id: string, toIndex: number, toQueue?: InboxQueue) =>
       api === null || sessionId === null
         ? Promise.resolve(false)
-        : perform('moving', id, () => api.moveInbox(sessionId, id, toIndex)),
+        : perform('moving', id, () =>
+            toQueue === undefined
+              ? api.moveInbox(sessionId, id, toIndex)
+              : api.moveInbox(sessionId, id, toIndex, toQueue),
+          ),
     [api, perform, sessionId],
   );
   const edit = useCallback(

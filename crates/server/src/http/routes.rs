@@ -444,7 +444,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "POST",
         path: "/api/sessions/{id}/inbox/move",
-        purpose: "在同一条队列里移动一条待处理消息；一条 splice 完成重排",
+        purpose: "移动一条待处理消息：同队列重排，或带 toQueue 搬到另一条队列",
     },
     Route {
         method: "POST",

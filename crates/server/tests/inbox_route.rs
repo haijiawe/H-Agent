@@ -191,6 +191,27 @@ impl Fixture {
         (status, value)
     }
 
+    fn move_item_to_queue(
+        &self,
+        session: &str,
+        event_id: &str,
+        to_index: usize,
+        to_queue: &str,
+    ) -> (u16, Value) {
+        let body = json!({ "id": event_id, "toIndex": to_index, "toQueue": to_queue });
+        let (status, bytes) = self.api(
+            "POST",
+            &format!("/api/sessions/{session}/inbox/move"),
+            Some(&body),
+        );
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).expect("decode move")
+        };
+        (status, value)
+    }
+
     fn pause(&self, session: &str, paused: bool) -> (u16, Value) {
         let body = json!({ "paused": paused });
         let (status, bytes) = self.api(
@@ -444,6 +465,121 @@ fn a_move_down_keeps_every_message_exactly_once() {
         ],
         "a move down is one splice, not a remove plus an append"
     );
+}
+
+#[test]
+fn a_cross_queue_move_keeps_the_same_message_and_honours_destination_index() {
+    let fixture = Fixture::start("move-cross");
+    let session = fixture.create_session();
+
+    let a = Msg::new("alpha").expect("id").with_source("web");
+    let b = Msg::new("beta").expect("id");
+    let s1 = Msg::new("step one").expect("id");
+    let s2 = Msg::new("step two").expect("id");
+    let mut inbox = Inbox::default();
+    for (target, msg) in [
+        (Target::NextTurn, &a),
+        (Target::NextTurn, &b),
+        (Target::NextStep, &s1),
+        (Target::NextStep, &s2),
+    ] {
+        fixture.append(&session, enqueue(&session, target, &inbox, msg));
+        match target {
+            Target::NextTurn => inbox.next_turn.push(msg.clone()),
+            Target::NextStep => inbox.next_step.push(msg.clone()),
+        }
+    }
+
+    let (status, body) = fixture.move_item_to_queue(&session, &a.id, 1, "nextStep");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["id"], json!(a.id));
+    assert_eq!(body["toIndex"], json!(1));
+    assert!(body["seq"].as_u64().expect("seq") > 0);
+
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    let turn: Vec<&str> = body["nextTurn"]
+        .as_array()
+        .expect("turn rows")
+        .iter()
+        .map(|row| row["id"].as_str().expect("id"))
+        .collect();
+    let step: Vec<&str> = body["nextStep"]
+        .as_array()
+        .expect("step rows")
+        .iter()
+        .map(|row| row["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(turn, vec![b.id.as_str()]);
+    assert_eq!(step, vec![s1.id.as_str(), a.id.as_str(), s2.id.as_str()]);
+    assert_eq!(body["nextStep"][1]["text"], json!("alpha"));
+    assert_eq!(body["nextStep"][1]["source"], json!("web"));
+    assert!(
+        body["nextStep"][1]["at"].as_i64().expect("at") > 0,
+        "cross-queue move keeps the original arrival time"
+    );
+
+    let (status, body) = fixture.move_item_to_queue(&session, &s2.id, 1, "nextTurn");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    let turn: Vec<&str> = body["nextTurn"]
+        .as_array()
+        .expect("turn rows")
+        .iter()
+        .map(|row| row["id"].as_str().expect("id"))
+        .collect();
+    let step: Vec<&str> = body["nextStep"]
+        .as_array()
+        .expect("step rows")
+        .iter()
+        .map(|row| row["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(turn, vec![b.id.as_str(), s2.id.as_str()]);
+    assert_eq!(step, vec![s1.id.as_str(), a.id.as_str()]);
+}
+
+#[test]
+fn a_cross_queue_move_can_fill_an_empty_queue_and_refuses_bad_targets() {
+    let fixture = Fixture::start("move-cross-empty");
+    let session = fixture.create_session();
+    let only = Msg::new("only").expect("id");
+    fixture.append(
+        &session,
+        enqueue(&session, Target::NextTurn, &Inbox::default(), &only),
+    );
+    let path = fixture
+        .data_dir
+        .join("sessions")
+        .join(format!("{session}.jsonl"));
+    let before = fs::read(&path).expect("read log");
+
+    let (status, body) = fixture.move_item_to_queue(&session, &only.id, 0, "later");
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], json!("bad_request"));
+
+    let (status, body) = fixture.move_item_to_queue(&session, "no-such-message", 0, "nextStep");
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["code"], json!("not_found"));
+
+    let (status, body) = fixture.move_item_to_queue(&session, &only.id, 1, "nextStep");
+    assert_eq!(status, 422, "past the empty destination: {body}");
+    assert_eq!(body["error"]["code"], json!("unprocessable_entity"));
+
+    let (status, body) = fixture.move_item_to_queue(&session, &only.id, 0, "nextTurn");
+    assert_eq!(status, 422, "same queue still uses reorder rules: {body}");
+    assert_eq!(body["error"]["code"], json!("unprocessable_entity"));
+
+    let after = fs::read(&path).expect("read log again");
+    assert_eq!(before, after, "refused cross-queue moves append no rows");
+
+    let (status, body) = fixture.move_item_to_queue(&session, &only.id, 0, "nextStep");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = fixture.inbox(&session);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["nextTurn"], json!([]));
+    assert_eq!(body["nextStep"][0]["id"], json!(only.id));
+    assert_eq!(body["nextStep"][0]["text"], json!("only"));
 }
 
 #[test]

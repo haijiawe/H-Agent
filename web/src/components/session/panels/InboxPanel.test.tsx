@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentApi } from '../../../api/core/client';
-import type { InboxReport } from '../../../api/control/inbox';
+import type { InboxQueue, InboxReport } from '../../../api/control/inbox';
 import { InboxPanel } from './InboxPanel';
 import { interact, mount, typeInto, waitFor } from '../../../test/render';
 
@@ -24,11 +24,13 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
       cancelled: true,
       seq: 43,
     })),
-    moveInbox: vi.fn(async (_id: string, messageId: string, toIndex: number) => ({
-      id: messageId,
-      toIndex,
-      seq: 44,
-    })),
+    moveInbox: vi.fn(
+      async (_id: string, messageId: string, toIndex: number, _toQueue?: InboxQueue) => ({
+        id: messageId,
+        toIndex,
+        seq: 44,
+      }),
+    ),
     pauseInbox: vi.fn(async (_id: string, paused: boolean) => ({
       paused,
       seq: 45,
@@ -141,6 +143,68 @@ describe('InboxPanel', () => {
 
     await waitFor(() => moveInbox.mock.calls.length === 1);
     expect(moveInbox).toHaveBeenCalledWith('s-1', 'turn-1', 1);
+    view.unmount();
+  });
+
+  it('moves a row to the end of the other queue in both directions', async () => {
+    const inbox = vi.fn<AgentApi['inbox']>().mockResolvedValue(
+      report({
+        nextTurn: [
+          { id: 'turn-1', text: '第一条' },
+          { id: 'turn-2', text: '第二条' },
+        ],
+        nextStep: [{ id: 'step-1', text: '下一步' }],
+      }),
+    );
+    const moveInbox = vi.fn(
+      async (
+        _id: string,
+        messageId: string,
+        toIndex: number,
+        _toQueue?: InboxQueue,
+      ) => ({
+        id: messageId,
+        toIndex,
+        seq: 51,
+      }),
+    );
+    const view = mount(
+      <InboxPanel
+        api={{ inbox, moveInbox } as unknown as AgentApi}
+        sessionId="s-1"
+        onClose={() => {}}
+      />,
+    );
+
+    await waitFor(() => view.container.querySelectorAll('.hs-inbox-row').length === 3);
+    const rows = Array.from(view.container.querySelectorAll<HTMLLIElement>('.hs-inbox-row'));
+    const firstTurn = rows[0];
+    if (firstTurn === undefined) throw new Error('missing first turn row');
+    const toStep = Array.from(firstTurn.querySelectorAll('button')).find(
+      (button) => button.textContent === '移到下一步',
+    );
+    if (toStep === undefined) throw new Error('missing move-to-next-step button');
+    interact(() => toStep.click());
+    await waitFor(() => moveInbox.mock.calls.length === 1);
+    expect(moveInbox).toHaveBeenCalledWith('s-1', 'turn-1', 1, 'nextStep');
+
+    await waitFor(
+      () =>
+        Array.from(view.container.querySelectorAll<HTMLButtonElement>('.hs-inbox-move')).some(
+          (button) => button.textContent === '移到下一轮' && !button.disabled,
+        ),
+    );
+    const stepRow = Array.from(view.container.querySelectorAll<HTMLLIElement>('.hs-inbox-row')).find(
+      (row) => row.textContent?.includes('移到下一轮') === true,
+    );
+    if (stepRow === undefined) throw new Error('missing next-step row');
+    const toTurn = Array.from(stepRow.querySelectorAll('button')).find(
+      (button) => button.textContent === '移到下一轮',
+    );
+    if (toTurn === undefined) throw new Error('missing move-to-next-turn button');
+    interact(() => toTurn.click());
+    await waitFor(() => moveInbox.mock.calls.length === 2);
+    expect(moveInbox).toHaveBeenLastCalledWith('s-1', 'step-1', 2, 'nextTurn');
     view.unmount();
   });
 

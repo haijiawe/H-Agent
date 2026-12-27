@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import type { JSX } from 'react';
 import type { AgentApi } from '../../../api/core/client';
-import type { InboxItem } from '../../../api/control/inbox';
+import type { InboxItem, InboxQueue } from '../../../api/control/inbox';
 import { useInboxController } from '../../../state/session/useInboxController';
 import { t as ui } from '../../../i18n';
 
@@ -43,18 +43,20 @@ function Queue({
   movingId,
   onCancel,
   onMove,
+  onTransfer,
   onEdit,
   onSteer,
 }: {
   label: string;
   hint: string;
   rows: InboxItem[];
-  queue: 'nextTurn' | 'nextStep';
+  queue: InboxQueue;
   running: boolean;
   busyId: string | null;
   movingId: string | null;
   onCancel(id: string): void;
   onMove(id: string, toIndex: number): void;
+  onTransfer(id: string): void;
   onEdit(id: string, text: string): Promise<boolean>;
   onSteer(id: string): void;
 }): JSX.Element {
@@ -144,6 +146,19 @@ function Queue({
                       aria-label={ui('下移')}
                     >
                       ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="hs-inbox-move"
+                      disabled={busyId === row.id || movingId === row.id}
+                      onClick={() => onTransfer(row.id)}
+                      title={
+                        queue === 'nextTurn'
+                          ? ui('把这条消息移到「下一步」队列末尾；模型会在下一次调用前看到它')
+                          : ui('把这条消息移到「下一轮」队列末尾；这一轮结束后作为新提示开一轮')
+                      }
+                    >
+                      {queue === 'nextTurn' ? ui('移到下一步') : ui('移到下一轮')}
                     </button>
                     <button
                       type="button"
@@ -285,6 +300,7 @@ export function InboxPanel({
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
+              onTransfer={(id) => void move(id, report.nextStep.length, 'nextStep')}
               onEdit={(id, text) => edit(id, text)}
               onSteer={(id) => void steer(id)}
             />
@@ -298,6 +314,7 @@ export function InboxPanel({
               movingId={movingId}
               onCancel={(id) => void cancel(id)}
               onMove={(id, to) => void move(id, to)}
+              onTransfer={(id) => void move(id, report.nextTurn.length, 'nextTurn')}
               onEdit={(id, text) => edit(id, text)}
               onSteer={(id) => void steer(id)}
             />

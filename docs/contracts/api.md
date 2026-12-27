@@ -202,7 +202,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 52 | `DELETE` | `/api/sessions/{id}/checkpoints/{checkpointId}` | Discard one restore point | `200` |
 | 53 | `PATCH` | `/api/schedules/{id}` | Change one scheduled task's rule, prompt, start or paused state | `200` |
 | 54 | `POST` | `/api/schedules/{id}/run` | Queue one manual delivery for the next tick | `200` |
-| 55 | `POST` | `/api/sessions/{id}/inbox/move` | Move one pending message inside its own queue | `200` |
+| 55 | `POST` | `/api/sessions/{id}/inbox/move` | Reorder inside a queue or move a pending message to the other queue | `200` |
 | 56 | `POST` | `/api/sessions/{id}/inbox/pause` | Pause or resume delivery for both queues | `200` |
 | 57 | `GET` | `/api/sessions/{id}/delivery` | The last verify and pull-request reports the CLI recorded | `200` |
 | 58 | `POST` | `/api/collaboration/teams.ts` | Dispatch one roster team on a fresh board | `202` |
@@ -2199,8 +2199,8 @@ log; this route never starts a turn and never writes a row.
   present. An empty array is the fact "nothing is pending", not a `404`.
 - A message is **pending** only until a turn claims it. Once claimed it is gone
   from this projection; the transcript still has the resulting `user/message`.
-- `id` is opaque and is the only member `POST …/inbox/cancel` and
-  `POST …/inbox/move` accept. `text` is the queued prompt as written.
+- `id` is opaque; it is the member `POST …/inbox/cancel` accepts and the row
+  `POST …/inbox/move` targets. `text` is the queued prompt as written.
 - `source` says where the prompt came from (`web`, `subagent`, `cli`, ...).
   `at` is when it entered the queue, milliseconds since the Unix epoch, copied
   from the row's `agent/inbox` envelope. Both are **omitted** for a row written
@@ -2550,31 +2550,48 @@ itself is not otherwise rewritten. An unknown id is `404 not_found`.
 
 ### 4.56 `POST /api/sessions/{id}/inbox/move`
 
-Move one still-pending message to another position **inside its own queue**. The
-request body:
+Move one still-pending message to another position inside its current queue, or
+into the other queue when `toQueue` is present. The request body:
 
 ```json
 {"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toIndex": 0}
 ```
 
-A successful move appends exactly one `agent/inbox` splice, replacing the span
-between the old and new index with the same messages in the new order, then
+Add `"toQueue": "nextStep"` (or `"nextTurn"`) to move to that queue instead:
+
+```json
+{"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toQueue": "nextStep", "toIndex": 1}
+```
+
+A same-queue move appends exactly one `agent/inbox` splice, replacing the span
+between the old and new index with the same messages in the new order. A
+cross-queue move appends two rows in order: remove the message from its current
+queue with `outcome:"canceled"`, then insert the same `Msg` (same `id`, `text`,
+`source`, `at`, `plan` and `attachments`) into the destination queue. Either
 answers `200`:
 
 ```json
 {"id": "c0a8012f9b4e4d2f8a6c5e1d3b7f9a20", "toIndex": 0, "seq": 19}
 ```
 
-- `toIndex` is zero-based and relative to the queue the id already belongs to.
-  The route never moves a message between `nextTurn` and `nextStep`: that would
-  change **when** the model sees it, which is a different promise than ordering.
-- An unknown or already-claimed id is `404 not_found`. `toIndex` at or past the
-  queue length, or equal to the current index, is `422 unprocessable_entity`.
-  A refused move appends no row.
+- `toIndex` is zero-based. Without `toQueue`, or when `toQueue` names the
+  message's current queue, it is relative to that queue and must be below its
+  length and differ from the current index. With `toQueue` naming the other
+  queue it is an insertion point from `0` through the destination length, so
+  the end and an empty destination are valid. Moving changes **when** the model
+  sees the message: `nextTurn` opens a later turn, `nextStep` is delivered before
+  the next model call.
+- An unknown or already-claimed id is `404 not_found`. A same-queue index at or
+  past its length or equal to the current index is `422 unprocessable_entity`.
+  A cross-queue index past the destination length is also `422`. A `toQueue`
+  other than `nextTurn` or `nextStep` is `400 bad_request`. A refused move
+  appends no row.
 - A blank or missing `id` is `422 unprocessable_entity`. A non-`POST` is `405`
   with `Allow: POST`.
-- The fold, the destination check and the append run under the session write
+- The fold, the destination check and every append run under the session write
   lock, so a concurrent claim cannot make the splice address the wrong index.
+  `seq` is the last appended row (the cross-queue insert) and is greater than the
+  prior log sequence.
 
 ### 4.57 `POST /api/sessions/{id}/inbox/pause`
 

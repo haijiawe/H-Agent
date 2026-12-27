@@ -292,6 +292,35 @@ pub fn move_item(session: &str, existing: &Inbox, id: &str, to: usize) -> Option
     }
 }
 
+/// Move one still-pending message into the other queue at `to`.
+///
+/// Two splice rows are returned in order: remove the message from its current
+/// queue with `canceled`, then insert the same `Msg` into the destination queue
+/// at `to` with no outcome (so the move is not mistaken for a claim). The
+/// destination index is an insertion point, so `to == destination.len()` appends
+/// and `0` is valid even for an empty queue. Unknown ids, a destination that is
+/// the source queue, or an index past the destination are refused.
+pub fn move_to_queue(
+    session: &str,
+    existing: &Inbox,
+    id: &str,
+    to_queue: Target,
+    to: usize,
+) -> Option<Vec<Event>> {
+    let (from_queue, from) = existing.find(id)?;
+    if from_queue == to_queue {
+        return None;
+    }
+    let destination = existing.queue(to_queue);
+    if to > destination.len() {
+        return None;
+    }
+    let msg = existing.queue(from_queue).get(from)?.clone();
+    let remove = splice_with_outcome(session, from_queue, from, 1, &[], Some("canceled"));
+    let insert = splice_with_outcome(session, to_queue, to, 0, std::slice::from_ref(&msg), None);
+    Some(vec![remove, insert])
+}
+
 /// Replace the text of one pending message in place, keeping its id, source,
 /// timestamp, plan flag and attachments. The removal is `canceled` like a move,
 /// so editing is not mistaken for a claim.
@@ -777,6 +806,75 @@ mod tests {
         assert!(move_item("s", &inbox, &a, 3).is_none(), "same index");
         assert!(move_item("s", &inbox, &a, 9).is_none(), "past the end");
         assert!(move_item("s", &inbox, "missing", 0).is_none());
+    }
+
+    #[test]
+    fn move_to_queue_places_the_same_message_without_losing_history() {
+        let mut events = Vec::new();
+        let mut inbox = Inbox::default();
+        let a = Msg::new("a").expect("id").with_source("web");
+        let b = Msg::new("b").expect("id");
+        let s1 = Msg::new("s1").expect("id");
+        let s2 = Msg::new("s2").expect("id");
+        for (target, msg) in [
+            (Target::NextTurn, &a),
+            (Target::NextTurn, &b),
+            (Target::NextStep, &s1),
+            (Target::NextStep, &s2),
+        ] {
+            let mut ev = enqueue("s", target, &inbox, msg);
+            ev.ts = 1_700_000_000_000 + events.len() as i64;
+            events.push(ev);
+            inbox = fold(&events);
+        }
+        let at = inbox.next_turn[0].at;
+
+        let moved = move_to_queue("s", &inbox, &a.id, Target::NextStep, 1).expect("move");
+        assert_eq!(moved.len(), 2);
+        events.extend(moved);
+        let after = fold(&events);
+        assert_eq!(after.next_turn.len(), 1);
+        assert_eq!(after.next_turn[0].id, b.id);
+        assert_eq!(after.next_step.len(), 3);
+        assert_eq!(after.next_step[0].id, s1.id);
+        assert_eq!(after.next_step[1].id, a.id);
+        assert_eq!(after.next_step[1].source.as_deref(), Some("web"));
+        assert_eq!(
+            after.next_step[1].at, at,
+            "moving queues keeps arrival time"
+        );
+        assert_eq!(after.next_step[2].id, s2.id);
+
+        let back = move_to_queue("s", &after, &s2.id, Target::NextTurn, 1).expect("move back");
+        events.extend(back);
+        let after_back = fold(&events);
+        assert_eq!(after_back.next_turn.len(), 2);
+        assert_eq!(after_back.next_turn[0].id, b.id);
+        assert_eq!(after_back.next_turn[1].id, s2.id);
+        assert!(after_back.next_step.iter().all(|msg| msg.id != s2.id));
+
+        assert!(
+            move_to_queue("s", &after, &s1.id, Target::NextTurn, 9).is_none(),
+            "past the destination end"
+        );
+        assert!(
+            move_to_queue("s", &after, &s1.id, Target::NextStep, 0).is_none(),
+            "same queue belongs to move_item"
+        );
+        assert!(move_to_queue("s", &after, "missing", Target::NextTurn, 0).is_none());
+    }
+
+    #[test]
+    fn move_to_queue_can_fill_an_empty_queue() {
+        let msg = Msg::new("only").expect("id");
+        let mut events = vec![enqueue("s", Target::NextTurn, &Inbox::default(), &msg)];
+        let inbox = fold(&events);
+        let moved = move_to_queue("s", &inbox, &msg.id, Target::NextStep, 0).expect("move");
+        events.extend(moved);
+        let after = fold(&events);
+        assert!(after.next_turn.is_empty());
+        assert_eq!(after.next_step.len(), 1);
+        assert_eq!(after.next_step[0].id, msg.id);
     }
 
     #[test]

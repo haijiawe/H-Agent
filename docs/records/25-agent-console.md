@@ -41,7 +41,7 @@
 | --- | --- |
 | PR / CI / review queue | 只读交付面板已在 2026-12-03 接上：`h-agent verify --session` / `h-agent pr` 把结果写到 `<dataDir>/reports/sessions/<id>/`，`GET …/delivery` 只读，会话页展示。浏览器仍不能创建 PR、看 CI 或 review 队列；伪造一个「创建 PR」按钮会让界面比能力更会说话。 |
 | 每会话 worktree / 环境容量 | 会话级 worktree 路由与面板已在 2026-12-03 补上；容量与排队数据仍没有，环境徽标只能显示已有的 workspace。 |
-| durable message queue 的完整控制 | 查看、单条撤回、队列内排序、暂停/恢复、来源与时间已在 2026-12-03 补上（`GET /api/sessions/{id}/inbox`、`POST …/inbox/cancel`、`POST …/inbox/move`、`POST …/inbox/pause`）；暂停是日志控制行，只阻止下一次领取，不取消已运行回合。 |
+| durable message queue 的完整控制 | 查看、单条撤回、队列内排序、跨队列搬迁、暂停/恢复、来源与时间已在 2026-12-03 / 2026-12-28 补上（`GET /api/sessions/{id}/inbox`、`POST …/inbox/cancel`、`POST …/inbox/move`、`POST …/inbox/pause`）；暂停是日志控制行，只阻止下一次领取，不取消已运行回合。 |
 | 文件级 rewind | checkpoint 的列出、恢复与丢弃已在 2026-12-03 接上会话级路由；完整回合的 fork 点仍在 `/fork`。 |
 | skills / MCP 安装、启用、删除 | 会话能力面板的技能与 MCP 启用/停用/移除已接上写路由（`POST /api/skills/…`、`POST /api/mcp/…`）；全局安装仍只读。 |
 | 在界面里放宽沙箱 | 全局默认仍由启动参数决定；会话输入区三档预设只改当前会话，完全权限需二次确认，不做全局后门。 |
