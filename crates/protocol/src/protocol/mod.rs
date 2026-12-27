@@ -1295,6 +1295,70 @@ pub struct MemoryReview {
     pub path: String,
 }
 
+/// Why recall kept one entry in the answer. Serialized in kebab-case so the
+/// panel can map each code to its own wording; the server never sends prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryRecallReason {
+    /// The entry is live: neither forgotten, corrected nor expired.
+    Current,
+    /// The entry's scope/workspace matched the query that was asked.
+    Scope,
+    /// At least one query term appears in the entry text.
+    QueryMatch,
+    /// A query was given but none of its terms appear; kept below matches.
+    NoQueryMatch,
+    /// No query ranked the list, so newer entries come first.
+    NewestFirst,
+}
+
+impl MemoryRecallReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Scope => "scope",
+            Self::QueryMatch => "query-match",
+            Self::NoQueryMatch => "no-query-match",
+            Self::NewestFirst => "newest-first",
+        }
+    }
+}
+
+/// How recall ordered [`MemoryExplain::entries`].
+pub mod memory_order {
+    /// Ranked by lexical term score, newest first on ties.
+    pub const RELEVANCE: &str = "relevance";
+    /// No query ranked the list; newest seq first.
+    pub const NEWEST_FIRST: &str = "newest-first";
+}
+
+/// One recalled entry plus where it ranked and why it was kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryExplainEntry {
+    pub entry: MemoryEntry,
+    /// 1-based position in the recall order.
+    pub rank: u64,
+    /// Sum of matched term lengths; 0 when newest-first or nothing matched.
+    pub score: u64,
+    /// Query terms found in the entry text (lower-cased), in query order.
+    pub matched_terms: Vec<String>,
+    /// Why recall kept this entry; at least `current` and `scope`.
+    pub reasons: Vec<MemoryRecallReason>,
+}
+
+/// `GET /api/memory/explain` 的答案：这一边在给定查询下怎样被召回、每条为什么在列。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryExplain {
+    pub scope: String,
+    pub workspace: String,
+    pub query: String,
+    /// `relevance` or `newest-first`; see [`memory_order`].
+    pub order: String,
+    pub entries: Vec<MemoryExplainEntry>,
+}
+
 /// `POST /api/memory/forget` 追加的那一行。
 ///
 /// 它有自己的 `id`（这一行是新记录），`forget` 指向被忘记的那条 entry。把两者

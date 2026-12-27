@@ -65,6 +65,11 @@ pub mod index_route;
 /// implements the process-spawning half and hands it to [`api::Options`].
 #[path = "workspace/maintenance_route.rs"]
 pub mod maintenance_route;
+/// The one lexical scorer and the "why recall" explanation. Public because the
+/// model-facing recall (`h-agent-cli`) and the panel route must rank with the
+/// same terms; a second copy would make the explanation disagree with recall.
+#[path = "knowledge/memory_recall.rs"]
+pub mod memory_recall;
 /// The cross-session memory store and the two routes over it. Public because
 /// the model-facing `memory` tool in `h-agent-cli` must read and append the same
 /// file; a tool with its own copy would be a second source of truth.

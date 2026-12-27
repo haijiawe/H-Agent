@@ -758,6 +758,32 @@ export interface MemoryList {
   path: string;
 }
 
+/** Reason codes recall attaches to one entry (see Rust `memory_reason`). */
+export type MemoryRecallReason =
+  | 'current'
+  | 'scope'
+  | 'query-match'
+  | 'no-query-match'
+  | 'newest-first';
+
+/** One recalled entry with its 1-based rank and why it was kept. */
+export interface MemoryExplainEntry {
+  entry: MemoryEntry;
+  rank: number;
+  score: number;
+  matchedTerms: string[];
+  reasons: MemoryRecallReason[];
+}
+
+/** MemoryExplain is GET /api/memory/explain. */
+export interface MemoryExplain {
+  scope: string;
+  workspace: string;
+  query: string;
+  order: 'relevance' | 'newest-first';
+  entries: MemoryExplainEntry[];
+}
+
 /** One entry that compact is about to retire, and the entry it leaves behind. */
 export interface ForgottenMemory {
   id: string;

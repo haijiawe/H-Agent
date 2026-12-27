@@ -1113,6 +1113,16 @@ impl Server {
                 .map(|entry| Response::json(201, &entry))
                 .map_err(memory_failure)
             }
+            (2, "GET") if segments[1] == "explain" => {
+                let scope = request
+                    .query("scope")
+                    .unwrap_or(h_agent_protocol::memory_scope::GLOBAL);
+                let workspace = request.query("workspace").unwrap_or("");
+                let query = request.query("query").unwrap_or("");
+                crate::memory_recall::explain(&data_dir, scope, workspace, query)
+                    .map(|explain| Response::json(200, &explain))
+                    .map_err(memory_failure)
+            }
             (2, "GET") if segments[1] == "history" => {
                 let scope = request
                     .query("scope")

@@ -438,3 +438,57 @@
   color: var(--text);
   font-size: var(--fs-sm);
 }
+
+/* 为什么召回：跟随搜索框显示，只陈述服务端给的名次、命中词与原因 */
+.morrow-root .mo-mem-explain {
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.morrow-root .mo-mem-explain-title {
+  margin: 0 0 6px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.morrow-root .mo-mem-explain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.morrow-root .mo-mem-explain-row {
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.morrow-root .mo-mem-explain-row:first-child {
+  border-top: none;
+}
+
+.morrow-root .mo-mem-explain-rank {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.morrow-root .mo-mem-explain-text {
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.morrow-root .mo-mem-explain-why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.morrow-root .mo-mem-explain-terms {
+  color: var(--text-2);
+}

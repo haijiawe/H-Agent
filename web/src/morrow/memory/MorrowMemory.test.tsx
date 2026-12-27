@@ -4,6 +4,7 @@
 // 投影：读坏了不是空、作用域没有「全部」、忘记之后那一行再也折不出来。
 import { describe, expect, it, vi } from 'vitest';
 import { MorrowMemory, type MemoryApi } from './MorrowMemory';
+import type { MemoryScope } from '../../api/core/client';
 import { interact, mount, typeInto, waitFor } from '../../test/render';
 
 const WORKSPACE = 'D:/h';
@@ -442,6 +443,58 @@ describe('MorrowMemory', () => {
     expect(api.memory).not.toHaveBeenCalled();
     expect(view.container.querySelector('.mo-mem-empty')).toBeNull();
     expect(view.container.textContent ?? '').toContain('没有查');
+    view.unmount();
+  });
+
+  it('explains why recall ranked a matching entry first', async () => {
+    const hit = entry('hit', 'the build uses MSVC', 'global', 1);
+    const miss = entry('miss', 'deploy on Fridays is forbidden', 'global', 2);
+    const api = memoryApi([hit, miss]);
+    const explain = vi.fn(async (_scope: MemoryScope, _workspace: string, asked: string) => ({
+      scope: 'global',
+      workspace: '',
+      query: asked,
+      order: 'relevance' as const,
+      entries: [
+        {
+          entry: hit,
+          rank: 1,
+          score: 9,
+          matchedTerms: ['msvc'],
+          reasons: ['current' as const, 'scope' as const, 'query-match' as const],
+        },
+        {
+          entry: miss,
+          rank: 2,
+          score: 0,
+          matchedTerms: [],
+          reasons: ['current' as const, 'scope' as const, 'no-query-match' as const],
+        },
+      ],
+    }));
+    api.memoryExplain = explain;
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-row').length === 2);
+    // 没有查询就不请求解释：解释永远跟着一个真实的查询走。
+    expect(view.container.querySelector('.mo-mem-explain')).toBeNull();
+    const search = view.container.querySelector<HTMLInputElement>('.mo-mem-search');
+    if (search === null) throw new Error('missing search input');
+    typeInto(search, 'MSVC');
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-explain-row').length === 2);
+
+    expect(explain).toHaveBeenCalledWith('global', '', 'MSVC');
+    const text = view.container.querySelector('.mo-mem-explain')?.textContent ?? '';
+    expect(text).toContain('为什么召回');
+    expect(text).toContain('按查询词相关度排序');
+    expect(text).toContain('命中：msvc');
+    expect(text).toContain('未命中查询词');
+    expect(text).toContain('未忘记、未更正、未过期');
+    const explained = Array.from(view.container.querySelectorAll('.mo-mem-explain-row'));
+    expect(explained[0]?.textContent ?? '').toContain('#1');
+    expect(explained[0]?.textContent ?? '').toContain('the build uses MSVC');
+    expect(explained[1]?.textContent ?? '').toContain('#2');
+    // 解释是附加信息：搜索框原有的本地过滤列表仍然只显示字面匹配的那一条。
+    expect(view.container.querySelectorAll('.mo-mem-row').length).toBe(1);
     view.unmount();
   });
 });

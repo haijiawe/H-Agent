@@ -338,3 +338,38 @@ describe('desktop preview client', () => {
   });
 });
 
+
+describe('memoryExplain', () => {
+  it('encodes spaces as %20 and decodes ranks, terms and reasons', async () => {
+    const seen: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      seen.push(String(input));
+      return jsonResponse({
+        scope: 'project',
+        workspace: 'E:/w',
+        query: 'MSVC build',
+        order: 'relevance',
+        entries: [
+          {
+            entry: { v: 1, seq: 1, id: 'a', ts: 1, scope: 'project', workspace: 'E:/w', text: 'the build uses MSVC' },
+            rank: 1,
+            score: 9,
+            matchedTerms: ['build', 'msvc'],
+            reasons: ['current', 'scope', 'query-match', 'invented'],
+          },
+        ],
+      });
+    });
+    const client = new AgentClient({ token: 'tok', fetchImpl });
+    const explain = await client.memoryExplain('project', 'E:/w', 'MSVC build');
+    expect(seen[0]).toContain('/api/memory/explain?');
+    expect(seen[0]).toContain('query=MSVC%20build');
+    expect(seen[0]).not.toContain('+build');
+    expect(explain.order).toBe('relevance');
+    expect(explain.entries).toHaveLength(1);
+    expect(explain.entries[0]?.rank).toBe(1);
+    expect(explain.entries[0]?.matchedTerms).toEqual(['build', 'msvc']);
+    // Unknown reason codes are dropped instead of leaking into the panel's lookup table.
+    expect(explain.entries[0]?.reasons).toEqual(['current', 'scope', 'query-match']);
+  });
+});

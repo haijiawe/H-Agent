@@ -476,3 +476,79 @@ fn a_remembered_todo_keeps_its_kind_and_an_unknown_kind_is_422() {
         "a rejected kind writes nothing"
     );
 }
+
+#[test]
+fn memory_explain_ranks_matches_with_terms_and_reasons() {
+    let fixture = Fixture::start("agent-memory-route", "explain", "memory-route-test");
+    let (status, body) = fixture.remember("global", "", "the build uses MSVC");
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = fixture.remember("global", "", "deploy on Fridays is forbidden");
+    assert_eq!(status, 201, "{body}");
+
+    let (status, body) = fixture.call(
+        "GET",
+        "/api/memory/explain?scope=global&query=MSVC%20build",
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let explain: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(explain["order"], "relevance", "{body}");
+    assert_eq!(explain["query"], "MSVC build", "{body}");
+    assert_eq!(explain["scope"], "global", "{body}");
+    let items = explain["entries"].as_array().expect("entries");
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["entry"]["text"], "the build uses MSVC", "{body}");
+    assert_eq!(items[0]["rank"], 1, "{body}");
+    assert!(items[0]["score"].as_u64().expect("score") > 0, "{body}");
+    let matched: Vec<&str> = items[0]["matchedTerms"]
+        .as_array()
+        .expect("matchedTerms")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(matched, vec!["build", "msvc"], "{body}");
+    let reasons = items[0]["reasons"].as_array().expect("reasons");
+    assert!(reasons.contains(&json!("current")), "{body}");
+    assert!(reasons.contains(&json!("scope")), "{body}");
+    assert!(reasons.contains(&json!("query-match")), "{body}");
+
+    assert_eq!(
+        items[1]["entry"]["text"], "deploy on Fridays is forbidden",
+        "{body}"
+    );
+    assert_eq!(items[1]["rank"], 2, "{body}");
+    assert_eq!(items[1]["score"], 0, "{body}");
+    assert!(
+        items[1]["matchedTerms"]
+            .as_array()
+            .expect("terms")
+            .is_empty(),
+        "{body}"
+    );
+    assert!(
+        items[1]["reasons"]
+            .as_array()
+            .expect("reasons")
+            .contains(&json!("no-query-match")),
+        "{body}"
+    );
+
+    // No query: newest first, and every reason says so instead of claiming a match.
+    let (status, body) = fixture.call("GET", "/api/memory/explain?scope=global", None);
+    assert_eq!(status, 200, "{body}");
+    let plain: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(plain["order"], "newest-first", "{body}");
+    let ordered = plain["entries"].as_array().expect("entries");
+    assert_eq!(
+        ordered[0]["entry"]["text"], "deploy on Fridays is forbidden",
+        "{body}"
+    );
+    assert_eq!(ordered[0]["rank"], 1, "{body}");
+    assert!(
+        ordered[0]["reasons"]
+            .as_array()
+            .expect("reasons")
+            .contains(&json!("newest-first")),
+        "{body}"
+    );
+}

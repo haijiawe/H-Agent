@@ -20,7 +20,7 @@
 //      token 现建一个客户端，测试直接给一个假的。
 import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryList, type MemoryPurgeReport, type MemoryReview, type MemoryScope } from '../../api/core/client';
+import { captureToken, AgentClient, type MemoryCompactReport, type MemoryEntry, type MemoryExplain, type MemoryList, type MemoryPurgeReport, type MemoryReview, type MemoryScope } from '../../api/core/client';
 import { t as ui } from '../../i18n';
 import './morrow-memory.css';
 
@@ -47,6 +47,11 @@ export interface MemoryApi {
   history?(scope: MemoryScope, workspace: string): Promise<MemoryReview>;
   /** 预览或执行物理清理：重写 JSONL，抹掉 forgotten/expired 条目。没有时面板不画清理入口。 */
   purge?(scope: MemoryScope, workspace: string, dryRun: boolean): Promise<MemoryPurgeReport>;
+  /**
+   * 为什么召回：给定查询时活条目的名次、命中的词与原因。没有时面板只做本地过滤，
+   * 不画召回解释。
+   */
+  memoryExplain?(scope: MemoryScope, workspace: string, query: string): Promise<MemoryExplain>;
 }
 
 export interface MorrowMemoryProps {
@@ -100,6 +105,19 @@ const RECORD_STATE_TITLE: Record<MemoryReview['history'][number]['state'], strin
   expired: 'morrow.memory.state.expired',
 };
 
+const REASON_TITLE: Record<MemoryExplain['entries'][number]['reasons'][number], string> = {
+  current: 'morrow.memory.explain.reason.current',
+  scope: 'morrow.memory.explain.reason.scope',
+  'query-match': 'morrow.memory.explain.reason.queryMatch',
+  'no-query-match': 'morrow.memory.explain.reason.noQueryMatch',
+  'newest-first': 'morrow.memory.explain.reason.newestFirst',
+};
+
+const ORDER_TITLE: Record<MemoryExplain['order'], string> = {
+  relevance: 'morrow.memory.explain.order.relevance',
+  'newest-first': 'morrow.memory.explain.order.newestFirst',
+};
+
 export function MorrowMemory({
   scope: initialScope = 'global',
   workspace = '',
@@ -132,6 +150,9 @@ export function MorrowMemory({
   const [history, setHistory] = useState<MemoryReview | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  /** 召回解释：只在查询非空且数据源支持时请求；null 表示当前没有可画的解释。 */
+  const [explanation, setExplanation] = useState<MemoryExplain | null>(null);
+  const [explainError, setExplainError] = useState<string | null>(null);
 
   // 项目记忆按工作区查。没有工作区路径就不发请求：那个「空」是假的空，正是这份
   // 面板最不该说出口的一句话。
@@ -170,6 +191,8 @@ export function MorrowMemory({
   const chooseScope = useCallback(
     (next: MemoryScope) => {
       if (next === scope) return;
+      setExplanation(null);
+      setExplainError(null);
       // 列表属于另一个作用域，留着它就是在展示一份没被请求过的数据。
       setScope(next);
       setReport(null);
@@ -349,6 +372,35 @@ export function MorrowMemory({
       setHistoryLoading(false);
     }
   }, [blocked, scope, source, workspace]);
+
+  // 召回解释跟着搜索框走：有查询且数据源支持时才请求；服务端用与模型召回同一套
+  // 词法打分，面板只负责把它给的名次、命中词和原因画出来。
+  useEffect(() => {
+    const asked = query.trim();
+    const api = source ?? defaultSource();
+    if (blocked || asked === '' || api.memoryExplain === undefined) {
+      setExplanation(null);
+      setExplainError(null);
+      return;
+    }
+    let live = true;
+    setExplainError(null);
+    api.memoryExplain(scope, scope === 'project' ? workspace : '', asked).then(
+      (next) => {
+        if (!live) return;
+        setExplanation(next);
+        setExplainError(null);
+      },
+      (failure: unknown) => {
+        if (!live) return;
+        setExplanation(null);
+        setExplainError(reason(failure));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [blocked, nonce, query, scope, source, workspace]);
 
   const entries = report === null ? [] : report.entries;
   const needle = query.trim().toLowerCase();
@@ -611,6 +663,39 @@ export function MorrowMemory({
                 placeholder={ui('morrow.memory.searchPlaceholder')}
                 onChange={(event) => setQuery(event.target.value)}
               />
+            )}
+            {needle === '' ? null : explainError !== null ? (
+              <p className="mo-mem-action-error mo-mem-explain-error" role="status">
+                {ui('morrow.memory.explain.error', { v1: explainError })}
+              </p>
+            ) : explanation === null ? null : (
+              <div className="mo-mem-explain">
+                <p className="mo-mem-explain-title">
+                  {ui('morrow.memory.explain.title')} · {ui(ORDER_TITLE[explanation.order])}
+                </p>
+                <ol className="mo-mem-explain-list">
+                  {explanation.entries.map((item) => (
+                    <li key={item.entry.id} className="mo-mem-explain-row">
+                      <span className="mo-mem-explain-rank mo-mono">#{item.rank}</span>{' '}
+                      <span className="mo-mem-explain-text">{item.entry.text}</span>
+                      <span className="mo-mem-explain-why">
+                        {item.reasons.map((code) => (
+                          <span key={code} className="mo-mem-badge mo-mem-explain-reason">
+                            {ui(REASON_TITLE[code])}
+                          </span>
+                        ))}
+                        {item.matchedTerms.length === 0 ? null : (
+                          <span className="mo-mem-explain-terms">
+                            {ui('morrow.memory.explain.matched', {
+                              v1: item.matchedTerms.join(', '),
+                            })}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
             )}
             {entries.length === 0 ? (
               <p className="mo-mem-empty">

@@ -586,6 +586,22 @@ export interface MemoryReview {
   path: string;
 }
 
+export interface MemoryExplainEntry {
+  entry: MemoryEntry;
+  rank: number;
+  score: number;
+  matchedTerms: string[];
+  reasons: MemoryRecallReason[];
+}
+
+export interface MemoryExplain {
+  scope: string;
+  workspace: string;
+  query: string;
+  order: string;
+  entries: MemoryExplainEntry[];
+}
+
 export interface MemoryForgetRow {
   v: number;
   seq: number;

@@ -273,6 +273,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 121 | `POST` | `/api/plugins/{name}/update` | Re-import an imported plugin package from its recorded source directory, archive, or remote spec | `200` |
 | 122 | `GET` | `/api/memory/history` | Read-only memory review: current plus corrected, forgotten and expired records | `200` |
 | 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
+| 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3704,6 +3705,28 @@ temp file and rename under the same cross-process lock as writes.
 `removed` counts erased memory entries, `rowsRemoved` counts all erased JSONL
 lines (including forget markers), and `kept` counts the lines left in the file.
 `422` for an unknown scope or a project scope without a workspace, writing nothing.
+
+### 4.104 `GET /api/memory/explain`
+
+Read-only "why recall" view for one scope/workspace. Query: `scope` (`global`,
+`project` or `session`, default `global`), `workspace` (as in §4.102) and
+`query` (optional, percent-encoded; a literal `+` is not treated as a space).
+The live entries are ranked by the same lexical scorer the model-facing recall
+uses (`h-agent-server::memory_recall`): lower-cased Latin words and CJK bigrams
+that appear in the entry text, higher score first, newer `seq` first on ties.
+Without usable query terms the list is newest first and `order` is `newest-first`.
+
+```json
+{"scope":"global","workspace":"","query":"MSVC build","order":"relevance","entries":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"the build uses MSVC"},"rank":1,"score":9,"matchedTerms":["build","msvc"],"reasons":["current","scope","query-match"]},{"entry":{"v":1,"seq":2,"id":"…","ts":1794787201000,"scope":"global","workspace":"","text":"deploy on Fridays is forbidden"},"rank":2,"score":0,"matchedTerms":[],"reasons":["current","scope","no-query-match"]}]}
+```
+
+`rank` is 1-based; `score` is the sum of matched term lengths; `matchedTerms`
+are the lower-cased query terms found in the text (sorted). `reasons` carries
+`current` and `scope` on every entry, plus `query-match`, `no-query-match` or
+`newest-first`. The route explains only this scope's list (the system prompt
+merges project and global entries), never calls an embedding endpoint, writes
+nothing and accepts only `GET`. `422` for an unknown scope or a project scope
+without a workspace.
 
 ## 5. Error envelope
 

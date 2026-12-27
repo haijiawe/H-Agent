@@ -436,78 +436,9 @@ fn cosine(left: &[f32], right: &[f32]) -> Result<f32, String> {
 
 /// The historical lexical rank. Kept public because the system-prompt composer
 /// still uses it: that path runs before every request and must not make a
-/// network call.
-pub fn rank(entries: &mut [MemoryEntry], query: &str) {
-    let q = query.trim();
-    if q.is_empty() {
-        return;
-    }
-    let terms = terms(q);
-    if terms.is_empty() {
-        return;
-    }
-    entries.sort_by(|a, b| {
-        score(&b.text, &terms)
-            .cmp(&score(&a.text, &terms))
-            .then_with(|| b.seq.cmp(&a.seq))
-    });
-}
-
-fn score(text: &str, terms: &[String]) -> usize {
-    let hay = text.to_lowercase();
-    terms
-        .iter()
-        .filter(|term| !term.is_empty() && hay.contains(term.as_str()))
-        .map(|term| term.chars().count().max(1))
-        .sum()
-}
-
-fn terms(query: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut word = String::new();
-    let mut cjk = Vec::new();
-    let flush = |word: &mut String, out: &mut Vec<String>| {
-        if !word.is_empty() {
-            out.push(std::mem::take(word).to_lowercase());
-        }
-    };
-    for ch in query.chars() {
-        if ch.is_alphanumeric() && !is_cjk(ch) {
-            flush(&mut word, &mut out);
-            word.push(ch);
-        } else if is_cjk(ch) {
-            flush(&mut word, &mut out);
-            cjk.push(ch);
-        } else {
-            flush(&mut word, &mut out);
-            if cjk.len() > 1 {
-                for pair in cjk.windows(2) {
-                    out.push(pair.iter().collect());
-                }
-            }
-            cjk.clear();
-        }
-    }
-    flush(&mut word, &mut out);
-    if cjk.len() > 1 {
-        for pair in cjk.windows(2) {
-            out.push(pair.iter().collect());
-        }
-    } else if cjk.len() == 1 {
-        out.push(cjk[0].to_string());
-    }
-    out.retain(|term| term.chars().count() >= 2 || term.is_ascii());
-    out.sort();
-    out.dedup();
-    out
-}
-
-fn is_cjk(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-    )
-}
+/// network call. The scorer lives in `h-agent-server::memory_recall` so the
+/// panel's "why recall" explanation ranks with exactly the same terms.
+pub use h_agent_server::memory_recall::rank;
 
 #[cfg(test)]
 mod tests {

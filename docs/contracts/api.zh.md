@@ -252,6 +252,7 @@ the Rust signatures live in the crates' README.md files.
 | 121 | `POST` | `/api/plugins/{name}/update` | 从导入记录的源码目录、归档或远程规格重新导入已导入的插件包 | `200` |
 | 122 | `GET` | `/api/memory/history` | 只读记忆审查：current 加 corrected、forgotten 与 expired 历史 | `200` |
 | 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
+| 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3064,6 +3065,24 @@ JSONL 中删除；被更正的历史与其他作用域保留。剩余行保持�
 `removed` 是抹掉的记忆条目数，`rowsRemoved` 是随之删掉的 JSONL 行数（含 forget
 标记行），`kept` 是重写后文件里剩余的行数。未知 scope 或 project 没给 workspace 返回
 `422`，且不写任何东西。
+
+### 4.104 `GET /api/memory/explain`
+
+某个 scope/workspace 的只读「为什么召回」。查询参数：`scope`（`global`、`project` 或
+`session`，默认 `global`）、`workspace`（同 §4.102）与 `query`（可选，百分号编码；
+字面 `+` 不当作空格）。活条目用与模型召回同一套词法打分（`h-agent-server::memory_recall`）
+排序：小写拉丁词与中文二元组命中正文者得高分在前，同分时 `seq` 新的在前；没有可用查询词时
+按时间倒序，`order` 为 `newest-first`。
+
+```json
+{"scope":"global","workspace":"","query":"MSVC build","order":"relevance","entries":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"the build uses MSVC"},"rank":1,"score":9,"matchedTerms":["build","msvc"],"reasons":["current","scope","query-match"]},{"entry":{"v":1,"seq":2,"id":"…","ts":1794787201000,"scope":"global","workspace":"","text":"deploy on Fridays is forbidden"},"rank":2,"score":0,"matchedTerms":[],"reasons":["current","scope","no-query-match"]}]}
+```
+
+`rank` 从 1 起；`score` 是命中词长度之和；`matchedTerms` 是正文里命中的小写查询词（已排序）。
+`reasons` 每条都含 `current` 与 `scope`，再按情况带 `query-match`、`no-query-match` 或
+`newest-first`。该路由只解释这一个作用域的列表（系统提示词会合并 project 与 global），
+不调用 embedding 端点，不写任何文件，只接受 `GET`。未知 scope 或 project 没给 workspace
+返回 `422`。
 
 ## 5. 错误信封
 

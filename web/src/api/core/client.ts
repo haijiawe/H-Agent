@@ -199,6 +199,9 @@ import type {
   MemoryPurgeRequest,
   MemoryRecord,
   MemoryReview,
+  MemoryExplain,
+  MemoryExplainEntry,
+  MemoryRecallReason,
   Plan,
   SearchReport,
 } from './types';
@@ -217,6 +220,9 @@ export type {
   MemoryPurgeReport,
   MemoryRecord,
   MemoryReview,
+  MemoryExplain,
+  MemoryExplainEntry,
+  MemoryRecallReason,
   Plan,
   PlanItem,
   SearchHit,
@@ -464,6 +470,48 @@ export function parseMemoryReview(value: unknown): MemoryReview {
     current: records(body.current),
     history: records(body.history),
     path: memoryText(body.path),
+  };
+}
+
+const RECALL_REASONS: readonly MemoryRecallReason[] = [
+  'current',
+  'scope',
+  'query-match',
+  'no-query-match',
+  'newest-first',
+];
+
+/** 解码 `GET /api/memory/explain`；坏行跳过，不认识的 reason 丢掉。 */
+export function parseMemoryExplain(value: unknown): MemoryExplain {
+  const body = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const rows = Array.isArray(body.entries) ? body.entries : [];
+  const entries: MemoryExplainEntry[] = [];
+  for (const raw of rows) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const row = raw as Record<string, unknown>;
+    const entry = memoryEntry(row.entry);
+    if (entry === null) continue;
+    const matchedTerms = (Array.isArray(row.matchedTerms) ? row.matchedTerms : [])
+      .map(memoryText)
+      .filter((term) => term !== '');
+    const reasons = (Array.isArray(row.reasons) ? row.reasons : []).filter(
+      (reason): reason is MemoryRecallReason =>
+        typeof reason === 'string' && (RECALL_REASONS as readonly string[]).includes(reason),
+    );
+    entries.push({
+      entry,
+      rank: memoryNumber(row.rank),
+      score: memoryNumber(row.score),
+      matchedTerms,
+      reasons,
+    });
+  }
+  return {
+    scope: memoryText(body.scope),
+    workspace: memoryText(body.workspace),
+    query: memoryText(body.query),
+    order: body.order === 'relevance' ? 'relevance' : 'newest-first',
+    entries,
   };
 }
 
@@ -819,6 +867,8 @@ export interface AgentApi {
   memory(scope: MemoryScope, workspace?: string): Promise<MemoryList>;
   /** 只读历史审查：current 加 corrected/forgotten/expired 历史。 */
   memoryHistory?(scope: MemoryScope, workspace?: string): Promise<MemoryReview>;
+  /** 为什么召回：给定 query 时每条活记忆的名次、命中的词与原因。 */
+  memoryExplain?(scope: MemoryScope, workspace: string, query: string): Promise<MemoryExplain>;
   /**
    * 工作区里 git 认得的一处改动，或一个文件的 unified diff。
    *
@@ -2093,6 +2143,15 @@ export class AgentClient implements AgentApi {
     const query = new URLSearchParams({ scope });
     if (scope === 'project') query.set('workspace', workspace);
     return this.request<unknown>('/api/memory/history?' + query.toString()).then(parseMemoryReview);
+  }
+
+  memoryExplain(scope: MemoryScope, workspace = '', search = ''): Promise<MemoryExplain> {
+    const query = new URLSearchParams({ scope });
+    if (scope === 'project') query.set('workspace', workspace);
+    query.set('query', search);
+    // 服务端只做百分号解码，不把 `+` 当空格；URLSearchParams 会把空格写成 `+`。
+    const encoded = query.toString().replace(/\+/g, '%20');
+    return this.request<unknown>('/api/memory/explain?' + encoded).then(parseMemoryExplain);
   }
 
   remember(scope: MemoryScope, text: string, workspace = ''): Promise<MemoryEntry> {

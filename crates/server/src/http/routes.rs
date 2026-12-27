@@ -612,6 +612,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "只读审查一个作用域的记忆：区分 current、corrected、forgotten 与 expired",
     },
     Route {
+        method: "GET",
+        path: "/api/memory/explain",
+        purpose: "解释为什么召回：`?query=` 下每条活记忆的名次、命中的词与原因码（与模型召回同一套词法打分）",
+    },
+    Route {
         method: "POST",
         path: "/api/memory",
         purpose: "记住一件事：向记忆日志追加一行",
