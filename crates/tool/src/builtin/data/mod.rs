@@ -10,6 +10,7 @@
 //! `data_query` filters by, and the row cap is stated in the result because a
 //! truncated table that claims to be the file is worse than no table.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -114,8 +115,9 @@ impl Tool for DataInspectTool {
             name: "data_inspect".into(),
             description: "Describe a CSV, TSV, JSON, JSONL or Markdown table, or one table/view \
                 of a SQLite database, before querying it: row count, column names, inferred types, \
-                null counts and a bounded sample. Reads one file read-only; paths are \
-                workspace-relative. Example: {\"path\":\"exports/orders.csv\",\"rows\":5}"
+                null counts, numeric outlier counts (IQR fences) and a bounded sample. Reads one \
+                file read-only; paths are workspace-relative. \
+                Example: {\"path\":\"exports/orders.csv\",\"rows\":5}"
                 .into(),
             schema: json!({
                 "type":"object",
@@ -151,6 +153,7 @@ impl Tool for DataInspectTool {
             .with_meta("rows", json!(table.rows))
             .with_meta("columns", json!(table.columns.len()))
             .with_meta("sampleRows", json!(shown))
+            .with_meta("outliers", outlier_meta(&table))
     }
 }
 
@@ -898,13 +901,107 @@ fn scalar_text(value: &Value) -> String {
     }
 }
 
+struct Outliers {
+    low: f64,
+    high: f64,
+    count: usize,
+    examples: Vec<String>,
+}
+
+fn quantile(sorted: &[f64], fraction: f64) -> f64 {
+    let last = sorted.len().saturating_sub(1);
+    let position = fraction * last as f64;
+    let lower = position.floor() as usize;
+    let upper = (lower + 1).min(last);
+    let weight = position - lower as f64;
+    sorted[lower] + (sorted[upper] - sorted[lower]) * weight
+}
+
+fn fmt_stat(value: f64) -> String {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        return format!("{}", value as i64);
+    }
+    let rounded = (value * 1e6).round() / 1e6;
+    format!("{rounded}")
+}
+
+/// Tukey IQR fences over one numeric column. None when fewer than four
+/// finite numeric cells exist, because quartiles are meaningless there.
+fn outliers_for_column(rows: &[Vec<String>], index: usize) -> Option<Outliers> {
+    let mut values: Vec<(f64, String)> = rows
+        .iter()
+        .filter_map(|row| {
+            let text = row.get(index)?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let value = text.parse::<f64>().ok().filter(|value| value.is_finite())?;
+            Some((value, text.to_string()))
+        })
+        .collect();
+    if values.len() < 4 {
+        return None;
+    }
+    values.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
+    let numbers: Vec<f64> = values.iter().map(|(value, _)| *value).collect();
+    let q1 = quantile(&numbers, 0.25);
+    let q3 = quantile(&numbers, 0.75);
+    let iqr = q3 - q1;
+    let low = q1 - 1.5 * iqr;
+    let high = q3 + 1.5 * iqr;
+    let flagged: Vec<&(f64, String)> = values
+        .iter()
+        .filter(|(value, _)| *value < low || *value > high)
+        .collect();
+    let mut examples: Vec<String> = Vec::new();
+    for item in flagged.iter().take(2).chain(flagged.iter().rev().take(2)) {
+        if examples.len() >= 3 {
+            break;
+        }
+        if !examples.iter().any(|known| known == &item.1) {
+            examples.push(item.1.clone());
+        }
+    }
+    Some(Outliers {
+        low,
+        high,
+        count: flagged.len(),
+        examples,
+    })
+}
+
+fn outlier_meta(table: &Table) -> Value {
+    let mut map = serde_json::Map::new();
+    for (index, column) in table.columns.iter().enumerate() {
+        if !column.kind.is_numeric() {
+            continue;
+        }
+        let Some(outliers) = outliers_for_column(&table.sample, index) else {
+            continue;
+        };
+        map.insert(
+            column.name.clone(),
+            json!({
+                "count": outliers.count,
+                "low": outliers.low.is_finite().then_some(outliers.low),
+                "high": outliers.high.is_finite().then_some(outliers.high),
+                "examples": outliers.examples,
+            }),
+        );
+    }
+    Value::Object(map)
+}
+
 fn render(path: &str, table: &Table, budget: usize) -> (String, usize) {
     let mut out = String::new();
     out.push_str(&format!("data: {path}\n"));
     out.push_str(&format!("format: {}\n", table.format));
     out.push_str(&format!("rows: {}\n", table.rows));
     out.push_str(&format!("columns: {}\n\n", table.columns.len()));
-    for column in &table.columns {
+    for (index, column) in table.columns.iter().enumerate() {
         out.push_str(&format!(
             "- {}: {}; {} null(s)",
             column.name,
@@ -913,6 +1010,19 @@ fn render(path: &str, table: &Table, budget: usize) -> (String, usize) {
         ));
         if !column.examples.is_empty() {
             out.push_str(&format!("; e.g. {}", column.examples.join(" | ")));
+        }
+        if column.kind.is_numeric() {
+            if let Some(outliers) = outliers_for_column(&table.sample, index) {
+                out.push_str(&format!(
+                    "; outliers: {} (IQR fence {}..{})",
+                    outliers.count,
+                    fmt_stat(outliers.low),
+                    fmt_stat(outliers.high)
+                ));
+                if !outliers.examples.is_empty() {
+                    out.push_str(&format!("; outlier e.g. {}", outliers.examples.join(" | ")));
+                }
+            }
         }
         out.push('\n');
     }
@@ -1081,6 +1191,47 @@ mod tests {
         assert!(bad.is_error);
         assert_eq!(bad.code, CODE_DATA_MALFORMED);
         assert!(bad.output.contains("JSONL line 2"), "{}", bad.output);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn summarizes_numeric_outliers_with_iqr_fences() {
+        let dir = scratch("outliers");
+        fs::write(
+            dir.join("sample.csv"),
+            "id,amount,small\n1,1,1\n2,2,2\n3,3,3\n4,4,\n5,100,\n",
+        )
+        .expect("write");
+        let result = DataInspectTool.call(call(&dir, json!({"path":"sample.csv","rows":2})));
+        assert!(!result.is_error, "{}", result.output);
+        assert!(
+            result.output.contains("amount: integer"),
+            "{}",
+            result.output
+        );
+        assert!(
+            result.output.contains("outliers: 1 (IQR fence -1..7)"),
+            "{}",
+            result.output
+        );
+        assert!(
+            result.output.contains("outlier e.g. 100"),
+            "{}",
+            result.output
+        );
+        assert_eq!(result.meta["outliers"]["amount"]["count"], 1);
+        assert_eq!(result.meta["outliers"]["amount"]["low"], -1.0);
+        assert_eq!(result.meta["outliers"]["amount"]["high"], 7.0);
+        assert_eq!(result.meta["outliers"]["amount"]["examples"][0], "100");
+        // Fewer than four numeric cells: no fence summary is invented.
+        assert!(result.meta["outliers"].get("small").is_none());
+        assert!(
+            !result
+                .output
+                .contains("small: integer; 1 null(s); outliers"),
+            "{}",
+            result.output
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
