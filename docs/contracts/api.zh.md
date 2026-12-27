@@ -1514,9 +1514,9 @@ socket 上成立、在这个 socket 上被忘掉。`h-agent.v1` 被提供了才�
 只追加存储，因为记忆是**跨会话**的，不能住在任何一份会话日志里（会话日志随会话一起
 删除，而记忆必须活得比它久）。
 
-查询参数：`scope`（`global` 或 `project`，**默认 `global`**），以及 `workspace`
-（`scope=project` 时在语义上必需）。刻意没有「全部」作用域：一条不带任何限定的查询
-没有诚实答案，而猜一个会显示别人的工作区。
+查询参数：`scope`（`global`、`project` 或 `session`，**默认 `global`**），以及 `workspace`
+（`scope=project` 时填工作区；`scope=session` 时填会话 id，留空返回 `422`）。刻意没有
+「全部」作用域：一条不带任何限定的查询没有诚实答案，而猜一个会显示别人的工作区。
 
 ```json
 {"entries": [{"v": 1, "seq": 8, "id": "…", "ts": 1794787200000, "scope": "project", "workspace": "E:/work/alpha", "text": "…", "sourceSession": "20261213-090000-abcd", "confidence": 80}], "path": "…/memory/memory.jsonl"}
@@ -1541,8 +1541,8 @@ upsert，不追加任何行。新文本更具体、是高重叠的近义改写�
 
 ### 4.33 `POST /api/memory`
 
-追加一条。`text` 是空白是 `422`，`scope=project` 却没有 `workspace` 也是 `422`；两种
-情况下**一个字节都不写**，所以被拒绝的请求不会在日志里留下证据。
+追加一条。`text` 是空白、`scope=project` 却没有 `workspace`、或 `scope=session` 却没有
+会话 id，都是 `422`；这些情况下**一个字节都不写**，所以被拒绝的请求不会在日志里留下证据。
 
 ```json
 {"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件", "sourceSession": "20261213-090000-abcd", "confidence": 80}
@@ -3035,7 +3035,7 @@ shell。PTY 不写会话事件；要检查历史的客户端使用 §4.23 命令
 ### 4.102 `GET /api/memory/history`
 
 某个 scope / workspace 的只读记忆审查，与模型工具 `history` 动作使用同一份折叠结果。查询参数：
-`scope`（`global` 或 `project`，默认 `global`）与 `workspace`（`project` 作用域下有意义）。
+`scope`（`global`、`project` 或 `session`，默认 `global`）与 `workspace`（`project` 填工作区，`session` 填会话 id）。
 
 ```json
 {"scope":"global","workspace":"","current":[{"entry":{"v":1,"seq":3,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"…"},"state":"current","detail":"current global memory"}],"history":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787100000,"scope":"global","workspace":"","text":"…","expiresAt":1794787160000},"state":"expired","expiredAt":1794787160000,"detail":"expired at 1794787160000"}],"path":"…/memory/memory.jsonl"}

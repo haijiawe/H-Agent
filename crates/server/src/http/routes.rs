@@ -604,7 +604,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/memory",
-        purpose: "折出活着的记忆（`?scope=global|project`，project 还需要 `workspace`）",
+        purpose: "折出活着的记忆（`?scope=global|project|session`，project 还需要 `workspace`，session 在 `workspace` 里填会话 id）",
     },
     Route {
         method: "GET",

@@ -25,7 +25,7 @@ fn schema() -> Value {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["recall", "remember", "forget", "history"]},
-            "scope": {"type": "string", "enum": ["project", "global"]},
+            "scope": {"type": "string", "enum": ["project", "global", "session"], "description": "project (default): this workspace only; global: every project; session: only the current conversation, forgotten when it ends (not reachable from another session)."},
             "text": {"type": "string"},
             "id": {"type": "string"},
             "workspace": {"type": "string"},
@@ -150,10 +150,11 @@ impl Tool for MemoryTool {
                           `remember` appends one, returns the existing entry when the same fact is \
                           already stored in that scope and workspace, or replaces a near-duplicate when \
                           the new text is more specific or changes one value (the new entry carries \
-                          `supersedes` and the old fact immediately stops being current); `forget` \
-                          removes one by id. Project scope needs the session workspace and never leaks \
-                          into another workspace; global scope is shared by every project. Optional \
-                          `ttlSeconds` makes a remembered fact expire instead of living forever. \
+                          `supersedes` and the old fact immediately stops being current); `forget` removes one by id. Project scope needs the session workspace and \
+                          never leaks into another workspace; global scope is shared by every \
+                          project; session scope is a short-lived scratchpad visible only inside the \
+                          current conversation (its id is filled in for you). Optional `ttlSeconds` \
+                          makes a remembered fact expire instead of living forever. \
                           Store durable preferences and constraints, never secrets or tokens."
                 .to_string(),
             schema: schema(),
@@ -170,8 +171,24 @@ impl Tool for MemoryTool {
         let scope = args
             .get("scope")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .unwrap_or(memory_scope::PROJECT);
-        let workspace = self.workspace(&call, args);
+        // A session-scoped entry belongs to the conversation this tool instance
+        // was built for; the caller cannot point it at another session.
+        let workspace: &str = if scope == memory_scope::SESSION {
+            match self.source_session.as_deref() {
+                Some(session) => session,
+                None => {
+                    return Result::error(
+                        "bad_args",
+                        "session-scoped memory needs an active session".to_string(),
+                    )
+                }
+            }
+        } else {
+            self.workspace(&call, args)
+        };
         let outcome: std::result::Result<(String, Meta), h_agent_server::memory_route::Problem> =
             match action {
                 "recall" => return self.recall(args, scope, workspace),
@@ -665,6 +682,92 @@ mod tests {
         let list: h_agent_protocol::MemoryList =
             serde_json::from_str(&recalled.output).expect("memory list");
         assert_eq!(list.entries[0].text, "the build uses MSVC");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_scope_is_private_to_the_conversation_that_wrote_it() {
+        let dir = scratch("session-scope");
+        let workspace = dir.join("project");
+        fs::create_dir_all(&workspace).expect("workspace");
+        let workspace = workspace.to_string_lossy().to_string();
+        let first = MemoryTool::new(dir.clone()).with_source_session("sess-a");
+        let second = MemoryTool::new(dir.clone()).with_source_session("sess-b");
+
+        // Even if the model names some other workspace, a session entry stays
+        // under the session that owns this tool instance.
+        let stored = first.call(Call::new(
+            "c1",
+            NAME,
+            json!({"action": "remember", "scope": "session", "workspace": "sess-b", "text": "draft plan is B"}),
+            workspace.clone(),
+        ));
+        assert!(!stored.is_error, "{}", stored.output);
+        let entry: h_agent_protocol::MemoryEntry =
+            serde_json::from_str(&stored.output).expect("entry");
+        assert_eq!(entry.scope, memory_scope::SESSION);
+        assert_eq!(entry.workspace, "sess-a");
+
+        let own = first.call(Call::new(
+            "c2",
+            NAME,
+            json!({"action": "recall", "scope": "session"}),
+            workspace.clone(),
+        ));
+        assert!(!own.is_error, "{}", own.output);
+        assert!(own.output.contains("draft plan is B"), "{}", own.output);
+
+        let other = second.call(Call::new(
+            "c3",
+            NAME,
+            json!({"action": "recall", "scope": "session"}),
+            workspace.clone(),
+        ));
+        assert!(!other.is_error, "{}", other.output);
+        assert_eq!(other.meta["recallCount"], 0, "{}", other.output);
+        assert!(
+            !other.output.contains("draft plan is B"),
+            "{}",
+            other.output
+        );
+        for scope in ["global", "project"] {
+            let outside = first.call(Call::new(
+                "c4",
+                NAME,
+                json!({"action": "recall", "scope": scope}),
+                workspace.clone(),
+            ));
+            assert!(!outside.is_error, "{}", outside.output);
+            assert!(
+                !outside.output.contains("draft plan is B"),
+                "{}",
+                outside.output
+            );
+        }
+
+        let history = first.call(Call::new(
+            "c5",
+            NAME,
+            json!({"action": "history", "scope": "session"}),
+            workspace.clone(),
+        ));
+        assert!(!history.is_error, "{}", history.output);
+        assert_eq!(history.meta["currentCount"], 1);
+
+        let detached = MemoryTool::new(dir.clone());
+        let refused = detached.call(Call::new(
+            "c6",
+            NAME,
+            json!({"action": "remember", "scope": "session", "text": "orphan"}),
+            workspace.clone(),
+        ));
+        assert!(refused.is_error);
+        assert_eq!(refused.code, "bad_args");
+        assert!(
+            refused.output.contains("active session"),
+            "{}",
+            refused.output
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

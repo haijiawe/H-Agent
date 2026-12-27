@@ -2065,11 +2065,11 @@ h-agent github remove [--json]
 负责抹掉已忘记/过期行。
 
 ```text
-h-agent memory remember <text> [--scope global|project] [--workspace <path>] [--ttl-seconds <n>] [--json]
-h-agent memory list [--scope global|project] [--workspace <path>] [--json]
+h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--json]
+h-agent memory list [--scope global|project|session] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
-h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
-h-agent memory purge [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+h-agent memory compact [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
+h-agent memory purge [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` 折出一边的活条目（已过期的条目不算活）。`remember` 追加一条；`--ttl-seconds`
@@ -2086,8 +2086,9 @@ forget；未知或已过期的 id 退出 `1`，且一行不写。
 以及它们的 forget 标记行：原子重写 JSONL，并把剩余行从 `1` 开始重新稠密编号。被更正的
 历史与其他作用域保留。`--dry-run` 只报告数量，不写任何东西。
 
-`--scope` 默认 `global`。`--scope project` 没给非空 `--workspace` 是用法错误，
-一行不写。`--dry-run` 只被 `compact` 和 `purge` 接受，`--ttl-seconds` 只被 `remember` 接受。
+`--scope` 默认 `global`，也接受 `session`（此时 `--workspace` 填会话 id，没给是用法错误且
+一行不写）。`--scope project` 没给非空 `--workspace` 是用法错误，一行不写。`--dry-run`
+只被 `compact` 和 `purge` 接受，`--ttl-seconds` 只被 `remember` 接受。
 
 条目还可以带可选的 `sourceSession`、`confidence`（`0`–`100` 的整数）与 `expiresAt`
 （Unix 毫秒，由 `--ttl-seconds` 或 HTTP 的 `ttlSeconds` / 模型工具的 `ttlSeconds` 算出）。它们由模型侧的

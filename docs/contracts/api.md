@@ -1882,8 +1882,9 @@ The live memory entries for one scope, folded from `<dataDir>/memory/memory.json
 append-only store of its own, because memory is **cross-session** and cannot live in any
 one session log (a session log is deleted with its session; memory must outlive it).
 
-Query: `scope` (`global` or `project`, **default `global`**), and `workspace` (required in
-meaning when `scope=project`). There is deliberately no "all" scope: a query with no
+Query: `scope` (`global`, `project`, or `session`; **default `global`**), and `workspace`
+(required in meaning when `scope=project`; for `scope=session` it carries the session id,
+and a blank one is `422`). There is deliberately no "all" scope: a query with no
 qualifier has no honest answer, and guessing one shows another workspace's notes.
 
 ```json
@@ -1914,9 +1915,9 @@ explainability, and the same text can be remembered again with a new id.
 
 ### 4.33 `POST /api/memory`
 
-Appends one entry. `422` for blank `text`, and `422` for `scope=project` with no
-`workspace`; in both cases **nothing is written**, so a rejected request leaves no
-evidence in the log.
+Appends one entry. `422` for blank `text`, for `scope=project` with no `workspace`, and for
+`scope=session` with no session id in `workspace`; in every case **nothing is written**, so a
+rejected request leaves no evidence in the log.
 
 ```json
 {"scope": "project", "workspace": "E:/work/alpha", "text": "先读 AGENTS.md 再改文件", "sourceSession": "20261213-090000-abcd", "confidence": 80}
@@ -3669,8 +3670,8 @@ session inspector:
 ### 4.102 `GET /api/memory/history`
 
 Read-only memory review for one scope/workspace, the same fold the model tool's
-`history` action uses. Query: `scope` (`global` or `project`, default `global`) and
-`workspace` (required in meaning for `project`).
+`history` action uses. Query: `scope` (`global`, `project`, or `session`, default
+`global`) and `workspace` (required in meaning for `project`, the session id for `session`).
 
 ```json
 {"scope":"global","workspace":"","current":[{"entry":{"v":1,"seq":3,"id":"…","ts":1794787200000,"scope":"global","workspace":"","text":"…"},"state":"current","detail":"current global memory"}],"history":[{"entry":{"v":1,"seq":1,"id":"…","ts":1794787100000,"scope":"global","workspace":"","text":"…","expiresAt":1794787160000},"state":"expired","expiredAt":1794787160000,"detail":"expired at 1794787160000"}],"path":"…/memory/memory.jsonl"}

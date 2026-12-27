@@ -2469,11 +2469,11 @@ The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
 the explicit destructive rewrite that removes forgotten/expired rows.
 
 ```text
-h-agent memory remember <text> [--scope global|project] [--workspace <path>] [--ttl-seconds <n>] [--json]
-h-agent memory list [--scope global|project] [--workspace <path>] [--json]
+h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--json]
+h-agent memory list [--scope global|project|session] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
-h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
-h-agent memory purge [--scope global|project] [--workspace <path>] [--dry-run] [--json]
+h-agent memory compact [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
+h-agent memory purge [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
 ```
 
 `list` folds the live entries on one side (expired entries are not live). `remember`
@@ -2496,8 +2496,9 @@ rewriting the JSONL file atomically and renumbering the remaining rows densely
 from `1`. Corrected history and other scopes stay. `--dry-run` only reports the
 counts and writes nothing.
 
-`--scope` defaults to `global`. `--scope project` without a non-empty
-`--workspace` is a usage error and writes nothing. `--dry-run` is only accepted
+`--scope` defaults to `global` and also accepts `session`, where `--workspace` carries the
+session id (`--scope session` without one is a usage error and writes nothing). `--scope project`
+without a non-empty `--workspace` is a usage error and writes nothing. `--dry-run` is only accepted
 by `compact` and `purge`, and `--ttl-seconds` only by `remember`.
 
 Entries may also carry optional `sourceSession`, `confidence` (`0`–`100`,

@@ -173,6 +173,11 @@ pub fn review_at(
 ) -> Result<MemoryReview, Problem> {
     let scope = check_scope(scope)?;
     let wanted = workspace_key(workspace);
+    if scope == memory_scope::SESSION && wanted.trim().is_empty() {
+        return Err(Problem::Invalid(
+            "a session-scoped memory needs a session id".to_string(),
+        ));
+    }
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
     let (current, history) = review_rows(&rows, scope, &wanted, now_ms);
@@ -227,7 +232,7 @@ fn review_rows(
         if row.scope != scope {
             continue;
         }
-        if scope == memory_scope::PROJECT && workspace_key(&row.workspace) != wanted {
+        if scope != memory_scope::GLOBAL && workspace_key(&row.workspace) != wanted {
             continue;
         }
         let entry = entry_from_row(row);
@@ -304,6 +309,11 @@ pub fn report_at(
 ) -> Result<MemoryList, Problem> {
     let scope = check_scope(scope)?;
     let wanted = workspace_key(workspace);
+    if scope == memory_scope::SESSION && wanted.trim().is_empty() {
+        return Err(Problem::Invalid(
+            "a session-scoped memory needs a session id".to_string(),
+        ));
+    }
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
     let live = fold_at(rows, now_ms);
@@ -343,7 +353,8 @@ pub use h_agent_protocol::ForgottenMemory;
 /// 形状由 `h-agent-protocol` 持有，HTTP 与 CLI 才不会对同一个答案有两种拼法。
 pub use h_agent_protocol::MemoryCompactReport as CompactReport;
 
-/// global 没有工作区；project 必须有，且存比较键。`remember` 与 `compact`
+/// global 没有工作区；project 必须有工作区、session 必须有会话 id，且都存比较键。
+/// `remember` 与 `compact`
 /// 共用这一个入口，两个写路径才不会对「同一个项目」有两种理解。
 fn normalized_workspace(scope: &str, workspace: &str) -> Result<String, Problem> {
     if scope == memory_scope::GLOBAL {
@@ -351,9 +362,12 @@ fn normalized_workspace(scope: &str, workspace: &str) -> Result<String, Problem>
     }
     let trimmed = workspace.trim();
     if trimmed.is_empty() {
-        return Err(Problem::Invalid(
-            "a project-scoped memory needs a workspace".to_string(),
-        ));
+        let needed = if scope == memory_scope::SESSION {
+            "a session-scoped memory needs a session id"
+        } else {
+            "a project-scoped memory needs a workspace"
+        };
+        return Err(Problem::Invalid(needed.to_string()));
     }
     Ok(workspace_key(trimmed))
 }
@@ -1063,10 +1077,12 @@ fn check_scope(scope: &str) -> Result<&'static str, Problem> {
     match scope.trim() {
         memory_scope::GLOBAL => Ok(memory_scope::GLOBAL),
         memory_scope::PROJECT => Ok(memory_scope::PROJECT),
+        memory_scope::SESSION => Ok(memory_scope::SESSION),
         other => Err(Problem::Invalid(format!(
-            "scope must be '{}' or '{}', not '{other}'",
+            "scope must be '{}', '{}' or '{}', not '{other}'",
             memory_scope::GLOBAL,
-            memory_scope::PROJECT
+            memory_scope::PROJECT,
+            memory_scope::SESSION
         ))),
     }
 }
@@ -2099,6 +2115,58 @@ mod tests {
         let reviewed = review_at(&dir, memory_scope::PROJECT, "/tmp/project", 10).expect("review");
         assert_eq!(reviewed.current.len(), 1);
         assert!(reviewed.history.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_scope_is_isolated_per_session_and_invisible_elsewhere() {
+        let dir = scratch("session-scope");
+        let one =
+            remember(&dir, memory_scope::SESSION, "sess-1", "scratch one", 1).expect("session one");
+        assert_eq!(one.scope, memory_scope::SESSION);
+        assert_eq!(one.workspace, "sess-1");
+        let two =
+            remember(&dir, memory_scope::SESSION, "sess-2", "scratch two", 2).expect("session two");
+
+        let first = report(&dir, memory_scope::SESSION, "sess-1").expect("report s1");
+        assert_eq!(first.entries.len(), 1);
+        assert_eq!(first.entries[0].text, "scratch one");
+        let second = report(&dir, memory_scope::SESSION, "sess-2").expect("report s2");
+        assert_eq!(second.entries.len(), 1);
+        assert_eq!(second.entries[0].text, "scratch two");
+
+        let project = review(&dir, memory_scope::PROJECT, "sess-1").expect("project review");
+        assert!(project.current.is_empty());
+        assert!(project.history.is_empty());
+        let global = report(&dir, memory_scope::GLOBAL, "").expect("global report");
+        assert!(global.entries.is_empty());
+        let reviewed = review(&dir, memory_scope::SESSION, "sess-1").expect("session review");
+        assert_eq!(reviewed.current.len(), 1);
+        assert_eq!(reviewed.current[0].entry.id, one.id);
+
+        assert!(matches!(
+            report(&dir, memory_scope::SESSION, "  "),
+            Err(Problem::Invalid(message)) if message.contains("session id")
+        ));
+        assert!(matches!(
+            review(&dir, memory_scope::SESSION, ""),
+            Err(Problem::Invalid(message)) if message.contains("session id")
+        ));
+        assert!(matches!(
+            remember(&dir, memory_scope::SESSION, " ", "no session", 3),
+            Err(Problem::Invalid(message)) if message.contains("session id")
+        ));
+
+        forget(&dir, &one.id, 4).expect("forget one");
+        let purged = purge_at(&dir, memory_scope::SESSION, "sess-1", false, 5).expect("purge");
+        assert_eq!(purged.removed, 1);
+        assert!(report(&dir, memory_scope::SESSION, "sess-1")
+            .expect("empty s1")
+            .entries
+            .is_empty());
+        let still = report(&dir, memory_scope::SESSION, "sess-2").expect("s2 kept");
+        assert_eq!(still.entries.len(), 1);
+        assert_eq!(still.entries[0].id, two.id);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -398,3 +398,42 @@ fn purge_previews_then_physically_removes_forgotten_rows() {
         "{body}"
     );
 }
+
+#[test]
+fn session_scope_uses_the_workspace_field_as_the_session_id() {
+    let fixture = Fixture::start("agent-memory-route", "session", "memory-route-test");
+    let (status, body) = fixture.remember("session", "sess-a", "scratch note for a");
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = fixture.list("scope=session&workspace=sess-a");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(entries(&body).len(), 1, "{body}");
+    let (status, body) = fixture.list("scope=session&workspace=sess-b");
+    assert_eq!(status, 200, "{body}");
+    assert!(entries(&body).is_empty(), "{body}");
+    let (status, body) = fixture.list("scope=global");
+    assert_eq!(status, 200, "{body}");
+    assert!(entries(&body).is_empty(), "{body}");
+
+    let (status, body) = fixture.call(
+        "GET",
+        "/api/memory/history?scope=session&workspace=sess-a",
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let review: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        review["current"].as_array().expect("current").len(),
+        1,
+        "{body}"
+    );
+
+    let (status, body) = fixture.list("scope=session");
+    assert_eq!(status, 422, "{body}");
+    assert!(body.contains("session id"), "{body}");
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "session", "workspace": " ", "text": "no session"})),
+    );
+    assert_eq!(status, 422, "{body}");
+}

@@ -1165,12 +1165,13 @@ pub struct PtyDeniedFrame {
     pub reason: String,
 }
 
-/// 记忆的作用域。与 Morrow 的 `'project' | 'global'` 一一对应：全局的那份跨工作区，
-/// 项目的那份必须指名一个工作区。这两个词是线上契约，所以它和别的词汇表一样住在
-/// 这个文件里，而不是散落在路由实现里。
+/// 记忆的作用域。`global` 跨工作区，`project` 必须指名一个工作区，`session`
+/// 只在一条会话里有效（标识放在 `workspace` 字段里，由工具自动填入当前会话 id）。
+/// 这些词是线上契约，所以和别的词汇表一样住在这个文件里。
 pub mod memory_scope {
     pub const GLOBAL: &str = "global";
     pub const PROJECT: &str = "project";
+    pub const SESSION: &str = "session";
 }
 
 /// 一条活着的记忆，即 `<dataDir>/memory/memory.jsonl` 里一个 entry 行折叠之后的样子。
@@ -1342,7 +1343,7 @@ pub struct MemoryCompactReport {
 ///
 /// `dryRun` 为真时只回答会忘记哪些、保留哪些，不追加任何行。作用域语义与
 /// `GET /api/memory` 一致：缺省的 `workspace` 对 global 无意义，对 project
-/// 必须非空。
+/// 必须是工作区，对 session 必须是会话 id。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryCompactRequest {

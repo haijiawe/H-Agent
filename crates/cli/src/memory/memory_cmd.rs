@@ -28,8 +28,8 @@ commands:
   purge                physically erase forgotten/expired entries from the log
 
 flags:
-  --scope global|project  which side to read, compact or purge (default: global)
-  --workspace <path>      project workspace; required with --scope project
+  --scope global|project|session  which side to read, compact or purge (default: global)
+  --workspace <path|id>   project workspace, or the session id with --scope session
   --ttl-seconds <n>       remember: entry expires after n seconds (1..=31536000)
   --dry-run               compact/purge: print the plan; write nothing
   --json                  machine-readable output
