@@ -573,12 +573,15 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   （发布 PR、重跑 CI）必须显式确认。
 - 成本/观测：按会话/线路/工具聚合 token 与费用；trace 面板能跳到原始事件。
   - 当前状态（2026-12-28，用量总览）：单会话已有 `GET /api/sessions/{id}/usage` 与
-    `UsagePanel`；跨会话新增 `GET /api/usage`（`crates/server/src/session/usage_route.rs`
+    `UsagePanel`；跨会话 `GET /api/usage`（`crates/server/src/session/usage_route.rs`
     的 `overview`：扫描 `<dataDir>/sessions` 下最近修改的至多 200 个合法日志，折出
-    `totals`、按模型 `models` 与 `rows` 排行，`?limit=` 默认 20 上限 200；读不了的日志进
+    `totals`、按模型 `models`、按线路 `providers`（`request/context.provider`，
+    未记录归空串）、按工具 `tools`（`tool/call` 次数与 `tool/result.ok=false` 失败数，
+    token 不摊到工具）、以及 `rows` 排行，`?limit=` 默认 20 上限 200；读不了的日志进
     `unreadable` 不计入，超过扫描上限标 `truncated`，没有价格表所以没有金额字段），
-    设置页「系统 → 用量」分区（`UsageOverviewSection.tsx`）只读渲染这份报告。
-  - 尚未落地：按线路与工具聚合、按价格表算费用、trace 面板跳到原始事件。
+    设置页「系统 → 用量」分区（`UsageOverviewSection.tsx`）只读渲染模型、线路、
+    工具三张表与会话排行。
+  - 尚未落地：按价格表算费用、trace 面板跳到原始事件。
 - 首次运行向导：选 provider、测模型、选工作区、跑一条 smoke task；失败时给出
   可执行的修复建议。
 - 安装/更新：先做 Windows 安装包与版本检查；自动更新要签名与回滚，不急着做。

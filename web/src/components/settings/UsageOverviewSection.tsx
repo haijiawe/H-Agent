@@ -1,8 +1,11 @@
-// 跨会话用量总览：把 `GET /api/usage` 的合计、按模型分组和会话排行接进设置页。
+// 跨会话用量总览：把 `GET /api/usage` 的合计、按模型/线路/工具分组和会话排行
+// 接进设置页。
 //
 // 统计只来自会话日志里上游真正回报的 usage；本版本没有价格表，所以这里没有
-// 金额，也不从 token 推算金额。读失败时保留上一份报告——那是最后一次真正
-// 读到的数字——同时把错误说出来，读者能分清「这次没读到」和「就是 0」。
+// 金额，也不从 token 推算金额。工具只报调用/失败次数——一条 assistant 消息
+// 可以调用多个工具，token 不能诚实地摊到某个工具上。读失败时保留上一份报告
+// ——那是最后一次真正读到的数字——同时把错误说出来，读者能分清「这次没读到」
+// 和「就是 0」。
 
 import { useEffect, useState } from 'react';
 import type { AgentClient } from '../../api/core/client';
@@ -26,6 +29,14 @@ function thousands(value: number): string {
 
 function modelLabel(model: string): string {
   return model === '' ? ui('settings.usage.unknownModel') : model;
+}
+
+function providerLabel(provider: string): string {
+  return provider === '' ? ui('settings.usage.unknownProvider') : provider;
+}
+
+function toolLabel(tool: string): string {
+  return tool === '' ? ui('settings.usage.unknownTool') : tool;
 }
 
 export function UsageOverviewSection({ client }: { client: AgentClient }) {
@@ -183,6 +194,60 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
                     <td className="mono">{thousands(model.outputTokens)}</td>
                     <td className="mono">{thousands(model.cacheReadTokens)}</td>
                     <td className="mono">{thousands(model.cacheWriteTokens)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+
+          {report.providers.length > 0 ? (
+            <table className="settings-usage-table" data-testid="settings-usage-providers">
+              <caption>{ui('settings.usage.byProvider')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{ui('settings.usage.col.provider')}</th>
+                  <th scope="col">{ui('settings.usage.col.sessions')}</th>
+                  <th scope="col">{ui('settings.usage.col.messages')}</th>
+                  <th scope="col">{ui('settings.usage.col.input')}</th>
+                  <th scope="col">{ui('settings.usage.col.output')}</th>
+                  <th scope="col">{ui('settings.usage.col.cacheRead')}</th>
+                  <th scope="col">{ui('settings.usage.col.cacheWrite')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.providers.map((provider) => (
+                  <tr key={provider.provider === '' ? 'unknown-provider' : provider.provider}>
+                    <td className="mono">{providerLabel(provider.provider)}</td>
+                    <td className="mono">{thousands(provider.sessions)}</td>
+                    <td className="mono">{thousands(provider.reportedMessages)}</td>
+                    <td className="mono">{thousands(provider.inputTokens)}</td>
+                    <td className="mono">{thousands(provider.outputTokens)}</td>
+                    <td className="mono">{thousands(provider.cacheReadTokens)}</td>
+                    <td className="mono">{thousands(provider.cacheWriteTokens)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+
+          {report.tools.length > 0 ? (
+            <table className="settings-usage-table" data-testid="settings-usage-tools">
+              <caption>{ui('settings.usage.byTool')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{ui('settings.usage.col.tool')}</th>
+                  <th scope="col">{ui('settings.usage.col.sessions')}</th>
+                  <th scope="col">{ui('settings.usage.col.calls')}</th>
+                  <th scope="col">{ui('settings.usage.col.failed')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.tools.map((tool) => (
+                  <tr key={tool.tool === '' ? 'unknown-tool' : tool.tool}>
+                    <td className="mono">{toolLabel(tool.tool)}</td>
+                    <td className="mono">{thousands(tool.sessions)}</td>
+                    <td className="mono">{thousands(tool.calls)}</td>
+                    <td className="mono">{thousands(tool.failed)}</td>
                   </tr>
                 ))}
               </tbody>

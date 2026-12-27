@@ -849,7 +849,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/usage",
-        purpose: "跨会话用量总览：扫描最近的会话日志，折出 token 合计、按模型分组和会话排行（`?limit=` 限定行数；不算钱）",
+        purpose: "跨会话用量总览：扫描最近的会话日志，折出 token 合计、按模型/线路/工具分组和会话排行（`?limit=` 限定行数；不算钱）",
     },
 ];
 

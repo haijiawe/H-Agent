@@ -254,7 +254,7 @@ the Rust signatures live in the crates' README.md files.
 | 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
 | 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | 上一轮停在哪：未收尾的停点与哪些动作不能安全重做 | `200` |
-| 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型分组与会话排行；不算钱 | `200` |
+| 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型/线路/工具分组与会话排行；不算钱 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3116,13 +3116,21 @@ id 的日志，按修改时间从新到旧，最多读 200 个，并按与 `§4.
 不是 `404`；目录存在但列不出来返回 `500 log_read_failed`。本版本仍没有价格表，
 回复里没有金额字段。
 
+`providers` 按每条 `assistant/message.usage` 之前最近一次 `request/context.provider`
+归组；日志从未记录线路时归到空字符串 `""`。`turns` 是该线路有 usage 回报的去重轮数，
+按 `input + output` 从大到小排序。`tools` 统计 `tool/call` 次数与 `tool/result.ok=false`
+的失败次数，按调用数、失败数、工具名排序；一条 assistant 消息可以调用多个工具，
+所以 token 只归到会话/模型/线路，不摊到某个工具上。`unreadable` 列出日志存在但无法
+按本版本能读的格式解析的会话 id（例如记录版本更新）；它们不计入合计、模型、线路、
+工具与会话排行，而不是当作 0。
+
 ```json
-{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
+{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"providers":[{"provider":"line-a","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"provider":"","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"tools":[{"tool":"read_file","sessions":2,"calls":2,"failed":0},{"tool":"shell","sessions":1,"calls":1,"failed":1}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
 ```
 
 `unreadable` 列出日志存在但无法按本版本能读的格式解析的会话 id（例如记录版本更新）；
-它们不计入 `totals` 与 `models`，而不是当作 0。`contextTokens` 是单会话的（最后一条
-回报消息的上下文占用），不会在 `totals` 里相加。设置页的「用量」分区渲染这份回复。
+`contextTokens` 是单会话的（最后一条回报消息的上下文占用），不会在 `totals` 里相加。
+设置页的「用量」分区渲染这份回复（含按模型、按线路、按工具三张表）。
 
 ## 5. 错误信封
 

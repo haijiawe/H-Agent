@@ -15,7 +15,7 @@
 //! and is bounded on purpose: a directory with more logs reports `truncated`
 //! rather than walking an unbounded number of files inside one request.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -61,6 +61,22 @@ impl Unreadable {
 /// is absent, because a caller asking about a session that does not exist must
 /// not receive an all-zero report that looks like a real but idle session.
 pub fn summarize(data_dir: &Path, session: &str) -> Result<Usage, SummaryError> {
+    fold_session(data_dir, session).map(|fold| fold.usage)
+}
+
+/// One log's usage plus the per-provider and per-tool breakdown the overview
+/// folds into global rows. Provider names come from `request/context.provider`;
+/// a log that never recorded one groups under "". Tool rows count `tool/call`
+/// rows and `tool/result` rows with `ok: false`; tokens stay per session,
+/// model and provider because an assistant message can call several tools.
+#[derive(Debug, Clone, Default)]
+struct SessionFold {
+    usage: Usage,
+    providers: BTreeMap<String, ProviderUsage>,
+    tools: BTreeMap<String, ToolUsage>,
+}
+
+fn fold_session(data_dir: &Path, session: &str) -> Result<SessionFold, SummaryError> {
     if !valid_session_id(session) {
         return Err(SummaryError::NotFound);
     }
@@ -80,42 +96,107 @@ pub fn summarize(data_dir: &Path, session: &str) -> Result<Usage, SummaryError> 
     }
     let store = h_agent_session::Store::open(&path, h_agent_session::store::configured())
         .map_err(|error| SummaryError::Unreadable(Unreadable(error.message().to_string())))?;
-    let mut usage = Usage {
-        session: session.to_string(),
-        ..Usage::default()
+    let mut fold = SessionFold {
+        usage: Usage {
+            session: session.to_string(),
+            ..Usage::default()
+        },
+        ..SessionFold::default()
     };
+    let mut provider = String::new();
+    let mut provider_turns: HashSet<(String, u32)> = HashSet::new();
     store
         .read_from(0, |event| {
             match event.typ.as_str() {
                 "session/start" => {
                     if let Some(model) = event.payload.as_ref().and_then(|p| p.get("model")) {
                         if let Some(text) = model.as_str() {
-                            usage.model = text.to_string();
+                            fold.usage.model = text.to_string();
                         }
                     }
                 }
-                "turn/start" => usage.turns += 1,
+                "request/context" => {
+                    if let Some(name) = event
+                        .payload
+                        .as_ref()
+                        .and_then(|p| p.get("provider"))
+                        .and_then(Value::as_str)
+                    {
+                        provider = name.to_string();
+                    }
+                }
+                "turn/start" => fold.usage.turns += 1,
                 "assistant/message" => {
                     if let Some(payload) = event.payload.as_ref() {
                         if let Some(row) = payload.get("usage").and_then(Value::as_object) {
-                            usage.reported_messages += 1;
+                            fold.usage.reported_messages += 1;
                             let input = number(row.get("inputTokens"));
                             let output = number(row.get("outputTokens"));
-                            usage.input_tokens += input;
-                            usage.output_tokens += output;
-                            usage.cache_read_tokens += number(row.get("cacheReadTokens"));
-                            usage.cache_write_tokens += number(row.get("cacheWriteTokens"));
-                            usage.context_tokens = input + output;
+                            let cache_read = number(row.get("cacheReadTokens"));
+                            let cache_write = number(row.get("cacheWriteTokens"));
+                            fold.usage.input_tokens += input;
+                            fold.usage.output_tokens += output;
+                            fold.usage.cache_read_tokens += cache_read;
+                            fold.usage.cache_write_tokens += cache_write;
+                            fold.usage.context_tokens = input + output;
+                            let group =
+                                fold.providers.entry(provider.clone()).or_insert_with(|| {
+                                    ProviderUsage {
+                                        provider: provider.clone(),
+                                        ..ProviderUsage::default()
+                                    }
+                                });
+                            group.reported_messages += 1;
+                            group.input_tokens += input;
+                            group.output_tokens += output;
+                            group.cache_read_tokens += cache_read;
+                            group.cache_write_tokens += cache_write;
+                            if event.turn > 0
+                                && provider_turns.insert((provider.clone(), event.turn))
+                            {
+                                group.turns += 1;
+                            }
                         }
                     }
                 }
-                "compaction/end" => usage.compactions += 1,
+                "compaction/end" => fold.usage.compactions += 1,
+                "tool/call" => {
+                    if let Some(tool) = event
+                        .payload
+                        .as_ref()
+                        .and_then(|p| p.get("tool"))
+                        .and_then(Value::as_str)
+                    {
+                        fold.tools
+                            .entry(tool.to_string())
+                            .or_insert_with(|| ToolUsage {
+                                tool: tool.to_string(),
+                                ..ToolUsage::default()
+                            })
+                            .calls += 1;
+                    }
+                }
+                "tool/result" => {
+                    if let Some(payload) = event.payload.as_ref() {
+                        if payload.get("ok").and_then(Value::as_bool) == Some(false) {
+                            if let Some(tool) = payload.get("tool").and_then(Value::as_str) {
+                                fold.tools
+                                    .entry(tool.to_string())
+                                    .or_insert_with(|| ToolUsage {
+                                        tool: tool.to_string(),
+                                        ..ToolUsage::default()
+                                    })
+                                    .failed += 1;
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
             Ok(())
         })
         .map_err(|error| SummaryError::Unreadable(Unreadable(error.message().to_string())))?;
-    Ok(usage)
+    Ok(fold)
 }
 
 fn number(value: Option<&Value>) -> u64 {
@@ -170,9 +251,37 @@ pub struct ModelUsage {
     pub cache_write_tokens: u64,
 }
 
+/// One provider line's share of the scanned logs. The name is the last
+/// `request/context.provider` seen before each `assistant/message`; a log that
+/// never recorded one groups under "". `turns` counts distinct turns that
+/// carried reported usage for this provider.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUsage {
+    pub provider: String,
+    pub sessions: u64,
+    pub turns: u64,
+    pub reported_messages: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+/// One tool's share of the scanned logs: `calls` counts `tool/call` rows and
+/// `failed` counts `tool/result` rows whose `ok` is false.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUsage {
+    pub tool: String,
+    pub sessions: u64,
+    pub calls: u64,
+    pub failed: u64,
+}
+
 /// `GET /api/usage`: every scanned session's tokens folded into totals,
-/// per-model rows and the busiest sessions. No price table exists in this
-/// build, so there is no money field here either.
+/// per-model, per-provider and per-tool rows and the busiest sessions. No price
+/// table exists in this build, so there is no money field here either.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageOverview {
@@ -190,6 +299,8 @@ pub struct UsageOverview {
     pub limit: u64,
     pub totals: UsageTotals,
     pub models: Vec<ModelUsage>,
+    pub providers: Vec<ProviderUsage>,
+    pub tools: Vec<ToolUsage>,
     /// Sessions with the largest `input + output`, highest first, at most `limit`.
     pub rows: Vec<Usage>,
 }
@@ -204,6 +315,8 @@ impl UsageOverview {
             limit: limit as u64,
             totals: UsageTotals::default(),
             models: Vec::new(),
+            providers: Vec::new(),
+            tools: Vec::new(),
             rows: Vec::new(),
         }
     }
@@ -260,10 +373,13 @@ fn overview_with_cap(
 
     let mut out = UsageOverview::empty(limit);
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
+    let mut providers: BTreeMap<String, ProviderUsage> = BTreeMap::new();
+    let mut tools: BTreeMap<String, ToolUsage> = BTreeMap::new();
     let mut rows: Vec<Usage> = Vec::new();
     for (_, session) in logs {
-        match summarize(data_dir, &session) {
-            Ok(usage) => {
+        match fold_session(data_dir, &session) {
+            Ok(fold) => {
+                let usage = fold.usage;
                 out.totals.turns += usage.turns;
                 out.totals.reported_messages += usage.reported_messages;
                 out.totals.input_tokens += usage.input_tokens;
@@ -284,6 +400,30 @@ fn overview_with_cap(
                 group.output_tokens += usage.output_tokens;
                 group.cache_read_tokens += usage.cache_read_tokens;
                 group.cache_write_tokens += usage.cache_write_tokens;
+                for (key, row) in fold.providers {
+                    let group = providers
+                        .entry(key.clone())
+                        .or_insert_with(|| ProviderUsage {
+                            provider: key,
+                            ..ProviderUsage::default()
+                        });
+                    group.sessions += 1;
+                    group.turns += row.turns;
+                    group.reported_messages += row.reported_messages;
+                    group.input_tokens += row.input_tokens;
+                    group.output_tokens += row.output_tokens;
+                    group.cache_read_tokens += row.cache_read_tokens;
+                    group.cache_write_tokens += row.cache_write_tokens;
+                }
+                for (key, row) in fold.tools {
+                    let group = tools.entry(key.clone()).or_insert_with(|| ToolUsage {
+                        tool: key,
+                        ..ToolUsage::default()
+                    });
+                    group.sessions += 1;
+                    group.calls += row.calls;
+                    group.failed += row.failed;
+                }
                 rows.push(usage);
             }
             // The file vanished between listing and reading: nothing to count.
@@ -302,6 +442,23 @@ fn overview_with_cap(
             .then_with(|| a.model.cmp(&b.model))
     });
     out.models = models;
+
+    let mut providers: Vec<ProviderUsage> = providers.into_values().collect();
+    providers.sort_by(|a, b| {
+        (b.input_tokens + b.output_tokens)
+            .cmp(&(a.input_tokens + a.output_tokens))
+            .then_with(|| a.provider.cmp(&b.provider))
+    });
+    out.providers = providers;
+
+    let mut tools: Vec<ToolUsage> = tools.into_values().collect();
+    tools.sort_by(|a, b| {
+        b.calls
+            .cmp(&a.calls)
+            .then_with(|| b.failed.cmp(&a.failed))
+            .then_with(|| a.tool.cmp(&b.tool))
+    });
+    out.tools = tools;
 
     rows.sort_by(|a, b| {
         (b.input_tokens + b.output_tokens)
@@ -331,7 +488,18 @@ mod tests {
     }
 
     fn append(store: &h_agent_session::Store, session: &str, typ: EventType, payload: Value) {
-        let event = h_agent_core::Event::new(session, typ, Some(payload));
+        append_turn(store, session, 0, typ, payload);
+    }
+
+    fn append_turn(
+        store: &h_agent_session::Store,
+        session: &str,
+        turn: u32,
+        typ: EventType,
+        payload: Value,
+    ) {
+        let mut event = h_agent_core::Event::new(session, typ, Some(payload));
+        event.turn = turn;
         store.append(&event).expect("append");
     }
 
@@ -489,10 +657,138 @@ mod tests {
         assert_eq!(report.sessions, 0);
         assert_eq!(report.totals, UsageTotals::default());
         assert!(report.models.is_empty());
+        assert!(report.providers.is_empty());
+        assert!(report.tools.is_empty());
         assert!(report.rows.is_empty());
         assert!(report.unreadable.is_empty());
         assert!(!report.truncated);
         assert_eq!(report.omitted, 0);
         assert_eq!(report.limit, 20);
+    }
+
+    #[test]
+    fn overview_folds_providers_by_request_context_and_tools_by_name() {
+        let dir = scratch("providers-tools");
+        let s1 = h_agent_session::Store::open(
+            dir.join("sessions").join("s1.jsonl"),
+            h_agent_session::store::configured(),
+        )
+        .expect("open");
+        append(&s1, "s1", EventType::SESSION_START, json!({"model": "m1"}));
+        append_turn(&s1, "s1", 1, EventType::TURN_START, json!({"number": 1}));
+        append_turn(
+            &s1,
+            "s1",
+            1,
+            EventType::REQUEST_CONTEXT,
+            json!({"provider": "alpha"}),
+        );
+        for (input, output) in [(10, 2), (5, 1)] {
+            append_turn(
+                &s1,
+                "s1",
+                1,
+                EventType::ASSISTANT_MESSAGE,
+                json!({"usage": {"inputTokens": input, "outputTokens": output}}),
+            );
+        }
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::REQUEST_CONTEXT,
+            json!({"provider": "beta"}),
+        );
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::ASSISTANT_MESSAGE,
+            json!({"usage": {"inputTokens": 20, "outputTokens": 3}}),
+        );
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::TOOL_CALL,
+            json!({"callId": "c1", "tool": "read_file"}),
+        );
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::TOOL_RESULT,
+            json!({"callId": "c1", "tool": "read_file", "ok": true}),
+        );
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::TOOL_CALL,
+            json!({"callId": "c2", "tool": "shell"}),
+        );
+        append_turn(
+            &s1,
+            "s1",
+            2,
+            EventType::TOOL_RESULT,
+            json!({"callId": "c2", "tool": "shell", "ok": false}),
+        );
+
+        let s2 = h_agent_session::Store::open(
+            dir.join("sessions").join("s2.jsonl"),
+            h_agent_session::store::configured(),
+        )
+        .expect("open");
+        append(&s2, "s2", EventType::SESSION_START, json!({"model": "m2"}));
+        append_turn(&s2, "s2", 1, EventType::TURN_START, json!({"number": 1}));
+        append_turn(
+            &s2,
+            "s2",
+            1,
+            EventType::ASSISTANT_MESSAGE,
+            json!({"usage": {"inputTokens": 4, "outputTokens": 1}}),
+        );
+        append_turn(
+            &s2,
+            "s2",
+            1,
+            EventType::TOOL_CALL,
+            json!({"callId": "c3", "tool": "read_file"}),
+        );
+        append_turn(
+            &s2,
+            "s2",
+            1,
+            EventType::TOOL_RESULT,
+            json!({"callId": "c3", "tool": "read_file", "ok": true}),
+        );
+
+        let report = overview(&dir, 20).expect("overview");
+        let providers: Vec<&str> = report
+            .providers
+            .iter()
+            .map(|p| p.provider.as_str())
+            .collect();
+        assert_eq!(providers, vec!["beta", "alpha", ""]);
+        assert_eq!(report.providers[0].sessions, 1);
+        assert_eq!(report.providers[0].turns, 1);
+        assert_eq!(report.providers[0].reported_messages, 1);
+        assert_eq!(report.providers[0].input_tokens, 20);
+        assert_eq!(report.providers[1].reported_messages, 2);
+        assert_eq!(report.providers[1].turns, 1);
+        assert_eq!(report.providers[1].input_tokens, 15);
+        assert_eq!(report.providers[1].output_tokens, 3);
+        assert_eq!(report.providers[2].input_tokens, 4);
+
+        let tools: Vec<&str> = report.tools.iter().map(|t| t.tool.as_str()).collect();
+        assert_eq!(tools, vec!["read_file", "shell"]);
+        assert_eq!(report.tools[0].sessions, 2);
+        assert_eq!(report.tools[0].calls, 2);
+        assert_eq!(report.tools[0].failed, 0);
+        assert_eq!(report.tools[1].sessions, 1);
+        assert_eq!(report.tools[1].calls, 1);
+        assert_eq!(report.tools[1].failed, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

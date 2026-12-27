@@ -275,7 +275,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
 | 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | Where the last turn stopped: unfinished points and which actions cannot be safely redone | `200` |
-| 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model groups and a session ranking, no money | `200` |
+| 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, no money | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3768,15 +3768,25 @@ cap. A missing `sessions` directory is an empty overview (`200`), never `404`;
 a directory that cannot be listed is `500 log_read_failed`. There is still no
 price table, so the reply has no money field.
 
+`providers` groups each `assistant/message.usage` under the last
+`request/context.provider` seen before it; a log that never recorded one groups
+under the empty string `""`. `turns` counts distinct turns that reported usage
+for that provider, and rows sort by `input + output` descending. `tools` counts
+`tool/call` rows and the `tool/result` rows whose `ok` is false, sorted by calls,
+failed, then tool name; one assistant message can call several tools, so token
+totals stay on sessions, models and providers rather than being attributed to a
+tool. `unreadable` names session ids whose log exists but could not be read as
+a log this build understands (for example a newer record version); they are
+left out of totals, models, providers, tools and the session ranking instead of
+being counted as zero.
+
 ```json
-{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
+{"sessions":3,"unreadable":["future"],"truncated":false,"omitted":1,"limit":2,"totals":{"turns":3,"reportedMessages":3,"inputTokens":100,"outputTokens":11,"cacheReadTokens":0,"cacheWriteTokens":0,"compactions":0},"models":[{"model":"m2","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"model":"m1","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"providers":[{"provider":"line-a","sessions":1,"turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0},{"provider":"","sessions":2,"turns":2,"reportedMessages":2,"inputTokens":40,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0}],"tools":[{"tool":"read_file","sessions":2,"calls":2,"failed":0},{"tool":"shell","sessions":1,"calls":1,"failed":1}],"rows":[{"session":"s_b","model":"m2","turns":1,"reportedMessages":1,"inputTokens":60,"outputTokens":1,"cacheReadTokens":0,"cacheWriteTokens":0,"contextTokens":61,"compactions":0}]}
 ```
 
-`unreadable` names session ids whose log exists but could not be read as a log
-this build understands (for example a newer record version); they are left out
-of `totals` and `models` instead of being counted as zero. `contextTokens` is
-per session (the last reported message's footprint) and is not summed in
-`totals`. The settings page's "Usage" section renders this reply.
+`contextTokens` is per session (the last reported message's footprint) and is
+not summed in `totals`. The settings page's "Usage" section renders this reply
+with model, provider and tool tables.
 
 ## 5. Error envelope
 

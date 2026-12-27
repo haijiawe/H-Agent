@@ -49,6 +49,32 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
         cacheWriteTokens: 0,
       },
     ],
+    providers: [
+      {
+        provider: '',
+        sessions: 1,
+        turns: 1,
+        reportedMessages: 1,
+        inputTokens: 200,
+        outputTokens: 100,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      {
+        provider: 'line-a',
+        sessions: 1,
+        turns: 3,
+        reportedMessages: 2,
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    ],
+    tools: [
+      { tool: 'fs_read', sessions: 2, calls: 3, failed: 0 },
+      { tool: 'shell', sessions: 1, calls: 1, failed: 1 },
+    ],
     rows: [
       {
         session: 's_usage',
@@ -82,6 +108,12 @@ describe('UsageOverviewSection', () => {
     expect(container.querySelector('[data-testid="settings-usage-models"]')?.textContent).toContain(
       'claude-sonnet-4',
     );
+    expect(container.querySelector('[data-testid="settings-usage-providers"]')?.textContent).toContain(
+      'line-a',
+    );
+    expect(container.querySelector('[data-testid="settings-usage-providers"]')?.textContent).toContain('1,000');
+    expect(container.querySelector('[data-testid="settings-usage-tools"]')?.textContent).toContain('fs_read');
+    expect(container.querySelector('[data-testid="settings-usage-tools"]')?.textContent).toContain('shell');
     expect(container.querySelector('[data-testid="settings-usage-rows"]')?.textContent).toContain('s_usage');
     expect(container.querySelector('[data-testid="settings-usage-rows"]')?.textContent).toContain('1,300');
     expect(container.querySelector('[data-testid="settings-usage-unreadable"]')?.textContent).toContain('future');

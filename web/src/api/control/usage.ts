@@ -70,6 +70,24 @@ export interface ModelUsage {
   cacheWriteTokens: number;
 }
 
+export interface ProviderUsage {
+  provider: string;
+  sessions: number;
+  turns: number;
+  reportedMessages: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+export interface ToolUsage {
+  tool: string;
+  sessions: number;
+  calls: number;
+  failed: number;
+}
+
 export interface UsageOverview {
   sessions: number;
   unreadable: string[];
@@ -78,6 +96,8 @@ export interface UsageOverview {
   limit: number;
   totals: UsageTotals;
   models: ModelUsage[];
+  providers: ProviderUsage[];
+  tools: ToolUsage[];
   rows: SessionUsage[];
 }
 
@@ -113,6 +133,32 @@ function parseModelUsage(value: unknown): ModelUsage | null {
   };
 }
 
+function parseProviderUsage(value: unknown): ProviderUsage | null {
+  const row = record(value);
+  if (row === null) return null;
+  return {
+    provider: text(row.provider),
+    sessions: num(row.sessions),
+    turns: num(row.turns),
+    reportedMessages: num(row.reportedMessages),
+    inputTokens: num(row.inputTokens),
+    outputTokens: num(row.outputTokens),
+    cacheReadTokens: num(row.cacheReadTokens),
+    cacheWriteTokens: num(row.cacheWriteTokens),
+  };
+}
+
+function parseToolUsage(value: unknown): ToolUsage | null {
+  const row = record(value);
+  if (row === null) return null;
+  return {
+    tool: text(row.tool),
+    sessions: num(row.sessions),
+    calls: num(row.calls),
+    failed: num(row.failed),
+  };
+}
+
 export function parseUsageOverview(value: unknown): UsageOverview | null {
   const row = record(value);
   if (row === null || record(row.totals) === null) return null;
@@ -123,6 +169,14 @@ export function parseUsageOverview(value: unknown): UsageOverview | null {
     ? row.models
         .map(parseModelUsage)
         .filter((item): item is ModelUsage => item !== null)
+    : [];
+  const providers = Array.isArray(row.providers)
+    ? row.providers
+        .map(parseProviderUsage)
+        .filter((item): item is ProviderUsage => item !== null)
+    : [];
+  const tools = Array.isArray(row.tools)
+    ? row.tools.map(parseToolUsage).filter((item): item is ToolUsage => item !== null)
     : [];
   const rows = Array.isArray(row.rows)
     ? row.rows.map(parseUsage).filter((item): item is SessionUsage => item !== null)
@@ -135,6 +189,8 @@ export function parseUsageOverview(value: unknown): UsageOverview | null {
     limit: num(row.limit),
     totals: parseTotals(row.totals),
     models,
+    providers,
+    tools,
     rows,
   };
 }
