@@ -2582,7 +2582,7 @@
     return '<div class="usage-view">' +
       '<div class="section-head"><span class="section-title">会话用量</span><span class="muted" style="font-size:10px">刷新于 ' + esc(s.usageRefreshed) + '</span><span class="spacer"></span>' +
         '<button type="button" class="btn sm" data-action="usage-refresh">刷新</button></div>' +
-      '<p class="panel-note" style="padding:0;border:0;background:transparent">只汇总日志里 <code>assistant/message.usage</code> 写下的 token；本版本没有价格表，不显示金额。</p>' +
+      '<p class="panel-note" style="padding:0;border:0;background:transparent">只汇总日志里 <code>assistant/message.usage</code> 写下的 token；未配置价格表时不显示金额。</p>' +
       '<dl class="usage-grid" style="margin:0">' +
         cell('模型', '<span class="mono">' + esc(u.model) + '</span>') +
         cell('轮次', fmtNum(u.turns)) +

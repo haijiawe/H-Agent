@@ -213,7 +213,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 63 | `GET` | `/api/teams/{board}/log` | The background log of one team dispatch, bounded | `200` |
 | 64 | `POST` | `/api/providers/probe` | Send one minimal real request to a line and report status and latency | `200` |
 | 65 | `POST` | `/api/teams/{board}/retry` | Run the same roster team into an existing board | `202` |
-| 66 | `GET` | `/api/sessions/{id}/usage` | Token totals and context size from what the upstream reported | `200` |
+| 66 | `GET` | `/api/sessions/{id}/usage` | Token totals, context size and optional cost estimate from what the upstream reported | `200` |
 | 67 | `POST` | `/api/sessions/{id}/pr/publish` | Start the PR writer, with the token on stdin | `202` |
 | 68 | `POST` | `/api/sessions/{id}/subagents` | Start one conversational child and record its catalog row | `202` |
 | 69 | `GET` | `/api/providers/models` | Models this workspace has actually used, counted from session heads | `200` |
@@ -275,7 +275,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
 | 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | Where the last turn stopped: unfinished points and which actions cannot be safely redone | `200` |
-| 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, no money | `200` |
+| 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, with optional cost estimation when a price table is configured | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -2726,16 +2726,26 @@ owning the same row.
 Folds the token counters the upstream actually reported.
 `200` answers `{"session","model","turns","reportedMessages","inputTokens",
 "outputTokens","cacheReadTokens","cacheWriteTokens","contextTokens",
-"compactions"}`. `turns` counts `turn/start` rows; `reportedMessages` counts
-assistant messages that carried a `usage` object at all. The four token totals
-are summed only from those objects. `contextTokens` is the input plus output of
-the **last** reported message, not a sum. `compactions` counts
-`compaction/end` rows.
+"compactions","pricedMessages","unpricedMessages",("costUsd")}`. `turns` counts
+`turn/start` rows; `reportedMessages` counts assistant messages that carried a
+`usage` object at all. The four token totals are summed only from those objects.
+`contextTokens` is the input plus output of the **last** reported message, not a
+sum. `compactions` counts `compaction/end` rows.
 
-There is no price field. The server does not know a contract's rates and will
-not invent a dollar figure. When `reportedMessages` is zero every token field is
-zero because nothing was reported, and the UI must say "unknown", not "$0".
-`404` means the session log does not exist; an unreadable log is `500`.
+`costUsd` appears only when the server has a price table configured. The price
+table is the same one `h-agent cost` uses: the environment variables
+`H_AGENT_PRICE_INPUT_PER_M`, `H_AGENT_PRICE_OUTPUT_PER_M` and
+`H_AGENT_PRICE_CACHED_PER_M` (USD per million tokens). When a message carries
+`uncachedInputTokens`, input is billed from that value, `cacheWriteTokens` uses
+the input rate and `cacheReadTokens` uses the cached rate; without a cache split
+`inputTokens` is billed at the input rate and cache read/write are not billed.
+With pricing enabled every assistant message that has tokens is priced (missing
+rates count as 0); with no rate configured `pricedMessages` is 0,
+`unpricedMessages` counts token-bearing messages, and `costUsd` is absent — the
+server never invents a dollar figure. When `reportedMessages` is zero every
+token field is zero because nothing was reported, and the UI must say
+"unknown", not "$0". `404` means the session log does not exist; an unreadable
+log is `500`.
 
 ### 4.68 `POST /api/sessions/{id}/pr/publish`
 
@@ -3765,8 +3775,11 @@ first, at most 200 logs, and folds each with the same rule as `§4.67`
 non-integer is `400`). `omitted` counts scanned sessions not listed in `rows`;
 `truncated` is `true` when the directory held more logs than the 200-log scan
 cap. A missing `sessions` directory is an empty overview (`200`), never `404`;
-a directory that cannot be listed is `500 log_read_failed`. There is still no
-price table, so the reply has no money field.
+a directory that cannot be listed is `500 log_read_failed`. The top-level
+`priced` flag tells whether the server has a price table configured; `totals`,
+every `providers` row and every `rows` row always carry `pricedMessages` and
+`unpricedMessages`, and carry an optional `costUsd` (USD, estimated per message)
+when pricing is enabled.
 
 `providers` groups each `assistant/message.usage` under the last
 `request/context.provider` seen before it; a log that never recorded one groups
@@ -3786,7 +3799,12 @@ being counted as zero.
 
 `contextTokens` is per session (the last reported message's footprint) and is
 not summed in `totals`. The settings page's "Usage" section renders this reply
-with model, provider and tool tables.
+with model, provider and tool tables. Pricing reuses the three
+`H_AGENT_PRICE_*_PER_M` variables and the same fallback rule as `§4.67`: when
+`priced` is false no `costUsd` appears, `pricedMessages` is 0 and
+`unpricedMessages` counts all token-bearing messages; when `priced` is true,
+token-bearing messages are counted in `pricedMessages` and `costUsd` (missing
+rates count as 0).
 
 ## 5. Error envelope
 

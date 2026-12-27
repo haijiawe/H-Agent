@@ -18,6 +18,7 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
     truncated: false,
     omitted: 1,
     limit: 1,
+    priced: false,
     totals: {
       turns: 4,
       reportedMessages: 3,
@@ -26,6 +27,9 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       compactions: 0,
+      pricedMessages: 0,
+      unpricedMessages: 3,
+      costUsd: null,
     },
     models: [
       {
@@ -59,6 +63,9 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
         outputTokens: 100,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        pricedMessages: 0,
+        unpricedMessages: 1,
+        costUsd: null,
       },
       {
         provider: 'line-a',
@@ -69,6 +76,9 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
         outputTokens: 200,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        pricedMessages: 0,
+        unpricedMessages: 2,
+        costUsd: null,
       },
     ],
     tools: [
@@ -87,6 +97,9 @@ function overview(overrides: Partial<UsageOverview> = {}): UsageOverview {
         cacheWriteTokens: 0,
         contextTokens: 1300,
         compactions: 0,
+        pricedMessages: 0,
+        unpricedMessages: 3,
+        costUsd: null,
       },
     ],
     ...overrides,
@@ -118,6 +131,43 @@ describe('UsageOverviewSection', () => {
     expect(container.querySelector('[data-testid="settings-usage-rows"]')?.textContent).toContain('1,300');
     expect(container.querySelector('[data-testid="settings-usage-unreadable"]')?.textContent).toContain('future');
     expect(container.querySelector('[data-testid="settings-usage-omitted"]')?.textContent).toContain('1');
+    expect(container.querySelector('[data-testid="settings-usage-no-price"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="settings-usage-cost-total"]')).toBeNull();
+  });
+
+  it('shows the estimated cost and per-row cost only when the server priced the report', async () => {
+    const base = overview();
+    const priced = overview({
+      priced: true,
+      totals: { ...base.totals, pricedMessages: 3, unpricedMessages: 0, costUsd: 0.1234 },
+      providers: base.providers.map((provider) => ({
+        ...provider,
+        pricedMessages: provider.reportedMessages,
+        unpricedMessages: 0,
+        costUsd: 0.04,
+      })),
+      rows: base.rows.map((row) => ({
+        ...row,
+        pricedMessages: 3,
+        unpricedMessages: 0,
+        costUsd: 0.1234,
+      })),
+    });
+    const client = {
+      usageOverview: vi.fn(() => Promise.resolve(priced)),
+    } as unknown as AgentClient;
+    live = mount(<UsageOverviewSection client={client} />);
+    await waitFor(() => live!.container.querySelector('[data-testid="settings-usage-summary"]') !== null);
+
+    const container = live.container;
+    expect(container.querySelector('[data-testid="settings-usage-cost-total"]')?.textContent).toContain(
+      '$0.1234',
+    );
+    expect(container.querySelector('[data-testid="settings-usage-rows"]')?.textContent).toContain('$0.1234');
+    expect(container.querySelector('[data-testid="settings-usage-providers"]')?.textContent).toContain(
+      '$0.0400',
+    );
+    expect(container.querySelector('[data-testid="settings-usage-no-price"]')).toBeNull();
   });
 
   it('keeps the last totals visible when a re-read fails', async () => {

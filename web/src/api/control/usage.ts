@@ -1,8 +1,16 @@
-// `GET /api/sessions/{id}/usage`: token totals the log can prove.
+// `GET /api/sessions/{id}/usage`: token totals the log can prove, plus an
+// optional cost estimate when the server has a price table configured.
 //
-// No price table exists in this build, so this module has no money field and
-// never derives one. A provider that reported no usage leaves `reportedMessages`
-// at zero; the panel must say "not reported" rather than show a convincing 0.
+// `costUsd` stays `null` when no price was configured or the reply omits it;
+// the UI must show "not priced" rather than a convincing $0.00. A provider that
+// reported no usage leaves `reportedMessages` at zero; the panel must say "not
+// reported" rather than show a convincing 0.
+
+export interface CostFields {
+  pricedMessages: number;
+  unpricedMessages: number;
+  costUsd: number | null;
+}
 
 export interface SessionUsage {
   session: string;
@@ -15,14 +23,29 @@ export interface SessionUsage {
   cacheWriteTokens: number;
   contextTokens: number;
   compactions: number;
+  pricedMessages: number;
+  unpricedMessages: number;
+  costUsd: number | null;
 }
 
 function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function cost(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function costFields(row: Record<string, unknown>): CostFields {
+  return {
+    pricedMessages: num(row.pricedMessages),
+    unpricedMessages: num(row.unpricedMessages),
+    costUsd: cost(row.costUsd),
+  };
 }
 
 export function parseUsage(value: unknown): SessionUsage | null {
@@ -41,6 +64,7 @@ export function parseUsage(value: unknown): SessionUsage | null {
     cacheWriteTokens: num(row.cacheWriteTokens),
     contextTokens: num(row.contextTokens),
     compactions: num(row.compactions),
+    ...costFields(row),
   };
 }
 
@@ -49,7 +73,7 @@ export function parseUsage(value: unknown): SessionUsage | null {
 // build could not read is named in `unreadable` and left out of the totals
 // instead of being counted as zero.
 
-export interface UsageTotals {
+export interface UsageTotals extends CostFields {
   turns: number;
   reportedMessages: number;
   inputTokens: number;
@@ -70,7 +94,7 @@ export interface ModelUsage {
   cacheWriteTokens: number;
 }
 
-export interface ProviderUsage {
+export interface ProviderUsage extends CostFields {
   provider: string;
   sessions: number;
   turns: number;
@@ -94,6 +118,7 @@ export interface UsageOverview {
   truncated: boolean;
   omitted: number;
   limit: number;
+  priced: boolean;
   totals: UsageTotals;
   models: ModelUsage[];
   providers: ProviderUsage[];
@@ -106,15 +131,16 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 function parseTotals(value: unknown): UsageTotals {
-  const row = record(value);
+  const row = record(value) ?? {};
   return {
-    turns: num(row?.turns),
-    reportedMessages: num(row?.reportedMessages),
-    inputTokens: num(row?.inputTokens),
-    outputTokens: num(row?.outputTokens),
-    cacheReadTokens: num(row?.cacheReadTokens),
-    cacheWriteTokens: num(row?.cacheWriteTokens),
-    compactions: num(row?.compactions),
+    turns: num(row.turns),
+    reportedMessages: num(row.reportedMessages),
+    inputTokens: num(row.inputTokens),
+    outputTokens: num(row.outputTokens),
+    cacheReadTokens: num(row.cacheReadTokens),
+    cacheWriteTokens: num(row.cacheWriteTokens),
+    compactions: num(row.compactions),
+    ...costFields(row),
   };
 }
 
@@ -145,6 +171,7 @@ function parseProviderUsage(value: unknown): ProviderUsage | null {
     outputTokens: num(row.outputTokens),
     cacheReadTokens: num(row.cacheReadTokens),
     cacheWriteTokens: num(row.cacheWriteTokens),
+    ...costFields(row),
   };
 }
 
@@ -187,6 +214,7 @@ export function parseUsageOverview(value: unknown): UsageOverview | null {
     truncated: row.truncated === true,
     omitted: num(row.omitted),
     limit: num(row.limit),
+    priced: row.priced === true,
     totals: parseTotals(row.totals),
     models,
     providers,

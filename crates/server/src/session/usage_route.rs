@@ -1,12 +1,18 @@
-//! `GET /api/sessions/{id}/usage` and `GET /api/usage`: token and context
-//! totals read off session logs.
+//! `GET /api/sessions/{id}/usage` and `GET /api/usage`: token, context and
+//! optional cost totals read off session logs.
 //!
-//! There is no price table in this build, so this module never invents money.
 //! It reports what the provider actually wrote into `assistant/message` rows:
 //! input, output, cache-read and cache-write tokens, the last message's context
 //! footprint, and how many compactions the log recorded. A provider that does
 //! not report usage leaves the totals at zero and `reportedMessages == 0`, which
 //! the panel must show as "not reported", not as "free".
+//!
+//! Cost is opt-in and uses the same three `H_AGENT_PRICE_*_PER_M` environment
+//! variables as `h-agent cost`: USD per million tokens. With none set, no
+//! `costUsd` field is emitted and `priced` is false. When prices exist, messages
+//! without a cache split bill input tokens at the input rate and leave cache
+//! read/write out, matching the CLI; `pricedMessages` / `unpricedMessages` keep
+//! a partial sum explainable.
 //!
 //! A missing log is `NotFound`; an unreadable one is `Unreadable`. The route
 //! never opens a store that would create the file it cannot find.
@@ -22,12 +28,137 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::server::valid_session_id;
 
+const PRICE_INPUT: &str = "H_AGENT_PRICE_INPUT_PER_M";
+const PRICE_OUTPUT: &str = "H_AGENT_PRICE_OUTPUT_PER_M";
+const PRICE_CACHED: &str = "H_AGENT_PRICE_CACHED_PER_M";
+
+fn rate(name: &str) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|value| *value > 0.0)
+        .unwrap_or(0.0)
+}
+
+fn amount(per_million: f64, tokens: u64) -> f64 {
+    if tokens == 0 {
+        return 0.0;
+    }
+    per_million * tokens as f64 / 1_000_000.0
+}
+
+/// USD prices per million tokens, read once per request. Same names and
+/// fallback rule as `h-agent cost` and the OTel span.
+#[derive(Debug, Clone, Copy, Default)]
+struct Pricing {
+    input: f64,
+    output: f64,
+    cached: f64,
+}
+
+impl Pricing {
+    fn from_env() -> Self {
+        Self {
+            input: rate(PRICE_INPUT),
+            output: rate(PRICE_OUTPUT),
+            cached: rate(PRICE_CACHED),
+        }
+    }
+
+    fn enabled(self) -> bool {
+        self.input > 0.0 || self.output > 0.0 || self.cached > 0.0
+    }
+
+    /// Price one `assistant/message.usage` object, or `None` when no price is
+    /// configured. Callers only call this for messages that carry tokens.
+    fn message_cost(self, usage: &UsageNumbers) -> Option<f64> {
+        if !self.enabled() {
+            return None;
+        }
+        let split_known = usage.uncached_input.is_some();
+        let billed_input = if split_known {
+            usage.uncached_input.unwrap_or(usage.input)
+        } else {
+            usage.input
+        };
+        let billed_cache_write = if split_known { usage.cache_write } else { 0 };
+        let billed_cache_read = if split_known { usage.cache_read } else { 0 };
+        Some(
+            amount(self.input, billed_input)
+                + amount(self.input, billed_cache_write)
+                + amount(self.output, usage.output)
+                + amount(self.cached, billed_cache_read),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct UsageNumbers {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    uncached_input: Option<u64>,
+}
+
+impl UsageNumbers {
+    fn from_row(row: &Map<String, Value>) -> Self {
+        Self {
+            input: number(row.get("inputTokens")),
+            output: number(row.get("outputTokens")),
+            cache_read: number(row.get("cacheReadTokens")),
+            cache_write: number(row.get("cacheWriteTokens")),
+            uncached_input: row.get("uncachedInputTokens").and_then(Value::as_u64),
+        }
+    }
+
+    fn has_tokens(self) -> bool {
+        self.input > 0
+            || self.output > 0
+            || self.cache_read > 0
+            || self.cache_write > 0
+            || self.uncached_input.unwrap_or(0) > 0
+    }
+}
+
+/// Optional cost fields flattened into session, provider and total rows.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CostFields {
+    /// Messages with tokens that could be priced (only when a price is set).
+    pub priced_messages: u64,
+    /// Messages with tokens that had no price configured.
+    pub unpriced_messages: u64,
+    /// Sum over priced messages only; absent when nothing was priced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
+impl CostFields {
+    fn add(&mut self, cost: Option<f64>) {
+        if let Some(value) = cost {
+            self.priced_messages += 1;
+            *self.cost_usd.get_or_insert(0.0) += value;
+        } else {
+            self.unpriced_messages += 1;
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.priced_messages += other.priced_messages;
+        self.unpriced_messages += other.unpriced_messages;
+        if let Some(value) = other.cost_usd {
+            *self.cost_usd.get_or_insert(0.0) += value;
+        }
+    }
+}
+
 /// One session's usage, as the log can prove it.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub session: String,
@@ -46,6 +177,8 @@ pub struct Usage {
     pub context_tokens: u64,
     /// `compaction/end` rows.
     pub compactions: u64,
+    #[serde(flatten)]
+    pub cost: CostFields,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +194,7 @@ impl Unreadable {
 /// is absent, because a caller asking about a session that does not exist must
 /// not receive an all-zero report that looks like a real but idle session.
 pub fn summarize(data_dir: &Path, session: &str) -> Result<Usage, SummaryError> {
-    fold_session(data_dir, session).map(|fold| fold.usage)
+    fold_session(data_dir, session, Pricing::from_env()).map(|fold| fold.usage)
 }
 
 /// One log's usage plus the per-provider and per-tool breakdown the overview
@@ -76,7 +209,11 @@ struct SessionFold {
     tools: BTreeMap<String, ToolUsage>,
 }
 
-fn fold_session(data_dir: &Path, session: &str) -> Result<SessionFold, SummaryError> {
+fn fold_session(
+    data_dir: &Path,
+    session: &str,
+    pricing: Pricing,
+) -> Result<SessionFold, SummaryError> {
     if !valid_session_id(session) {
         return Err(SummaryError::NotFound);
     }
@@ -129,16 +266,21 @@ fn fold_session(data_dir: &Path, session: &str) -> Result<SessionFold, SummaryEr
                 "assistant/message" => {
                     if let Some(payload) = event.payload.as_ref() {
                         if let Some(row) = payload.get("usage").and_then(Value::as_object) {
+                            let numbers = UsageNumbers::from_row(row);
+                            let cost = if numbers.has_tokens() {
+                                pricing.message_cost(&numbers)
+                            } else {
+                                None
+                            };
                             fold.usage.reported_messages += 1;
-                            let input = number(row.get("inputTokens"));
-                            let output = number(row.get("outputTokens"));
-                            let cache_read = number(row.get("cacheReadTokens"));
-                            let cache_write = number(row.get("cacheWriteTokens"));
-                            fold.usage.input_tokens += input;
-                            fold.usage.output_tokens += output;
-                            fold.usage.cache_read_tokens += cache_read;
-                            fold.usage.cache_write_tokens += cache_write;
-                            fold.usage.context_tokens = input + output;
+                            fold.usage.input_tokens += numbers.input;
+                            fold.usage.output_tokens += numbers.output;
+                            fold.usage.cache_read_tokens += numbers.cache_read;
+                            fold.usage.cache_write_tokens += numbers.cache_write;
+                            fold.usage.context_tokens = numbers.input + numbers.output;
+                            if numbers.has_tokens() {
+                                fold.usage.cost.add(cost);
+                            }
                             let group =
                                 fold.providers.entry(provider.clone()).or_insert_with(|| {
                                     ProviderUsage {
@@ -147,10 +289,13 @@ fn fold_session(data_dir: &Path, session: &str) -> Result<SessionFold, SummaryEr
                                     }
                                 });
                             group.reported_messages += 1;
-                            group.input_tokens += input;
-                            group.output_tokens += output;
-                            group.cache_read_tokens += cache_read;
-                            group.cache_write_tokens += cache_write;
+                            group.input_tokens += numbers.input;
+                            group.output_tokens += numbers.output;
+                            group.cache_read_tokens += numbers.cache_read;
+                            group.cache_write_tokens += numbers.cache_write;
+                            if numbers.has_tokens() {
+                                group.cost.add(cost);
+                            }
                             if event.turn > 0
                                 && provider_turns.insert((provider.clone(), event.turn))
                             {
@@ -224,7 +369,7 @@ pub const MAX_LIMIT: usize = 200;
 
 /// Totals over every scanned log. `contextTokens` is per session (the last
 /// reported message's footprint), so it is not added up here.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
     pub turns: u64,
@@ -234,6 +379,8 @@ pub struct UsageTotals {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub compactions: u64,
+    #[serde(flatten)]
+    pub cost: CostFields,
 }
 
 /// One model's share of the scanned logs. The model name is the
@@ -255,7 +402,7 @@ pub struct ModelUsage {
 /// `request/context.provider` seen before each `assistant/message`; a log that
 /// never recorded one groups under "". `turns` counts distinct turns that
 /// carried reported usage for this provider.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsage {
     pub provider: String,
@@ -266,6 +413,8 @@ pub struct ProviderUsage {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    #[serde(flatten)]
+    pub cost: CostFields,
 }
 
 /// One tool's share of the scanned logs: `calls` counts `tool/call` rows and
@@ -280,9 +429,10 @@ pub struct ToolUsage {
 }
 
 /// `GET /api/usage`: every scanned session's tokens folded into totals,
-/// per-model, per-provider and per-tool rows and the busiest sessions. No price
-/// table exists in this build, so there is no money field here either.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// per-model, per-provider and per-tool rows and the busiest sessions.
+/// `priced` says whether the three `H_AGENT_PRICE_*_PER_M` prices were set;
+/// when false, no `costUsd` field is emitted anywhere.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageOverview {
     /// Logs that were read and are included in `totals` and `models`.
@@ -297,6 +447,8 @@ pub struct UsageOverview {
     /// Scanned sessions not listed in `rows` because the row cap was reached.
     pub omitted: u64,
     pub limit: u64,
+    /// True when at least one `H_AGENT_PRICE_*_PER_M` rate is configured.
+    pub priced: bool,
     pub totals: UsageTotals,
     pub models: Vec<ModelUsage>,
     pub providers: Vec<ProviderUsage>,
@@ -313,6 +465,7 @@ impl UsageOverview {
             truncated: false,
             omitted: 0,
             limit: limit as u64,
+            priced: false,
             totals: UsageTotals::default(),
             models: Vec::new(),
             providers: Vec::new(),
@@ -326,13 +479,14 @@ impl UsageOverview {
 /// A missing directory is an empty overview (nothing to count is a fact, not
 /// an error); a directory that exists but cannot be listed is an error.
 pub fn overview(data_dir: &Path, limit: usize) -> Result<UsageOverview, Unreadable> {
-    overview_with_cap(data_dir, limit, SCAN_CAP)
+    overview_with_cap(data_dir, limit, SCAN_CAP, Pricing::from_env())
 }
 
 fn overview_with_cap(
     data_dir: &Path,
     limit: usize,
     cap: usize,
+    pricing: Pricing,
 ) -> Result<UsageOverview, Unreadable> {
     let dir = data_dir.join("sessions");
     let entries = match fs::read_dir(&dir) {
@@ -372,12 +526,13 @@ fn overview_with_cap(
     logs.truncate(cap);
 
     let mut out = UsageOverview::empty(limit);
+    out.priced = pricing.enabled();
     let mut models: BTreeMap<String, ModelUsage> = BTreeMap::new();
     let mut providers: BTreeMap<String, ProviderUsage> = BTreeMap::new();
     let mut tools: BTreeMap<String, ToolUsage> = BTreeMap::new();
     let mut rows: Vec<Usage> = Vec::new();
     for (_, session) in logs {
-        match fold_session(data_dir, &session) {
+        match fold_session(data_dir, &session, pricing) {
             Ok(fold) => {
                 let usage = fold.usage;
                 out.totals.turns += usage.turns;
@@ -387,6 +542,7 @@ fn overview_with_cap(
                 out.totals.cache_read_tokens += usage.cache_read_tokens;
                 out.totals.cache_write_tokens += usage.cache_write_tokens;
                 out.totals.compactions += usage.compactions;
+                out.totals.cost.merge(&usage.cost);
                 let group = models
                     .entry(usage.model.clone())
                     .or_insert_with(|| ModelUsage {
@@ -414,6 +570,7 @@ fn overview_with_cap(
                     group.output_tokens += row.output_tokens;
                     group.cache_read_tokens += row.cache_read_tokens;
                     group.cache_write_tokens += row.cache_write_tokens;
+                    group.cost.merge(&row.cost);
                 }
                 for (key, row) in fold.tools {
                     let group = tools.entry(key.clone()).or_insert_with(|| ToolUsage {
@@ -485,6 +642,10 @@ mod tests {
         ));
         std::fs::create_dir_all(dir.join("sessions")).expect("create");
         dir
+    }
+
+    fn plain_overview(dir: &Path, limit: usize) -> UsageOverview {
+        overview_with_cap(dir, limit, SCAN_CAP, Pricing::default()).expect("overview")
     }
 
     fn append(store: &h_agent_session::Store, session: &str, typ: EventType, payload: Value) {
@@ -585,11 +746,12 @@ mod tests {
         )
         .expect("write");
 
-        let report = overview(&dir, 2).expect("overview");
+        let report = plain_overview(&dir, 2);
         assert_eq!(report.sessions, 3);
         assert_eq!(report.unreadable, vec!["future".to_string()]);
         assert!(!report.truncated);
         assert_eq!(report.limit, 2);
+        assert!(!report.priced);
         assert_eq!(
             report.totals,
             UsageTotals {
@@ -600,6 +762,11 @@ mod tests {
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
                 compactions: 0,
+                cost: CostFields {
+                    priced_messages: 0,
+                    unpriced_messages: 3,
+                    cost_usd: None,
+                },
             }
         );
         let names: Vec<&str> = report.models.iter().map(|m| m.model.as_str()).collect();
@@ -613,7 +780,7 @@ mod tests {
         assert_eq!(listed, vec!["s3", "s1"]);
         assert_eq!(report.omitted, 1);
 
-        let all = overview(&dir, 20).expect("overview");
+        let all = plain_overview(&dir, 20);
         assert_eq!(all.rows.len(), 3);
         assert_eq!(all.omitted, 0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -636,7 +803,7 @@ mod tests {
                 .expect("set mtime");
         }
 
-        let report = overview_with_cap(&dir, 10, 2).expect("overview");
+        let report = overview_with_cap(&dir, 10, 2, Pricing::default()).expect("overview");
         assert!(report.truncated);
         assert_eq!(report.sessions, 2);
         let listed: Vec<&str> = report.rows.iter().map(|r| r.session.as_str()).collect();
@@ -653,9 +820,10 @@ mod tests {
             std::process::id(),
             h_agent_core::new_id().unwrap_or_default()
         ));
-        let report = overview(&dir, 20).expect("overview");
+        let report = plain_overview(&dir, 20);
         assert_eq!(report.sessions, 0);
         assert_eq!(report.totals, UsageTotals::default());
+        assert!(!report.priced);
         assert!(report.models.is_empty());
         assert!(report.providers.is_empty());
         assert!(report.tools.is_empty());
@@ -764,7 +932,7 @@ mod tests {
             json!({"callId": "c3", "tool": "read_file", "ok": true}),
         );
 
-        let report = overview(&dir, 20).expect("overview");
+        let report = plain_overview(&dir, 20);
         let providers: Vec<&str> = report
             .providers
             .iter()
@@ -789,6 +957,75 @@ mod tests {
         assert_eq!(report.tools[1].sessions, 1);
         assert_eq!(report.tools[1].calls, 1);
         assert_eq!(report.tools[1].failed, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overview_prices_messages_with_the_same_fallback_as_cost_command() {
+        let dir = scratch("pricing");
+        let store = h_agent_session::Store::open(
+            dir.join("sessions").join("s1.jsonl"),
+            h_agent_session::store::configured(),
+        )
+        .expect("open");
+        append(
+            &store,
+            "s1",
+            EventType::SESSION_START,
+            json!({"model": "m"}),
+        );
+        append_turn(&store, "s1", 1, EventType::TURN_START, json!({"number": 1}));
+        append_turn(
+            &store,
+            "s1",
+            1,
+            EventType::REQUEST_CONTEXT,
+            json!({"provider": "alpha"}),
+        );
+        append_turn(
+            &store,
+            "s1",
+            1,
+            EventType::ASSISTANT_MESSAGE,
+            json!({"usage": {
+                "inputTokens": 1_000_000,
+                "outputTokens": 500_000,
+                "cacheReadTokens": 200_000,
+                "cacheWriteTokens": 100_000,
+                "uncachedInputTokens": 800_000
+            }}),
+        );
+        append_turn(
+            &store,
+            "s1",
+            1,
+            EventType::ASSISTANT_MESSAGE,
+            json!({"usage": {
+                "inputTokens": 1_000_000,
+                "outputTokens": 0,
+                "cacheReadTokens": 500_000,
+                "cacheWriteTokens": 100_000
+            }}),
+        );
+        let pricing = Pricing {
+            input: 2.0,
+            output: 10.0,
+            cached: 1.0,
+        };
+        let report = overview_with_cap(&dir, 20, SCAN_CAP, pricing).expect("overview");
+        assert!(report.priced);
+        assert_eq!(report.totals.cost.priced_messages, 2);
+        assert_eq!(report.totals.cost.unpriced_messages, 0);
+        let total = report.totals.cost.cost_usd.expect("cost");
+        assert!((total - 9.0).abs() < 1e-9, "{total}");
+        let provider = &report.providers[0];
+        assert_eq!(provider.cost.priced_messages, 2);
+        assert!((provider.cost.cost_usd.expect("provider cost") - 9.0).abs() < 1e-9);
+        let row = &report.rows[0];
+        assert_eq!(row.cost.priced_messages, 2);
+        assert!((row.cost.cost_usd.expect("row cost") - 9.0).abs() < 1e-9);
+        let fold = fold_session(&dir, "s1", pricing).expect("fold");
+        assert_eq!(fold.usage.cost.priced_messages, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

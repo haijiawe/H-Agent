@@ -489,7 +489,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/sessions/{id}/usage",
-        purpose: "从上游真正回报的用量里折出 token 总量与最后一次上下文；不算钱",
+        purpose: "从上游真正回报的用量里折出 token 总量、最后一次上下文与可选费用估算",
     },
     Route {
         method: "GET",
@@ -849,7 +849,7 @@ pub const ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/api/usage",
-        purpose: "跨会话用量总览：扫描最近的会话日志，折出 token 合计、按模型/线路/工具分组和会话排行（`?limit=` 限定行数；不算钱）",
+        purpose: "跨会话用量总览：扫描最近的会话日志，折出 token 合计、按模型/线路/工具分组、会话排行与可选费用估算（`?limit=` 限定行数）",
     },
 ];
 

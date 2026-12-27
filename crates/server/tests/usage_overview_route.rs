@@ -40,7 +40,11 @@ fn a_missing_sessions_directory_is_an_empty_overview() {
     assert_eq!(report["truncated"], false);
     assert_eq!(report["omitted"], 0);
     assert_eq!(report["limit"], 20);
+    assert_eq!(report["priced"], false);
     assert_eq!(report["totals"]["inputTokens"], 0);
+    assert_eq!(report["totals"]["pricedMessages"], 0);
+    assert_eq!(report["totals"]["unpricedMessages"], 0);
+    assert!(report["totals"].get("costUsd").is_none());
     assert!(report["models"].as_array().expect("models").is_empty());
     assert!(report["providers"]
         .as_array()
@@ -78,6 +82,11 @@ fn overview_folds_sessions_and_respects_limit() {
     assert_eq!(report["totals"]["reportedMessages"], 3);
     assert_eq!(report["totals"]["inputTokens"], 100);
     assert_eq!(report["totals"]["outputTokens"], 11);
+    assert_eq!(report["priced"], false);
+    assert_eq!(report["totals"]["pricedMessages"], 0);
+    assert_eq!(report["totals"]["unpricedMessages"], 3);
+    assert!(report["totals"].get("costUsd").is_none());
+    assert!(report["rows"][0].get("costUsd").is_none());
     assert_eq!(report["models"][0]["model"], "m2");
     assert_eq!(report["models"][0]["sessions"], 1);
     assert_eq!(report["models"][1]["model"], "m1");
@@ -85,7 +94,10 @@ fn overview_folds_sessions_and_respects_limit() {
     assert_eq!(report["models"][1]["inputTokens"], 40);
     assert_eq!(report["rows"][0]["session"], "s_b");
     assert_eq!(report["rows"][1]["session"], "s_a");
-    assert!(report.get("cost").is_none(), "no price field in this build");
+    assert!(
+        report.get("cost").is_none(),
+        "costUsd appears only when priced"
+    );
 }
 
 #[test]

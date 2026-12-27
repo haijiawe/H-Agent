@@ -23,7 +23,7 @@ Provider。写路径的共同前提没有变：**界面上的每个按钮，都�
 | 定时任务创建 / 修改 / 删 / 暂停 / 排队运行 | `GET /api/delivery/schedules.ts` 只读；`h-agent schedule add/remove` 能写注册表；面板已能创建、编辑、暂停/恢复、删除、为下一 tick 排队一次运行 | **已做** | 注册表仍是 `h-agent-schedule` 的 `tasks.json`；浏览器只排队，不自己开回合，触发仍归 `h-agent schedule run` |
 | Provider / 模型账号管理 | CLI 有登录、密钥、OAuth；`GET /api/providers/providers.ts` 读快照；设置页可切换已有线路/账号、写 API key、启动浏览器登录；`POST /api/providers/probe` 发一次最小真实请求 | **读写与探测都已做** | 写路径复用按线路与账号的受保护令牌文件与 `h-agent auth` 的 OAuth 流程；切换前核对 token 的 `preset`，请求时再核对一次，避免把上一条线路的 bearer 发给新 host；探测只打当前或内置线路，失败仍是 200，只回状态与固定说明 |
 | Provider 已见模型 | `GET /api/providers/models` 扫会话日志头部，按模型数不同会话 | **已做（工作区口径）** | `h_agent_llm` 没有 `/models` 列表 API，内置线路目录也没有模型字段；因此只报告本机真正用过的模型，不联网、不冒充供应商目录 |
-| 成本 / 上下文视图 | `GET /api/sessions/{id}/usage` 折出上游回报的 token 与最后一次上下文；会话头「详情」打开右栏后，在「成本」分面查看 | **已做（只报已知）** | 没有价格表就不算钱；`reportedMessages` 为零时明确显示“不可知”，不是 0 元 |
+| 成本 / 上下文视图 | `GET /api/sessions/{id}/usage` 折出上游回报的 token 与最后一次上下文；会话头「详情」打开右栏后，在「成本」分面查看 | **已做（只报已知）** | 未配置 `H_AGENT_PRICE_*_PER_M` 价格表时不算钱；配置后按消息估算 `costUsd`；`reportedMessages` 为零时明确显示“不可知”，不是 0 元 |
 | 会话详情右栏 | 工具、子代理、交付、成本、团队五个分面收进右栏「详情」页；页内一行小页签，只有访问过的分面挂载 | **已做** | 不再占对话底部五行；交付表单和成本刷新在切页签后仍保留；没有计划或团队时各自说“没有”，不画空板 |
 | Skills / MCP 安装与启停 | `GET /api/skills`、`GET /api/mcp`；技能改名为 `SKILL.md.disabled`，MCP 写 `config.json` 的 `disabled`；安装复制本地技能目录或写 MCP 条目 | **已做（最小真实）** | 没有市场协议就不假装有：技能安装只接受本地目录，复制后必须被扫描器接受；MCP 写入加 `config.json.lock`、整份校验、`.json.bak`；不下载、不解析版本、不做签名 |
 | 工作台 `skills:` / `experts:` | 包字段早已解析并上报，但装配层不过滤 | **已做** | 装配层按非空列表裁剪 `skill` / `expert` 工具；空列表表示不限制；缺失 slug 进启动诊断；团队只在全员保留时留下 |

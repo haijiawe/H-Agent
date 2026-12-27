@@ -1,9 +1,10 @@
 // 跨会话用量总览：把 `GET /api/usage` 的合计、按模型/线路/工具分组和会话排行
 // 接进设置页。
 //
-// 统计只来自会话日志里上游真正回报的 usage；本版本没有价格表，所以这里没有
-// 金额，也不从 token 推算金额。工具只报调用/失败次数——一条 assistant 消息
-// 可以调用多个工具，token 不能诚实地摊到某个工具上。读失败时保留上一份报告
+// 统计只来自会话日志里上游真正回报的 usage。服务端配置了价格表时，报告会带上
+// 按消息估算的 `costUsd` 和已计价/未计价条数；未配置时没有金额，也不从 token
+// 推算金额——面板只写「未配置价格表」。工具只报调用/失败次数——一条 assistant
+// 消息可以调用多个工具，token 不能诚实地摊到某个工具上。读失败时保留上一份报告
 // ——那是最后一次真正读到的数字——同时把错误说出来，读者能分清「这次没读到」
 // 和「就是 0」。
 
@@ -25,6 +26,12 @@ function messageOf(error: unknown, fallback: string): string {
 
 function thousands(value: number): string {
   return value.toLocaleString('en-US');
+}
+
+function usd(value: number | null): string {
+  if (value === null) return '—';
+  const digits = value > 0 && value < 0.01 ? 6 : 4;
+  return `$${value.toFixed(digits)}`;
 }
 
 function modelLabel(model: string): string {
@@ -149,7 +156,26 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
               <dt>{ui('settings.usage.compactions')}</dt>
               <dd className="mono">{thousands(report.totals.compactions)}</dd>
             </div>
+            {report.priced ? (
+              <div data-testid="settings-usage-cost-total">
+                <dt>{ui('settings.usage.costEstimate')}</dt>
+                <dd className="mono">{usd(report.totals.costUsd)}</dd>
+              </div>
+            ) : null}
           </dl>
+
+          {report.priced ? (
+            <p className="settings-note" data-testid="settings-usage-cost-note">
+              {ui('settings.usage.pricedNote', {
+                priced: thousands(report.totals.pricedMessages),
+                unpriced: thousands(report.totals.unpricedMessages),
+              })}
+            </p>
+          ) : (
+            <p className="settings-note" data-testid="settings-usage-no-price">
+              {ui('settings.usage.noPrice')}
+            </p>
+          )}
 
           {report.sessions > 0 && report.totals.reportedMessages === 0 ? (
             <p className="banner usage-unreported" role="status" data-testid="settings-usage-unreported">
@@ -212,6 +238,7 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
                   <th scope="col">{ui('settings.usage.col.output')}</th>
                   <th scope="col">{ui('settings.usage.col.cacheRead')}</th>
                   <th scope="col">{ui('settings.usage.col.cacheWrite')}</th>
+                  {report.priced ? <th scope="col">{ui('settings.usage.col.cost')}</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -224,6 +251,7 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
                     <td className="mono">{thousands(provider.outputTokens)}</td>
                     <td className="mono">{thousands(provider.cacheReadTokens)}</td>
                     <td className="mono">{thousands(provider.cacheWriteTokens)}</td>
+                    {report.priced ? <td className="mono">{usd(provider.costUsd)}</td> : null}
                   </tr>
                 ))}
               </tbody>
@@ -268,6 +296,7 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
                   <th scope="col">{ui('settings.usage.col.input')}</th>
                   <th scope="col">{ui('settings.usage.col.output')}</th>
                   <th scope="col">{ui('settings.usage.col.context')}</th>
+                  {report.priced ? <th scope="col">{ui('settings.usage.col.cost')}</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -280,6 +309,7 @@ export function UsageOverviewSection({ client }: { client: AgentClient }) {
                     <td className="mono">{thousands(row.inputTokens)}</td>
                     <td className="mono">{thousands(row.outputTokens)}</td>
                     <td className="mono">{thousands(row.contextTokens)}</td>
+                    {report.priced ? <td className="mono">{usd(row.costUsd)}</td> : null}
                   </tr>
                 ))}
               </tbody>

@@ -192,7 +192,7 @@ the Rust signatures live in the crates' README.md files.
 | 63 | `GET` | `/api/teams/{board}/log` | 一次团队派工的后台日志，有读取上限 | `200` |
 | 64 | `POST` | `/api/providers/probe` | 向一条线路发一次最小的真实请求，报告状态与延迟 | `200` |
 | 65 | `POST` | `/api/teams/{board}/retry` | 把同一支名册队伍重跑进已有板 | `202` |
-| 66 | `GET` | `/api/sessions/{id}/usage` | 从上游真正回报的用量里折出 token 总量与上下文大小 | `200` |
+| 66 | `GET` | `/api/sessions/{id}/usage` | 从上游真正回报的用量里折出 token 总量、上下文大小与可选费用估算 | `200` |
 | 67 | `POST` | `/api/sessions/{id}/pr/publish` | 启动 PR 写入进程，令牌走 stdin | `202` |
 | 68 | `POST` | `/api/sessions/{id}/subagents` | 启动一个纯对话子代理并记下目录行 | `202` |
 | 69 | `GET` | `/api/providers/models` | 这个工作区真正用过的模型，从会话日志头部计数 | `200` |
@@ -254,7 +254,7 @@ the Rust signatures live in the crates' README.md files.
 | 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
 | 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | 上一轮停在哪：未收尾的停点与哪些动作不能安全重做 | `200` |
-| 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型/线路/工具分组与会话排行；不算钱 | `200` |
+| 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型/线路/工具分组与会话排行，配置价格表后估算费用 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -2223,14 +2223,21 @@ worker 被跳过，`pending` 或 `failed` 的行重新认领。往 worker 收件
 
 折出上游真正回报过的 token 计数。`200` 回
 `{"session","model","turns","reportedMessages","inputTokens","outputTokens",
-"cacheReadTokens","cacheWriteTokens","contextTokens","compactions"}`。
+"cacheReadTokens","cacheWriteTokens","contextTokens","compactions",
+"pricedMessages","unpricedMessages",("costUsd")}`。
 `turns` 数 `turn/start` 行；`reportedMessages` 数真正带 `usage` 对象的 assistant
 消息。四个 token 总量只从这些对象求和。`contextTokens` 是**最后一条**已回报
 消息的输入加输出，不是求和。`compactions` 数 `compaction/end` 行。
 
-没有价格字段。服务端不知道合同费率，也不会编一个美元数。`reportedMessages`
-为零时所有 token 字段都是零，因为没有任何回报；界面必须说“不可知”，不能说
-“$0”。`404` 表示会话日志不存在；读坏是 `500`。
+`costUsd` 只在服务端配置了价格表时出现。价格表与 `h-agent cost` 相同，取环境变量
+`H_AGENT_PRICE_INPUT_PER_M`、`H_AGENT_PRICE_OUTPUT_PER_M`、`H_AGENT_PRICE_CACHED_PER_M`
+（USD / 百万 token）：消息带 `uncachedInputTokens` 时只按它计输入，`cacheWriteTokens`
+按输入单价、`cacheReadTokens` 按缓存单价；没有 cache 细分时按 `inputTokens` 计输入，
+缓存读写不计费。启用定价后每条带 token 的 assistant 消息计为已计价，缺失的单价按 0；
+一个价格都没配时 `pricedMessages` 为 0、`unpricedMessages` 为带 token 的消息数，且
+回复里没有 `costUsd`——服务端不会编一个美元数。`reportedMessages` 为零时所有 token
+字段都是零，因为没有任何回报；界面必须说“不可知”，不能说“$0”。`404` 表示会话日志
+不存在；读坏是 `500`。
 
 ### 4.68 `POST /api/sessions/{id}/pr/publish`
 
@@ -3113,8 +3120,9 @@ id 的日志，按修改时间从新到旧，最多读 200 个，并按与 `§4.
 `rows` 按 `input + output` 从大到小列出会话（最多 `?limit=` 条，默认 20、上限 200；
 `0` 或非整数返回 `400`）。`omitted` 是因行数上限未列出的已扫描会话数；目录里的日志
 超过 200 个扫描上限时 `truncated` 为 `true`。`sessions` 目录不存在是空报告（`200`），
-不是 `404`；目录存在但列不出来返回 `500 log_read_failed`。本版本仍没有价格表，
-回复里没有金额字段。
+不是 `404`；目录存在但列不出来返回 `500 log_read_failed`。顶层 `priced` 表示服务端
+是否配置了价格表；`totals`、每个 `providers` 行与每个 `rows` 行都始终带
+`pricedMessages`、`unpricedMessages`，并在计价时带可选 `costUsd`（USD，按消息估算）。
 
 `providers` 按每条 `assistant/message.usage` 之前最近一次 `request/context.provider`
 归组；日志从未记录线路时归到空字符串 `""`。`turns` 是该线路有 usage 回报的去重轮数，
@@ -3130,7 +3138,10 @@ id 的日志，按修改时间从新到旧，最多读 200 个，并按与 `§4.
 
 `unreadable` 列出日志存在但无法按本版本能读的格式解析的会话 id（例如记录版本更新）；
 `contextTokens` 是单会话的（最后一条回报消息的上下文占用），不会在 `totals` 里相加。
-设置页的「用量」分区渲染这份回复（含按模型、按线路、按工具三张表）。
+设置页的「用量」分区渲染这份回复（含按模型、按线路、按工具三张表）。价格表沿用
+`§4.67` 的三个 `H_AGENT_PRICE_*_PER_M` 环境变量与同一套回退算法：`priced=false` 时
+不出现 `costUsd`，`pricedMessages` 为 0、`unpricedMessages` 数所有带 token 的消息；
+`priced=true` 时带 token 的消息计入 `pricedMessages` 与 `costUsd`（未记录的单价按 0）。
 
 ## 5. 错误信封
 

@@ -260,6 +260,9 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
       cacheWriteTokens: 0,
       contextTokens: 0,
       compactions: 0,
+      pricedMessages: 0,
+      unpricedMessages: 0,
+      costUsd: null,
     })),
     skills: vi.fn(async () => ({ roots: [], skills: [], warnings: [], skipped: [] })),
     skill: vi.fn(async (name: string) => ({

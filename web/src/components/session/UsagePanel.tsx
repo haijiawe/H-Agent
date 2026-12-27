@@ -1,7 +1,9 @@
-// The cost panel: tokens the log recorded, never a price this build cannot know.
+// The cost panel: tokens the log recorded, plus an optional cost estimate when
+// the server has a price table configured.
 //
 // `reportedMessages === 0` is the honest "the provider did not report usage"
 // state. Rendering it as ¥0.00 would be a lie with a currency symbol.
+// `costUsd === null` means "not priced", never zero dollars.
 import { useEffect, useState } from 'react';
 import type { SessionUsage } from '../../api/control/usage';
 import { ApiError } from '../../api/core/client';
@@ -14,6 +16,11 @@ export interface UsagePanelProps {
 
 function thousands(value: number): string {
   return value.toLocaleString('en-US');
+}
+
+function usd(value: number): string {
+  const digits = value > 0 && value < 0.01 ? 6 : 4;
+  return `$${value.toFixed(digits)}`;
 }
 
 function describeError(cause: unknown): string {
@@ -65,7 +72,7 @@ export function UsagePanel({ session, load }: UsagePanelProps) {
         </button>
       </div>
       <p className="muted usage-note">
-        {ui('只汇总日志里')} <code>assistant/message.usage</code>{ui('写下的 token；本版本没有价格表，不显示金额。')}
+        {ui('只汇总日志里')} <code>assistant/message.usage</code>{ui('写下的 token；未配置价格表时不显示金额。')}
       </p>
       {error === null ? null : (
         <p className="banner banner-error" role="alert">
@@ -109,6 +116,12 @@ export function UsagePanel({ session, load }: UsagePanelProps) {
               <dt>{ui('压缩次数')}</dt>
               <dd className="mono">{thousands(usage.compactions)}</dd>
             </div>
+            {usage.costUsd === null ? null : (
+              <div>
+                <dt>{ui('估算费用（USD）')}</dt>
+                <dd className="mono">{usd(usage.costUsd)}</dd>
+              </div>
+            )}
           </dl>
           {usage.reportedMessages === 0 ? (
             <p className="banner usage-unreported" role="status">
