@@ -9,8 +9,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { ExecutionPanel } from '../../components/session/execution/ExecutionPanel';
+import { SessionInspector } from '../../components/session/panels/SessionInspector';
 import type { Activity } from '../../api/core/types';
 import type { Event } from '../../api/core/events';
+import type { AgentApi } from '../../api/core/client';
+import type { SubscribeSessionEvents } from '../../api/core/eventStream';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
 import { AgentClient, captureToken } from '../../api/core/client';
 import { buildExecutionGraph } from '../../state/execution/graph';
@@ -18,6 +21,7 @@ import { MorrowGoal } from '../work/MorrowGoal';
 import { MorrowSchedules } from '../memory/MorrowSchedules';
 import type { MorrowSchedule, MorrowShellModel } from '../shared/types';
 import { t as ui } from '../../i18n';
+import '../../styles/panels/session-utilities.css';
 
 let client: AgentClient | null = null;
 
@@ -120,21 +124,34 @@ export function HostWorkPanel({
   );
 }
 
-export function HostTrajectoryPanel({ sessionId }: { sessionId: string | null }): JSX.Element {
+export function HostTrajectoryPanel({
+  sessionId,
+  api,
+  subscribeEvents,
+}: {
+  sessionId: string | null;
+  /** Test seam: replace the module HTTP client. */
+  api?: AgentApi;
+  /** Test seam: replace the WebSocket-backed push subscription. */
+  subscribeEvents?: SubscribeSessionEvents;
+}): JSX.Element {
+  const client = useMemo(() => api ?? http(), [api]);
   const [events, setEvents] = useState<readonly Event[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [rawEventSeq, setRawEventSeq] = useState<number | null>(null);
 
   useEffect(() => {
     if (sessionId === null) return undefined;
     let live = true;
     setLoading(true);
     setError('');
+    setRawEventSeq(null);
     const load = async (): Promise<void> => {
       const collected: Event[] = [];
       let after = 0;
       for (let page = 0; page < 40; page += 1) {
-        const answer = await http().events(sessionId, after, 500);
+        const answer = await client.events(sessionId, after, 500);
         collected.push(...(answer.events as Event[]));
         if (answer.nextAfter <= after || answer.nextAfter > answer.lastSeq) break;
         after = answer.nextAfter;
@@ -150,7 +167,7 @@ export function HostTrajectoryPanel({ sessionId }: { sessionId: string | null })
       if (live) setLoading(false);
     });
     return () => { live = false; };
-  }, [sessionId]);
+  }, [sessionId, client]);
 
   const graph = useMemo(() => buildExecutionGraph(events), [events]);
   if (sessionId === null) {
@@ -160,7 +177,35 @@ export function HostTrajectoryPanel({ sessionId }: { sessionId: string | null })
   if (error !== '') return <p className="mo-host-work-note is-error" role="alert">{error}</p>;
   return (
     <div className="mo-host-trajectory">
-      <ExecutionPanel graph={graph} live={false} />
+      <ExecutionPanel
+        graph={graph}
+        live={false}
+        onOpenEvent={(node) => setRawEventSeq(node.seq)}
+      />
+      {rawEventSeq !== null && (
+        <div className="hs-utility-layer">
+          <button
+            type="button"
+            className="hs-utility-scrim"
+            aria-label={ui('关闭工具面板')}
+            onClick={() => setRawEventSeq(null)}
+          />
+          <div
+            className="morrow-root hs-utility"
+            role="dialog"
+            aria-modal="true"
+            aria-label={ui('会话检查器')}
+          >
+            <SessionInspector
+              api={client}
+              sessionId={sessionId}
+              focusSeq={rawEventSeq}
+              onClose={() => setRawEventSeq(null)}
+              {...(subscribeEvents === undefined ? {} : { subscribeEvents })}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

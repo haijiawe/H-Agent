@@ -28,6 +28,8 @@ export interface ExecutionPanelProps {
   onOpenSubagent?: (childId: string) => void;
   /** Reveal this node's log position in the transcript. Omitted without a chat view. */
   onJumpToNode?: (node: ExecutionNode) => void;
+  /** Open the raw session event that produced this node. Omitted without an event log view. */
+  onOpenEvent?: (node: ExecutionNode) => void;
   /** Switch the dock to the full plan page. */
   onOpenPlan?: () => void;
   /** Switch the dock to the turn's file changes. */
@@ -817,9 +819,10 @@ function Inspector(props: {
   node: ExecutionNode;
   onClose(): void;
   onJumpToNode?: (node: ExecutionNode) => void;
+  onOpenEvent?: (node: ExecutionNode) => void;
   onOpenSubagent?: (childId: string) => void;
 }): React.JSX.Element {
-  const { node, onClose, onJumpToNode, onOpenSubagent } = props;
+  const { node, onClose, onJumpToNode, onOpenEvent, onOpenSubagent } = props;
   return (
     <aside className="exec-inspect exec-inspect-sheet" data-testid="execution-inspect" aria-label={ui('execution.inspect.title')}>
       <span className="exec-sheet-grip" aria-hidden="true" />
@@ -880,6 +883,15 @@ function Inspector(props: {
             {ui('execution.jumpToChat')}
           </button>
         )}
+        {onOpenEvent !== undefined && node.seq > 0 && (
+          <button
+            type="button"
+            className="exec-button exec-open-event"
+            onClick={() => onOpenEvent(node)}
+          >
+            {ui('execution.openRawEvent', { v1: String(node.seq) })}
+          </button>
+        )}
         {node.kind === 'subagent' && node.childId !== undefined && onOpenSubagent !== undefined && (
           <button type="button" className="exec-button exec-open-child" onClick={() => onOpenSubagent(node.childId ?? '')}>
             {ui('execution.openChild')}
@@ -891,7 +903,7 @@ function Inspector(props: {
 }
 
 export function ExecutionPanel(props: ExecutionPanelProps): React.JSX.Element {
-  const { graph, live, partial = false, plan = null, onOpenSubagent, onJumpToNode, onOpenPlan, onOpenChanges } = props;
+  const { graph, live, partial = false, plan = null, onOpenSubagent, onJumpToNode, onOpenEvent, onOpenPlan, onOpenChanges } = props;
   const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<number>>(() => new Set());
   const [collapsedNodes, setCollapsedNodes] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
@@ -1311,6 +1323,7 @@ export function ExecutionPanel(props: ExecutionPanelProps): React.JSX.Element {
           node={selected}
           onClose={() => setSelectedId(null)}
           {...(onJumpToNode === undefined ? {} : { onJumpToNode })}
+          {...(onOpenEvent === undefined ? {} : { onOpenEvent })}
           {...(onOpenSubagent === undefined ? {} : { onOpenSubagent })}
         />
       )}

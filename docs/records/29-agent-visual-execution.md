@@ -118,7 +118,9 @@ MVP 不新增接口。`SessionStore` 已经把当前会话窗口的事件放在
 
 **详情是底部抽屉，不是列表顶部卡片。** 点任意节点，选中状态固定在面板底部，
 列表不跳位；抽屉内显示思考、输入、输出、状态、`seq`、事件类型、耗时和 token，
-并保留「在聊天中查看」「查看子会话」。抽屉最高 `min(52%, 390px)`，内部滚动，
+并保留「在聊天中查看」「查看子会话」「查看原始事件」；在 Morrow 宿主轨迹面板里
+点「查看原始事件」会打开会话检查器并定位到对应 `seq` 的原始 JSON。抽屉最高
+`min(52%, 390px)`，内部滚动，
 列表底部预留空间，最后一行不会被遮住；Escape 先关抽屉，全屏时先退全屏。
 
 **回合末尾给 outcome。** 文件、检查、命令、交付四类从已记录的
@@ -170,7 +172,9 @@ MVP 不新增接口。`SessionStore` 已经把当前会话窗口的事件放在
 | `web/src/state/execution/graph.ts` | 事件流折叠、状态映射、输入/推理/输出预览、步骤计划项、`turnOutcome` 与计数 |
 | `web/src/state/execution/graph.test.ts` | 完整回合、缺结果、拒绝、孤儿、子代理、乱序、未知类型、预览边界、计划项、outcome |
 | `web/src/components/session/execution/ExecutionPanel.tsx` | 执行页：汇总、回放、筛选、轨迹/时间线/结构、mini timeline、最近回复、工具折叠、底部抽屉、outcome、搜索、全屏 |
-| `web/src/components/session/execution/ExecutionPanel.test.tsx` | 空态、汇总、节点详情、只看异常、打开子会话、跳到聊天、工具折叠、三视图、底部抽屉、outcome |
+| `web/src/components/session/execution/ExecutionPanel.test.tsx` | 空态、汇总、节点详情、只看异常、打开子会话、跳到聊天、查看原始事件、工具折叠、三视图、底部抽屉、outcome |
+| `web/src/components/session/panels/SessionInspector.tsx` | 原始事件检查器：`focusSeq` 定位指定事件所在页并选中，保留更早/更新翻页与未命中提示 |
+| `web/src/morrow/shell/HostWorkPanels.tsx` | 宿主轨迹面板：节点详情「查看原始事件」打开原始事件检查器 |
 | `web/src/state/transcript/chatEntries.ts` | `entryForSeq`：把节点 `seq` 映射到可滚动的聊天条目，找不到就返回空 |
 | `web/src/vendor/chat/chat/use-chat-viewport.ts` | `scrollToEntry`：按行键定位；行被过程组收起时先展开，长过程组则先滚内部容器，再对齐主滚动区 |
 | `web/src/vendor/chat/chat/use-chat-navigation.ts` | `navigateToEntry`：多帧重试后在必要时退回回合定位 |

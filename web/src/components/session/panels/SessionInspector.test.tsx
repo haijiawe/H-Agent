@@ -224,6 +224,55 @@ describe('SessionInspector', () => {
     view.unmount();
   });
 
+  it('opens focused on a requested event and can load newer events afterwards', async () => {
+    const { api, eventsMock } = fakeApi();
+    const push = fakePush();
+    const view = mount(
+      <SessionInspector
+        api={api}
+        sessionId="s-1"
+        focusSeq={2}
+        onClose={() => {}}
+        subscribeEvents={push.subscribe}
+      />,
+    );
+
+    await waitFor(() => view.container.querySelector('[data-testid="inspector-event-2"]') !== null);
+    expect(eventsMock).toHaveBeenCalledWith('s-1', 0, 200, 3, undefined);
+    expect(view.container.querySelector('[data-testid="inspector-event-2"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(view.container.querySelector('[data-testid="inspector-json"]')?.textContent).toContain('needle in payload');
+    expect(view.container.querySelector('[data-testid="inspector-focus-missing"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="inspector-newer"]')).not.toBeNull();
+
+    interact(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="inspector-newer"]')?.click();
+    });
+    await waitFor(() => view.container.querySelector('[data-testid="inspector-event-4"]') !== null);
+    expect(eventsMock).toHaveBeenLastCalledWith('s-1', 2, 200, undefined, undefined);
+    expect(view.container.querySelector('[data-testid="inspector-newer"]')).toBeNull();
+    view.unmount();
+  });
+
+  it('says when the requested event is not in the log', async () => {
+    const { api } = fakeApi();
+    const push = fakePush();
+    const view = mount(
+      <SessionInspector
+        api={api}
+        sessionId="s-1"
+        focusSeq={99}
+        onClose={() => {}}
+        subscribeEvents={push.subscribe}
+      />,
+    );
+
+    await waitFor(() => view.container.querySelector('[data-testid="inspector-list"]') !== null);
+    const missing = view.container.querySelector('[data-testid="inspector-focus-missing"]');
+    expect(missing?.textContent).toContain('#99');
+    expect(view.container.querySelector('[data-testid="inspector-event-4"]')?.getAttribute('aria-selected')).toBe('true');
+    view.unmount();
+  });
+
   it('follows live over the pushed event stream without polling', async () => {
     const { api, eventsMock } = fakeApi();
     const push = fakePush();

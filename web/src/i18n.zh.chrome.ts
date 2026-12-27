@@ -394,6 +394,7 @@ export const ZH_CHROME: Record<string, string> = {
   "execution.outcome.empty": "这一轮没有记录文件、命令或交付。",
   "execution.openChild": "查看子会话",
   "execution.jumpToChat": "在聊天中查看",
+  "execution.openRawEvent": "查看原始事件 #{v1}",
   "execution.empty": "还没有可画的执行记录",
   "execution.emptyHint": "发一条消息后，模型调用、工具和审批会按回合出现在这里。",
   "execution.kind.input": "输入",

@@ -584,7 +584,9 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
     与单会话 `Usage` 都带 `pricedMessages` / `unpricedMessages`，配置后带可选 `costUsd`；
     一个价格都没配时不出现 `costUsd`，不会编造金额。设置页「系统 → 用量」分区
     （`UsageOverviewSection.tsx`）只读渲染模型、线路、工具三张表、会话排行与可选估算费用。
-  - 尚未落地：trace 面板跳到原始事件。
+  - 已落地（trace 面板跳到原始事件）：Morrow 轨迹面板节点详情的「查看原始事件 #seq」
+    打开会话检查器（`SessionInspector` 的 `focusSeq`）并按目标事件所在页加载、选中原始 JSON；
+    检查器里仍可继续加载更早/更新的事件，目标事件不在日志中时明确提示。
 - 首次运行向导：选 provider、测模型、选工作区、跑一条 smoke task；失败时给出
   可执行的修复建议。
 - 安装/更新：先做 Windows 安装包与版本检查；自动更新要签名与回滚，不急着做。

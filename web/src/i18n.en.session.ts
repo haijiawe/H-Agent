@@ -622,6 +622,7 @@ export const EN_BY_ZH_SESSION: Record<string, string> = {
   "未知类型": "Unknown type",
   "有新事件 · 加载新事件": "New events · load them",
   "选择一条事件查看原始 JSON。": "Select an event to see its raw JSON.",
+  "没有找到事件 #{v1}，已显示最近的事件。": "Event #{v1} was not found; showing the nearest events.",
   "已复制": "Copied",
   "复制 JSON": "Copy JSON",
 };

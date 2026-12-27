@@ -867,6 +867,7 @@ export const EN_EXTRA_CHROME: Record<string, string> = {
   "execution.outcome.empty": "No files, commands, or deliveries were recorded this turn.",
   "execution.openChild": "Open child session",
   "execution.jumpToChat": "Show in chat",
+  "execution.openRawEvent": "View raw event #{v1}",
   "execution.empty": "No execution to draw yet",
   "execution.emptyHint": "Send a message and model calls, tools and approvals will appear here by turn.",
   "execution.kind.input": "Input",

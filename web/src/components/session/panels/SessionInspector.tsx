@@ -18,6 +18,8 @@ export interface SessionInspectorProps {
   api: AgentApi;
   sessionId: string;
   onClose(): void;
+  /** Open focused on this raw event seq, loading the page that contains it. */
+  focusSeq?: number;
   /** Test seam: replace the WebSocket-backed push subscription. */
   subscribeEvents?: SubscribeSessionEvents;
 }
@@ -118,6 +120,7 @@ export function SessionInspector({
   api,
   sessionId,
   onClose,
+  focusSeq,
   subscribeEvents,
 }: SessionInspectorProps): JSX.Element {
   const [events, setEvents] = useState<InspectorEvent[]>([]);
@@ -131,6 +134,7 @@ export function SessionInspector({
   const [newerLoading, setNewerLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tailError, setTailError] = useState<string | null>(null);
+  const [focusMissed, setFocusMissed] = useState<number | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [filterType, setFilterType] = useState('all');
   const [query, setQuery] = useState('');
@@ -151,6 +155,7 @@ export function SessionInspector({
   const followRef = useRef(false);
   const filterRef = useRef({ type: 'all', query: '' });
   const lastLoadRef = useRef<LastLoad | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   followRef.current = follow;
   filterRef.current = { type: filterType, query: debouncedQuery };
@@ -163,8 +168,12 @@ export function SessionInspector({
   }, []);
 
   const loadLatest = useCallback(
-    async (type: string, appliedQuery: string, initial: boolean): Promise<void> => {
+    async (type: string, appliedQuery: string, initial: boolean, focusAt?: number): Promise<void> => {
       const gen = ++requestGenRef.current;
+      const focus =
+        initial && focusAt !== undefined && Number.isFinite(focusAt) && focusAt > 0
+          ? Math.floor(focusAt)
+          : null;
       if (initial) {
         setLoading(true);
         setEvents([]);
@@ -175,6 +184,7 @@ export function SessionInspector({
         setStreamKey(0);
         setStreamState('idle');
         setTailError(null);
+        setFocusMissed(null);
       } else {
         setRefreshing(true);
       }
@@ -185,7 +195,7 @@ export function SessionInspector({
           sessionId,
           0,
           PAGE,
-          Number.MAX_SAFE_INTEGER,
+          focus === null ? Number.MAX_SAFE_INTEGER : focus + 1,
           filterOf(type, appliedQuery),
         );
         if (!aliveRef.current || gen !== requestGenRef.current) return;
@@ -193,6 +203,7 @@ export function SessionInspector({
           .map(normalizeEvent)
           .filter((row) => row.seq > 0)
           .sort((left, right) => left.seq - right.seq);
+        const focused = focus === null ? null : rows.find((row) => row.seq === focus) ?? null;
         setEvents(rows);
         // The server sends every type in the log regardless of the active
         // filter; an older server without `types` falls back to a local union.
@@ -207,17 +218,20 @@ export function SessionInspector({
         }
         setLogLastSeq(page.lastSeq);
         logLastSeqRef.current = page.lastSeq;
-        // Opening a filtered page lands on the log tail: every matching event up
-        // to `lastSeq` is in this page (or available via the older button).
-        setLoadedUpTo(page.lastSeq);
-        loadedUpToRef.current = page.lastSeq;
+        // Opening a filtered page lands on the log tail; a focused open lands
+        // on the requested event's page so newer events stay loadable on demand.
+        const upTo = focus === null ? page.lastSeq : (rows.length > 0 ? rows[rows.length - 1]!.seq : page.lastSeq);
+        setLoadedUpTo(upTo);
+        loadedUpToRef.current = upTo;
         cursorRef.current = page.lastSeq;
         // A filtered page returns every matching row up to `lastSeq`; when the
         // page is not full there cannot be an earlier matching row, so `from`
         // (the first *matching* seq) must not be used to offer paging.
         const filtered = type !== 'all' || appliedQuery.trim() !== '';
         setHasOlder(rows.length > 0 && (filtered ? rows.length >= PAGE : page.from > 1));
-        setSelectedKey(rows.length > 0 ? rows[rows.length - 1]!.key : null);
+        const lastKey = rows.length > 0 ? rows[rows.length - 1]!.key : null;
+        setSelectedKey(focus === null ? lastKey : (focused?.key ?? lastKey));
+        setFocusMissed(focus !== null && focused === null ? focus : null);
         lastLoadRef.current = { sessionId, type, query: appliedQuery };
         setStreamKey((value) => value + 1);
       } catch (failure: unknown) {
@@ -234,8 +248,8 @@ export function SessionInspector({
     [api, sessionId],
   );
 
-  // Reset the panel and open on the newest page whenever the session or the
-  // explicit refresh button changes.
+  // Reset the panel and open on the newest page (or the requested focused
+  // event) whenever the session, focus target or explicit refresh changes.
   useEffect(() => {
     requestGenRef.current += 1;
     olderBusyRef.current = false;
@@ -247,11 +261,21 @@ export function SessionInspector({
     setFilterType('all');
     setQuery('');
     setDebouncedQuery('');
-    void loadLatest('all', '', true);
+    void loadLatest('all', '', true, focusSeq);
     return () => {
       requestGenRef.current += 1;
     };
-  }, [reloadKey, sessionId, loadLatest]);
+  }, [reloadKey, sessionId, loadLatest, focusSeq]);
+
+  // Bring the selected event into view when the list is taller than the pane
+  // (a focused open may land deep in the loaded page).
+  useEffect(() => {
+    if (loading || selectedKey === null) return;
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row !== null && row !== undefined && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  }, [loading, selectedKey]);
 
   // Debounce free-text search before asking the server; type changes are
   // immediate and share the same filtered reload path below.
@@ -549,6 +573,11 @@ export function SessionInspector({
                   })}
             </span>
           </div>
+          {focusMissed === null ? null : (
+            <p className="hs-insp-warning" data-testid="inspector-focus-missing">
+              {ui('没有找到事件 #{v1}，已显示最近的事件。', { v1: String(focusMissed) })}
+            </p>
+          )}
           {tailError === null ? null : (
             <p className="hs-insp-warning" role="alert">{ui('读取失败：{v1}', { v1: tailError })}</p>
           )}
@@ -562,7 +591,13 @@ export function SessionInspector({
             </p>
           ) : null}
           <div className="hs-insp-main">
-            <div className="hs-insp-list" role="listbox" aria-label={ui('事件列表')} data-testid="inspector-list">
+            <div
+              className="hs-insp-list"
+              role="listbox"
+              aria-label={ui('事件列表')}
+              data-testid="inspector-list"
+              ref={listRef}
+            >
               {hasOlder ? (
                 <button
                   type="button"

@@ -178,6 +178,31 @@ describe('ExecutionPanel', () => {
     expect(jumped).toEqual({ seq: 4, turn: 1, kind: 'tool' });
   });
 
+  it('offers to open the selected node raw event', () => {
+    let opened: { seq: number; eventType: string } | null = null;
+    live = mount(
+      <ExecutionPanel
+        graph={buildExecutionGraph(events())}
+        live={false}
+        onOpenEvent={(node) => {
+          opened = { seq: node.seq, eventType: node.eventType };
+        }}
+      />,
+    );
+    const card = live.container.querySelector<HTMLButtonElement>('.exec-node-tool .exec-node-card');
+    expect(card).not.toBeNull();
+    interact(() => {
+      card?.click();
+    });
+    const open = live.container.querySelector<HTMLButtonElement>('.exec-open-event');
+    expect(open).not.toBeNull();
+    expect(open?.textContent).toContain('查看原始事件 #4');
+    interact(() => {
+      open?.click();
+    });
+    expect(opened).toEqual({ seq: 4, eventType: 'tool/call' });
+  });
+
   it('filters to turns with problems and offers the way back', () => {
     live = mount(<ExecutionPanel graph={buildExecutionGraph(events())} live={false} />);
     const only = [...live.container.querySelectorAll<HTMLButtonElement>('.exec-button')].find((button) =>
