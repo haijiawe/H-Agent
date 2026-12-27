@@ -612,4 +612,67 @@ mod tests {
         assert!(!bad.exists(), "a refused spec writes no file");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn write_docx_accepts_header_and_footer_and_refuses_them_on_xlsx() {
+        let docx = temp_xlsx().with_extension("docx");
+        let spec = docx.with_extension("json");
+        let docx_path = docx.to_string_lossy().into_owned();
+        let spec_path = spec.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"docx","blocks":[{"type":"paragraph","text":"Body"}],
+                "header":"Report header","footer":"Page footer"}"#,
+        )
+        .expect("write docx spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                docx_path.clone(),
+                "--spec".into(),
+                spec_path.clone(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &["read".into(), docx_path, "--json".into()],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid read report");
+        assert_eq!(report["header"], "Report header");
+        assert_eq!(report["footer"], "Page footer");
+
+        let bad = temp_xlsx();
+        let bad_path = bad.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"xlsx","sheets":[{"name":"S","rows":[["x"]]}],"header":"nope"}"#,
+        )
+        .expect("write bad spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &["write".into(), bad_path, "--spec".into(), spec_path],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let message = String::from_utf8_lossy(&err);
+        assert!(message.contains("office_spec"), "{message}");
+        assert!(message.contains("docx only"), "{message}");
+        assert!(!bad.exists(), "a refused spec writes no file");
+
+        let _ = fs::remove_file(&docx);
+        let _ = fs::remove_file(&spec);
+    }
 }

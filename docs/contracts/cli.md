@@ -2311,12 +2311,15 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 
 Supported today:
 
-- **DOCX**: write paragraphs, headings, tables and inline PNG/JPEG images
+- **DOCX**: write paragraphs, headings, tables, inline PNG/JPEG images and
+  optional running headers/footers
   (`{"type":"image","path":"assets/chart.png","widthCm":12,"alt":"..."}`; at
   most 20 MiB, `widthCm` optional, defaulting to the image's 96 dpi size and
-  capped to a 6.5 in text column); or copy an existing `.docx` as a template,
-  replacing `{{key}}` placeholders in its XML parts with `values` (the template
-  is only read). Read paragraphs and tables.
+  capped to a 6.5 in text column; `header`/`footer` are optional top-level
+  strings, one header/footer paragraph per line, DOCX only and not with
+  `template`); or copy an existing `.docx` as a template, replacing `{{key}}`
+  placeholders in its XML parts with `values` (the template is only read).
+  Read paragraphs, tables and header/footer text.
 - **XLSX**: write multiple sheets with strings, numbers, booleans, nulls and
   formula strings, plus optional column `widths` (in characters, left to
   right), a bold `header` first row, a frozen first row (`freezeHeader`) and
@@ -2337,7 +2340,7 @@ Supported today:
   for byte. Matching is per text element, so a phrase another editor split
   across runs is not stitched back together; `replace` may be empty.
 
-Not supported in this slice: generating headers/footers or comments, styles
+Not supported in this slice: generating comments, styles
 beyond the built-in DOCX heading 1–6 and table styles, PPTX themes, and
 conversion to PDF/ODT. A conversion request is a
 refusal, not an empty file; `doctor` says whether LibreOffice is available for
@@ -2347,7 +2350,8 @@ that separate path.
 extension. A successful read prints a summary; with `--json` it prints one
 object with `path`, `format` and `bytes` always present, plus the non-empty
 subset of `paragraphs` (strings), `tables` (an array of tables, each an array
-of rows, each an array of cell strings), `sheets` (`name`, `rows`) and `slides`
+of rows, each an array of cell strings), `header`/`footer` (DOCX header/footer
+text, paragraphs joined by newlines), `sheets` (`name`, `rows`) and `slides`
 (`index`, `text`, and `notes` when the slide has speaker notes).
 
 With `--sheet <name>`, `read` returns only that XLSX sheet. The name must exist;
@@ -2358,7 +2362,8 @@ returned as strings beginning with `=`.
 `write` requires `--spec`. The spec is one JSON object:
 
 ```json
-{"format":"docx","blocks":[
+{"format":"docx","header":"Quarterly report","footer":"Confidential",
+ "blocks":[
   {"type":"heading","text":"Quarterly report","level":1},
   {"type":"paragraph","text":"First line."},
   {"type":"table","rows":[["region","total"],["north","1250"]]},
@@ -2409,15 +2414,21 @@ formulas. Each code, after trimming surrounding whitespace, must be 1–64
 printable ASCII characters, and a workbook may declare at most 200 distinct
 formats; a bad code is `office_spec` and no file is created.
 
-The spec object accepts only `format`, `blocks`, `sheets`, `slides`, `template`
-and `values`; any other top-level field is `office_spec` and no file is
-created. In particular, `paragraphs` and `tables` are `read --json` output,
+The spec object accepts only `format`, `blocks`, `sheets`, `slides`, `header`,
+`footer`, `template` and `values`; any other top-level field is `office_spec`
+and no file is created. In particular, `paragraphs` and `tables` are
+`read --json` output,
 not `write` input. A DOCX spec with an empty `blocks` array is also
 `office_spec`, unless it uses `template`: the command refuses to write an empty
 document, so a typo cannot look like a successful write. A template fill takes
 `values` (at least one key) instead of `blocks`, and `template` with `blocks`,
 `template` on a non-DOCX format, or `values` without `template` is
-`office_spec`. Image and template paths are absolute or relative to the output
+`office_spec`. Optional `header`/`footer` are DOCX-only strings: each line
+becomes a paragraph in `word/header1.xml`/`word/footer1.xml` (blank lines stay
+empty paragraphs, whitespace-only text is ignored), with default header/footer
+references, relationships and Content Types; `read --json` returns them when
+present. Passing them on another format or with `template` is `office_spec`
+and creates no file. Image and template paths are absolute or relative to the output
 file's directory in the CLI; the `office_write` tool resolves them against
 the workspace and refuses paths outside it.
 

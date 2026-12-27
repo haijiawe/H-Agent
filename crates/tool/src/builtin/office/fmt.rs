@@ -7,11 +7,11 @@
 //! only, and the XML is generated directly so the tool has no Office engine,
 //! no Python, and no GUI dependency.
 //!
-//! Depth beyond plain text: DOCX blocks can embed PNG/JPEG images or fill a
-//! `{{key}}` template; XLSX sheets can carry column widths, a bold header row
-//! and a frozen header; PPTX slides can carry speaker notes (written and read
-//! back). Everything not named here is still refused or dropped loudly rather
-//! than approximated.
+//! Depth beyond plain text: DOCX blocks can embed PNG/JPEG images, add optional
+//! running headers/footers, or fill a `{{key}}` template; XLSX sheets can carry
+//! column widths, a bold header row and a frozen header; PPTX slides can carry
+//! speaker notes (written and read back). Everything not named here is still
+//! refused or dropped loudly rather than approximated.
 //!
 //! The public surface is deliberately JSON-shaped. The CLI owns argument
 //! parsing; this module owns the file format and the error codes.
@@ -105,6 +105,12 @@ pub struct OfficeSummary {
     pub sheets: Vec<SheetSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slides: Vec<SlideSummary>,
+    /// DOCX running header text, one entry per paragraph; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// DOCX running footer text, one entry per paragraph; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<String>,
     /// How many `{{key}}` placeholders a DOCX template fill replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<usize>,
@@ -138,6 +144,14 @@ pub struct WriteSpec {
     pub sheets: Vec<Sheet>,
     #[serde(default)]
     pub slides: Vec<Slide>,
+    /// DOCX only: optional running header text. Each line becomes a paragraph
+    /// in `word/header1.xml`; blank or whitespace-only text is ignored.
+    #[serde(default)]
+    pub header: Option<String>,
+    /// DOCX only: optional running footer text. Each line becomes a paragraph
+    /// in `word/footer1.xml`; blank or whitespace-only text is ignored.
+    #[serde(default)]
+    pub footer: Option<String>,
     /// DOCX only: an existing .docx whose `{{key}}` placeholders are replaced
     /// by `values`; the result is a copy, the template is never modified.
     #[serde(default)]
@@ -282,10 +296,10 @@ pub fn read(path: &Path) -> OfficeResult<OfficeSummary> {
 
 /// Write a DOCX, XLSX or PPTX from a JSON-shaped specification.
 ///
-/// DOCX: heading/paragraph/table/image blocks, or a `template` + `values` fill
-/// that copies an existing .docx replacing `{{key}}` placeholders. XLSX: sheets
-/// with optional column `widths`, `numberFormats`, bold `header` row and
-/// `freezeHeader`. PPTX:
+/// DOCX: heading/paragraph/table/image blocks with optional running `header`
+/// and `footer` text, or a `template` + `values` fill that copies an existing
+/// .docx replacing `{{key}}` placeholders. XLSX: sheets with optional column
+/// `widths`, `numberFormats`, bold `header` row and `freezeHeader`. PPTX:
 /// title-and-bullet text slides with optional speaker `notes` on a blank 16:9
 /// layout. A feature this writer cannot represent is refused, never dropped.
 pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
@@ -308,6 +322,20 @@ pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
         .as_deref()
         .map(str::trim)
         .filter(|template| !template.is_empty());
+    let has_header = spec
+        .header
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+    let has_footer = spec
+        .footer
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty());
+    if format != "docx" && (has_header || has_footer) {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            "`header` and `footer` are supported for docx only".to_string(),
+        ));
+    }
     if template.is_some() && format != "docx" {
         return Err(OfficeError::new(
             CODE_OFFICE_SPEC,
@@ -323,6 +351,12 @@ pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
     match format.as_str() {
         "docx" => {
             if let Some(template) = template {
+                if has_header || has_footer {
+                    return Err(OfficeError::new(
+                        CODE_OFFICE_SPEC,
+                        "a docx template fill does not add `header` or `footer`; put them in the template or drop `template`".to_string(),
+                    ));
+                }
                 if !spec.blocks.is_empty() {
                     return Err(OfficeError::new(
                         CODE_OFFICE_SPEC,
@@ -441,7 +475,47 @@ fn read_docx(archive: &mut ZipArchive<fs::File>, summary: &mut OfficeSummary) ->
             summary.paragraphs.push(text);
         }
     }
+    summary.header = read_docx_hf(archive, "word/header", &mut total)?;
+    summary.footer = read_docx_hf(archive, "word/footer", &mut total)?;
     Ok(())
+}
+
+/// Collect the paragraph text from the numeric DOCX header/footer parts.
+/// Multiple parts (first/even/odd or per-section) are joined in part order.
+fn read_docx_hf(
+    archive: &mut ZipArchive<fs::File>,
+    prefix: &str,
+    total: &mut u64,
+) -> OfficeResult<Option<String>> {
+    let mut names: Vec<String> = archive
+        .file_names()
+        .filter_map(|name| name.ok().map(|name| name.into_owned()))
+        .filter(|name| {
+            let Some(rest) = name
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".xml"))
+            else {
+                return false;
+            };
+            !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .collect();
+    names.sort_by_key(|name| {
+        name[prefix.len()..name.len() - ".xml".len()]
+            .parse::<usize>()
+            .unwrap_or(usize::MAX)
+    });
+    let mut paragraphs = Vec::new();
+    for name in names {
+        let xml = read_text_part_budget(archive, &name, total)?;
+        for paragraph in elements(&xml, "<w:p", "</w:p>") {
+            let text = collect_tag_text(paragraph, "w:t");
+            if !text.trim().is_empty() {
+                paragraphs.push(text);
+            }
+        }
+    }
+    Ok((!paragraphs.is_empty()).then(|| paragraphs.join("\n")))
 }
 
 fn extract_tables(body: &str) -> (String, Vec<Vec<Vec<String>>>) {
@@ -794,6 +868,33 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
         "styles.xml".to_string(),
         REL_DOCX_STYLES,
     )];
+    let header_text = spec
+        .header
+        .as_deref()
+        .filter(|text| !text.trim().is_empty());
+    let footer_text = spec
+        .footer
+        .as_deref()
+        .filter(|text| !text.trim().is_empty());
+    let mut section_refs = String::new();
+    let mut header_part: Option<String> = None;
+    let mut footer_part: Option<String> = None;
+    if let Some(text) = header_text {
+        let rel_id = format!("rId{}", rels.len() + 1);
+        rels.push((rel_id.clone(), "header1.xml".to_string(), REL_DOCX_HEADER));
+        section_refs.push_str(&format!(
+            r#"<w:headerReference w:type="default" r:id="{rel_id}"/>"#
+        ));
+        header_part = Some(docx_header_footer_part("hdr", text));
+    }
+    if let Some(text) = footer_text {
+        let rel_id = format!("rId{}", rels.len() + 1);
+        rels.push((rel_id.clone(), "footer1.xml".to_string(), REL_DOCX_FOOTER));
+        section_refs.push_str(&format!(
+            r#"<w:footerReference w:type="default" r:id="{rel_id}"/>"#
+        ));
+        footer_part = Some(docx_header_footer_part("ftr", text));
+    }
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut image_count = 0usize;
     let mut has_png = false;
@@ -864,14 +965,16 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             }
         }
     }
-    document.push_str(
-        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>"#,
-    );
+    document.push_str(&format!(
+        r#"<w:sectPr>{section_refs}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>"#
+    ));
 
+    let has_header = header_part.is_some();
+    let has_footer = footer_part.is_some();
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (
             "[Content_Types].xml".to_string(),
-            content_types_docx(has_png, has_jpeg).into_bytes(),
+            content_types_docx(has_png, has_jpeg, has_header, has_footer).into_bytes(),
         ),
         (
             "_rels/.rels".to_string(),
@@ -895,6 +998,12 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             app_props().as_bytes().to_vec(),
         ),
     ];
+    if let Some(xml) = header_part {
+        files.push(("word/header1.xml".to_string(), xml.into_bytes()));
+    }
+    if let Some(xml) = footer_part {
+        files.push(("word/footer1.xml".to_string(), xml.into_bytes()));
+    }
     files.extend(media);
     write_zip_bytes(path, files)?;
     let bytes = fs::metadata(path)
@@ -910,6 +1019,10 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
 
 const REL_DOCX_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const REL_DOCX_HEADER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+const REL_DOCX_FOOTER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 fn docx_document_rels(rels: &[(String, String, &'static str)]) -> String {
@@ -1157,6 +1270,29 @@ fn write_docx_template(
         replaced: Some(replaced),
         ..OfficeSummary::default()
     })
+}
+
+fn docx_header_footer_part(root: &str, text: &str) -> String {
+    let mut out = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{root} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#
+    );
+    let mut wrote = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            out.push_str("<w:p/>");
+        } else {
+            out.push_str(&format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                escape_xml(line)
+            ));
+        }
+        wrote = true;
+    }
+    if !wrote {
+        out.push_str("<w:p/>");
+    }
+    out.push_str(&format!("</w:{root}>"));
+    out
 }
 
 fn docx_paragraph(text: &str, style: &str) -> String {
@@ -2188,7 +2324,7 @@ fn replace_in_text_elements(
     (out, hits)
 }
 
-fn content_types_docx(has_png: bool, has_jpeg: bool) -> String {
+fn content_types_docx(has_png: bool, has_jpeg: bool, has_header: bool, has_footer: bool) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"#,
@@ -2199,7 +2335,14 @@ fn content_types_docx(has_png: bool, has_jpeg: bool) -> String {
     if has_jpeg {
         out.push_str(r#"<Default Extension="jpeg" ContentType="image/jpeg"/>"#);
     }
-    out.push_str(r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>"#);
+    out.push_str(r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#);
+    if has_header {
+        out.push_str(r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#);
+    }
+    if has_footer {
+        out.push_str(r#"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"#);
+    }
+    out.push_str(r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>"#);
     out
 }
 

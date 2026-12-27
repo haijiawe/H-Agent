@@ -34,6 +34,8 @@ fn an_empty_spec_is_refused_before_it_writes_an_empty_file() {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).expect_err("nothing to write");
@@ -66,6 +68,8 @@ fn docx_round_trips_paragraphs_and_tables() {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &spec).unwrap();
@@ -78,6 +82,122 @@ fn docx_round_trips_paragraphs_and_tables() {
     assert_eq!(summary.tables.len(), 1);
     assert_eq!(summary.tables[0][1], vec!["north", "1250"]);
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn docx_writes_header_and_footer_parts_and_reads_them_back() {
+    let path = temp_path("docx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "blocks": [{"type": "paragraph", "text": "Body"}],
+        "header": "Quarterly report & <draft>",
+        "footer": "Confidential\nNorthwind"
+    }))
+    .expect("header/footer spec");
+    write(&path, &spec).unwrap();
+    let names = zip_names(&path);
+    assert!(names.contains(&"word/header1.xml".to_string()), "{names:?}");
+    assert!(names.contains(&"word/footer1.xml".to_string()), "{names:?}");
+    let document = zip_text(&path, "word/document.xml");
+    let header_ref = document
+        .find(r#"<w:headerReference w:type="default" r:id="rId2"/>"#)
+        .expect("header reference");
+    let footer_ref = document
+        .find(r#"<w:footerReference w:type="default" r:id="rId3"/>"#)
+        .expect("footer reference");
+    let page_size = document
+        .find(r#"<w:pgSz w:w="12240" w:h="15840"/>"#)
+        .expect("page size");
+    assert!(
+        header_ref < footer_ref && footer_ref < page_size,
+        "{document}"
+    );
+    let header_xml = zip_text(&path, "word/header1.xml");
+    assert!(header_xml.contains(r#"<w:hdr "#), "{header_xml}");
+    assert!(
+        header_xml.contains("Quarterly report &amp; &lt;draft&gt;"),
+        "{header_xml}"
+    );
+    let footer_xml = zip_text(&path, "word/footer1.xml");
+    assert!(footer_xml.contains(r#"<w:ftr "#), "{footer_xml}");
+    assert_eq!(footer_xml.matches("<w:p>").count(), 2, "{footer_xml}");
+    assert!(
+        footer_xml.contains("Confidential") && footer_xml.contains("Northwind"),
+        "{footer_xml}"
+    );
+    let rels = zip_text(&path, "word/_rels/document.xml.rels");
+    assert!(
+        rels.contains(
+            r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml""#
+        ),
+        "{rels}"
+    );
+    assert!(
+        rels.contains(
+            r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml""#
+        ),
+        "{rels}"
+    );
+    let types = zip_text(&path, "[Content_Types].xml");
+    assert!(
+        types.contains(
+            r#"PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml""#
+        ),
+        "{types}"
+    );
+    assert!(
+        types.contains(
+            r#"PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml""#
+        ),
+        "{types}"
+    );
+    let summary = read(&path).unwrap();
+    assert_eq!(summary.paragraphs, vec!["Body"]);
+    assert_eq!(
+        summary.header.as_deref(),
+        Some("Quarterly report & <draft>")
+    );
+    assert_eq!(summary.footer.as_deref(), Some("Confidential\nNorthwind"));
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn docx_header_footer_refused_on_other_formats_and_templates_without_writing() {
+    let xlsx = temp_path("xlsx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "xlsx",
+        "sheets": [{"name": "S", "rows": [["x"]]}],
+        "header": "not for sheets"
+    }))
+    .expect("xlsx spec");
+    let error = write(&xlsx, &spec).expect_err("header on xlsx");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("docx only"), "{error}");
+    assert!(!xlsx.exists());
+
+    let pptx = temp_path("pptx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "pptx",
+        "slides": [{"title": "S"}],
+        "footer": "not for slides"
+    }))
+    .expect("pptx spec");
+    let error = write(&pptx, &spec).expect_err("footer on pptx");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(!pptx.exists());
+
+    let docx = temp_path("docx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "template": "tpl.docx",
+        "values": {"name": "Ada"},
+        "header": "Company"
+    }))
+    .expect("template spec");
+    let error = write(&docx, &spec).expect_err("header with template");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("template"), "{error}");
+    assert!(!docx.exists());
 }
 
 #[test]
@@ -111,6 +231,8 @@ fn xlsx_round_trips_values_and_formulas() {
         ],
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &spec).unwrap();
@@ -180,6 +302,8 @@ fn the_total_xml_budget_is_shared_across_parts() {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &spec).expect("write docx");
@@ -218,6 +342,8 @@ fn an_xlsx_with_too_many_sheets_is_refused() {
             sheets,
             slides: Vec::new(),
             template: None,
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
         },
     )
@@ -255,6 +381,8 @@ fn a_spec_format_must_match_the_path_extension() {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).expect_err("mismatched format must be refused");
@@ -337,6 +465,8 @@ fn pptx_round_trips_title_and_bullets() {
             },
         ],
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     let summary = write(&path, &spec).unwrap();
@@ -361,6 +491,8 @@ fn pptx_write_requires_a_slide() {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).unwrap_err();
@@ -409,6 +541,8 @@ fn spec(blocks: Vec<Block>) -> WriteSpec {
         sheets: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     }
 }
@@ -480,7 +614,7 @@ fn docx_template_fills_values_and_keeps_other_parts() {
     let mut files: Vec<(String, Vec<u8>)> = vec![
             (
                 "[Content_Types].xml".into(),
-                content_types_docx(true, false).into_bytes(),
+                content_types_docx(true, false, false, false).into_bytes(),
             ),
             ("_rels/.rels".into(), root_rels_docx().as_bytes().to_vec()),
             (
@@ -512,6 +646,8 @@ fn docx_template_fills_values_and_keeps_other_parts() {
             sheets: Vec::new(),
             slides: Vec::new(),
             template: Some(template.display().to_string()),
+            header: None,
+            footer: None,
             values,
         },
     )
@@ -541,6 +677,8 @@ fn docx_template_fills_values_and_keeps_other_parts() {
             sheets: Vec::new(),
             slides: Vec::new(),
             template: Some(template.display().to_string()),
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
         },
     )
@@ -569,6 +707,8 @@ fn xlsx_header_widths_and_freeze_header_reach_the_sheet_xml() {
         }],
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -622,6 +762,8 @@ fn xlsx_number_formats_reach_styles_and_numeric_cells_only() {
         blocks: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
         sheets: vec![
             Sheet {
@@ -752,6 +894,8 @@ fn xlsx_number_format_outside_printable_ascii_is_refused_before_writing() {
             blocks: Vec::new(),
             slides: Vec::new(),
             template: None,
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
             sheets: vec![Sheet {
                 name: "S1".into(),
@@ -777,6 +921,8 @@ fn xlsx_number_format_outside_printable_ascii_is_refused_before_writing() {
         blocks: Vec::new(),
         slides: Vec::new(),
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
         sheets: vec![Sheet {
             name: "S1".into(),
@@ -818,6 +964,8 @@ fn pptx_writes_and_reads_speaker_notes() {
             },
         ],
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -907,6 +1055,8 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
                 table: None,
             }],
             template: None,
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
         },
     )
@@ -934,6 +1084,8 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
             }],
             slides: Vec::new(),
             template: None,
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
         },
     )
@@ -1019,6 +1171,8 @@ fn pptx_embeds_images_and_tables_in_the_slide_body() {
             },
         ],
         template: None,
+        header: None,
+        footer: None,
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -1172,6 +1326,8 @@ fn pptx_refuses_body_conflicts_and_bad_tables_without_writing() {
             sheets: Vec::new(),
             slides: vec![bad_slide],
             template: None,
+            header: None,
+            footer: None,
             values: BTreeMap::new(),
         };
         let error = write(&path, &write_spec).unwrap_err();

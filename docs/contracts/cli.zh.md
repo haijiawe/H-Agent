@@ -1936,11 +1936,12 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 
 今天支持：
 
-- **DOCX**：写段落、标题、表格和内嵌 PNG/JPEG 图片
+- **DOCX**：写段落、标题、表格、内嵌 PNG/JPEG 图片和可选页眉页脚
   （`{"type":"image","path":"assets/chart.png","widthCm":12,"alt":"..."}`；不超过
-  20 MiB，`widthCm` 可省，默认按图片 96 dpi 尺寸、封顶 6.5 in 正文列宽）；或把一个
-  已有 `.docx` 当模板复制，把它的 XML 部件里的 `{{key}}` 占位符替换成 `values`
-  （模板只读）。读段落和表格。
+  20 MiB，`widthCm` 可省，默认按图片 96 dpi 尺寸、封顶 6.5 in 正文列宽；`header`/`footer`
+  为可选顶层字符串，每行写成一个页眉/页脚段落，仅 DOCX 可用且不能与 `template` 同用）；
+  或把一个已有 `.docx` 当模板复制，把它的 XML 部件里的 `{{key}}` 占位符替换成 `values`
+  （模板只读）。读段落、表格和页眉页脚文本。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null 和公式字符串，另可带列宽
   `widths`（字符数，从左到右）、表头首行加粗 `header`、冻结首行 `freezeHeader` 和按列的数字格式
   `numberFormats`；读 inlineStr、sharedStrings、数字、布尔和公式。
@@ -1955,15 +1956,15 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
   无关备注）逐字节原样保留。匹配按单个文本元素进行，所以被第三方编辑器拆到多个 run 的
   短语不会被重新拼起来；`replace` 可以为空。
 
-这一片不支持的：生成页眉页脚或批注、内置 DOCX
+这一片不支持的：生成批注、内置 DOCX
 标题 1–6 与表格样式之外的样式、PPTX 主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
 `doctor` 会报告那条独立路径所需的 LibreOffice 是否可用。
 
 `read` 接受 `.docx`、`.xlsx` 和 `.pptx`，格式从扩展名推断。成功时打印摘要；加
 `--json` 时打印一个对象，始终有 `path`、`format`、`bytes`，并按非空与否附带
 `paragraphs`（字符串数组）、`tables`（表格数组，每个表格是行数组，每行是单元格字符串
-数组）、`sheets`（`name`、`rows`）和 `slides`（`index`、`text`，有演讲者备注时还有
-`notes`）。
+数组）、`header`/`footer`（DOCX 的页眉/页脚文本，多段以换行连接）、`sheets`（`name`、`rows`）
+和 `slides`（`index`、`text`，有演讲者备注时还有 `notes`）。
 
 带 `--sheet <name>` 时，`read` 只返回这个 XLSX sheet。名字必须存在；不存在是用法错误
 （退出 `2`），对非 XLSX 文件使用 `--sheet` 会被拒绝。这个旗标只筛选 sheet，不求值公式；
@@ -1972,7 +1973,8 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 `write` 必须给 `--spec`。spec 是一个 JSON 对象：
 
 ```json
-{"format":"docx","blocks":[
+{"format":"docx","header":"Quarterly report","footer":"Confidential",
+ "blocks":[
   {"type":"heading","text":"Quarterly report","level":1},
   {"type":"paragraph","text":"First line."},
   {"type":"table","rows":[["region","total"],["north","1250"]]},
@@ -2017,14 +2019,17 @@ XLSX 的 `numberFormats` 可省，是与列对齐的数字格式代码数组（O
 仍是原始数值与公式，不按格式字符串化。每个格式码去掉首尾空白后必须是 1–64 个可打印 ASCII
 字符，一个工作簿最多 200 种不同格式；不合规返回 `office_spec` 且不创建文件。
 
-spec 顶层只接受 `format`、`blocks`、`sheets`、`slides`、`template` 和 `values`；任何
+spec 顶层只接受 `format`、`blocks`、`sheets`、`slides`、`header`、`footer`、`template` 和 `values`；任何
 其他字段都是 `office_spec`，不创建文件。特别是 `paragraphs` 与 `tables` 是
 `read --json` 的输出，不是 `write` 的输入。DOCX 的 spec 如果 `blocks` 为空，同样返回
 `office_spec`，除非它用了 `template`：命令拒绝写一个空文档，避免一个拼写错误看起来像
 一次成功的写入。模板填充用 `values`（至少一个键）代替 `blocks`；`template` 与 `blocks`
 同时出现、`template` 用在非 DOCX 格式上，或 `values` 没有 `template`，都是
-`office_spec`。在 CLI 里图片与模板路径是绝对路径或相对于输出文件所在目录；
-`office_write` 工具按工作区解析它们，并拒绝工作区外的路径。
+`office_spec`。`header`/`footer` 可省，仅在 DOCX 上有效：按换行拆成 `word/header1.xml`
+与 `word/footer1.xml` 的段落（空行保留为空段落，纯空白忽略），写入默认页眉页脚引用、
+关系与 Content Types；读回时 `read --json` 在存在时返回 `header`/`footer`。非 DOCX 传入
+或与 `template` 同用都是 `office_spec`，不创建文件。在 CLI 里图片与模板路径是绝对路径或
+相对于输出文件所在目录；`office_write` 工具按工作区解析它们，并拒绝工作区外的路径。
 
 写 PPTX 至少需要一页；`slides` 可以省略 `title`，`notes` 可省。一页的正文最多是
 `bullets`、`image`、`table` 三者之一：同时给多个，或表格没有行、有空行、某行长度与首行

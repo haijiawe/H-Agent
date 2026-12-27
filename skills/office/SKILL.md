@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -17,8 +17,9 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 
 先记住能力边界：
 
-- **DOCX**：写段落、标题、表格、PNG/JPEG 内嵌图片；或把一个已有 `.docx` 当模板，用 `values`
-  替换 `{{key}}` 占位符（模板只读）；读段落、表格。
+- **DOCX**：写段落、标题、表格、PNG/JPEG 内嵌图片和可选页眉页脚（`header`/`footer`）；
+  或把一个已有 `.docx` 当模板，用 `values` 替换 `{{key}}` 占位符（模板只读）；读段落、
+  表格和页眉页脚文本。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
@@ -48,6 +49,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 
 - `paragraphs`：段落文本数组（DOCX）。
 - `tables`：表格数组；每个表格是行数组，每行是单元格字符串数组（DOCX）。
+- `header`/`footer`：页眉/页脚文本（DOCX，只在存在时出现）；多段按换行连接。
 - `sheets`：`[{"name":"Summary","rows":[["region","total"]]}]`（XLSX）。公式读回为
   以 `=` 开头的字符串，不重算。加 `--sheet <name>` 只返回这个工作表；名字不存在退出
   `2`，对非 XLSX 文件使用会被拒绝。它只筛选工作表，不做公式求值。
@@ -91,6 +93,10 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `alt` 可省。CLI 里相对 `path` 相对 `.docx` 所在目录解析，工具里按工作区解析。
   非 PNG/JPEG 返回 `office_unsupported`，超过 20 MiB 返回 `office_spec`。
 
+`header` 与 `footer` 是可选顶层字段（仅 DOCX，字符串）：每一行写成一个页眉/页脚段落，
+空行保留为空段落，纯空白忽略；不写 `header1.xml`/`footer1.xml` 以外的多套页眉页脚。
+非 DOCX 格式或与 `template` 填充同时使用都会返回 `office_spec`，不创建文件。
+
 ### 模板填充（DOCX）
 
 ```json
@@ -105,7 +111,7 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 - 写回报告带 `replaced`（替换次数）。零替换说明键名不匹配：读回检查实际文本，别直接报成功。
 
 写出的表格使用内置 `Table Grid` 样式，标题使用内置 `Heading1`–`Heading6` 样式。
-不支持的字体、颜色、页眉页脚、批注不会出现在 spec 里；不要声称它们被写入了。
+不支持的字体、颜色、批注不会出现在 spec 里；不要声称它们被写入了。
 
 ## 4. 写 XLSX
 
@@ -206,8 +212,8 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
     h-agent office read out.xlsx --json
     h-agent office read out.pptx --json
 
-检查你被要求的东西真的在：DOCX 的 `paragraphs`/`tables` 计数与关键单元格（模板填充看
-`replaced` 及读回文本）；XLSX 的 `sheets[].name`、行数和公式字符串；PPTX 的 `slides` 数、
+检查你被要求的东西真的在：DOCX 的 `paragraphs`/`tables` 计数与关键单元格、`header`/`footer`
+（模板填充看 `replaced` 及读回文本）；XLSX 的 `sheets[].name`、行数和公式字符串；PPTX 的 `slides` 数、
 标题文本与 `notes`；原地编辑后看 `replacements` 与读回的文本。
 
 - 计数为零：这个文件不是交付物，要说出来，而不是报成已完成。
@@ -221,6 +227,6 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 除非命令真的跑过，否则绝不说某份文档被创建、被编辑、被转换或被验证过。
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
-  （按列、作用于表头以下的数值与公式）。其余不支持的能力——页眉页脚生成、批注、合并/拆分、
+  （按列、作用于表头以下的数值与公式）。其余不支持的能力——批注、合并/拆分、
   跨 run 文本替换、PDF/ODT 转换——遇到时先说明
   不支持，再给可验收的替代方案（例如用 `h-agent office edit` 改单 run 文本）。
