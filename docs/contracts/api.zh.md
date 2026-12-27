@@ -253,6 +253,7 @@ the Rust signatures live in the crates' README.md files.
 | 122 | `GET` | `/api/memory/history` | 只读记忆审查：current 加 corrected、forgotten 与 expired 历史 | `200` |
 | 123 | `POST` | `/api/memory/purge` | 物理抹掉一个作用域里的 forgotten/expired 条目；`dryRun` 只预览 | `200` |
 | 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
+| 125 | `GET` | `/api/sessions/{id}/recovery` | 上一轮停在哪：未收尾的停点与哪些动作不能安全重做 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3083,6 +3084,25 @@ JSONL 中删除；被更正的历史与其他作用域保留。剩余行保持�
 `newest-first`。该路由只解释这一个作用域的列表（系统提示词会合并 project 与 global），
 不调用 embedding 端点，不写任何文件，只接受 `GET`。未知 scope 或 project 没给 workspace
 返回 `422`。
+
+### 4.105 `GET /api/sessions/{id}/recovery`
+
+单个会话的只读「上一轮停在哪」视图。折叠由 `h_agent_agent::recovery::recovery_preview`
+对日志里最新一轮完成，所以从未跑过回合的机器也能回答；路由不写、不建文件、不加锁。
+只有最新一轮还没有 `turn/end` 行时才有 `openTurn` 成员；日志不存在或没有本版本能读的记录
+返回 `404 not_found`（与 `GET /api/sessions/{id}`、`GET /api/sessions/{id}/goal` 一致），
+日志存在但读不了（字节不可读或记录版本更新）返回 `500 log_read_failed`。
+
+```json
+{"session":"s_01jya7c9q3r5t7v9w1x3y5z7ab","turnEnded":true,"canContinue":true,"points":[{"id":"tool:call_1","turn":2,"seq":12,"stage":"tool_dispatched","state":"unknown","summary":"tool write_file (call_1) was emitted with no recorded result; verify before re-running","canContinue":true,"canRedo":false}]}
+```
+
+`stage` 取 `planning`、`tool_dispatched`、`receipt`、`acceptance` 或 `turn`；
+`state` 取 `completed`、`in_flight`、`unknown` 或 `allowed`。两个权限是分开的事实：
+回复与单点上的 `canContinue` 表示运行可以往前推；单点上的 `canRedo` 表示重做该副作用
+是安全的。已确认（`completed`）或结果未知（`unknown`）的工具调用永不可重做，即使运行
+还能越过它继续。浏览器把未完成的停点显示在中断回合提示条里，并在其中任一点
+`canRedo: false` 时于「重试上一轮」前给出核对提示。
 
 ## 5. 错误信封
 

@@ -209,6 +209,33 @@ describe('AgentClient', () => {
     expect(init?.body).toBeUndefined();
   });
 
+  it('reads the recovery preview for the failed turn', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        session: 's 1',
+        turnEnded: true,
+        canContinue: true,
+        points: [
+          {
+            id: 'tool:call_1',
+            turn: 2,
+            seq: 12,
+            stage: 'tool_dispatched',
+            state: 'unknown',
+            summary: 'tool write_file (call_1) was emitted with no recorded result',
+            canContinue: true,
+            canRedo: false,
+          },
+        ],
+      }),
+    );
+    const client = new AgentClient({ token: 'tok', fetchImpl });
+    const preview = await client.recovery('s 1');
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain('/api/sessions/s%201/recovery');
+    expect(preview?.points[0]?.id).toBe('tool:call_1');
+    expect(preview?.points[0]?.canRedo).toBe(false);
+  });
+
   it('posts a decision with and without a note', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ approvalId: 'a1', decision: 'allow', seq: 9 }));
     const client = new AgentClient({ token: 'tok', fetchImpl });

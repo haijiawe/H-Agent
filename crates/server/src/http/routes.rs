@@ -492,6 +492,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "从上游真正回报的用量里折出 token 总量与最后一次上下文；不算钱",
     },
     Route {
+        method: "GET",
+        path: "/api/sessions/{id}/recovery",
+        purpose: "上一轮停在哪：未收尾的步骤与已派发未见结果的工具调用，标出哪些不能安全重做（只读）",
+    },
+    Route {
         method: "POST",
         path: "/api/sessions/{id}/pr/publish",
         purpose: "启动 PR 写入进程；token 走 stdin，不落盘、不回显",

@@ -83,6 +83,7 @@ import {
   type MarketSearchRequest,
 } from '../control/market';
 import { parseUsage, type SessionUsage } from '../control/usage';
+import { parseRecovery, type RecoveryPreview } from '../control/recovery';
 import { parseCatalog, type ProviderCatalog } from '../providers/models';
 import {
   parsePickStart,
@@ -758,6 +759,11 @@ export interface AgentApi {
   /** Delete the saved token. */
   removeGithubCredential(): Promise<GithubCredentialStatus>;
   usage(id: string): Promise<SessionUsage>;
+  /**
+   * Where the last turn stopped, for the interrupted-turn banner. Optional so
+   * a host API without the route still renders the banner without the detail.
+   */
+  recovery?(id: string): Promise<RecoveryPreview | null>;
   /** The skills scanner's roster plus disabled copies. */
   skills(): Promise<SkillsReport>;
   /** Read one skill body on demand for the editor. */
@@ -1859,6 +1865,15 @@ export class AgentClient implements AgentApi {
       }
       return usage;
     });
+  }
+
+  recovery(id: string): Promise<RecoveryPreview | null> {
+    // Parsed, not asserted: the route is newer than the frozen protocol module,
+    // and a body this build cannot read must leave the banner as it was rather
+    // than look like a broken session.
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/recovery`,
+    ).then(parseRecovery);
   }
 
   spawnSubagent(

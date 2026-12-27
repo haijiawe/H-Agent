@@ -100,6 +100,11 @@ mod present_route;
 pub mod providers_route;
 #[path = "http/ratelimit.rs"]
 pub mod ratelimit;
+/// Where one session's last turn stopped, folded from its log for
+/// `GET /api/sessions/{id}/recovery`. Private for the same reason as
+/// `goal_route`: a wire shape for one route, not part of this crate's boundary.
+#[path = "session/recovery_route.rs"]
+mod recovery_route;
 /// The failure vocabulary shared by the control and maintenance routes.
 #[path = "route_problem.rs"]
 mod route_problem;

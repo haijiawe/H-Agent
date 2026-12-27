@@ -19,6 +19,22 @@ fn goal_failure(problem: crate::goal_route::Problem) -> ApiFailure {
     }
 }
 
+/// The recovery route keeps the same two answers as the goal route: a missing
+/// or unreadable-format log is 404, a log that exists but could not be read is
+/// 500. Both routes must agree about whether a session exists.
+fn recovery_failure(problem: crate::recovery_route::Problem) -> ApiFailure {
+    match problem {
+        crate::recovery_route::Problem::NotFound => {
+            ApiFailure::new(404, code::NOT_FOUND, "no such session")
+        }
+        crate::recovery_route::Problem::Read => ApiFailure::new(
+            500,
+            code::LOG_READ_FAILED,
+            "the session log could not be read",
+        ),
+    }
+}
+
 /// The schedule routes distinguish the same three outcomes as the goal routes:
 /// missing (404), a request the registry refuses (422/409), and a registry
 /// that could not be read or written (500). A corrupted file must not look
@@ -1301,7 +1317,9 @@ impl Server {
     fn session_methods(action: &str) -> Option<&'static str> {
         match action {
             "events" | "log" | "inbox" | "todos" | "usage" | "activity" | "delivery"
-            | "checkpoints" | "files" | "diff" | "search" | "stream" | "guard" => Some("GET"),
+            | "recovery" | "checkpoints" | "files" | "diff" | "search" | "stream" | "guard" => {
+                Some("GET")
+            }
             "delete" | "fork" | "messages" | "retry" | "cancel" | "steer" | "workbench"
             | "approve" | "permission" | "rename" | "archive" | "command" | "compact"
             | "feedback" | "revert" | "title" => Some("POST"),
@@ -1328,6 +1346,7 @@ impl Server {
             "inbox" => self.handle_inbox(segments[1]),
             "todos" => self.handle_todos(segments[1]),
             "usage" => self.handle_usage(segments[1]),
+            "recovery" => self.handle_recovery(segments[1]),
             "activity" => self.handle_activity(request, segments[1]),
             "subagents" => self.handle_subagents(segments[1]),
             "delivery" => self.handle_delivery(segments[1]),

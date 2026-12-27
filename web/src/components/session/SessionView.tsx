@@ -9,6 +9,7 @@ import type { AgentApi, OutgoingAttachment } from '../../api/core/client';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { Goal } from '../../api/delivery/goal';
 import { currentRound } from '../../api/delivery/goal';
+import type { RecoveryPreview } from '../../api/control/recovery';
 import type { ApprovalDecision } from '../../api/core/types';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
 import { SessionStore } from '../../state/session/sessionStore';
@@ -477,6 +478,32 @@ export function SessionView({
     dismissTurn(sessionId, attentionTarget.turn);
     setDismissed(attentionTarget.turn);
   }, [attentionTarget, sessionId]);
+  // What the server says the last turn left unfinished, shown inside the
+  // interrupted-turn banner. Read only while that banner is on screen; a host
+  // API without `recovery` (or a failed read) leaves the banner exactly as it
+  // was before the preview existed.
+  const [recovery, setRecovery] = useState<RecoveryPreview | null>(null);
+  const attentionTurn = attentionTarget?.turn ?? null;
+  const recoveryWanted = attentionTurn !== null && state.status === 'idle';
+  useEffect(() => {
+    const load = api.recovery;
+    if (!recoveryWanted || attentionTurn === null || load === undefined) {
+      setRecovery(null);
+      return;
+    }
+    let live = true;
+    load.call(api, sessionId).then(
+      (value) => {
+        if (live) setRecovery(value);
+      },
+      () => {
+        if (live) setRecovery(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, recoveryWanted, attentionTurn]);
   const runCommand = useCallback(
     (command: Parameters<typeof store.runCommand>[0]) => store.runCommand(command),
     [store],
@@ -773,6 +800,7 @@ export function SessionView({
         <RetryTurnBanner
           target={attentionTarget}
           busy={attention}
+          recovery={recovery}
           onContinue={() => void continueTurn()}
           onRetry={() => void retryLastTurn()}
           onAbandon={abandonTurn}

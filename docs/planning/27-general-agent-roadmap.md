@@ -301,6 +301,12 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
      `409`，避免重复副作用。会话页在最后一轮为 `error` / `cancelled` /
      `interrupted` 且空闲时显示“继续这一轮”“重试上一轮”“放弃这一轮”，点击一次只发一个
      带新幂等键的请求；继续发一条明确的新用户消息，重试沿用原提示词，放弃只收起本机提示。
+   - **已落地恢复预览只读视图**：`GET /api/sessions/{id}/recovery` 把
+     `h_agent_agent::recovery::recovery_preview` 对最后一轮的投影带给浏览器（`openTurn`、
+     `turnEnded`、`canContinue`，逐点 `stage` / `state` / `summary` / `canContinue` /
+     `canRedo`），不建文件、不加锁、不写日志，404 语义与 goal 路由一致。会话页在“第 N 轮
+     没有完成”提示条里列出未收尾停点，`canRedo: false` 的点标红并提示“重试上一轮”前先核对
+     实际结果；宿主的 API 没有该路由时提示条保持原样。
    - **已落地工具边界第一层**：崩溃留下的 `tool/call` 没有 `tool/result` 时，
      下一次模型请求会在线上补一条 `interrupted ... side effect may or may not
      have happened` 的工具结果，并把没有对应调用的孤立结果从请求里去掉；日志

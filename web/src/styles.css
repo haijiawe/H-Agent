@@ -256,6 +256,66 @@ textarea.input {
   line-height: 1.55;
 }
 
+/* 服务器恢复预览列出的未收尾停点：点开就能看到上次停在哪、
+   哪些动作不能安全重做，而不是只给一个笼统的重试按钮。 */
+.retry-turn-recovery {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.retry-turn-recovery-title {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+.retry-turn-recovery-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.retry-turn-point {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.retry-turn-point-state {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.retry-turn-point-risk .retry-turn-point-state {
+  border-color: color-mix(in srgb, var(--warn) 48%, transparent);
+  color: var(--warn);
+}
+
+.retry-turn-point-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.retry-turn-recovery-warn {
+  margin: 5px 0 0;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .retry-turn-actions {
   margin: 0 0 0 auto;
   gap: 6px;

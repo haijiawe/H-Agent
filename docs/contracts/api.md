@@ -274,6 +274,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 122 | `GET` | `/api/memory/history` | Read-only memory review: current plus corrected, forgotten and expired records | `200` |
 | 123 | `POST` | `/api/memory/purge` | Physically erase forgotten/expired entries from one scope; `dryRun` previews | `200` |
 | 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
+| 125 | `GET` | `/api/sessions/{id}/recovery` | Where the last turn stopped: unfinished points and which actions cannot be safely redone | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3727,6 +3728,30 @@ are the lower-cased query terms found in the text (sorted). `reasons` carries
 merges project and global entries), never calls an embedding endpoint, writes
 nothing and accepts only `GET`. `422` for an unknown scope or a project scope
 without a workspace.
+
+### 4.105 `GET /api/sessions/{id}/recovery`
+
+Read-only "where did the last turn stop?" view for one session. The fold is
+`h_agent_agent::recovery::recovery_preview` over the newest turn in the log, so
+the route answers on a box that has never run a turn and never writes, creates
+or locks anything. `openTurn` is a member only while that turn has no
+`turn/end` row; a missing log, or a log with no record this build can read, is
+`404 not_found` — the same answer `GET /api/sessions/{id}` and
+`GET /api/sessions/{id}/goal` give — and a log that exists but could not be
+read (unreadable bytes or a newer record version) is `500 log_read_failed`.
+
+```json
+{"session":"s_01jya7c9q3r5t7v9w1x3y5z7ab","turnEnded":true,"canContinue":true,"points":[{"id":"tool:call_1","turn":2,"seq":12,"stage":"tool_dispatched","state":"unknown","summary":"tool write_file (call_1) was emitted with no recorded result; verify before re-running","canContinue":true,"canRedo":false}]}
+```
+
+`stage` is `planning`, `tool_dispatched`, `receipt`, `acceptance` or `turn`.
+`state` is `completed`, `in_flight`, `unknown` or `allowed`. The two
+permissions are separate facts: `canContinue` on the reply (and on a point)
+means the run may move forward; `canRedo` on a point means repeating its side
+effect is safe. A confirmed (`completed`) or outcome-unknown (`unknown`) tool
+call is never redoable, even when the run may continue past it. The browser
+shows the non-completed points inside the interrupted-turn banner and warns
+before "retry last turn" when any of them carries `canRedo: false`.
 
 ## 5. Error envelope
 

@@ -690,6 +690,82 @@ describe('SessionView turn controls', () => {
     again.unmount();
   });
 
+  it('failed turn: shows what the recovery preview says was left unfinished', async () => {
+    const events = [
+      {
+        v: 1,
+        seq: 1,
+        id: 'e1',
+        ts: 1_700_000_000_000,
+        session: 'sess-1',
+        type: 'turn/start',
+        turn: 1,
+        payload: { number: 1 },
+      },
+      {
+        v: 1,
+        seq: 2,
+        id: 'e2',
+        ts: 1_700_000_000_001,
+        session: 'sess-1',
+        type: 'turn/end',
+        turn: 1,
+        payload: { reason: 'interrupted', steps: 1 },
+      },
+    ] as EventsPage['events'];
+    const recovery = vi.fn(async () => ({
+      session: 'sess-1',
+      turnEnded: true,
+      canContinue: true,
+      points: [
+        {
+          id: 'tool:call_1',
+          turn: 1,
+          seq: 3,
+          stage: 'tool_dispatched' as const,
+          state: 'unknown' as const,
+          summary: 'tool write_file (call_1) was emitted with no recorded result; verify before re-running',
+          canContinue: true,
+          canRedo: false,
+        },
+        {
+          id: 'tool:call_0',
+          turn: 1,
+          seq: 2,
+          stage: 'tool_dispatched' as const,
+          state: 'completed' as const,
+          summary: 'tool read_file (call_0): result confirmed; do not repeat this write',
+          canContinue: true,
+          canRedo: false,
+        },
+      ],
+    }));
+    const api = fakeApi({
+      events: vi.fn(async () => ({
+        sessionId: 'sess-1',
+        from: 0,
+        to: events.length,
+        lastSeq: events.length,
+        events,
+        nextAfter: events.length,
+      })),
+      retryLastTurn: vi.fn(async () => ({ seq: 4, accepted: true, deduplicated: false })),
+      recovery,
+    });
+    const view = mountView(api);
+    await waitFor(() => view.container.querySelector('.retry-turn-recovery') !== null);
+    const box = view.container.querySelector('.retry-turn-recovery');
+    expect(recovery).toHaveBeenCalledWith('sess-1');
+    expect(box?.textContent).toContain('上次停在这里，重做前先核对：');
+    expect(box?.textContent).toContain('结果未知');
+    expect(box?.textContent).toContain('tool write_file (call_1)');
+    expect(box?.textContent).toContain('不能安全重做');
+    // A completed point is history, not a stopping place: it stays out of the list.
+    expect(box?.textContent).not.toContain('tool read_file (call_0)');
+    expect(box?.querySelectorAll('.retry-turn-point-risk').length).toBe(1);
+    view.unmount();
+  });
+
   it('completed turn: does not offer a retry action', async () => {
     const events = [
       {

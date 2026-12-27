@@ -18,6 +18,21 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
+    /// Where one session's last turn stopped, read from its own log.
+    ///
+    /// Read-only in the strict sense like the goal route: `recovery_route::read`
+    /// opens the file for reading and never creates one. The answer says what a
+    /// crash may have left behind: an open step, a dispatched tool call without
+    /// a result, and which of those must not be re-run without checking first.
+    pub(in crate::server) fn handle_recovery(&self, id: &str) -> ApiResult<Response> {
+        if !valid_session_id(id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let reply =
+            crate::recovery_route::read(&self.session_path(id)).map_err(recovery_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     /// Record a new goal at the end of a session log.
     ///
     /// The read of "is there already an active goal?" and the append run under
