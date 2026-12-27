@@ -418,6 +418,93 @@ fn research_searches_fetches_cites_and_marks_failures() {
 }
 
 #[test]
+fn research_reads_pdf_sources_and_marks_unreadable_ones() {
+    const PAPER: &str = "%PDF-1.4\n\
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n\
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n\
+5 0 obj << >> stream\n\
+BT /F1 12 Tf 72 720 Td (Hello PDF) Tj ET\n\
+endstream endobj\n\
+trailer << /Root 1 0 R >>\n\
+%%EOF\n";
+    const SCAN: &str = "%PDF-1.4\n\
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n\
+trailer << /Root 1 0 R >>\n\
+%%EOF\n";
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = format!(
+                    r#"{{"results":[{{"title":"Paper Title","url":"{origin}/paper.pdf"}},{{"title":"Scan","url":"{origin}/scan.pdf"}}]}}"#
+                );
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                match path.as_str() {
+                    "/paper.pdf" => response(
+                        "200 OK",
+                        &[("Content-Type", "application/pdf"), ("Connection", "close")],
+                        PAPER,
+                    ),
+                    _ => response(
+                        "200 OK",
+                        &[
+                            ("Content-Type", "application/octet-stream"),
+                            ("Connection", "close"),
+                        ],
+                        SCAN,
+                    ),
+                }
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "papers" })));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(out.contains("### [1] Paper Title"), "{out}");
+    assert!(out.contains(&format!("- URL: {base}/paper.pdf\n")), "{out}");
+    assert!(out.contains("- Format: PDF (1 page)"), "{out}");
+    assert!(out.contains("Hello PDF"), "{out}");
+    // A scan has no text layer: failed with the reason, no excerpt, no number.
+    assert!(
+        out.contains(&format!(
+            "## Failed sources\n- {base}/scan.pdf — PDF has no extractable text"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("(found via \"papers\")"),
+        "the failure keeps its query: {out}"
+    );
+    assert!(!out.contains("### [2]"), "{out}");
+    assert_eq!(result.meta.get("count"), Some(&json!(1)));
+    assert_eq!(result.meta.get("failed"), Some(&json!(1)));
+}
+
+#[test]
 fn research_fails_only_when_every_search_fails() {
     let base = serve(1, |_, _| {
         response(

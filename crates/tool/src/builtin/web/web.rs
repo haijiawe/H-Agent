@@ -80,6 +80,24 @@ pub(crate) struct Fetched {
     pub(crate) url: String,
     pub(crate) body: String,
     pub(crate) truncated: bool,
+    /// The declared `Content-Type`, as the server sent it.
+    pub(crate) content_type: Option<String>,
+    /// The response bytes before any HTML-to-text reduction: callers that
+    /// need the original document (PDF extraction in `research`) read these.
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// Is this response a PDF?
+///
+/// The declared content type decides; the `%PDF-` magic is the fallback for
+/// servers that label a PDF `application/octet-stream`.
+pub(crate) fn looks_like_pdf(content_type: Option<&str>, bytes: &[u8]) -> bool {
+    if let Some(value) = content_type {
+        if value.to_ascii_lowercase().contains("application/pdf") {
+            return true;
+        }
+    }
+    bytes.windows(5).take(1024).any(|window| window == b"%PDF-")
 }
 
 /// GET one URL. `Ok` means the transport worked — the status may still be a
@@ -93,9 +111,10 @@ pub(crate) fn fetch_page(
     let response = client
         .get(url)
         .map_err(|error| error.message().to_string())?;
+    let content_type = response.header("content-type").map(str::to_string);
+    let bytes = response.body.clone();
     let body = response.text();
-    let content_type = response.header("content-type");
-    let rendered = if raw || !looks_like_html(content_type, &body) {
+    let rendered = if raw || !looks_like_html(content_type.as_deref(), &body) {
         body
     } else {
         h_agent_net::to_text(&body)
@@ -105,6 +124,8 @@ pub(crate) fn fetch_page(
         url: response.url,
         body: rendered,
         truncated: response.truncated,
+        content_type,
+        bytes,
     })
 }
 

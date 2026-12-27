@@ -6,18 +6,21 @@
 //! dossier whose every source carries its URL, title and fetch time. It is
 //! deliberately not an autonomous agent: it does not follow links, log in, or
 //! rank pages by authority. A source it cannot open is listed as failed with
-//! the reason; it never writes around a missing source.
+//! the reason; it never writes around a missing source. A fetched PDF is read
+//! through the same text-layer reader `read_pdf` uses: a scanned PDF has no
+//! text to excerpt and is listed as failed rather than summarized.
 
 use std::sync::Arc;
 
 use h_agent_llm::ToolSpec;
 use serde_json::json;
 
+use crate::builtin::pdf::extract_text as extract_pdf_text;
 use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
-use super::web::{fetch_page, Hit, SearchConfig, WebSearchTool};
+use super::web::{fetch_page, looks_like_pdf, Hit, SearchConfig, WebSearchTool};
 
 /// Sources fetched when the model does not say how many.
 const DEFAULT_MAX_SOURCES: u32 = 4;
@@ -77,6 +80,8 @@ enum Outcome {
         /// Index of the earlier source this page repeats, when two URLs served
         /// the same text.
         duplicate_of: Option<usize>,
+        /// Page count when the source was a PDF read from its text layer.
+        pdf_pages: Option<usize>,
     },
     Failed(String),
 }
@@ -110,7 +115,7 @@ time and a short excerpt.\n\n\
 When to use: the question needs several pages compared or cited, not one lookup. Pass \
 `queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
-Duplicate URLs and identical page text are collapsed. A source that cannot be opened is \
+Duplicate URLs and identical page text are collapsed; PDF sources are read from their text layer. A source that cannot be opened is \
 listed as failed with the reason and gets no excerpt — never summarize or invent it. Pages \
 are fetched without logging in; hand account-only sites to browser_session."
                 .to_string(),
@@ -217,7 +222,15 @@ impl ResearchTool {
                     } else {
                         page.url.trim().to_string()
                     };
-                    let (text, clipped) = excerpt(&page.body, EXCERPT_CHARS);
+                    let content =
+                        match page_content(page.content_type.as_deref(), &page.bytes, &page.body) {
+                            Ok(content) => content,
+                            Err(reason) => {
+                                sources.push(failed(candidate, reason));
+                                continue;
+                            }
+                        };
+                    let (text, clipped, pdf_title, pdf_pages) = content;
                     let final_key = url_key(&final_url);
                     let fingerprint = fingerprint_of(&text);
                     let duplicate = final_keys
@@ -241,7 +254,11 @@ impl ResearchTool {
                             fingerprints.push((fingerprint, index));
                         }
                     }
-                    let title = display_title(&candidate.title, &final_url);
+                    let title = if candidate.title.trim().is_empty() {
+                        display_title(pdf_title.as_deref().unwrap_or(""), &final_url)
+                    } else {
+                        display_title(&candidate.title, &final_url)
+                    };
                     sources.push(Source {
                         title,
                         url: final_url,
@@ -252,6 +269,7 @@ impl ResearchTool {
                             excerpt: text,
                             clipped,
                             duplicate_of: duplicate,
+                            pdf_pages,
                         },
                     });
                 }
@@ -271,6 +289,35 @@ fn failed(candidate: &Candidate, reason: String) -> Source {
         query: candidate.query.clone(),
         outcome: Outcome::Failed(reason),
     }
+}
+
+/// What one fetched response contributes to the report: the excerpt, whether
+/// it was cut, and — for a PDF — its metadata title and page count.
+type PageContent = (String, bool, Option<String>, Option<usize>);
+
+/// Reduce a fetched response to the text the report will show.
+///
+/// A PDF is read through the same text-layer reader `read_pdf` uses; its
+/// `Err` is the reason the source is listed as failed (encrypted, malformed,
+/// or a scan with no text layer). Anything else is the body as fetched, HTML
+/// already reduced to text by `fetch_page`.
+fn page_content(
+    content_type: Option<&str>,
+    bytes: &[u8],
+    body: &str,
+) -> std::result::Result<PageContent, String> {
+    if !looks_like_pdf(content_type, bytes) {
+        let (text, clipped) = excerpt(body, EXCERPT_CHARS);
+        return Ok((text, clipped, None, None));
+    }
+    let document = extract_pdf_text(bytes, EXCERPT_CHARS)?;
+    let (text, clipped) = excerpt(&document.text, EXCERPT_CHARS);
+    let clipped = clipped || document.truncated;
+    let title = document
+        .title
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty());
+    Ok((text, clipped, title, Some(document.pages)))
 }
 
 fn display_title(title: &str, url: &str) -> String {
@@ -471,6 +518,7 @@ fn render(
             excerpt,
             clipped,
             duplicate_of: None,
+            pdf_pages,
         } = &source.outcome
         else {
             continue;
@@ -487,6 +535,12 @@ fn render(
             source.fetched_at
         ));
         output.push_str(&format!("- Status: ok (HTTP {status})\n"));
+        if let Some(pages) = pdf_pages {
+            output.push_str(&format!(
+                "- Format: PDF ({pages} page{})\n",
+                if *pages == 1 { "" } else { "s" }
+            ));
+        }
         output.push_str(&format!("- Found via: {}\n", source.query));
         output.push_str("- Excerpt:\n");
         if excerpt.is_empty() {
@@ -583,6 +637,20 @@ do not state its content as fact.\n",
     output.push_str(
         "- Pages were fetched once, without logging in; account-only pages need browser_session.\n",
     );
+    if sources.iter().any(|source| {
+        matches!(
+            source.outcome,
+            Outcome::Ok {
+                pdf_pages: Some(_),
+                ..
+            }
+        )
+    }) {
+        output.push_str(
+            "- PDF sources were read from their text layer; a scanned PDF has no extractable \
+text and is listed as failed.\n",
+        );
+    }
 
     let (output, truncated) = truncate(&output, limits);
     let mut result = Result::ok(output).with_meta("count", json!(ok_count));
@@ -689,6 +757,7 @@ mod tests {
                 excerpt: body.to_string(),
                 clipped: false,
                 duplicate_of,
+                pdf_pages: None,
             },
         }
     }
@@ -771,5 +840,68 @@ mod tests {
             hits.first().map(|hit| hit.url.as_str()),
             Some("https://x.example")
         );
+    }
+
+    const SIMPLE_PDF: &str = "%PDF-1.4\n\
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n\
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n\
+5 0 obj << >> stream\n\
+BT /F1 12 Tf 72 720 Td (Hello PDF) Tj ET\n\
+endstream endobj\n\
+9 0 obj << /Title <FEFF4F60597D> >> endobj\n\
+trailer << /Root 1 0 R /Info 9 0 R >>\n\
+%%EOF\n";
+
+    #[test]
+    fn a_pdf_source_is_read_from_its_text_layer() {
+        let (text, clipped, title, pages) = page_content(
+            Some("application/pdf"),
+            SIMPLE_PDF.as_bytes(),
+            &String::from_utf8_lossy(SIMPLE_PDF.as_bytes()),
+        )
+        .expect("a text-layer PDF extracts");
+        assert_eq!(text, "Hello PDF");
+        assert!(!clipped);
+        assert_eq!(title.as_deref(), Some("你好"));
+        assert_eq!(pages, Some(1));
+        // Servers that label a PDF as octet-stream still get the same reader
+        // through the `%PDF-` magic.
+        let (text, _, _, pages) = page_content(
+            Some("application/octet-stream"),
+            SIMPLE_PDF.as_bytes(),
+            "garbled",
+        )
+        .expect("magic sniff");
+        assert_eq!(text, "Hello PDF");
+        assert_eq!(pages, Some(1));
+    }
+
+    #[test]
+    fn a_scanned_or_encrypted_pdf_is_a_reason_not_an_excerpt() {
+        let scanned = SIMPLE_PDF.replace("(Hello PDF) Tj", "");
+        let reason = page_content(Some("application/pdf"), scanned.as_bytes(), "")
+            .expect_err("a PDF without a text layer is refused");
+        assert!(reason.contains("no extractable text"), "{reason}");
+        let encrypted = SIMPLE_PDF.replace(
+            "trailer << /Root 1 0 R /Info 9 0 R >>",
+            "trailer << /Root 1 0 R /Info 9 0 R /Encrypt 9 0 R >>",
+        );
+        let reason = page_content(Some("application/pdf"), encrypted.as_bytes(), "")
+            .expect_err("an encrypted PDF is refused");
+        assert!(reason.contains("encrypted"), "{reason}");
+    }
+
+    #[test]
+    fn the_report_marks_a_pdf_source_with_its_page_count() {
+        let mut source = ok_source("Paper", "https://p.example/paper.pdf", "pdf body", None);
+        if let Outcome::Ok { pdf_pages, .. } = &mut source.outcome {
+            *pdf_pages = Some(2);
+        }
+        let result = render("q", &texts(&["q"]), &[source], &[], Limits::default());
+        let out = result.output;
+        assert!(out.contains("- Format: PDF (2 pages)"), "{out}");
+        assert!(out.contains("scanned PDF has no extractable text"), "{out}");
     }
 }

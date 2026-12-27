@@ -71,6 +71,10 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   as `web_search` (34 tools, 10797 estimated). It orchestrates the two web
 ///   tools into a cited report, a new general-research capability rather than
 ///   prose; the ceiling moves to 10800 and is not a reserve for future tools.
+/// - 2026-12-27: `research` grows PDF support (text-layer extraction through
+///   the same reader as `read_pdf`), which adds one sentence to its
+///   description (34 tools, 10808 estimated). The capability is the PDF
+///   source kind, not prose; the ceiling moves to 10900.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -78,7 +82,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 10_800;
+const SURFACE_TOKEN_CEILING: usize = 10_900;
 
 /// Ceiling for one tool's name + description + schema.
 ///

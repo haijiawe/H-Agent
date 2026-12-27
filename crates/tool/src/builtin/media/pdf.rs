@@ -46,6 +46,80 @@ pub const CODE_PDF_MALFORMED: &str = "pdf_malformed";
 pub const CODE_PDF_ENCRYPTED: &str = "pdf_encrypted";
 pub const CODE_PDF_PAGE_RANGE: &str = "pdf_page_range";
 
+/// What the shared in-memory reader pulled out of a PDF.
+pub(crate) struct PdfText {
+    pub(crate) title: Option<String>,
+    pub(crate) text: String,
+    pub(crate) pages: usize,
+    pub(crate) truncated: bool,
+}
+
+/// Extract the text layer of a PDF held in memory, capped at `max_chars`
+/// characters across all pages in page order.
+///
+/// This is the same reader `read_pdf` uses. Callers that fetched the bytes
+/// themselves (`research`) skip the workspace and approval rules that
+/// `ReadPdfTool` applies, so the decision to read stays with them. The error is
+/// a short reason the caller can show as-is: a scanned PDF with no text layer,
+/// an encrypted one, or bytes that are not a parseable document.
+pub(crate) fn extract_text(bytes: &[u8], max_chars: usize) -> std::result::Result<PdfText, String> {
+    if bytes.len() as u64 > MAX_PDF_BYTES {
+        return Err(format!(
+            "PDF is larger than the {} MiB limit",
+            MAX_PDF_BYTES >> 20
+        ));
+    }
+    let document = Pdf::parse(bytes.to_vec()).map_err(|error| match error {
+        PdfError::Malformed(message) => format!("PDF could not be parsed: {message}"),
+        PdfError::Encrypted => "PDF is encrypted; H does not decrypt PDFs".to_string(),
+    })?;
+    let pages = document.pages();
+    if pages.is_empty() {
+        return Err("PDF has no page objects".to_string());
+    }
+    let mut remaining = max_chars.max(1);
+    let mut text = String::new();
+    let mut notes = Vec::new();
+    let mut truncated = false;
+    for (index, page) in pages.iter().enumerate() {
+        // Give each page a share of what is left, so one huge page cannot eat
+        // the whole budget before later pages are seen.
+        let share = if index + 1 == pages.len() {
+            remaining
+        } else {
+            remaining / (pages.len() - index)
+        };
+        let mut sink = Sink::new(share);
+        document.extract_page(page, index + 1, &mut sink, &mut notes);
+        truncated |= sink.truncated;
+        let used = sink.text.chars().count();
+        remaining = remaining.saturating_sub(used);
+        let page_text = sink.finish();
+        if !page_text.is_empty() {
+            if !text.is_empty() {
+                // The separator is part of the returned text, so it spends the
+                // same budget the characters do.
+                remaining = remaining.saturating_sub(1);
+                text.push('\n');
+            }
+            text.push_str(&page_text);
+        }
+        if remaining == 0 {
+            truncated |= index + 1 < pages.len();
+            break;
+        }
+    }
+    if text.trim().is_empty() {
+        return Err("PDF has no extractable text (likely a scanned image without OCR)".to_string());
+    }
+    Ok(PdfText {
+        title: document.title(),
+        text,
+        pages: pages.len(),
+        truncated,
+    })
+}
+
 pub struct ReadPdfTool;
 
 #[derive(Deserialize)]

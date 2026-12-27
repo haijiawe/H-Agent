@@ -449,7 +449,15 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      「Duplicates」并注明与哪条同文；某个子查询检索失败时计入「Search failures」并继续其余
      子查询，只有全部检索都失败才让调用本身报错；搜索无结果时如实写「none」并回 `count=0`。
      工具不跟随链接、不登录、不按权威性打分；需要精读某个 URL 时仍用 `web_fetch`。
-   - 尚未落地：多轮自主迭代（根据已读内容再生成下一轮查询）与 PDF/站内链接抽取。
+   - 当前状态（2026-12-27，PDF 来源）：抓取到的来源若是 PDF（`Content-Type: application/pdf`，
+     或前 1024 字节含 `%PDF-` 魔数兜底 `application/octet-stream`），`research` 直接读响应原始
+     字节，复用 `read_pdf` 的同一文本层抽取（`crates/tool/src/builtin/media/pdf.rs` 的
+     `extract_text`：逐页按剩余预算分配、整篇上限 1200 字符、报告 `truncated`）。成功时来源行
+     多一条 `- Format: PDF (N pages)`，节选为文本层内容，搜索结果的标题为空时退回 PDF 元数据
+     标题；正文为空的扫描件、加密件与无法解析的文件不与 HTML 失败混为一谈，而是以具体原因
+     （如 `PDF has no extractable text (likely a scanned image without OCR)`、`PDF is encrypted`）
+     进入「Failed sources」、不给节选也不编号；PDF 不额外重试、不跟随站内链接。
+   - 尚未落地：多轮自主迭代（根据已读内容再生成下一轮查询）与站内链接抽取。
 4. **通信/日程**
    - 先做 MCP 预置连接器：邮件、日历、联系人；权限按读写分开，发信/改日程必须
      审批。
