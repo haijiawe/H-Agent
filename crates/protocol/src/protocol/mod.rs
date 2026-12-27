@@ -1208,6 +1208,10 @@ pub struct MemoryEntry {
         skip_serializing_if = "Option::is_none"
     )]
     pub confidence: Option<u8>,
+    /// Unix milliseconds after which this memory is no longer live. Absent
+    /// means the entry never expires.
+    #[serde(default, rename = "expiresAt", skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 /// `POST /api/memory/forget` 追加的那一行。
@@ -1250,6 +1254,14 @@ pub struct MemoryRememberRequest {
     pub source_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<u8>,
+    /// Optional lifetime in seconds (1 second to 365 days). The server stores
+    /// the computed `expiresAt`; an expired entry stops being live and recalled.
+    #[serde(
+        default,
+        rename = "ttlSeconds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ttl_seconds: Option<u64>,
 }
 
 /// `POST /api/memory/forget` 的请求体，只有一个要忘记的 entry id。
@@ -1442,6 +1454,7 @@ mod tests {
             supersedes: None,
             source_session: None,
             confidence: None,
+            expires_at: None,
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(
@@ -1468,9 +1481,11 @@ mod tests {
             supersedes: Some("old".into()),
             source_session: None,
             confidence: None,
+            expires_at: Some(1_700_000_000_002),
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(value["supersedes"], serde_json::json!("old"));
+        assert_eq!(value["expiresAt"], serde_json::json!(1_700_000_000_002i64));
         let back: MemoryEntry = serde_json::from_value(value).unwrap();
         assert_eq!(back, entry);
     }
@@ -1478,9 +1493,12 @@ mod tests {
     #[test]
     fn a_memory_request_without_a_workspace_still_parses() {
         // 「漏了这个字段」与「显式说了空」是同一件事：判定只有一条，写在路由里。
-        let request: MemoryRememberRequest =
-            serde_json::from_value(serde_json::json!({ "scope": "global", "text": "x" })).unwrap();
+        let request: MemoryRememberRequest = serde_json::from_value(
+            serde_json::json!({ "scope": "global", "text": "x", "ttlSeconds": 60 }),
+        )
+        .unwrap();
         assert_eq!(request.workspace, "");
+        assert_eq!(request.ttl_seconds, Some(60));
     }
 
     #[test]

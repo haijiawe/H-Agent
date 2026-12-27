@@ -22,12 +22,14 @@ pub const USAGE: &str = "usage: h-agent memory <command> [flags]
 
 commands:
   list                 show the live memories on one side
+  remember <text>      append one memory (optional --ttl-seconds N)
   forget <id>          append a forget row for one memory
   compact              forget older near-duplicates, keeping one per fact
 
 flags:
   --scope global|project  which side to read or compact (default: global)
   --workspace <path>      project workspace; required with --scope project
+  --ttl-seconds <n>       remember: entry expires after n seconds (1..=31536000)
   --dry-run               compact: print the plan; write nothing
   --json                  machine-readable output
   -h, --help              this message
@@ -44,6 +46,7 @@ exit codes: 0 ok, 1 runtime failure, 2 usage
 struct Options {
     scope: String,
     workspace: String,
+    ttl_seconds: Option<u64>,
     dry_run: bool,
     json: bool,
     positional: Vec<String>,
@@ -66,7 +69,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
             Some((name, value)) => (name.trim_start_matches('-'), Some(value.to_string())),
             None => (arg.trim_start_matches('-'), None),
         };
-        let takes_value = matches!(name, "scope" | "workspace");
+        let takes_value = matches!(name, "scope" | "workspace" | "ttl-seconds");
         let value = if let Some(value) = inline {
             Some(value)
         } else if takes_value && index + 1 < args.len() {
@@ -78,7 +81,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
         match name {
             "json" => options.json = true,
             "dry-run" => options.dry_run = true,
-            "scope" | "workspace" => {
+            "scope" | "workspace" | "ttl-seconds" => {
                 let value = value.unwrap_or_else(|| {
                     let _ = writeln!(
                         stderr,
@@ -90,10 +93,20 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
                 if value.is_empty() {
                     return Err(EXIT_USAGE);
                 }
-                if name == "scope" {
-                    options.scope = value;
-                } else {
-                    options.workspace = value;
+                match name {
+                    "scope" => options.scope = value,
+                    "workspace" => options.workspace = value,
+                    _ => match value.parse::<u64>() {
+                        Ok(seconds) if seconds >= 1 => options.ttl_seconds = Some(seconds),
+                        _ => {
+                            let _ = writeln!(
+                                stderr,
+                                "h-agent memory {command}: --ttl-seconds needs a positive integer"
+                            );
+                            let _ = stderr.write_all(USAGE.as_bytes());
+                            return Err(EXIT_USAGE);
+                        }
+                    },
                 }
             }
             other => {
@@ -155,6 +168,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
     }
+    if options.ttl_seconds.is_some() && command != "remember" {
+        let _ = writeln!(
+            stderr,
+            "h-agent memory {command}: --ttl-seconds only applies to remember"
+        );
+        let _ = stderr.write_all(USAGE.as_bytes());
+        return EXIT_USAGE;
+    }
     match command {
         "list" => {
             if !options.positional.is_empty() {
@@ -173,6 +194,44 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                     EXIT_OK
                 }
                 Err(problem) => failure("list", problem, stderr),
+            }
+        }
+        "remember" => {
+            if options.positional.len() != 1 {
+                let _ = writeln!(stderr, "h-agent memory remember: needs exactly one text");
+                let _ = stderr.write_all(USAGE.as_bytes());
+                return EXIT_USAGE;
+            }
+            let dir = match data_dir(stderr, "remember") {
+                Ok(dir) => dir,
+                Err(code) => return code,
+            };
+            match memory_route::remember_with_expiry(
+                &dir,
+                &options.scope,
+                &options.workspace,
+                &options.positional[0],
+                h_agent_core::now_millis(),
+                &memory_route::Provenance::default(),
+                options.ttl_seconds,
+            ) {
+                Ok(entry) if options.json => write_json(stdout, stderr, "memory remember", &entry),
+                Ok(entry) => {
+                    match entry.expires_at {
+                        Some(at) => {
+                            let _ = writeln!(
+                                stdout,
+                                "remembered {} (#{}) expiresAt={at}",
+                                entry.id, entry.seq
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(stdout, "remembered {} (#{})", entry.id, entry.seq);
+                        }
+                    }
+                    EXIT_OK
+                }
+                Err(problem) => failure("remember", problem, stderr),
             }
         }
         "forget" => {

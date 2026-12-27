@@ -526,6 +526,7 @@ mod tests {
             supersedes: None,
             source_session: None,
             confidence: None,
+            expires_at: None,
         }
     }
 

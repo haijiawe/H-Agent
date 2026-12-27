@@ -1080,7 +1080,7 @@ impl Server {
                 let body: MemoryRememberRequest = self.parse_json(request)?.ok_or_else(|| {
                     ApiFailure::new(422, code::UNPROCESSABLE, "a memory needs a text")
                 })?;
-                crate::memory_route::remember_with_provenance(
+                crate::memory_route::remember_with_expiry(
                     &data_dir,
                     &body.scope,
                     &body.workspace,
@@ -1090,6 +1090,7 @@ impl Server {
                         source_session: body.source_session,
                         confidence: body.confidence,
                     },
+                    body.ttl_seconds,
                 )
                 .map(|entry| Response::json(201, &entry))
                 .map_err(memory_failure)

@@ -76,8 +76,46 @@ struct Row {
     /// 0-100. Integer so the line survives a round-trip unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     confidence: Option<u8>,
+    /// Unix ms after which the entry is no longer live; absent means forever.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forget: Option<String>,
+}
+
+/// The longest accepted TTL: one year. Expiry is advisory to the store
+/// (rows stay on disk for explainability) but decisive for recall.
+pub const MAX_TTL_SECONDS: u64 = 31_536_000;
+
+fn real_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn is_expired(row: &Row, now_ms: i64) -> bool {
+    row.expires_at
+        .is_some_and(|expires_at| expires_at <= now_ms)
+}
+
+fn checked_expiry(now_ms: i64, ttl_seconds: Option<u64>) -> Result<Option<i64>, Problem> {
+    let Some(ttl) = ttl_seconds else {
+        return Ok(None);
+    };
+    if ttl == 0 || ttl > MAX_TTL_SECONDS {
+        return Err(Problem::Invalid(format!(
+            "ttlSeconds must be between 1 and {MAX_TTL_SECONDS}"
+        )));
+    }
+    let millis = i64::try_from(ttl)
+        .ok()
+        .and_then(|seconds| seconds.checked_mul(1000))
+        .ok_or_else(|| Problem::Invalid("ttlSeconds is too large".to_string()))?;
+    now_ms
+        .checked_add(millis)
+        .map(Some)
+        .ok_or_else(|| Problem::Invalid("ttlSeconds overflows the timestamp".to_string()))
 }
 
 // 记忆的比较键与会话层共用一条（`crate::server::workspace_key`）：两处各写一份，
@@ -123,6 +161,7 @@ pub enum MemoryRecordState {
     Current,
     Corrected,
     Forgotten,
+    Expired,
 }
 
 /// A memory entry with provenance, scope and lifecycle state. History records
@@ -137,6 +176,9 @@ pub struct MemoryRecord {
     pub superseded_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgotten_at: Option<i64>,
+    /// Unix ms at which a TTL-bearing entry stopped being live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired_at: Option<i64>,
     pub detail: String,
 }
 
@@ -157,13 +199,24 @@ pub struct MemoryReview {
 /// scope/workspace. Scope filtering is identical to [`report`], so another
 /// workspace never inherits either current entries or their history.
 pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryReview, Problem> {
+    review_at(data_dir, scope, workspace, real_now_ms())
+}
+
+/// Deterministic form of [`review`] for tests and callers that already hold a
+/// clock reading: entries whose `expiresAt <= now_ms` are history, not current.
+pub fn review_at(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    now_ms: i64,
+) -> Result<MemoryReview, Problem> {
     use std::collections::{HashMap, HashSet};
 
     let scope = check_scope(scope)?;
     let wanted = workspace_key(workspace);
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
-    let live = fold(rows.clone());
+    let live = fold_at(rows.clone(), now_ms);
     let live_ids: HashSet<&str> = live.iter().map(|row| row.id.as_str()).collect();
 
     let mut successors: HashMap<&str, &Row> = HashMap::new();
@@ -203,6 +256,7 @@ pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryRev
                 state: MemoryRecordState::Corrected,
                 superseded_by: Some(next.id.clone()),
                 forgotten_at: None,
+                expired_at: None,
                 detail: format!(
                     "historical evidence corrected by {} (seq {})",
                     next.id, next.seq
@@ -214,7 +268,17 @@ pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryRev
                 state: MemoryRecordState::Current,
                 superseded_by: None,
                 forgotten_at: None,
-                detail: format!("current {} memory", scope),
+                expired_at: None,
+                detail: format!("current {scope} memory"),
+            }
+        } else if let Some(at) = row.expires_at.filter(|at| *at <= now_ms) {
+            MemoryRecord {
+                entry,
+                state: MemoryRecordState::Expired,
+                superseded_by: None,
+                forgotten_at: None,
+                expired_at: Some(at),
+                detail: format!("expired at {at}"),
             }
         } else {
             let at = forgotten.get(row.id.as_str()).copied();
@@ -223,6 +287,7 @@ pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryRev
                 state: MemoryRecordState::Forgotten,
                 superseded_by: None,
                 forgotten_at: at,
+                expired_at: None,
                 detail: match at {
                     Some(ts) => format!("historical evidence forgotten at {ts}"),
                     None => "historical evidence not in the current set".to_string(),
@@ -255,11 +320,22 @@ pub fn review(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryRev
 /// 文件不存在是**事实**（还什么都没存过），返回空列表；其余任何失败都是 `Problem`。
 /// 读取器不会把「读坏了」说成「是空的」。
 pub fn report(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryList, Problem> {
+    report_at(data_dir, scope, workspace, real_now_ms())
+}
+
+/// Deterministic form of [`report`]: entries whose `expiresAt <= now_ms` are
+/// omitted from the live list even though their rows remain on disk.
+pub fn report_at(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    now_ms: i64,
+) -> Result<MemoryList, Problem> {
     let scope = check_scope(scope)?;
     let wanted = workspace_key(workspace);
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
-    let live = fold(rows);
+    let live = fold_at(rows, now_ms);
     let entries = live
         .into_iter()
         .filter(|row| {
@@ -278,6 +354,7 @@ pub fn report(data_dir: &Path, scope: &str, workspace: &str) -> Result<MemoryLis
             supersedes: row.supersedes,
             source_session: row.source_session,
             confidence: row.confidence,
+            expires_at: row.expires_at,
         })
         .collect();
     Ok(MemoryList {
@@ -384,17 +461,34 @@ pub fn remember_with_provenance(
     now_ms: i64,
     provenance: &Provenance,
 ) -> Result<MemoryEntry, Problem> {
+    remember_with_expiry(data_dir, scope, workspace, text, now_ms, provenance, None)
+}
+
+/// Append a memory with optional provenance and optional lifetime. A TTL is
+/// validated before any byte is written; the computed `expiresAt` is stored on
+/// the row, and from that instant on the entry is excluded from recall, review
+/// current and dedup/replacement candidates (the row stays for explainability).
+pub fn remember_with_expiry(
+    data_dir: &Path,
+    scope: &str,
+    workspace: &str,
+    text: &str,
+    now_ms: i64,
+    provenance: &Provenance,
+    ttl_seconds: Option<u64>,
+) -> Result<MemoryEntry, Problem> {
     let scope = check_scope(scope)?;
     if text.trim().is_empty() {
         return Err(Problem::Invalid("text is required".to_string()));
     }
     let provenance = provenance.clone().checked()?;
+    let expires_at = checked_expiry(now_ms, ttl_seconds)?;
     // global 作用域没有工作区：强行留一个 workspace 会让折叠出两个「同一个 global」。
     let workspace = normalized_workspace(scope, workspace)?;
     let file = path(data_dir);
     let _lock = lock_for_write(data_dir)?;
     let (rows, last_seq) = read_rows(&file)?;
-    let live = fold(rows);
+    let live = fold_at(rows, now_ms);
     let incoming_key = comparison_key(text);
     // A one-character key is too broad to prove two facts are the same.
     let comparable = incoming_key.chars().count() >= 2;
@@ -461,6 +555,7 @@ pub fn remember_with_provenance(
         supersedes: supersedes.clone(),
         source_session: provenance.source_session,
         confidence: provenance.confidence,
+        expires_at,
         forget: None,
     };
     append_row(&file, &row)?;
@@ -585,7 +680,7 @@ pub fn compact(
     let workspace = normalized_workspace(scope, workspace)?;
     let file = path(data_dir);
     let (rows, _) = read_rows(&file)?;
-    let live = live_in_scope(fold(rows), scope, &workspace);
+    let live = live_in_scope(fold_at(rows, now_ms), scope, &workspace);
     let (kept, forgotten) = compact_plan(live.clone());
     let preview = CompactReport {
         dry_run,
@@ -602,7 +697,7 @@ pub fn compact(
     // 只追加 forget 行，所以中途崩溃最多留下还没整理完的重复，下一次再整理。
     let _lock = lock_for_write(data_dir)?;
     let (rows, last_seq) = read_rows(&file)?;
-    let live = live_in_scope(fold(rows), scope, &workspace);
+    let live = live_in_scope(fold_at(rows, now_ms), scope, &workspace);
     let (kept, forgotten) = compact_plan(live.clone());
     for (offset, item) in forgotten.iter().enumerate() {
         let target = live.iter().find(|row| row.id == item.id).ok_or_else(|| {
@@ -665,6 +760,7 @@ fn append_forget(
         supersedes: None,
         source_session: None,
         confidence: None,
+        expires_at: None,
         forget: Some(target_id.to_string()),
     };
     append_row(file, &row)
@@ -682,6 +778,7 @@ fn entry_from_row(row: &Row) -> MemoryEntry {
         supersedes: row.supersedes.clone(),
         source_session: row.source_session.clone(),
         confidence: row.confidence,
+        expires_at: row.expires_at,
     }
 }
 
@@ -835,7 +932,7 @@ pub fn forget(data_dir: &Path, id: &str, now_ms: i64) -> Result<MemoryForgetRow,
     let file = path(data_dir);
     let _lock = lock_for_write(data_dir)?;
     let (rows, last_seq) = read_rows(&file)?;
-    let target = match fold(rows).into_iter().find(|row| row.id == id) {
+    let target = match fold_at(rows, now_ms).into_iter().find(|row| row.id == id) {
         Some(row) => row,
         None => return Err(Problem::Unknown(id.to_string())),
     };
@@ -850,6 +947,7 @@ pub fn forget(data_dir: &Path, id: &str, now_ms: i64) -> Result<MemoryForgetRow,
         supersedes: None,
         source_session: None,
         confidence: None,
+        expires_at: None,
         forget: Some(id.to_string()),
     };
     append_row(&file, &row)?;
@@ -953,7 +1051,9 @@ fn read_rows(file: &Path) -> Result<(Vec<Row>, u64), Problem> {
 /// forget 把目标 id 拿走，新条目的 `supersedes` 也立刻撤下被替换的旧条目——
 /// 即使写新行之后、写 forget 行之前崩溃，旧事实也不会继续被召回为当前事实。
 /// 顺序由 seq 决定，跟 ts 无关 —— 时钟会倒退。
-fn fold(rows: Vec<Row>) -> Vec<Row> {
+/// Fold the log as seen at `now_ms`: expired entries are dropped from the
+/// live set exactly like a forget row, while their bytes stay untouched.
+fn fold_at(rows: Vec<Row>, now_ms: i64) -> Vec<Row> {
     use std::collections::HashSet;
 
     let mut live: Vec<Row> = Vec::new();
@@ -969,7 +1069,7 @@ fn fold(rows: Vec<Row>) -> Vec<Row> {
                     superseded.insert(target.clone());
                     live.retain(|old| old.id != target);
                 }
-                if superseded.contains(&row.id) {
+                if superseded.contains(&row.id) || is_expired(&row, now_ms) {
                     continue;
                 }
                 if let Some(slot) = live.iter_mut().find(|old| old.id == row.id) {
@@ -1600,6 +1700,7 @@ mod tests {
                 supersedes: None,
                 source_session: None,
                 confidence: None,
+                expires_at: None,
                 forget: None,
             },
         )
@@ -1618,6 +1719,7 @@ mod tests {
                 supersedes: Some(old_id.clone()),
                 source_session: Some("sess-correction".into()),
                 confidence: Some(100),
+                expires_at: None,
                 forget: None,
             },
         )
@@ -1706,6 +1808,76 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn ttl_expires_from_recall_and_review_and_can_be_remembered_again() {
+        let dir = scratch("ttl");
+        let first = remember_with_expiry(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "temporary release freeze",
+            1_000,
+            &Provenance::default(),
+            Some(10),
+        )
+        .expect("ttl remember");
+        assert_eq!(first.expires_at, Some(11_000));
+        assert_eq!(
+            report_at(&dir, memory_scope::GLOBAL, "", 10_999)
+                .expect("before expiry")
+                .entries
+                .len(),
+            1
+        );
+        let after = report_at(&dir, memory_scope::GLOBAL, "", 11_000).expect("after expiry");
+        assert!(after.entries.is_empty());
+        let review = review_at(&dir, memory_scope::GLOBAL, "", 11_000).expect("review expired");
+        assert!(review.current.is_empty());
+        assert_eq!(review.history.len(), 1);
+        assert_eq!(review.history[0].state, MemoryRecordState::Expired);
+        assert_eq!(review.history[0].expired_at, Some(11_000));
+        assert!(matches!(
+            forget(&dir, &first.id, 11_000),
+            Err(Problem::Unknown(_))
+        ));
+
+        // An expired fact is not a live duplicate: it can be stated again.
+        let second = remember_with_expiry(
+            &dir,
+            memory_scope::GLOBAL,
+            "",
+            "temporary release freeze",
+            11_000,
+            &Provenance::default(),
+            None,
+        )
+        .expect("remember again");
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.expires_at, None);
+        assert_eq!(
+            report_at(&dir, memory_scope::GLOBAL, "", 11_000)
+                .expect("second live")
+                .entries
+                .len(),
+            1
+        );
+
+        for bad in [0, MAX_TTL_SECONDS + 1] {
+            let error = remember_with_expiry(
+                &dir,
+                memory_scope::GLOBAL,
+                "",
+                "bad ttl",
+                20_000,
+                &Provenance::default(),
+                Some(bad),
+            )
+            .expect_err("bad ttl must be rejected");
+            assert!(matches!(error, Problem::Invalid(_)));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn seed(dir: &Path, seq: u64, scope: &str, workspace: &str, text: &str) {
         let row = Row {
             v: VERSION,
@@ -1718,6 +1890,7 @@ mod tests {
             supersedes: None,
             source_session: None,
             confidence: None,
+            expires_at: None,
             forget: None,
         };
         append_row(&path(dir), &row).expect("seed row");

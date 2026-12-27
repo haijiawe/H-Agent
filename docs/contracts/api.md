@@ -1904,6 +1904,12 @@ value is a conflict: the route appends the new entry (with `supersedes`) and the
 forget row for the old id. This is a lexical comparison, not an embedding model; facts with
 no shared words remain separate.
 
+An entry written with `ttlSeconds` also carries `expiresAt` (Unix milliseconds). Once
+`expiresAt <= now`, the entry is no longer live: `GET /api/memory` omits it, model-side
+`recall` and the system prompt do not inject it, `forget` answers `404`, and the history
+review lists it as `expired` with `expiredAt`. The original row stays on disk for
+explainability, and the same text can be remembered again with a new id.
+
 ### 4.33 `POST /api/memory`
 
 Appends one entry. `422` for blank `text`, and `422` for `scope=project` with no
@@ -1916,6 +1922,10 @@ evidence in the log.
 
 `sourceSession` and `confidence` are optional; `confidence` outside `0`–`100` is
 `422` and writes nothing. The stored row echoes whichever provenance was supplied.
+Optional `ttlSeconds` (`1`–`31536000`) is converted on write to `expiresAt`
+(`ts + ttlSeconds * 1000`); `0`, more than one year, or overflow is `422` and writes
+nothing. A TTL only applies when a new row is actually appended: repeating a live entry
+returns the existing row and its original `expiresAt`.
 
 `201` with the stored row (including its assigned `seq`). Repeating a live text in the
 same scope and workspace is an upsert: the `201` body is the existing row and **no second
@@ -1935,7 +1945,8 @@ would make "what was line N" unanswerable.
 ```
 
 `200` when the row was appended. `404` for an id that is not live — forgetting something
-that is not there is a caller mistake, not a no-op worth hiding.
+that is not there is a caller mistake, not a no-op worth hiding; an already expired entry
+also answers `404`.
 
 ### 4.35 `POST /api/memory/compact`
 

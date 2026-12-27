@@ -732,6 +732,8 @@ export interface MemoryEntry {
   sourceSession?: string;
   /** Writer's confidence, 0-100 integer. */
   confidence?: number;
+  /** Unix ms after which the entry is no longer live; absent means never. */
+  expiresAt?: number;
 }
 
 /** MemoryForgetRow is one appended forget row. */
@@ -789,6 +791,8 @@ export interface MemoryRememberRequest {
   /** Optional provenance; the server records it but never invents it. */
   sourceSession?: string;
   confidence?: number;
+  /** Optional lifetime in seconds (1..=31536000); stored as `expiresAt`. */
+  ttlSeconds?: number;
 }
 
 /** MemoryForgetRequest is POST /api/memory/forget. */

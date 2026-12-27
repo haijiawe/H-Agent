@@ -97,7 +97,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
 | `h-agent github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
 | `h-agent index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
-| `h-agent memory <command>` | — | live entries, a forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
+| `h-agent memory <command>` | — | live entries, an appended entry/forget row, or a compact plan/report on stdout | `0`, `1` or `2` |
 | `h-agent cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
 | `h-agent goal <command>` | — | the goal id, a status block, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent schedule <command>` | — | a task id, a table, occurrences or JSON on stdout | `0`, `1` or `2` |
@@ -178,7 +178,7 @@ usage:
   h-agent pr [flags]             render a PR draft from a session log
   h-agent github <command>       save or remove the GitHub token for PR publish
   h-agent index [flags]          rebuild or query the search index
-  h-agent memory <command>       list, forget, or compact the memory notebook
+  h-agent memory <command>       remember, list, forget, or compact the memory notebook
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
@@ -2469,13 +2469,16 @@ The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
 change is a new append.
 
 ```text
+h-agent memory remember <text> [--scope global|project] [--workspace <path>] [--ttl-seconds <n>] [--json]
 h-agent memory list [--scope global|project] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
 h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
-`list` folds the live entries on one side. `forget` appends one forget row; an
-unknown id is exit `1` and writes nothing.
+`list` folds the live entries on one side (expired entries are not live). `remember`
+appends one; `--ttl-seconds` (`1`–`31536000`) sets an expiry for the new entry and rejects
+`0` or out-of-range values without writing a row. `forget` appends one forget row; an
+unknown or already expired id is exit `1` and writes nothing.
 
 `compact` clusters the live entries in one scope/workspace with the same lexical
 rules as `remember`: equal after normalization, a longer entry containing a
@@ -2488,15 +2491,17 @@ no near-duplicates writes nothing.
 
 `--scope` defaults to `global`. `--scope project` without a non-empty
 `--workspace` is a usage error and writes nothing. `--dry-run` is only accepted
-by `compact`.
+by `compact`, and `--ttl-seconds` only by `remember`.
 
-Entries may also carry optional `sourceSession` and `confidence` (`0`–`100`,
-integer). They are written by the model-facing `memory` tool and by automatic
+Entries may also carry optional `sourceSession`, `confidence` (`0`–`100`,
+integer), and `expiresAt` (Unix ms, derived from `--ttl-seconds` or HTTP/model-tool
+`ttlSeconds`). They are written by the model-facing `memory` tool and by automatic
 extraction, returned by `list --json`, and describe where a fact came from and
 how sure its writer was. A row without them is simply unknown provenance; the
 reader never fabricates a source.
 
-- **stdout**: a path plus one line per entry (`list`), one `forgot <id> (#seq)`
+- **stdout**: a path plus one line per entry (`list`), one `remembered <id> (#seq)`
+  line (`remember`, with `expiresAt=<ms>` when a TTL was set), one `forgot <id> (#seq)`
   line (`forget`), or the compact summary: one line per retired entry naming the
   kept `#seq`, then `dry run: no rows written` when applicable. After `--json`,
   `list` returns the `MemoryList` object (`entries`, `path`), `forget` returns

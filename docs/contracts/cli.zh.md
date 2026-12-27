@@ -90,7 +90,7 @@ agent <command> [flags]
 | `h-agent pr [flags]` | — | stdout 上一份 Markdown PR 草稿，或一个 JSON 对象；诊断输出到 stderr；`--publish` 还会推送分支并创建 GitHub PR | `0`、`1` 或 `2` |
 | `h-agent github <command>` | — | stdout 上的凭据状态，或保存/删除确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
 | `h-agent index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
-| `h-agent memory <command>` | — | stdout 上的活条目、一行 forget，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
+| `h-agent memory <command>` | — | stdout 上的活条目、追加的条目/forget 行，或一份 compact 计划/报告 | `0`、`1` 或 `2` |
 | `h-agent cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
 | `h-agent goal <command>` | — | stdout 上的目标 id、状态块或 JSON | `0`、`1` 或 `2` |
 | `h-agent schedule <command>` | — | stdout 上的任务 id、表格、发生时刻或 JSON | `0`、`1` 或 `2` |
@@ -168,7 +168,7 @@ usage:
   h-agent pr [flags]             render a PR draft from a session log
   h-agent github <command>       save or remove the GitHub token for PR publish
   h-agent index [flags]          rebuild or query the search index
-  h-agent memory <command>       list, forget, or compact the memory notebook
+  h-agent memory <command>       remember, list, forget, or compact the memory notebook
   h-agent goal <command>         record, inspect or close a goal
   h-agent schedule <command>     record recurring prompts and run the ones due
   h-agent job daemon [flags]     run the background-job host for a workspace
@@ -2064,12 +2064,15 @@ h-agent github remove [--json]
 同一份文件。它从不改写一行，也从不删除一个字节；每一次变化都是新的追加。
 
 ```text
+h-agent memory remember <text> [--scope global|project] [--workspace <path>] [--ttl-seconds <n>] [--json]
 h-agent memory list [--scope global|project] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
 h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run] [--json]
 ```
 
-`list` 折出一边的活条目。`forget` 追加一行 forget；未知 id 退出 `1`，且一行不写。
+`list` 折出一边的活条目（已过期的条目不算活）。`remember` 追加一条；`--ttl-seconds`
+（`1`–`31536000`）给新条目设置过期时间，拒绝 `0` 或超限且一行不写。`forget` 追加一行
+forget；未知或已过期的 id 退出 `1`，且一行不写。
 
 `compact` 用一个 scope/workspace 内的活条目做聚类，词法规则和 `remember` 相同：
 归一化后相等、长条目包含短条目、高重叠，或同一句式只换一个值。每一簇只留一条。
@@ -2078,13 +2081,15 @@ h-agent memory compact [--scope global|project] [--workspace <path>] [--dry-run]
 也不创建记忆目录或锁目录。没有近义重复时，真实运行也一行不写。
 
 `--scope` 默认 `global`。`--scope project` 没给非空 `--workspace` 是用法错误，
-一行不写。`--dry-run` 只被 `compact` 接受。
+一行不写。`--dry-run` 只被 `compact` 接受，`--ttl-seconds` 只被 `remember` 接受。
 
-条目还可以带可选的 `sourceSession` 与 `confidence`（`0`–`100` 的整数）。它们由模型侧的
+条目还可以带可选的 `sourceSession`、`confidence`（`0`–`100` 的整数）与 `expiresAt`
+（Unix 毫秒，由 `--ttl-seconds` 或 HTTP 的 `ttlSeconds` / 模型工具的 `ttlSeconds` 算出）。它们由模型侧的
 `memory` 工具和自动提取写入，由 `list --json` 返回，说明一条事实来自哪里、写入者有多确定。
 没有这两个字段的行只是来源未知；读取方从不编造来源。
 
-- **stdout**：`list` 是路径加每条一行；`forget` 是一行 `forgot <id> (#seq)`；
+- **stdout**：`list` 是路径加每条一行；`remember` 是一行 `remembered <id> (#seq)`（有 TTL
+  时追加 `expiresAt=<ms>`）；`forget` 是一行 `forgot <id> (#seq)`；
   `compact` 是摘要：每个退场条目一行并点名留下的 `#seq`，dry run 时最后再加
   `dry run: no rows written`。`--json` 下，`list` 返回 `MemoryList` 对象
   （`entries`、`path`），`forget` 返回 `MemoryForgetRow`，`compact` 返回

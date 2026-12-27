@@ -29,7 +29,8 @@ fn schema() -> Value {
             "text": {"type": "string"},
             "id": {"type": "string"},
             "workspace": {"type": "string"},
-            "query": {"type": "string", "description": "For recall: rank live entries by relevance to this text instead of newest-first."}
+            "query": {"type": "string", "description": "For recall: rank live entries by relevance to this text instead of newest-first."},
+            "ttlSeconds": {"type": "integer", "minimum": 1, "maximum": 31536000, "description": "Remember: optional lifetime; after it the entry is no longer recalled."}
         },
         "required": ["action"]
     })
@@ -151,8 +152,9 @@ impl Tool for MemoryTool {
                           the new text is more specific or changes one value (the new entry carries \
                           `supersedes` and the old fact immediately stops being current); `forget` \
                           removes one by id. Project scope needs the session workspace and never leaks \
-                          into another workspace; global scope is shared by every project. Store durable \
-                          preferences and constraints, never secrets or tokens."
+                          into another workspace; global scope is shared by every project. Optional \
+                          `ttlSeconds` makes a remembered fact expire instead of living forever. \
+                          Store durable preferences and constraints, never secrets or tokens."
                 .to_string(),
             schema: schema(),
         }
@@ -186,7 +188,19 @@ impl Tool for MemoryTool {
                     }),
                 "remember" => {
                     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-                    h_agent_server::memory_route::remember_with_provenance(
+                    let ttl = match args.get("ttlSeconds") {
+                        None | Some(Value::Null) => None,
+                        Some(value) => match value.as_u64() {
+                            Some(seconds) => Some(seconds),
+                            None => {
+                                return Result::error(
+                                    "bad_args",
+                                    "ttlSeconds must be a positive integer".to_string(),
+                                )
+                            }
+                        },
+                    };
+                    h_agent_server::memory_route::remember_with_expiry(
                         &self.data_dir,
                         scope,
                         workspace,
@@ -196,6 +210,7 @@ impl Tool for MemoryTool {
                             source_session: self.source_session.clone(),
                             confidence: None,
                         },
+                        ttl,
                     )
                     .and_then(|entry| {
                         serde_json::to_string(&entry)
@@ -324,6 +339,41 @@ mod tests {
     }
 
     #[test]
+    fn remember_accepts_a_ttl_and_rejects_a_bad_one() {
+        let dir = scratch("ttl");
+        let tool = MemoryTool::new(dir.clone());
+        let stored = tool.call(Call::new(
+            "c1",
+            NAME,
+            json!({"action": "remember", "scope": "global", "text": "release freeze ends Monday", "ttlSeconds": 3600}),
+            dir.to_string_lossy().to_string(),
+        ));
+        assert!(!stored.is_error, "{}", stored.output);
+        let entry: Value = serde_json::from_str(&stored.output).expect("entry");
+        let expires_at = entry
+            .get("expiresAt")
+            .and_then(Value::as_i64)
+            .expect("expiresAt");
+        assert!(expires_at > entry["ts"].as_i64().unwrap_or(0));
+
+        let rejected = tool.call(Call::new(
+            "c2",
+            NAME,
+            json!({"action": "remember", "scope": "global", "text": "bad", "ttlSeconds": 0}),
+            dir.to_string_lossy().to_string(),
+        ));
+        assert!(rejected.is_error, "{}", rejected.output);
+        let rejected_type = tool.call(Call::new(
+            "c3",
+            NAME,
+            json!({"action": "remember", "scope": "global", "text": "bad", "ttlSeconds": "soon"}),
+            dir.to_string_lossy().to_string(),
+        ));
+        assert!(rejected_type.is_error, "{}", rejected_type.output);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn recalled_memory_reaches_the_system_prompt_and_forget_removes_it() {
         let dir = scratch("prompt");
         let workspace = dir.join("project");
@@ -404,6 +454,7 @@ mod tests {
                 supersedes: None,
                 source_session: None,
                 confidence: None,
+                expires_at: None,
             },
             h_agent_protocol::MemoryEntry {
                 v: 1,
@@ -416,6 +467,7 @@ mod tests {
                 supersedes: None,
                 source_session: None,
                 confidence: None,
+                expires_at: None,
             },
         ];
         let mut ranked = entries;

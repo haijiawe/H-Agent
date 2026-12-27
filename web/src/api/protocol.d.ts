@@ -565,6 +565,7 @@ export interface MemoryEntry {
   supersedes?: string;
   sourceSession?: string;
   confidence?: number;
+  expiresAt?: number;
 }
 
 export interface MemoryForgetRow {
@@ -588,6 +589,7 @@ export interface MemoryRememberRequest {
   text: string;
   sourceSession?: string;
   confidence?: number;
+  ttlSeconds?: number;
 }
 
 export interface MemoryForgetRequest {

@@ -38,6 +38,37 @@ fn the_two_spellings_of_one_windows_workspace_are_one_project() {
 }
 
 #[test]
+fn a_remembered_entry_with_ttl_seconds_expires_and_bad_ttl_writes_nothing() {
+    let fixture = Fixture::start("agent-memory-route", "ttl", "memory-route-test");
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "global", "text": "temporary freeze", "ttlSeconds": 1})),
+    );
+    assert_eq!(status, 201, "{body}");
+    let stored: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        stored["expiresAt"].as_i64().expect("expiresAt") - stored["ts"].as_i64().expect("ts"),
+        1_000,
+        "{body}"
+    );
+    assert_eq!(fixture.store_lines(), 1);
+
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "global", "text": "bad ttl", "ttlSeconds": 0})),
+    );
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(fixture.store_lines(), 1, "rejected ttl must append nothing");
+
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    let (status, body) = fixture.list("scope=global");
+    assert_eq!(status, 200, "{body}");
+    assert!(entries(&body).is_empty(), "{body}");
+}
+
+#[test]
 fn repeating_a_live_text_is_an_upsert_without_a_second_line() {
     let fixture = Fixture::start("agent-memory-route", "dedup", "memory-route-test");
     let (status, body) = fixture.remember("global", "", "the build uses MSVC");
