@@ -2311,15 +2311,17 @@ h-agent office edit <path> --find <text> --replace <text> [--json]
 
 Supported today:
 
-- **DOCX**: write paragraphs, headings, tables, inline PNG/JPEG images and
-  optional running headers/footers
+- **DOCX**: write paragraphs, headings, tables, inline PNG/JPEG images,
+  optional running headers/footers and comments
   (`{"type":"image","path":"assets/chart.png","widthCm":12,"alt":"..."}`; at
   most 20 MiB, `widthCm` optional, defaulting to the image's 96 dpi size and
   capped to a 6.5 in text column; `header`/`footer` are optional top-level
   strings, one header/footer paragraph per line, DOCX only and not with
-  `template`); or copy an existing `.docx` as a template, replacing `{{key}}`
+  `template`; `comments` is a DOCX-only array of `{text, paragraph, author?,
+  initials?}` anchored to paragraph/heading blocks, not with `template`); or
+  copy an existing `.docx` as a template, replacing `{{key}}`
   placeholders in its XML parts with `values` (the template is only read).
-  Read paragraphs, tables and header/footer text.
+  Read paragraphs, tables, header/footer text and comments.
 - **XLSX**: write multiple sheets with strings, numbers, booleans, nulls and
   formula strings, plus optional column `widths` (in characters, left to
   right), a bold `header` first row, a frozen first row (`freezeHeader`) and
@@ -2340,7 +2342,7 @@ Supported today:
   for byte. Matching is per text element, so a phrase another editor split
   across runs is not stitched back together; `replace` may be empty.
 
-Not supported in this slice: generating comments, styles
+Not supported in this slice: styles
 beyond the built-in DOCX heading 1–6 and table styles, PPTX themes, and
 conversion to PDF/ODT. A conversion request is a
 refusal, not an empty file; `doctor` says whether LibreOffice is available for
@@ -2351,8 +2353,10 @@ extension. A successful read prints a summary; with `--json` it prints one
 object with `path`, `format` and `bytes` always present, plus the non-empty
 subset of `paragraphs` (strings), `tables` (an array of tables, each an array
 of rows, each an array of cell strings), `header`/`footer` (DOCX header/footer
-text, paragraphs joined by newlines), `sheets` (`name`, `rows`) and `slides`
-(`index`, `text`, and `notes` when the slide has speaker notes).
+text, paragraphs joined by newlines), `comments` (DOCX comments in package
+order: `id`, `text`, and optional `author`/`initials`), `sheets` (`name`,
+`rows`) and `slides` (`index`, `text`, and `notes` when the slide has speaker
+notes).
 
 With `--sheet <name>`, `read` returns only that XLSX sheet. The name must exist;
 an unknown name is a usage error (exit `2`), and `--sheet` on a non-XLSX file is
@@ -2363,6 +2367,7 @@ returned as strings beginning with `=`.
 
 ```json
 {"format":"docx","header":"Quarterly report","footer":"Confidential",
+ "comments":[{"text":"Add Q4 actuals","paragraph":1,"author":"Ada","initials":"A"}],
  "blocks":[
   {"type":"heading","text":"Quarterly report","level":1},
   {"type":"paragraph","text":"First line."},
@@ -2415,9 +2420,9 @@ printable ASCII characters, and a workbook may declare at most 200 distinct
 formats; a bad code is `office_spec` and no file is created.
 
 The spec object accepts only `format`, `blocks`, `sheets`, `slides`, `header`,
-`footer`, `template` and `values`; any other top-level field is `office_spec`
-and no file is created. In particular, `paragraphs` and `tables` are
-`read --json` output,
+`footer`, `comments`, `template` and `values`; any other top-level field is
+`office_spec` and no file is created. In particular, `paragraphs` and `tables`
+are `read --json` output,
 not `write` input. A DOCX spec with an empty `blocks` array is also
 `office_spec`, unless it uses `template`: the command refuses to write an empty
 document, so a typo cannot look like a successful write. A template fill takes
@@ -2428,7 +2433,17 @@ becomes a paragraph in `word/header1.xml`/`word/footer1.xml` (blank lines stay
 empty paragraphs, whitespace-only text is ignored), with default header/footer
 references, relationships and Content Types; `read --json` returns them when
 present. Passing them on another format or with `template` is `office_spec`
-and creates no file. Image and template paths are absolute or relative to the output
+and creates no file. `comments` is a DOCX-only array (at most 100) of `{text,
+paragraph, author?, initials?}`: `text` must be non-blank and at most 2000
+characters, optional `author` (default `h-agent`, at most 80 characters) and
+`initials` (at most 16 characters) are trimmed, and `paragraph` is a zero-based
+index among non-empty paragraph/heading blocks (the order of `paragraphs` in
+`read --json`). Each comment gets the next id in array order, is written to
+`word/comments.xml` with its relationship and Content Type, and anchors its
+target paragraph with `commentRangeStart`/`commentRangeEnd` and a
+`commentReference` run; bad targets, too many comments, another format or
+`template` all return `office_spec` and create no file. `read --json` returns
+`comments` in package order. Image and template paths are absolute or relative to the output
 file's directory in the CLI; the `office_write` tool resolves them against
 the workspace and refuses paths outside it.
 

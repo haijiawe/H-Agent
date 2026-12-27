@@ -36,6 +36,7 @@ fn an_empty_spec_is_refused_before_it_writes_an_empty_file() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).expect_err("nothing to write");
@@ -70,6 +71,7 @@ fn docx_round_trips_paragraphs_and_tables() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &spec).unwrap();
@@ -201,6 +203,199 @@ fn docx_header_footer_refused_on_other_formats_and_templates_without_writing() {
 }
 
 #[test]
+fn docx_writes_comments_and_reads_them_back() {
+    let path = temp_path("docx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "blocks": [
+            {"type": "heading", "text": "Title", "level": 1},
+            {"type": "paragraph", "text": ""},
+            {"type": "paragraph", "text": "First body"},
+            {"type": "table", "rows": [["a", "b"]]},
+            {"type": "paragraph", "text": "Second body"}
+        ],
+        "comments": [
+            {
+                "text": "Check & <title>\nSecond line",
+                "paragraph": 0,
+                "author": "Ada & Bob",
+                "initials": "AB"
+            },
+            {"text": "Review first", "paragraph": 1},
+            {"text": "Second note", "paragraph": 1, "author": "Grace"}
+        ]
+    }))
+    .expect("comment spec");
+    write(&path, &spec).unwrap();
+    let names = zip_names(&path);
+    assert!(
+        names.contains(&"word/comments.xml".to_string()),
+        "{names:?}"
+    );
+    let document = zip_text(&path, "word/document.xml");
+    assert!(
+        document.contains(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:commentRangeStart w:id="0"/><w:r><w:t xml:space="preserve">Title</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>"#
+        ),
+        "{document}"
+    );
+    assert!(
+        document.contains(
+            r#"<w:commentRangeStart w:id="1"/><w:commentRangeStart w:id="2"/><w:r><w:t xml:space="preserve">First body</w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>"#
+        ),
+        "{document}"
+    );
+    assert_eq!(
+        document.matches("<w:commentRangeStart ").count(),
+        3,
+        "{document}"
+    );
+    assert_eq!(
+        document.matches("<w:commentRangeEnd ").count(),
+        3,
+        "{document}"
+    );
+    assert_eq!(
+        document.matches("<w:commentReference ").count(),
+        3,
+        "{document}"
+    );
+    let comments_xml = zip_text(&path, "word/comments.xml");
+    assert!(
+        comments_xml.contains(
+            r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#
+        ),
+        "{comments_xml}"
+    );
+    assert!(
+        comments_xml.contains(r#"<w:comment w:id="0" w:author="Ada &amp; Bob" w:initials="AB">"#),
+        "{comments_xml}"
+    );
+    assert!(
+        comments_xml.contains("Check &amp; &lt;title&gt;") && comments_xml.contains("Second line"),
+        "{comments_xml}"
+    );
+    assert!(
+        comments_xml.contains(r#"<w:comment w:id="1" w:author="h-agent">"#),
+        "{comments_xml}"
+    );
+    assert!(
+        comments_xml.contains(r#"<w:comment w:id="2" w:author="Grace">"#),
+        "{comments_xml}"
+    );
+    let rels = zip_text(&path, "word/_rels/document.xml.rels");
+    assert!(
+        rels.contains(
+            r#"Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml""#
+        ),
+        "{rels}"
+    );
+    let types = zip_text(&path, "[Content_Types].xml");
+    assert!(
+        types.contains(
+            r#"PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml""#
+        ),
+        "{types}"
+    );
+    let summary = read(&path).unwrap();
+    assert_eq!(
+        summary.paragraphs,
+        vec!["Title", "First body", "Second body"]
+    );
+    assert_eq!(
+        summary.comments,
+        vec![
+            DocxCommentSummary {
+                id: "0".into(),
+                text: "Check & <title>\nSecond line".into(),
+                author: Some("Ada & Bob".into()),
+                initials: Some("AB".into()),
+            },
+            DocxCommentSummary {
+                id: "1".into(),
+                text: "Review first".into(),
+                author: Some("h-agent".into()),
+                initials: None,
+            },
+            DocxCommentSummary {
+                id: "2".into(),
+                text: "Second note".into(),
+                author: Some("Grace".into()),
+                initials: None,
+            },
+        ]
+    );
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn docx_comments_refuse_bad_targets_formats_and_templates_without_writing() {
+    let docx = temp_path("docx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "blocks": [{"type": "paragraph", "text": "Only"}],
+        "comments": [{"text": "note", "paragraph": 1}]
+    }))
+    .expect("out of range comment spec");
+    let error = write(&docx, &spec).expect_err("paragraph out of range");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("targets paragraph"), "{error}");
+    assert!(!docx.exists());
+
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "blocks": [{"type": "heading", "text": "Head"}],
+        "comments": [{"text": "   ", "paragraph": 0}]
+    }))
+    .expect("blank comment spec");
+    let error = write(&docx, &spec).expect_err("blank comment");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("non-empty"), "{error}");
+    assert!(!docx.exists());
+
+    let too_many: Vec<serde_json::Value> = (0..101)
+        .map(|_| json!({"text": "note", "paragraph": 0}))
+        .collect();
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "blocks": [{"type": "paragraph", "text": "Body"}],
+        "comments": too_many
+    }))
+    .expect("too many comments spec");
+    let error = write(&docx, &spec).expect_err("too many comments");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(
+        error.to_string().contains("at most 100 comments"),
+        "{error}"
+    );
+    assert!(!docx.exists());
+
+    let xlsx = temp_path("xlsx");
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "xlsx",
+        "sheets": [{"name": "S", "rows": [["x"]]}],
+        "comments": [{"text": "note", "paragraph": 0}]
+    }))
+    .expect("xlsx comment spec");
+    let error = write(&xlsx, &spec).expect_err("comments on xlsx");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("docx only"), "{error}");
+    assert!(!xlsx.exists());
+
+    let spec: WriteSpec = serde_json::from_value(json!({
+        "format": "docx",
+        "template": "tpl.docx",
+        "values": {"name": "Ada"},
+        "comments": [{"text": "note", "paragraph": 0}]
+    }))
+    .expect("template comment spec");
+    let error = write(&docx, &spec).expect_err("comments with template");
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(error.to_string().contains("template"), "{error}");
+    assert!(!docx.exists());
+}
+
+#[test]
 fn xlsx_round_trips_values_and_formulas() {
     let path = temp_path("xlsx");
     let spec = WriteSpec {
@@ -233,6 +428,7 @@ fn xlsx_round_trips_values_and_formulas() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &spec).unwrap();
@@ -304,6 +500,7 @@ fn the_total_xml_budget_is_shared_across_parts() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &spec).expect("write docx");
@@ -344,6 +541,7 @@ fn an_xlsx_with_too_many_sheets_is_refused() {
             template: None,
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
         },
     )
@@ -383,6 +581,7 @@ fn a_spec_format_must_match_the_path_extension() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).expect_err("mismatched format must be refused");
@@ -467,6 +666,7 @@ fn pptx_round_trips_title_and_bullets() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     let summary = write(&path, &spec).unwrap();
@@ -493,6 +693,7 @@ fn pptx_write_requires_a_slide() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     let error = write(&path, &spec).unwrap_err();
@@ -543,6 +744,7 @@ fn spec(blocks: Vec<Block>) -> WriteSpec {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     }
 }
@@ -614,7 +816,7 @@ fn docx_template_fills_values_and_keeps_other_parts() {
     let mut files: Vec<(String, Vec<u8>)> = vec![
             (
                 "[Content_Types].xml".into(),
-                content_types_docx(true, false, false, false).into_bytes(),
+                content_types_docx(true, false, false, false, false).into_bytes(),
             ),
             ("_rels/.rels".into(), root_rels_docx().as_bytes().to_vec()),
             (
@@ -648,6 +850,7 @@ fn docx_template_fills_values_and_keeps_other_parts() {
             template: Some(template.display().to_string()),
             header: None,
             footer: None,
+            comments: Vec::new(),
             values,
         },
     )
@@ -679,6 +882,7 @@ fn docx_template_fills_values_and_keeps_other_parts() {
             template: Some(template.display().to_string()),
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
         },
     )
@@ -709,6 +913,7 @@ fn xlsx_header_widths_and_freeze_header_reach_the_sheet_xml() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -764,6 +969,7 @@ fn xlsx_number_formats_reach_styles_and_numeric_cells_only() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
         sheets: vec![
             Sheet {
@@ -896,6 +1102,7 @@ fn xlsx_number_format_outside_printable_ascii_is_refused_before_writing() {
             template: None,
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
             sheets: vec![Sheet {
                 name: "S1".into(),
@@ -923,6 +1130,7 @@ fn xlsx_number_format_outside_printable_ascii_is_refused_before_writing() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
         sheets: vec![Sheet {
             name: "S1".into(),
@@ -966,6 +1174,7 @@ fn pptx_writes_and_reads_speaker_notes() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -1057,6 +1266,7 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
             template: None,
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
         },
     )
@@ -1086,6 +1296,7 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
             template: None,
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
         },
     )
@@ -1173,6 +1384,7 @@ fn pptx_embeds_images_and_tables_in_the_slide_body() {
         template: None,
         header: None,
         footer: None,
+        comments: Vec::new(),
         values: BTreeMap::new(),
     };
     write(&path, &write_spec).unwrap();
@@ -1328,6 +1540,7 @@ fn pptx_refuses_body_conflicts_and_bad_tables_without_writing() {
             template: None,
             header: None,
             footer: None,
+            comments: Vec::new(),
             values: BTreeMap::new(),
         };
         let error = write(&path, &write_spec).unwrap_err();

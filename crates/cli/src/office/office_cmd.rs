@@ -675,4 +675,70 @@ mod tests {
         let _ = fs::remove_file(&docx);
         let _ = fs::remove_file(&spec);
     }
+
+    #[test]
+    fn write_docx_accepts_comments_and_refuses_them_without_targets() {
+        let docx = temp_xlsx().with_extension("docx");
+        let spec = docx.with_extension("json");
+        let docx_path = docx.to_string_lossy().into_owned();
+        let spec_path = spec.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"docx","blocks":[{"type":"heading","text":"Title","level":1},{"type":"paragraph","text":"Body"}],
+                "comments":[{"text":"Check this","paragraph":1,"author":"Ada","initials":"A"}]}"#,
+        )
+        .expect("write docx comment spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                docx_path.clone(),
+                "--spec".into(),
+                spec_path.clone(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &["read".into(), docx_path.clone(), "--json".into()],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("valid read report");
+        assert_eq!(report["comments"][0]["id"], "0");
+        assert_eq!(report["comments"][0]["text"], "Check this");
+        assert_eq!(report["comments"][0]["author"], "Ada");
+        assert_eq!(report["comments"][0]["initials"], "A");
+
+        let bad = temp_xlsx().with_extension("docx");
+        let bad_path = bad.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"docx","blocks":[{"type":"paragraph","text":"Only"}],"comments":[{"text":"note","paragraph":1}]}"#,
+        )
+        .expect("write bad comment spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &["write".into(), bad_path, "--spec".into(), spec_path],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let message = String::from_utf8_lossy(&err);
+        assert!(message.contains("office_spec"), "{message}");
+        assert!(message.contains("targets paragraph"), "{message}");
+        assert!(!bad.exists(), "a refused spec writes no file");
+
+        let _ = fs::remove_file(&docx);
+        let _ = fs::remove_file(&bad);
+        let _ = fs::remove_file(&spec);
+    }
 }

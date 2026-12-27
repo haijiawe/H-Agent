@@ -59,6 +59,12 @@ const PPTX_CONTENT_WIDTH: i64 = 10_972_800;
 /// this cannot stay legible at slide scale and is refused instead of tiny.
 const MAX_PPTX_TABLE_ROWS: usize = 12;
 const MAX_PPTX_TABLE_COLS: usize = 8;
+/// DOCX comments are bounded so one spec cannot make a document unwieldy.
+const MAX_DOCX_COMMENTS: usize = 100;
+const MAX_DOCX_COMMENT_CHARS: usize = 2000;
+const MAX_DOCX_COMMENT_AUTHOR_CHARS: usize = 80;
+const MAX_DOCX_COMMENT_INITIALS_CHARS: usize = 16;
+const DEFAULT_DOCX_COMMENT_AUTHOR: &str = "h-agent";
 
 static OFFICE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -111,6 +117,9 @@ pub struct OfficeSummary {
     /// DOCX running footer text, one entry per paragraph; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    /// DOCX comments in package order; absent when the document has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<DocxCommentSummary>,
     /// How many `{{key}}` placeholders a DOCX template fill replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<usize>,
@@ -121,6 +130,33 @@ pub struct OfficeSummary {
 pub struct SheetSummary {
     pub name: String,
     pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxCommentSummary {
+    /// The OOXML `w:id` that anchors the comment to its paragraph.
+    pub id: String,
+    /// Comment body text; multi-paragraph comments are joined by newlines.
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initials: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocxComment {
+    /// Comment body; required and non-blank, at most 2000 characters.
+    pub text: String,
+    /// Zero-based index among non-empty paragraph/heading blocks, matching the
+    /// order of `paragraphs` returned by `read`.
+    pub paragraph: usize,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub initials: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +188,9 @@ pub struct WriteSpec {
     /// in `word/footer1.xml`; blank or whitespace-only text is ignored.
     #[serde(default)]
     pub footer: Option<String>,
+    /// DOCX only: comments anchored to non-empty paragraph/heading blocks.
+    #[serde(default)]
+    pub comments: Vec<DocxComment>,
     /// DOCX only: an existing .docx whose `{{key}}` placeholders are replaced
     /// by `values`; the result is a copy, the template is never modified.
     #[serde(default)]
@@ -336,6 +375,12 @@ pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             "`header` and `footer` are supported for docx only".to_string(),
         ));
     }
+    if format != "docx" && !spec.comments.is_empty() {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            "`comments` are supported for docx only".to_string(),
+        ));
+    }
     if template.is_some() && format != "docx" {
         return Err(OfficeError::new(
             CODE_OFFICE_SPEC,
@@ -355,6 +400,12 @@ pub fn write(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
                     return Err(OfficeError::new(
                         CODE_OFFICE_SPEC,
                         "a docx template fill does not add `header` or `footer`; put them in the template or drop `template`".to_string(),
+                    ));
+                }
+                if !spec.comments.is_empty() {
+                    return Err(OfficeError::new(
+                        CODE_OFFICE_SPEC,
+                        "a docx template fill does not add `comments`; put them in the template or drop `template`".to_string(),
                     ));
                 }
                 if !spec.blocks.is_empty() {
@@ -477,7 +528,47 @@ fn read_docx(archive: &mut ZipArchive<fs::File>, summary: &mut OfficeSummary) ->
     }
     summary.header = read_docx_hf(archive, "word/header", &mut total)?;
     summary.footer = read_docx_hf(archive, "word/footer", &mut total)?;
+    summary.comments = read_docx_comments(archive, &mut total)?;
     Ok(())
+}
+
+/// Read `word/comments.xml` when present. Comments keep their package order
+/// and OOXML ids; each `<w:p>` inside a comment is one line of text.
+fn read_docx_comments(
+    archive: &mut ZipArchive<fs::File>,
+    total: &mut u64,
+) -> OfficeResult<Vec<DocxCommentSummary>> {
+    let has_comments = archive
+        .file_names()
+        .any(|name| name.is_ok_and(|name| name == "word/comments.xml"));
+    if !has_comments {
+        return Ok(Vec::new());
+    }
+    let xml = read_text_part_budget(archive, "word/comments.xml", total)?;
+    let mut comments = Vec::new();
+    for raw in elements(&xml, "<w:comment", "</w:comment>") {
+        let attrs = tag_attrs(raw, "<w:comment");
+        let id = attrs.get("w:id").cloned().unwrap_or_default();
+        let mut lines = Vec::new();
+        for paragraph in elements(raw, "<w:p", "</w:p>") {
+            lines.push(collect_tag_text(paragraph, "w:t"));
+        }
+        let author = attrs
+            .get("w:author")
+            .map(|value| unescape_xml(value))
+            .filter(|value| !value.trim().is_empty());
+        let initials = attrs
+            .get("w:initials")
+            .map(|value| unescape_xml(value))
+            .filter(|value| !value.trim().is_empty());
+        comments.push(DocxCommentSummary {
+            id,
+            text: lines.join("\n"),
+            author,
+            initials,
+        });
+    }
+    Ok(comments)
 }
 
 /// Collect the paragraph text from the numeric DOCX header/footer parts.
@@ -895,22 +986,73 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
         ));
         footer_part = Some(docx_header_footer_part("ftr", text));
     }
+    let mut body = String::new();
+    let mut text_paragraphs = 0usize;
+    for block in &spec.blocks {
+        match block {
+            Block::Paragraph { text, .. } => {
+                if !text.trim().is_empty() {
+                    text_paragraphs += 1;
+                }
+            }
+            Block::Heading { text, .. } => {
+                if !text.trim().is_empty() {
+                    text_paragraphs += 1;
+                }
+            }
+            Block::Table { .. } | Block::Image { .. } => {}
+        }
+    }
+    validate_docx_comments(&spec.comments, text_paragraphs)?;
+    let mut comments_by_paragraph: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (id, comment) in spec.comments.iter().enumerate() {
+        comments_by_paragraph
+            .entry(comment.paragraph)
+            .or_default()
+            .push(id);
+    }
+    let comments_part = (!spec.comments.is_empty()).then(|| docx_comments_part(&spec.comments));
+    if comments_part.is_some() {
+        let rel_id = format!("rId{}", rels.len() + 1);
+        rels.push((rel_id, "comments.xml".to_string(), REL_DOCX_COMMENTS));
+    }
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut image_count = 0usize;
     let mut has_png = false;
     let mut has_jpeg = false;
+    let mut paragraph_index = 0usize;
     for block in &spec.blocks {
         match block {
             Block::Paragraph { text, style } => {
                 let style = style.as_deref().unwrap_or("Normal");
-                document.push_str(&docx_paragraph(text, style));
+                let ids = if text.trim().is_empty() {
+                    &[][..]
+                } else {
+                    let ids = comments_by_paragraph
+                        .get(&paragraph_index)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    paragraph_index += 1;
+                    ids
+                };
+                body.push_str(&docx_paragraph_commented(text, style, ids));
             }
             Block::Heading { text, level } => {
                 let style = format!("Heading{}", (*level).clamp(1, 6));
-                document.push_str(&docx_paragraph(text, &style));
+                let ids = if text.trim().is_empty() {
+                    &[][..]
+                } else {
+                    let ids = comments_by_paragraph
+                        .get(&paragraph_index)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    paragraph_index += 1;
+                    ids
+                };
+                body.push_str(&docx_paragraph_commented(text, &style, ids));
             }
             Block::Table { rows } => {
-                document.push_str(&docx_table(rows));
+                body.push_str(&docx_table(rows));
             }
             Block::Image {
                 path: raw,
@@ -965,16 +1107,19 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
             }
         }
     }
+    document.push_str(&body);
     document.push_str(&format!(
         r#"<w:sectPr>{section_refs}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>"#
     ));
 
     let has_header = header_part.is_some();
     let has_footer = footer_part.is_some();
+    let has_comments = comments_part.is_some();
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (
             "[Content_Types].xml".to_string(),
-            content_types_docx(has_png, has_jpeg, has_header, has_footer).into_bytes(),
+            content_types_docx(has_png, has_jpeg, has_header, has_footer, has_comments)
+                .into_bytes(),
         ),
         (
             "_rels/.rels".to_string(),
@@ -1004,6 +1149,9 @@ fn write_docx(path: &Path, spec: &WriteSpec) -> OfficeResult<OfficeSummary> {
     if let Some(xml) = footer_part {
         files.push(("word/footer1.xml".to_string(), xml.into_bytes()));
     }
+    if let Some(xml) = comments_part {
+        files.push(("word/comments.xml".to_string(), xml.into_bytes()));
+    }
     files.extend(media);
     write_zip_bytes(path, files)?;
     let bytes = fs::metadata(path)
@@ -1023,6 +1171,8 @@ const REL_DOCX_HEADER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
 const REL_DOCX_FOOTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const REL_DOCX_COMMENTS: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 fn docx_document_rels(rels: &[(String, String, &'static str)]) -> String {
@@ -1295,12 +1445,121 @@ fn docx_header_footer_part(root: &str, text: &str) -> String {
     out
 }
 
-fn docx_paragraph(text: &str, style: &str) -> String {
-    format!(
-        r#"<w:p><w:pPr><w:pStyle w:val="{}"/></w:pPr><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-        escape_xml(style),
+fn validate_docx_comments(comments: &[DocxComment], paragraphs: usize) -> OfficeResult<()> {
+    if comments.len() > MAX_DOCX_COMMENTS {
+        return Err(OfficeError::new(
+            CODE_OFFICE_SPEC,
+            format!(
+                "a docx spec accepts at most {MAX_DOCX_COMMENTS} comments, got {}",
+                comments.len()
+            ),
+        ));
+    }
+    for (index, comment) in comments.iter().enumerate() {
+        if comment.text.trim().is_empty() {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!("comment {index} needs non-empty `text`"),
+            ));
+        }
+        if comment.text.chars().count() > MAX_DOCX_COMMENT_CHARS {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!("comment {index} text is longer than {MAX_DOCX_COMMENT_CHARS} characters"),
+            ));
+        }
+        if comment.paragraph >= paragraphs {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!(
+                    "comment {index} targets paragraph {} but the document has {paragraphs} non-empty paragraph/heading blocks",
+                    comment.paragraph
+                ),
+            ));
+        }
+        if comment
+            .author
+            .as_deref()
+            .is_some_and(|author| author.trim().chars().count() > MAX_DOCX_COMMENT_AUTHOR_CHARS)
+        {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!(
+                    "comment {index} author is longer than {MAX_DOCX_COMMENT_AUTHOR_CHARS} characters"
+                ),
+            ));
+        }
+        if comment.initials.as_deref().is_some_and(|initials| {
+            initials.trim().chars().count() > MAX_DOCX_COMMENT_INITIALS_CHARS
+        }) {
+            return Err(OfficeError::new(
+                CODE_OFFICE_SPEC,
+                format!(
+                    "comment {index} initials are longer than {MAX_DOCX_COMMENT_INITIALS_CHARS} characters"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn docx_comments_part(comments: &[DocxComment]) -> String {
+    let mut out = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+    );
+    for (id, comment) in comments.iter().enumerate() {
+        let author = comment
+            .author
+            .as_deref()
+            .map(str::trim)
+            .filter(|author| !author.is_empty())
+            .unwrap_or(DEFAULT_DOCX_COMMENT_AUTHOR);
+        out.push_str(&format!(
+            r#"<w:comment w:id="{id}" w:author="{}""#,
+            escape_xml(author)
+        ));
+        if let Some(initials) = comment
+            .initials
+            .as_deref()
+            .map(str::trim)
+            .filter(|initials| !initials.is_empty())
+        {
+            out.push_str(&format!(r#" w:initials="{}""#, escape_xml(initials)));
+        }
+        out.push('>');
+        for line in comment.text.lines() {
+            out.push_str(&format!(
+                r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                escape_xml(line)
+            ));
+        }
+        out.push_str("</w:comment>");
+    }
+    out.push_str("</w:comments>");
+    out
+}
+
+fn docx_paragraph_commented(text: &str, style: &str, comment_ids: &[usize]) -> String {
+    let mut out = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="{}"/></w:pPr>"#,
+        escape_xml(style)
+    );
+    for id in comment_ids {
+        out.push_str(&format!(r#"<w:commentRangeStart w:id="{id}"/>"#));
+    }
+    out.push_str(&format!(
+        r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
         escape_xml(text)
-    )
+    ));
+    // Close ranges in reverse so nested comments over the same paragraph stay
+    // properly nested for Word.
+    for id in comment_ids.iter().rev() {
+        out.push_str(&format!(
+            r#"<w:commentRangeEnd w:id="{id}"/><w:r><w:commentReference w:id="{id}"/></w:r>"#
+        ));
+    }
+    out.push_str("</w:p>");
+    out
 }
 
 fn docx_table(rows: &[Vec<String>]) -> String {
@@ -2324,7 +2583,13 @@ fn replace_in_text_elements(
     (out, hits)
 }
 
-fn content_types_docx(has_png: bool, has_jpeg: bool, has_header: bool, has_footer: bool) -> String {
+fn content_types_docx(
+    has_png: bool,
+    has_jpeg: bool,
+    has_header: bool,
+    has_footer: bool,
+    has_comments: bool,
+) -> String {
     let mut out = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>"#,
@@ -2341,6 +2606,9 @@ fn content_types_docx(has_png: bool, has_jpeg: bool, has_header: bool, has_foote
     }
     if has_footer {
         out.push_str(r#"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"#);
+    }
+    if has_comments {
+        out.push_str(r#"<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>"#);
     }
     out.push_str(r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>"#);
     out

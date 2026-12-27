@@ -6,10 +6,10 @@
 //! model does not need a shell round trip (or a JSON temp file) to inspect,
 //! create or edit DOCX/XLSX/PPTX documents. They keep the CLI's boundary:
 //! native formats only, no LibreOffice conversion. `office_write` can embed
-//! PNG/JPEG images, add DOCX running headers/footers and fill a DOCX `{{key}}`
-//! template, bold/freeze/width XLSX header rows and write PPTX speaker notes;
-//! `office_edit` replaces text in place while keeping every other package part
-//! byte for byte.
+//! PNG/JPEG images, add DOCX running headers/footers and comments and fill a
+//! DOCX `{{key}}` template, bold/freeze/width XLSX header rows and write PPTX
+//! speaker notes; `office_edit` replaces text in place while keeping every
+//! other package part byte for byte.
 //!
 //! All tools resolve paths through the shared workspace path resolver, so a
 //! relative path stays inside the session workspace unless an escalation was
@@ -106,7 +106,7 @@ impl Tool for OfficeReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: READ_NAME.into(),
-            description: "Read a DOCX, XLSX or PPTX file with the native OOXML reader and return a JSON summary: DOCX paragraphs, tables and optional header/footer; XLSX sheets with cell values (formulas stay as strings beginning with '=' and are not recalculated, optional `sheet` selects one worksheet); PPTX slides in presentation order with their text and speaker notes (`notes` is omitted when the slide has none). Read-only; does not convert PDF/ODT or legacy binary formats and does not render pages. Use it instead of shelling out to `h-agent office read` when inspecting an Office document.\n\nExample: {\"path\":\"reports/q3.xlsx\",\"sheet\":\"Summary\"}".into(),
+            description: "Read a DOCX, XLSX or PPTX file with the native OOXML reader and return a JSON summary: DOCX paragraphs, tables and optional header/footer and comments; XLSX sheets with cell values (formulas stay as strings beginning with '=' and are not recalculated, optional `sheet` selects one worksheet); PPTX slides in presentation order with their text and speaker notes (`notes` is omitted when the slide has none). Read-only; does not convert PDF/ODT or legacy binary formats and does not render pages. Use it instead of shelling out to `h-agent office read` when inspecting an Office document.\n\nExample: {\"path\":\"reports/q3.xlsx\",\"sheet\":\"Summary\"}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -188,27 +188,28 @@ impl Tool for OfficeWriteTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WRITE_NAME.into(),
-            description: "Create DOCX/XLSX/PPTX natively from JSON; returns a summary. DOCX: {\"format\":\"docx\",\"blocks\":[...],\"header\":\"...\",\"footer\":\"...\"} (optional header/footer). Blocks: {\"type\":\"heading\",\"text\":\"...\",\"level\":1}, {\"type\":\"paragraph\",\"text\":\"...\"}, {\"type\":\"table\",\"rows\":[[\"a\",\"b\"]]} or {\"type\":\"image\",\"path\":\"a.png\",\"widthCm\":10,\"alt\":\"...\"} (PNG/JPEG, workspace path, width optional). Or {\"format\":\"docx\",\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}} fills {{name}} in a copy.\n\nXLSX: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true,\"numberFormats\":[\"\",\"#,##0.00\"]}]} (cells: string/number/boolean/null/'=' formula, not recalculated; numberFormats apply below header).\n\nPPTX: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]}; body is bullets, {\"image\":{\"path\":\"a.png\",\"widthCm\":8,\"alt\":\"...\"}} or {\"table\":{\"rows\":[[\"a\",\"b\"],[\"1\",\"2\"]]}} (16:9, first row bold, PNG/JPEG; no themes).\n\nFormat must match extension; overwrite needs overwrite:true. No PDF/ODT; invalid specs write nothing.".into(),
+            description: "Create DOCX/XLSX/PPTX natively from JSON. DOCX: {\"format\":\"docx\",\"blocks\":[...]} plus optional header/footer strings and comments. Blocks: heading {type,text,level?}, paragraph {type,text}, table {type,rows}, image {type,path,widthCm?,alt?} (PNG/JPEG, workspace path). Comments: [{text,paragraph,author?,initials?}]; paragraph is a 0-based non-empty paragraph/heading block index; DOCX only, max 100. Or template+values ({\"template\":\"tpl.docx\",\"values\":{\"name\":\"Ada\"}}) fills {{key}} in a copy.\n\nXLSX: {\"format\":\"xlsx\",\"sheets\":[{\"name\":\"Sheet1\",\"rows\":[[\"Item\",\"Cost\"],[\"Hosting\",120]],\"widths\":[24,12],\"header\":true,\"freezeHeader\":true,\"numberFormats\":[\"\",\"#,##0.00\"]}]}; cells string/number/boolean/null/'=' formula (not recalculated), numberFormats below header.\n\nPPTX: {\"format\":\"pptx\",\"slides\":[{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":[\"...\"]}]}; one body: bullets, image {path,widthCm?,alt?} or table {rows}; 16:9, bold first row, PNG/JPEG, no themes.\n\nFormat must match extension; overwrite needs overwrite:true. No PDF/ODT; bad specs write nothing.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Destination .docx, .xlsx or .pptx path, relative to the workspace unless absolute."},
+                    "path": {"type": "string", "description": "Output .docx/.xlsx/.pptx path; relative to workspace unless absolute."},
                     "spec": {
                         "type": "object",
-                        "description": "Write specification; its shape depends on the destination format (docx blocks or a docx template fill, xlsx sheets, or pptx slides).",
+                        "description": "Format-specific write spec.",
                         "properties": {
                             "format": {"type": "string", "enum": ["docx", "xlsx", "pptx"]},
                             "blocks": {"type": "array", "items": {"type": "object"}},
                             "sheets": {"type": "array", "items": {"type": "object"}},
                             "slides": {"type": "array", "items": {"type": "object"}},
-                            "header": {"type": "string", "description": "DOCX only: running header text, one paragraph per line."},
-                            "footer": {"type": "string", "description": "DOCX only: running footer text, one paragraph per line."},
-                            "template": {"type": "string", "description": "DOCX only: existing .docx path whose {{key}} placeholders are filled from values; the template is only read."},
-                            "values": {"type": "object", "additionalProperties": {"type": "string"}, "description": "DOCX template fill: placeholder key (without braces) to plain text."}
+                            "header": {"type": "string", "description": "DOCX: header text, one paragraph per line."},
+                            "footer": {"type": "string", "description": "DOCX: footer text, one paragraph per line."},
+                            "comments": {"type": "array", "items": {"type": "object"}, "description": "DOCX: [{text, paragraph, author?, initials?}]; paragraph indexes non-empty paragraph/heading blocks from 0."},
+                            "template": {"type": "string", "description": "DOCX: .docx path whose {{key}} placeholders are filled from values; read-only."},
+                            "values": {"type": "object", "additionalProperties": {"type": "string"}, "description": "DOCX template fill: key (no braces) to plain text."}
                         },
                         "additionalProperties": false
                     },
-                    "overwrite": {"type": "boolean", "description": "Set true to replace an existing file at path. Defaults to false."}
+                    "overwrite": {"type": "boolean", "description": "Replace an existing file. Default false."}
                 },
                 "required": ["path", "spec"],
                 "additionalProperties": false
@@ -546,7 +547,8 @@ mod tests {
                     "blocks": [
                         {"type": "paragraph", "text": "Draft report"},
                         {"type": "image", "path": "assets/logo.png", "widthCm": 5}
-                    ]
+                    ],
+                    "comments": [{"text": "Resolve draft", "paragraph": 0}]
                 }
             }),
             dir.clone(),
@@ -576,6 +578,7 @@ mod tests {
         assert!(!read.is_error, "{}", read.output);
         let read: serde_json::Value = serde_json::from_str(&read.output).expect("json");
         assert_eq!(read["paragraphs"][0], json!("Final report"));
+        assert_eq!(read["comments"][0]["text"], json!("Resolve draft"));
         {
             let file = fs::File::open(ws.join("out/pic.docx")).unwrap();
             let mut archive = zip::ZipArchive::new(file).unwrap();
