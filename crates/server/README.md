@@ -27,7 +27,7 @@ gate: cargo run -q -p archcheck --offline
 | `src/collaboration/` | team 板、子代理树、prompt/team 控制 |
 | `src/workspace/` | 文件树、编辑、diff、search、checkpoint 和 worktree |
 | `src/delivery/` | verify/PR 报告和 `present` 清单的读侧 |
-| `src/knowledge/` | 跨会话 memory 与 message search |
+| `src/knowledge/` | 跨会话 memory、message search，以及项目知识索引（文档 / 技能 / 历史会话词法检索，带出处） |
 
 新增文件先选目录，再在 `lib.rs` 里加 `#[path = "<dir>/<file>.rs"]`；`server.rs` 自己的子模块也要在那份文件里用 `#[path = "server/<file>.rs"]`。模块名不要跟着目录改，`crate::server`、`crate::routes` 这些平面路径是公开边界。
 

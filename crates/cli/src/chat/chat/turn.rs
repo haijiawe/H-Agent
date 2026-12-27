@@ -930,6 +930,14 @@ fn build_runtime(
         crate::memory_tool::MemoryTool::from_config(setup.data_dir.clone(), inputs.cfg)
             .with_source_session(inputs.session_id),
     )))
+    .tool(
+        Arc::new(crate::knowledge_tool::KnowledgeTool::new(
+            setup.data_dir.clone(),
+            inputs.workspace.to_string(),
+            inputs.cfg.clone(),
+        )),
+        h_agent_tool::Class::Read,
+    )
     .system(setup.system.clone())
     .parent_session(inputs.session_id.to_string())
     .goal(inputs.goal_open)

@@ -70,7 +70,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
-| 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`） | 缺项目知识索引 |
+| 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`）、项目知识索引（模型工具 `knowledge_search` 检索工作区文档、技能说明与历史会话，每条带来源/引用/行号/片段/命中词，不把整库塞进 system prompt） | 检索默认词法打分（向量检索是 `memory.embedding` 可选项），没有内置向量索引 |
 | 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可对 `continuable` 子代理追加一轮、写取消标记，可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件 | 不能从界面新建子代理、重试或恢复子代理；重启后旧板仍只读 |
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。市场有已安装列表、索引搜索、安装与卸载。 | 缺浏览器插件安装、来源/签名校验、权限声明与失败回滚；MCP 缺持久连接日志与单工具授权 |
 | PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
@@ -473,8 +473,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 - 作用域：已支持 `global` / `project` / `session`。
 - **已落召回解释**：`GET /api/memory/explain?scope=&workspace=&query=` 用与模型召回同一套词法打分（`h-agent-server::memory_recall`，CLI `memory_retriever` 复用同一实现）返回每条活记忆的 1 起名次、得分、命中词与原因码（`current`/`scope`/`query-match`/`no-query-match`/`newest-first`）；无可用查询词时按时间倒序。顺带修正词法分词把拉丁词按单字母切开的缺陷（`msvc` 曾变成 `m`、`s`、`v`、`c`）。记忆面板搜索时显示“为什么召回”。
 - 记忆面板：列表、搜索、改写、整理重复、按需加载历史记录（`GET /api/memory/history`，含 corrected/forgotten/expired 状态）、“未完成事项”徽标、来源会话/置信度/过期时间与“为什么召回”显示已有。
-- 项目知识索引：把仓库文档、历史会话、技能说明纳入检索，回答带出处；不把整库
-  塞进 system prompt。
+- **已落项目知识索引**：模型工具 `knowledge_search`（`chat` 与 `web` 都注入，`Class::Read`）一次检索三类来源——工作区文档（`md`/`mdx`/`markdown`/`txt`/`rst`）、技能 `SKILL.md`、历史会话 `sessions/*.jsonl` 的消息；返回按 `h_agent_server::memory_recall` 同一套词法打分排序的片段，每条带出处：`source`（`docs`/`skills`/`sessions`）、`reference`（工作区相对路径 / `SKILL.md` 路径 / 会话 id）、`title`、1 起行号（会话为 JSONL 行号）、片段、得分与命中词，并报告实际扫描数量、截断与跳过说明。不建派生索引文件、不把整库塞进 system prompt；读取有上限（文档 1000 文件 × 512 KiB、最近 200 个会话 × 8 MiB、单个技能 512 KiB），隐藏目录、构建/依赖目录与符号链接不扫，坏日志或非 UTF-8 文档只记说明不毁掉整次搜索。
 
 **验收**：跨会话能召回上次的偏好；删除后下一次检索不再出现；任何记忆都能点回
 来源；密钥/令牌不会被写入记忆。

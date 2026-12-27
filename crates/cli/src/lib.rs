@@ -50,6 +50,10 @@ pub mod memory_tool;
 #[path = "memory/memory_cmd.rs"]
 pub mod memorycmd;
 
+// knowledge: project knowledge index tool over workspace docs, skills and sessions
+#[path = "knowledge/knowledge_tool.rs"]
+pub mod knowledge_tool;
+
 // office: LibreOffice probe, `office` command, and external render/recalculate tools.
 // The native DOCX/XLSX/PPTX reader/writer and office_read/write/edit live in
 // h-agent-tool so runtime, SDK and every host share one implementation.

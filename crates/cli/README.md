@@ -53,6 +53,7 @@ Markdown 在 `markdown` 字段里。
 | --- | --- |
 | `src/chat/` | `chat`、`session`、`trace`、常驻队列、项目指令和旧会话导入 |
 | `src/memory/` | 记忆检索、prompt 注入、记忆工具和 `memory` 命令 |
+| `src/knowledge/` | 项目知识索引的模型工具 `knowledge_search`（工作区文档、技能说明、历史会话，带出处；检索实现在 `h-agent-server::knowledge_index`） |
 | `src/office/` | `h-agent office` 命令、LibreOffice 探针，以及外部 `office_render`/`office_recalculate` 工具；原生 OOXML 读写层与 `office_read`/`office_write`/`office_edit` 已下沉 `h-agent-tool` 的 `builtin::office` |
 | `src/collaboration/` | Team、子代理、专家和它们的进程句柄 |
 | `src/market/` | 插件、技能、市场、MCP server 与 MCP OAuth |
@@ -87,7 +88,7 @@ Markdown 在 `markdown` 字段里。
 - `web` 子模块：`h-agent web [flags]` 在 loopback 起浏览器 UI；server 拥有事件追加，runner 用
   `DecisionWatcher` 轮询浏览器回答。
 - `wiring` 子模块：实际装配在 `h-agent-runtime`；CLI re-export 它，`h-agent chat` 与 `h-agent web`
-  只负责传入配置、provider、approver、`HostMcpAuth` 和 `MemoryTool`。registry、策略和外部桥
+  只负责传入配置、provider、approver、`HostMcpAuth`、`MemoryTool` 与 `KnowledgeTool`。registry、策略和外部桥
   （MCP 服务器、技能、子代理、插件、专家、团队）仍由一个地方组装，所以两个面不会对
   "哪些工具存在"各说各话。
   子代理工具外面套了一层 `ExpertAwareSubagent`：`persona` 命中专家名册时自动补专家 brief 并

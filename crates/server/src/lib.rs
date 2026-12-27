@@ -61,6 +61,12 @@ mod inbox_route;
 /// Public for the same reason as `doctor_route`.
 #[path = "admin/index_route.rs"]
 pub mod index_route;
+/// The project knowledge index: one lexical search over workspace docs, skill
+/// instructions and past session transcripts, with a citable anchor per hit.
+/// Public because the model-facing `knowledge_search` tool in `h-agent-cli`
+/// reads through it and must not invent a second scorer.
+#[path = "knowledge/knowledge_index.rs"]
+pub mod knowledge_index;
 /// Workspace worktrees and pre-edit checkpoints. Public because `h-agent-cli`
 /// implements the process-spawning half and hands it to [`api::Options`].
 #[path = "workspace/maintenance_route.rs"]

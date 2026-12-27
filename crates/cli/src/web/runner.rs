@@ -1080,6 +1080,14 @@ impl WebRunner {
             .workbench(Some(&pack))
             .hooks(external_hooks.hooks.clone())
             .tool(
+                Arc::new(crate::knowledge_tool::KnowledgeTool::new(
+                    self.env.data_dir.clone(),
+                    self.workspace.clone(),
+                    self.env.cfg.as_ref().clone(),
+                )),
+                h_agent_tool::Class::Read,
+            )
+            .tool(
                 Arc::new(session_message::SessionMessageTool::new(
                     Arc::clone(&self.server),
                     session_id.to_string(),

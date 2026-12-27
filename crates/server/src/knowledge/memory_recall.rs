@@ -41,7 +41,10 @@ pub fn rank(entries: &mut [MemoryEntry], query: &str) {
     });
 }
 
-fn score(text: &str, terms: &[String]) -> usize {
+/// One passage's lexical score against `terms`: the summed character length
+/// of every term the text contains. Shared with the project knowledge index so
+/// a hit's `matchedTerms` means the same thing in both tools.
+pub fn score(text: &str, terms: &[String]) -> usize {
     let hay = text.to_lowercase();
     terms
         .iter()
@@ -50,13 +53,23 @@ fn score(text: &str, terms: &[String]) -> usize {
         .sum()
 }
 
+/// The subset of `terms` that `text` contains, in the order `terms` is given.
+pub fn matched_terms(text: &str, terms: &[String]) -> Vec<String> {
+    let hay = text.to_lowercase();
+    terms
+        .iter()
+        .filter(|term| !term.is_empty() && hay.contains(term.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Query terms: lower-cased Latin/number words plus overlapping CJK bigrams.
 ///
 /// A Latin word is collected until a delimiter or CJK character ends it. The
 /// earlier scorer flushed on every character, so `msvc` became the four
 /// one-letter terms `m`, `s`, `v`, `c` and matched almost any English entry;
 /// the `matched_terms` explanation is what made that visible.
-fn terms(query: &str) -> Vec<String> {
+pub fn terms(query: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut cjk = Vec::new();
@@ -144,13 +157,8 @@ pub fn explain_entries(
         .enumerate()
         .map(|(index, entry)| {
             let mut reasons = vec![MemoryRecallReason::Current, MemoryRecallReason::Scope];
-            let (matched_terms, score) = if ranked {
-                let hay = entry.text.to_lowercase();
-                let matched: Vec<String> = terms
-                    .iter()
-                    .filter(|term| !term.is_empty() && hay.contains(term.as_str()))
-                    .cloned()
-                    .collect();
+            let (matched, score) = if ranked {
+                let matched = matched_terms(&entry.text, &terms);
                 if matched.is_empty() {
                     reasons.push(MemoryRecallReason::NoQueryMatch);
                 } else {
@@ -166,7 +174,7 @@ pub fn explain_entries(
                 entry,
                 rank: index as u64 + 1,
                 score,
-                matched_terms,
+                matched_terms: matched,
                 reasons,
             }
         })
