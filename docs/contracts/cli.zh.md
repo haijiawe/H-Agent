@@ -2065,7 +2065,7 @@ h-agent github remove [--json]
 负责抹掉已忘记/过期行。
 
 ```text
-h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--json]
+h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--kind fact|todo] [--json]
 h-agent memory list [--scope global|project|session] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
 h-agent memory compact [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
@@ -2074,7 +2074,9 @@ h-agent memory purge [--scope global|project|session] [--workspace <path>] [--dr
 
 `list` 折出一边的活条目（已过期的条目不算活）。`remember` 追加一条；`--ttl-seconds`
 （`1`–`31536000`）给新条目设置过期时间，拒绝 `0` 或超限且一行不写。`forget` 追加一行
-forget；未知或已过期的 id 退出 `1`，且一行不写。
+forget；未知或已过期的 id 退出 `1`，且一行不写。`--kind fact|todo`（只用于
+`remember`，默认 `fact`）把 `todo` 标成明确留下的未完成事项；未知值是用例错误且一行不写。
+`list` 会在 `todo` 条目的作用域后打印 `[todo]`。
 
 `compact` 用一个 scope/workspace 内的活条目做聚类，词法规则和 `remember` 相同：
 归一化后相等、长条目包含短条目、高重叠，或同一句式只换一个值。每一簇只留一条。
@@ -2090,7 +2092,7 @@ forget；未知或已过期的 id 退出 `1`，且一行不写。
 一行不写）。`--scope project` 没给非空 `--workspace` 是用法错误，一行不写。`--dry-run`
 只被 `compact` 和 `purge` 接受，`--ttl-seconds` 只被 `remember` 接受。
 
-条目还可以带可选的 `sourceSession`、`confidence`（`0`–`100` 的整数）与 `expiresAt`
+条目还可以带可选的 `sourceSession`、`confidence`（`0`–`100` 的整数）、`kind`（只写 `todo`，缺省即 `fact`）与 `expiresAt`
 （Unix 毫秒，由 `--ttl-seconds` 或 HTTP 的 `ttlSeconds` / 模型工具的 `ttlSeconds` 算出）。它们由模型侧的
 `memory` 工具和自动提取写入，由 `list --json` 返回，说明一条事实来自哪里、写入者有多确定。
 没有这两个字段的行只是来源未知；读取方从不编造来源。

@@ -1080,6 +1080,23 @@ impl Server {
                 let body: MemoryRememberRequest = self.parse_json(request)?.ok_or_else(|| {
                     ApiFailure::new(422, code::UNPROCESSABLE, "a memory needs a text")
                 })?;
+                let kind = match body.kind.as_deref() {
+                    None => None,
+                    Some(value) if value.trim().is_empty() => None,
+                    Some(value) => match h_agent_protocol::MemoryKind::parse(value) {
+                        Some(h_agent_protocol::MemoryKind::Todo) => {
+                            Some(h_agent_protocol::MemoryKind::Todo)
+                        }
+                        Some(h_agent_protocol::MemoryKind::Fact) => None,
+                        None => {
+                            return Err(ApiFailure::new(
+                                422,
+                                code::UNPROCESSABLE,
+                                "kind must be 'fact' or 'todo'",
+                            ))
+                        }
+                    },
+                };
                 crate::memory_route::remember_with_expiry(
                     &data_dir,
                     &body.scope,
@@ -1089,6 +1106,7 @@ impl Server {
                     &crate::memory_route::Provenance {
                         source_session: body.source_session,
                         confidence: body.confidence,
+                        kind,
                     },
                     body.ttl_seconds,
                 )

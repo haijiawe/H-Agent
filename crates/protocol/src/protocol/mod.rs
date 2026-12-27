@@ -1174,6 +1174,41 @@ pub mod memory_scope {
     pub const SESSION: &str = "session";
 }
 
+/// What a memory entry is. `Fact` is the default durable preference/constraint;
+/// `Todo` marks an explicitly unfinished item that a later session should pick
+/// up. Stored only when it is `Todo`, so old rows and ordinary facts stay
+/// unchanged on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    Fact,
+    Todo,
+}
+
+impl MemoryKind {
+    /// Parse the wire spelling. Empty means the default (`Fact`) is omitted.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "fact" => Some(Self::Fact),
+            "todo" => Some(Self::Todo),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fact => memory_kind::FACT,
+            Self::Todo => memory_kind::TODO,
+        }
+    }
+}
+
+/// Wire spellings of [`MemoryKind`].
+pub mod memory_kind {
+    pub const FACT: &str = "fact";
+    pub const TODO: &str = "todo";
+}
+
 /// 一条活着的记忆，即 `<dataDir>/memory/memory.jsonl` 里一个 entry 行折叠之后的样子。
 ///
 /// `v` 与 `seq` 是从盘上原样带过来的：客户端要能看见「第几行」，否则它无法解释
@@ -1213,6 +1248,9 @@ pub struct MemoryEntry {
     /// means the entry never expires.
     #[serde(default, rename = "expiresAt", skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    /// Absent means `fact`; `todo` marks an unfinished item to resume later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<MemoryKind>,
 }
 
 /// One entry's place in the review view: current, replaced by a correction,
@@ -1297,6 +1335,11 @@ pub struct MemoryRememberRequest {
     pub source_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<u8>,
+    /// Optional kind spelling (`fact` or `todo`). Kept as a string on the request so
+    /// the route can answer 422 with an actionable message instead of a generic
+    /// JSON parse error; the route validates and stores [`MemoryKind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Optional lifetime in seconds (1 second to 365 days). The server stores
     /// the computed `expiresAt`; an expired entry stops being live and recalled.
     #[serde(
@@ -1526,6 +1569,7 @@ mod tests {
             source_session: None,
             confidence: None,
             expires_at: None,
+            kind: None,
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(
@@ -1553,12 +1597,41 @@ mod tests {
             source_session: None,
             confidence: None,
             expires_at: Some(1_700_000_000_002),
+            kind: None,
         };
         let value = serde_json::to_value(&entry).unwrap();
         assert_eq!(value["supersedes"], serde_json::json!("old"));
         assert_eq!(value["expiresAt"], serde_json::json!(1_700_000_000_002i64));
         let back: MemoryEntry = serde_json::from_value(value).unwrap();
         assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn a_todo_kind_is_written_and_an_ordinary_fact_omits_it() {
+        let mut entry = MemoryEntry {
+            v: 1,
+            seq: 5,
+            id: "todo".into(),
+            ts: 1_700_000_000_003,
+            scope: memory_scope::GLOBAL.into(),
+            workspace: String::new(),
+            text: "把剩下的导出做完".into(),
+            supersedes: None,
+            source_session: None,
+            confidence: None,
+            expires_at: None,
+            kind: Some(MemoryKind::Todo),
+        };
+        let value = serde_json::to_value(&entry).unwrap();
+        assert_eq!(value["kind"], serde_json::json!("todo"));
+        let back: MemoryEntry = serde_json::from_value(value).unwrap();
+        assert_eq!(back, entry);
+
+        entry.kind = None;
+        let value = serde_json::to_value(&entry).unwrap();
+        assert!(value.get("kind").is_none());
+        assert!(MemoryKind::parse(" Todo ").is_some());
+        assert!(MemoryKind::parse("later").is_none());
     }
 
     #[test]

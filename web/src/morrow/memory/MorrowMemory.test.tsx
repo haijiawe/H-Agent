@@ -330,6 +330,23 @@ describe('MorrowMemory', () => {
     view.unmount();
   });
 
+  it('badges an unfinished item without marking ordinary facts', async () => {
+    const todo = { ...entry('a', '把剩下的导出做完', 'global', 1), kind: 'todo' as const };
+    const fact = entry('b', '构建使用 MSVC', 'global', 2);
+    const api = memoryApi([todo, fact]);
+    const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);
+    await waitFor(() => view.container.querySelectorAll('.mo-mem-row').length === 2);
+    const badges = view.container.querySelectorAll('.mo-mem-todo');
+    expect(badges.length).toBe(1);
+    expect(badges[0]?.textContent ?? '').toContain('未完成事项');
+    const rows = Array.from(view.container.querySelectorAll('.mo-mem-row'));
+    const todoRow = rows.find((row) => (row.textContent ?? '').includes('把剩下的导出做完'));
+    const factRow = rows.find((row) => (row.textContent ?? '').includes('构建使用 MSVC'));
+    expect(todoRow?.textContent ?? '').toContain('未完成事项');
+    expect(factRow?.textContent ?? '').not.toContain('未完成事项');
+    view.unmount();
+  });
+
   it('filters live entries by the search box without re-reading the store', async () => {
     const api = memoryApi([entry('a', '先跑 tsc', 'global', 1), entry('b', '提交信息用中文', 'global', 2)]);
     const view = mount(<MorrowMemory source={api} onClose={() => undefined} />);

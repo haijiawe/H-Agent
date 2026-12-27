@@ -468,6 +468,11 @@ export function MorrowMemory({
                     <span className="mo-mem-badge">
                       {ui(RECORD_STATE_TITLE[record.state])}
                     </span>{' '}
+                    {record.entry.kind === 'todo' ? (
+                      <span className="mo-mem-badge mo-mem-todo">
+                        {ui('morrow.memory.kind.todo')}
+                      </span>
+                    ) : null}{' '}
                     <span className="mo-mem-history-text">{record.entry.text}</span>
                     <span className="mo-mem-meta mo-mono">
                       #{record.entry.seq} · {formatWhen(record.entry.ts)}
@@ -652,6 +657,11 @@ export function MorrowMemory({
                       </div>
                     ) : (
                       <>
+                        {entry.kind === 'todo' ? (
+                          <span className="mo-mem-badge mo-mem-todo">
+                            {ui('morrow.memory.kind.todo')}
+                          </span>
+                        ) : null}
                         <p className="mo-mem-text">{entry.text}</p>
                         <div className="mo-mem-row-actions">
                           <button

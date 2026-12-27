@@ -527,6 +527,7 @@ mod tests {
             source_session: None,
             confidence: None,
             expires_at: None,
+            kind: None,
         }
     }
 

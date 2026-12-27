@@ -566,6 +566,7 @@ export interface MemoryEntry {
   sourceSession?: string;
   confidence?: number;
   expiresAt?: number;
+  kind?: MemoryKind;
 }
 
 export interface MemoryRecord {
@@ -606,6 +607,7 @@ export interface MemoryRememberRequest {
   text: string;
   sourceSession?: string;
   confidence?: number;
+  kind?: string;
   ttlSeconds?: number;
 }
 

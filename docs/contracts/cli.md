@@ -2469,7 +2469,7 @@ The operator's door to the same `<dataDir>/memory/memory.jsonl` the model-facing
 the explicit destructive rewrite that removes forgotten/expired rows.
 
 ```text
-h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--json]
+h-agent memory remember <text> [--scope global|project|session] [--workspace <path>] [--ttl-seconds <n>] [--kind fact|todo] [--json]
 h-agent memory list [--scope global|project|session] [--workspace <path>] [--json]
 h-agent memory forget <id> [--json]
 h-agent memory compact [--scope global|project|session] [--workspace <path>] [--dry-run] [--json]
@@ -2479,7 +2479,10 @@ h-agent memory purge [--scope global|project|session] [--workspace <path>] [--dr
 `list` folds the live entries on one side (expired entries are not live). `remember`
 appends one; `--ttl-seconds` (`1`–`31536000`) sets an expiry for the new entry and rejects
 `0` or out-of-range values without writing a row. `forget` appends one forget row; an
-unknown or already expired id is exit `1` and writes nothing.
+unknown or already expired id is exit `1` and writes nothing. `--kind fact|todo`
+(`remember` only; default `fact`) marks a `todo` as an explicitly unfinished item; an
+unknown value is a usage error and writes nothing. `list` prints `[todo]` after the scope
+for those entries.
 
 `compact` clusters the live entries in one scope/workspace with the same lexical
 rules as `remember`: equal after normalization, a longer entry containing a
@@ -2502,7 +2505,7 @@ without a non-empty `--workspace` is a usage error and writes nothing. `--dry-ru
 by `compact` and `purge`, and `--ttl-seconds` only by `remember`.
 
 Entries may also carry optional `sourceSession`, `confidence` (`0`–`100`,
-integer), and `expiresAt` (Unix ms, derived from `--ttl-seconds` or HTTP/model-tool
+integer), `kind` (`todo` only; absent means `fact`), and `expiresAt` (Unix ms, derived from `--ttl-seconds` or HTTP/model-tool
 `ttlSeconds`). They are written by the model-facing `memory` tool and by automatic
 extraction, returned by `list --json`, and describe where a fact came from and
 how sure its writer was. A row without them is simply unknown provenance; the

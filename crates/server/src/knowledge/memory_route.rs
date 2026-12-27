@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 
 use h_agent_core::new_id;
 use h_agent_protocol::{
-    memory_scope, MemoryEntry, MemoryForgetRow, MemoryList, MemoryPurgeReport, MemoryRecord,
-    MemoryRecordState, MemoryReview,
+    memory_scope, MemoryEntry, MemoryForgetRow, MemoryKind, MemoryList, MemoryPurgeReport,
+    MemoryRecord, MemoryRecordState, MemoryReview,
 };
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +82,9 @@ struct Row {
     /// Unix ms after which the entry is no longer live; absent means forever.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expires_at: Option<i64>,
+    /// Only `todo` is written; ordinary facts omit the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<MemoryKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forget: Option<String>,
 }
@@ -336,6 +339,7 @@ pub fn report_at(
             source_session: row.source_session,
             confidence: row.confidence,
             expires_at: row.expires_at,
+            kind: row.kind,
         })
         .collect();
     Ok(MemoryList {
@@ -386,6 +390,8 @@ fn normalized_workspace(scope: &str, workspace: &str) -> Result<String, Problem>
 pub struct Provenance {
     pub source_session: Option<String>,
     pub confidence: Option<u8>,
+    /// `None` or `Fact` stores an ordinary fact; `Todo` marks an unfinished item.
+    pub kind: Option<MemoryKind>,
 }
 
 impl Provenance {
@@ -411,6 +417,7 @@ impl Provenance {
         Ok(Self {
             source_session,
             confidence: self.confidence,
+            kind: self.kind.filter(|kind| *kind != MemoryKind::Fact),
         })
     }
 }
@@ -541,6 +548,7 @@ pub fn remember_with_expiry(
         source_session: provenance.source_session,
         confidence: provenance.confidence,
         expires_at,
+        kind: provenance.kind,
         forget: None,
     };
     append_row(&file, &row)?;
@@ -872,6 +880,7 @@ fn append_forget(
         source_session: None,
         confidence: None,
         expires_at: None,
+        kind: None,
         forget: Some(target_id.to_string()),
     };
     append_row(file, &row)
@@ -890,6 +899,7 @@ fn entry_from_row(row: &Row) -> MemoryEntry {
         source_session: row.source_session.clone(),
         confidence: row.confidence,
         expires_at: row.expires_at,
+        kind: row.kind,
     }
 }
 
@@ -1059,6 +1069,7 @@ pub fn forget(data_dir: &Path, id: &str, now_ms: i64) -> Result<MemoryForgetRow,
         source_session: None,
         confidence: None,
         expires_at: None,
+        kind: None,
         forget: Some(id.to_string()),
     };
     append_row(&file, &row)?;
@@ -1322,6 +1333,7 @@ mod tests {
             &Provenance {
                 source_session: Some("session-a".into()),
                 confidence: Some(90),
+                kind: None,
             },
         )
         .expect("first");
@@ -1337,6 +1349,7 @@ mod tests {
             &Provenance {
                 source_session: Some("session-b".into()),
                 confidence: Some(50),
+                kind: None,
             },
         )
         .expect("duplicate");
@@ -1361,6 +1374,7 @@ mod tests {
             &Provenance {
                 source_session: None,
                 confidence: Some(101),
+                kind: None,
             },
         );
         assert!(matches!(result, Err(Problem::Invalid(_))));
@@ -1666,6 +1680,7 @@ mod tests {
             &Provenance {
                 source_session: Some("sess-a1".into()),
                 confidence: Some(70),
+                kind: None,
             },
         )
         .expect("old");
@@ -1678,6 +1693,7 @@ mod tests {
             &Provenance {
                 source_session: Some("sess-a2".into()),
                 confidence: Some(90),
+                kind: None,
             },
         )
         .expect("kept");
@@ -1690,6 +1706,7 @@ mod tests {
             &Provenance {
                 source_session: Some("sess-a3".into()),
                 confidence: Some(95),
+                kind: None,
             },
         )
         .expect("corrected");
@@ -1814,6 +1831,7 @@ mod tests {
                 source_session: None,
                 confidence: None,
                 expires_at: None,
+                kind: None,
                 forget: None,
             },
         )
@@ -1833,6 +1851,7 @@ mod tests {
                 source_session: Some("sess-correction".into()),
                 confidence: Some(100),
                 expires_at: None,
+                kind: None,
                 forget: None,
             },
         )
@@ -2004,6 +2023,7 @@ mod tests {
             source_session: None,
             confidence: None,
             expires_at: None,
+            kind: None,
             forget: None,
         };
         append_row(&path(dir), &row).expect("seed row");
@@ -2167,6 +2187,69 @@ mod tests {
         let still = report(&dir, memory_scope::SESSION, "sess-2").expect("s2 kept");
         assert_eq!(still.entries.len(), 1);
         assert_eq!(still.entries[0].id, two.id);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_todo_kind_round_trips_and_a_duplicate_keeps_the_first_kind() {
+        let dir = scratch("kind-todo");
+        let todo = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            "/tmp/project",
+            "把剩下的导出做完",
+            1,
+            &Provenance {
+                kind: Some(MemoryKind::Todo),
+                ..Provenance::default()
+            },
+        )
+        .expect("todo");
+        assert_eq!(todo.kind, Some(MemoryKind::Todo));
+        let fact = remember(
+            &dir,
+            memory_scope::PROJECT,
+            "/tmp/project",
+            "构建使用 MSVC",
+            2,
+        )
+        .expect("fact");
+        assert_eq!(fact.kind, None);
+        let raw = fs::read_to_string(path(&dir)).expect("raw");
+        assert_eq!(raw.matches("\"kind\":\"todo\"").count(), 1, "{raw}");
+
+        let listed = report(&dir, memory_scope::PROJECT, "/tmp/project").expect("report");
+        let stored_todo = listed
+            .entries
+            .iter()
+            .find(|entry| entry.id == todo.id)
+            .expect("todo");
+        assert_eq!(stored_todo.kind, Some(MemoryKind::Todo));
+        let stored_fact = listed
+            .entries
+            .iter()
+            .find(|entry| entry.id == fact.id)
+            .expect("fact");
+        assert_eq!(stored_fact.kind, None);
+
+        let reviewed = review(&dir, memory_scope::PROJECT, "/tmp/project").expect("review");
+        assert_eq!(reviewed.current.len(), 2);
+        assert!(reviewed.current.iter().any(
+            |record| record.entry.id == todo.id && record.entry.kind == Some(MemoryKind::Todo)
+        ));
+
+        // Repeating a live text is an upsert: the first writer's kind stays.
+        let duplicate = remember_with_provenance(
+            &dir,
+            memory_scope::PROJECT,
+            "/tmp/project",
+            "  把剩下的导出做完  ",
+            3,
+            &Provenance::default(),
+        )
+        .expect("duplicate");
+        assert_eq!(duplicate.id, todo.id);
+        assert_eq!(duplicate.kind, Some(MemoryKind::Todo));
         let _ = fs::remove_dir_all(&dir);
     }
 }

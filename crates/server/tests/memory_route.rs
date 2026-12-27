@@ -437,3 +437,42 @@ fn session_scope_uses_the_workspace_field_as_the_session_id() {
     );
     assert_eq!(status, 422, "{body}");
 }
+
+#[test]
+fn a_remembered_todo_keeps_its_kind_and_an_unknown_kind_is_422() {
+    let fixture = Fixture::start("agent-memory-route", "kind", "memory-route-test");
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "global", "text": "把迁移文档补完", "kind": "todo"})),
+    );
+    assert_eq!(status, 201, "{body}");
+    let todo: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(todo["kind"], "todo", "{body}");
+
+    let (status, body) = fixture.remember("global", "", "ordinary fact");
+    assert_eq!(status, 201, "{body}");
+    let fact: Value = serde_json::from_str(&body).expect("json");
+    assert!(fact.get("kind").is_none(), "{body}");
+
+    let (status, body) = fixture.list("scope=global");
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).expect("json");
+    let entries = listed["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 2, "{body}");
+    assert_eq!(entries[0]["kind"], "todo", "{body}");
+    assert!(entries[1].get("kind").is_none(), "{body}");
+
+    let lines_before = fixture.store_lines();
+    let (status, body) = fixture.call(
+        "POST",
+        "/api/memory",
+        Some(&json!({"scope": "global", "text": "bad kind", "kind": "later"})),
+    );
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(
+        fixture.store_lines(),
+        lines_before,
+        "a rejected kind writes nothing"
+    );
+}

@@ -717,6 +717,9 @@ export interface FileRevertRequest {
   path: string;
 }
 
+/** Absent means fact; todo marks an unfinished item to pick up later. */
+export type MemoryKind = 'fact' | 'todo';
+
 /** MemoryEntry is one live row of `/api/memory`. */
 export interface MemoryEntry {
   v: number;
@@ -734,6 +737,8 @@ export interface MemoryEntry {
   confidence?: number;
   /** Unix ms after which the entry is no longer live; absent means never. */
   expiresAt?: number;
+  /** Absent means fact; todo marks an unfinished item to resume later. */
+  kind?: MemoryKind;
 }
 
 /** MemoryForgetRow is one appended forget row. */
@@ -809,6 +814,8 @@ export interface MemoryRememberRequest {
   /** Optional provenance; the server records it but never invents it. */
   sourceSession?: string;
   confidence?: number;
+  /** `fact` or `todo`; absent means fact, anything else is 422. */
+  kind?: string;
   /** Optional lifetime in seconds (1..=31536000); stored as `expiresAt`. */
   ttlSeconds?: number;
 }

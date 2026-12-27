@@ -883,6 +883,7 @@ export const ZH_MORROW: Record<string, string> = {
   "morrow.memory.editHint": "保存会先追加一条新记忆，再忘记旧条目；原来的那一行不会被改写。",
   "morrow.memory.supersedes": "已合并旧记忆",
   "morrow.memory.source": "来源会话 {v1}",
+  "morrow.memory.kind.todo": "未完成事项",
   "morrow.memory.confidence": "置信度 {v1}%",
   "morrow.memory.expires": "到期 {v1}",
   "morrow.memory.history": "历史记录",

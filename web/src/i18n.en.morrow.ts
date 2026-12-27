@@ -880,6 +880,7 @@ export const EN_EXTRA_MORROW: Record<string, string> = {
   "morrow.memory.editHint": "Saving appends a new memory and then forgets the old entry; the original line is never rewritten.",
   "morrow.memory.supersedes": "merged an older memory",
   "morrow.memory.source": "source session {v1}",
+  "morrow.memory.kind.todo": "unfinished item",
   "morrow.memory.confidence": "confidence {v1}%",
   "morrow.memory.expires": "expires {v1}",
   "morrow.memory.history": "History",

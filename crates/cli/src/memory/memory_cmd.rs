@@ -13,7 +13,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use h_agent_protocol::{memory_scope, MemoryList, MemoryPurgeReport};
+use h_agent_protocol::{memory_scope, MemoryKind, MemoryList, MemoryPurgeReport};
 use h_agent_server::memory_route::{self, CompactReport, Problem};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
@@ -31,6 +31,7 @@ flags:
   --scope global|project|session  which side to read, compact or purge (default: global)
   --workspace <path|id>   project workspace, or the session id with --scope session
   --ttl-seconds <n>       remember: entry expires after n seconds (1..=31536000)
+  --kind fact|todo        remember: todo marks an unfinished item (default: fact)
   --dry-run               compact/purge: print the plan; write nothing
   --json                  machine-readable output
   -h, --help              this message
@@ -51,6 +52,7 @@ struct Options {
     scope: String,
     workspace: String,
     ttl_seconds: Option<u64>,
+    kind: Option<MemoryKind>,
     dry_run: bool,
     json: bool,
     positional: Vec<String>,
@@ -73,7 +75,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
             Some((name, value)) => (name.trim_start_matches('-'), Some(value.to_string())),
             None => (arg.trim_start_matches('-'), None),
         };
-        let takes_value = matches!(name, "scope" | "workspace" | "ttl-seconds");
+        let takes_value = matches!(name, "scope" | "workspace" | "ttl-seconds" | "kind");
         let value = if let Some(value) = inline {
             Some(value)
         } else if takes_value && index + 1 < args.len() {
@@ -85,7 +87,7 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
         match name {
             "json" => options.json = true,
             "dry-run" => options.dry_run = true,
-            "scope" | "workspace" | "ttl-seconds" => {
+            "scope" | "workspace" | "ttl-seconds" | "kind" => {
                 let value = value.unwrap_or_else(|| {
                     let _ = writeln!(
                         stderr,
@@ -100,6 +102,18 @@ fn parse(args: &[String], command: &str, stderr: &mut dyn Write) -> Result<Optio
                 match name {
                     "scope" => options.scope = value,
                     "workspace" => options.workspace = value,
+                    "kind" => match MemoryKind::parse(&value) {
+                        Some(MemoryKind::Todo) => options.kind = Some(MemoryKind::Todo),
+                        Some(MemoryKind::Fact) => options.kind = None,
+                        None => {
+                            let _ = writeln!(
+                                stderr,
+                                "h-agent memory {command}: --kind must be 'fact' or 'todo'"
+                            );
+                            let _ = stderr.write_all(USAGE.as_bytes());
+                            return Err(EXIT_USAGE);
+                        }
+                    },
                     _ => match value.parse::<u64>() {
                         Ok(seconds) if seconds >= 1 => options.ttl_seconds = Some(seconds),
                         _ => {
@@ -180,6 +194,14 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         let _ = stderr.write_all(USAGE.as_bytes());
         return EXIT_USAGE;
     }
+    if options.kind.is_some() && command != "remember" {
+        let _ = writeln!(
+            stderr,
+            "h-agent memory {command}: --kind only applies to remember"
+        );
+        let _ = stderr.write_all(USAGE.as_bytes());
+        return EXIT_USAGE;
+    }
     match command {
         "list" => {
             if !options.positional.is_empty() {
@@ -216,7 +238,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
                 &options.workspace,
                 &options.positional[0],
                 h_agent_core::now_millis(),
-                &memory_route::Provenance::default(),
+                &memory_route::Provenance {
+                    kind: options.kind,
+                    ..memory_route::Provenance::default()
+                },
                 options.ttl_seconds,
             ) {
                 Ok(entry) if options.json => write_json(stdout, stderr, "memory remember", &entry),
@@ -312,11 +337,17 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 fn print_list(stdout: &mut dyn Write, list: &MemoryList) {
     let _ = writeln!(stdout, "{}", list.path);
     for entry in &list.entries {
+        let marker = if entry.kind == Some(MemoryKind::Todo) {
+            " [todo]"
+        } else {
+            ""
+        };
         let _ = writeln!(
             stdout,
-            "#{} {}  {}",
+            "#{} {}{}  {}",
             entry.seq,
             entry.scope,
+            marker,
             one_line(&entry.text)
         );
     }
@@ -475,6 +506,22 @@ mod tests {
         assert!(options.dry_run);
         assert!(options.json);
         assert!(err.is_empty());
+    }
+
+    #[test]
+    fn kind_flag_accepts_fact_and_todo_and_rejects_anything_else() {
+        let mut err = Vec::new();
+        let todo = parse(&args(&["--kind", "todo"]), "remember", &mut err).expect("todo");
+        assert_eq!(todo.kind, Some(MemoryKind::Todo));
+        let mut err = Vec::new();
+        let fact = parse(&args(&["--kind=fact"]), "remember", &mut err).expect("fact");
+        assert_eq!(fact.kind, None);
+        let mut err = Vec::new();
+        assert!(matches!(
+            parse(&args(&["--kind", "later"]), "remember", &mut err),
+            Err(EXIT_USAGE)
+        ));
+        assert!(String::from_utf8_lossy(&err).contains("--kind must be 'fact' or 'todo'"));
     }
 
     #[test]

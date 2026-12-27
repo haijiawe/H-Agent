@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use h_agent_config::Config;
 use h_agent_llm::ToolSpec;
-use h_agent_protocol::memory_scope;
+use h_agent_protocol::{memory_scope, MemoryKind};
 use h_agent_tool::{Call, Meta, Result, Tool};
 use serde_json::{json, Value};
 
@@ -26,6 +26,7 @@ fn schema() -> Value {
         "properties": {
             "action": {"type": "string", "enum": ["recall", "remember", "forget", "history"]},
             "scope": {"type": "string", "enum": ["project", "global", "session"], "description": "project (default): this workspace only; global: every project; session: only the current conversation, forgotten when it ends (not reachable from another session)."},
+            "kind": {"type": "string", "enum": ["fact", "todo"], "description": "Remember: 'fact' (default) for durable preferences/constraints; 'todo' for an explicitly unfinished item a later session should pick up."},
             "text": {"type": "string"},
             "id": {"type": "string"},
             "workspace": {"type": "string"},
@@ -150,8 +151,11 @@ impl Tool for MemoryTool {
                           `remember` appends one, returns the existing entry when the same fact is \
                           already stored in that scope and workspace, or replaces a near-duplicate when \
                           the new text is more specific or changes one value (the new entry carries \
-                          `supersedes` and the old fact immediately stops being current); `forget` removes one by id. Project scope needs the session workspace and \
-                          never leaks into another workspace; global scope is shared by every \
+                          `supersedes` and the old fact immediately stops being current); `forget` removes \
+                          one by id. `kind: 'todo'` marks an explicitly unfinished item that a later \
+                          session should pick up (default is a durable fact); recall and history \
+                          return it. Project scope needs the session workspace and never leaks into \
+                          another workspace; global scope is shared by every \
                           project; session scope is a short-lived scratchpad visible only inside the \
                           current conversation (its id is filled in for you). Optional `ttlSeconds` \
                           makes a remembered fact expire instead of living forever. \
@@ -205,6 +209,19 @@ impl Tool for MemoryTool {
                     }),
                 "remember" => {
                     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                    let kind = match args.get("kind").and_then(Value::as_str) {
+                        None | Some("") => None,
+                        Some(value) => match MemoryKind::parse(value) {
+                            Some(MemoryKind::Fact) => None,
+                            Some(kind) => Some(kind),
+                            None => {
+                                return Result::error(
+                                    "bad_args",
+                                    "kind must be 'fact' or 'todo'".to_string(),
+                                )
+                            }
+                        },
+                    };
                     let ttl = match args.get("ttlSeconds") {
                         None | Some(Value::Null) => None,
                         Some(value) => match value.as_u64() {
@@ -226,6 +243,7 @@ impl Tool for MemoryTool {
                         &h_agent_server::memory_route::Provenance {
                             source_session: self.source_session.clone(),
                             confidence: None,
+                            kind,
                         },
                         ttl,
                     )
@@ -472,6 +490,7 @@ mod tests {
                 source_session: None,
                 confidence: None,
                 expires_at: None,
+                kind: None,
             },
             h_agent_protocol::MemoryEntry {
                 v: 1,
@@ -485,6 +504,7 @@ mod tests {
                 source_session: None,
                 confidence: None,
                 expires_at: None,
+                kind: None,
             },
         ];
         let mut ranked = entries;
@@ -768,6 +788,64 @@ mod tests {
             "{}",
             refused.output
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remember_accepts_a_todo_kind_and_rejects_an_unknown_one() {
+        let dir = scratch("kind");
+        let workspace = dir.join("project");
+        fs::create_dir_all(&workspace).expect("workspace");
+        let tool = MemoryTool::new(dir.clone()).with_source_session("sess-1");
+        let stored = tool.call(Call::new(
+            "c1",
+            NAME,
+            json!({"action": "remember", "scope": "project", "kind": "todo", "text": "把剩下的导出做完"}),
+            workspace.to_string_lossy().to_string(),
+        ));
+        assert!(!stored.is_error, "{}", stored.output);
+        let entry: h_agent_protocol::MemoryEntry =
+            serde_json::from_str(&stored.output).expect("entry");
+        assert_eq!(entry.kind, Some(h_agent_protocol::MemoryKind::Todo));
+
+        let fact = tool.call(Call::new(
+            "c2",
+            NAME,
+            json!({"action": "remember", "scope": "project", "text": "构建使用 MSVC"}),
+            workspace.to_string_lossy().to_string(),
+        ));
+        assert!(!fact.is_error, "{}", fact.output);
+        assert!(!fact.output.contains("\"kind\""), "{}", fact.output);
+
+        let recalled = tool.call(Call::new(
+            "c3",
+            NAME,
+            json!({"action": "recall", "scope": "project"}),
+            workspace.to_string_lossy().to_string(),
+        ));
+        assert!(!recalled.is_error, "{}", recalled.output);
+        assert!(
+            recalled.output.contains("\"kind\":\"todo\""),
+            "{}",
+            recalled.output
+        );
+
+        let bad = tool.call(Call::new(
+            "c4",
+            NAME,
+            json!({"action": "remember", "scope": "project", "kind": "later", "text": "bad"}),
+            workspace.to_string_lossy().to_string(),
+        ));
+        assert!(bad.is_error);
+        assert_eq!(bad.code, "bad_args");
+        assert!(bad.output.contains("fact"), "{}", bad.output);
+        let list = h_agent_server::memory_route::report(
+            &dir,
+            memory_scope::PROJECT,
+            &workspace.to_string_lossy(),
+        )
+        .expect("report");
+        assert_eq!(list.entries.len(), 2, "rejected kind wrote nothing");
         let _ = fs::remove_dir_all(&dir);
     }
 }

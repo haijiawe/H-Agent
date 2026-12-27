@@ -190,6 +190,7 @@ import type {
   PluginCatalog,
   Activity,
   MemoryEntry,
+  MemoryKind,
   MemoryForgetRow,
   MemoryList,
   MemoryCompactReport,
@@ -209,6 +210,7 @@ export type {
   Activity,
   ActivityCall,
   MemoryEntry,
+  MemoryKind,
   MemoryForgetRow,
   MemoryList,
   MemoryCompactReport,
@@ -393,6 +395,7 @@ function memoryEntry(value: unknown): MemoryEntry | null {
   const sourceSession = memoryText(row.sourceSession);
   const confidence = typeof row.confidence === 'number' && Number.isFinite(row.confidence) ? row.confidence : undefined;
   const expiresAt = typeof row.expiresAt === 'number' && Number.isFinite(row.expiresAt) ? row.expiresAt : undefined;
+  const kind: MemoryKind | undefined = row.kind === 'todo' || row.kind === 'fact' ? row.kind : undefined;
   return {
     v: memoryNumber(row.v),
     seq: memoryNumber(row.seq),
@@ -405,6 +408,7 @@ function memoryEntry(value: unknown): MemoryEntry | null {
     ...(sourceSession === '' ? {} : { sourceSession }),
     ...(confidence === undefined ? {} : { confidence }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(kind === undefined ? {} : { kind }),
   };
 }
 

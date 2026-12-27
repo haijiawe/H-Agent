@@ -1900,6 +1900,12 @@ An entry may also carry `sourceSession` (the session that first wrote it) and
 missing one is unknown provenance, never an inferred value. Repeating a fact keeps the
 first writer's provenance rather than overwriting it.
 
+An entry may also carry `kind`: `"todo"` marks an explicitly unfinished item that a later
+session should pick up; ordinary facts omit the field (absent means `fact`). It is written
+by the model tool, automatic extraction and `POST /api/memory`, returned as-is by
+`GET /api/memory` and `GET /api/memory/history`, and repeating a live text keeps the first
+writer's kind.
+
 An entry may also carry `supersedes`: the id of the entry it replaced. A write whose
 comparison key is the same as a live entry, or is contained by it, is an upsert and appends
 nothing. A more specific text, a high-overlap paraphrase, or the same frame with one changed
@@ -1924,7 +1930,8 @@ rejected request leaves no evidence in the log.
 ```
 
 `sourceSession` and `confidence` are optional; `confidence` outside `0`–`100` is
-`422` and writes nothing. The stored row echoes whichever provenance was supplied.
+`422` and writes nothing. Optional `kind` is `fact` (default) or `todo`; any other value
+is `422` and writes nothing. The stored row echoes whichever provenance was supplied.
 Optional `ttlSeconds` (`1`–`31536000`) is converted on write to `expiresAt`
 (`ts + ttlSeconds * 1000`); `0`, more than one year, or overflow is `422` and writes
 nothing. A TTL only applies when a new row is actually appended: repeating a live entry

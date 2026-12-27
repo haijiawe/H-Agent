@@ -52,6 +52,7 @@ export type {
   FileWriteRequest,
   FileRevertRequest,
   MemoryEntry,
+  MemoryKind,
   MemoryForgetRow,
   MemoryList,
   MemoryRememberRequest,
