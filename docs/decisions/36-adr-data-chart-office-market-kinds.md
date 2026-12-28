@@ -39,7 +39,8 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
     `slides[].notes` 非空才出现。
   - 原地文本替换 `edit_replace`：只改现有文本元素（DOCX `w:t` 限正文/页眉/页脚/
     脚注/尾注/批注；XLSX sharedStrings 与 worksheet `t`；PPTX 幻灯片与备注 `a:t`），
-    其余 zip 部件逐字节复制；匹配按单个文本元素，不拼接跨 run 短语；无替换不重写
+    其余 zip 部件逐字节复制；匹配按单个文本元素，不拼接跨 run 短语（2026-12-29 起改为同一段落/
+    富文本组内多文本节点拼接匹配，见 [27](../planning/27-general-agent-roadmap.md) Wave 2）；无替换不重写
     文件。CLI 新增 `h-agent office edit <path> --find <text> --replace <text>`；工具面
     新增 `office_edit`（经 `resolve_path` 限制在工作区）。2026-12-22 起三个 Office 工具
     随 `fmt.rs` 一起下沉到 `h-agent-tool` 的 `builtin::office`，由本地无条件工具集统一
@@ -58,7 +59,7 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
   `plugin.json`）。
 - **不做的事。** 不加 `csv`/`calamine`/`plotters`/`tera` 等依赖；不做 SQL 方言、join、
   聚合外推；不做 PPTX 图片/表格、DOCX 页眉页脚生成、数字格式、跨 run 编辑、PDF/ODT
-  转换；不把 `chart` 加进子代理只读集；不改远程 `--ssh-fs` 工具集（`data_inspect`/
+  转换（其中 PPTX 图片/表格、页眉页脚、数字格式与跨 run 编辑已由后续增补落地）；不把 `chart` 加进子代理只读集；不改远程 `--ssh-fs` 工具集（`data_inspect`/
   `data_query`/`chart` 仍只本地）；不改索引版本号（`kind` 是可选字段）。
 
 ## 2. 影响面与兼容性

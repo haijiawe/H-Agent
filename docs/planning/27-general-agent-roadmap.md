@@ -66,7 +66,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
-| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（仅 CLI）、`office convert` 批量转换（本机 LibreOffice，文件/目录递归，PDF/PNG/DOCX/ODT/XLSX/ODS/PPTX/ODP），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地；`doctor` 报 native | 缺跨 run 文本替换（转换依赖本机 LibreOffice） |
+| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（仅 CLI）、`office convert` 批量转换（本机 LibreOffice，文件/目录递归，PDF/PNG/DOCX/ODT/XLSX/ODS/PPTX/ODP），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地，`office_edit` 支持同段落内跨 run 文本替换（2026-12-29）；`doctor` 报 native | 缺带富部件追加的 DOCX 合并（追加文档带富部件或样式不一致仍返回 `office_unsupported`；转换依赖本机 LibreOffice） |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG/PNG，可经 `present` 交付 | 无（PNG 图表 2026-12-28 已落地；PNG 文本限内置 ASCII 字体） |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
@@ -75,9 +75,9 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。市场有已安装列表、索引搜索、安装与卸载。 | 缺浏览器插件安装、来源/签名校验、权限声明与失败回滚；MCP 缺持久连接日志与单工具授权 |
 | PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
-| 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线 | 没有内置 ASR（仍走 `H_AGENT_ASR_CMD` 接线）、图像生成/编辑、视频理解一等工具；OCR 需本机 Tesseract 或操作者命令 |
+| 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线；`transcribe` 一等转写工具已落地（2026-12-29，经 `H_AGENT_ASR_CMD`，长音频分段 + 时间戳，`asr_unavailable`/`asr_failed`） | 缺图像生成/编辑、视频理解一等工具；OCR 需本机 Tesseract 或操作者命令 |
 | 评测/观测 | `h-agent eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
-| 安装/更新 | `doctor`、单二进制 | 缺首次运行向导、自动更新、跨平台安装包 |
+| 安装/更新 | `doctor`、单二进制、Web 首次运行向导（2026-12-29：provider → 工作区 → smoke → 结果与可执行修复建议） | 缺自动更新、跨平台安装包 |
 
 ### 1.3 改造前的 Office 技能是什么（2026-12-02 之前）
 
@@ -520,7 +520,10 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      工作表/值/公式，PPTX 的标题/要点文本；数字格式、模板、DOCX 页眉页脚/批注与 PPTX 图片/表格（2026-12-28）
      已由后续增补落地，版式定制仍属后续。
      读取要能读回自己写出的文件，并给出结构计数。
-   - 第二段补编辑现有文件、模板、图片、页眉页脚、批注、合并/拆分（2026-12-28 已落地）；不支持的 OOXML
+   - 第二段补编辑现有文件、模板、图片、页眉页脚、批注、合并/拆分（2026-12-28 已落地）；跨 run
+     文本替换 2026-12-29 已落地（`office_edit` 在 DOCX `w:p`、XLSX `si`/`is`、PPTX `a:p` 内把同一组
+     多个文本节点拼起来匹配 `find`，替换文本写入首个被覆盖 run，后续 run 保留残余文本与属性；
+     不跨段落/跨组匹配；带富部件追加的 DOCX 合并仍未做）；不支持的 OOXML
      特性要明确报 `office_unsupported`，不能静默丢内容。
    - 转换仍可调用 LibreOffice（PDF/ODT/旧格式）；它是外部渲染器，不是生成器。
      缺失时拒绝并说明，不写 0 字节文件。
@@ -596,6 +599,13 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
        非 TSV 拒绝与仅表头空结果、40000 字符截断、模板替换与 `{input}` 校验、`lang` 校验、
        缺引擎/非 TSV 错误码、非图片先拒绝、成功结果无 image part 与元数据。
    - ASR：把 `H_AGENT_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
+     2026-12-29 已落地：`crates/tool/src/builtin/media/asr.rs` 新增条件注册的 `transcribe`
+     （仅本地面且 `H_AGENT_ASR_CMD` 非空时注册，`--ssh-fs` 远端不注册；policy 登记为 `Read`，
+     受限模式 ask / full-access allow）；模板必填 `{input}`，可选 `{start}`/`{end}`；按字节
+     （16 MiB）与时长（默认 600s，`chunk_seconds` 10–3600）分段，逐段调用并把起止秒数回填，
+     输出每段 `start/end/text` 与合并全文（40000 字符封顶并标 `transcribedTruncated`）；临时切片目录
+     在系统 TEMP 下用 Drop 清理；非音频启动引擎前以 `binary` 拒绝；缺命令/无法启动报
+     `asr_unavailable`，非零退出/超时/超大或不可解析输出报 `asr_failed`。
    - 图像生成/编辑：先做可选 provider 适配器，不把生成模型塞进核心二进制。
 
 **验收**：G1–G4 各一条 golden 任务产出可打开的文件；研究报告的每个事实句有来源；
@@ -642,7 +652,13 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 后端已经能跑，缺的是控制面。
 
 - Team：创建任务板、派工、启动/停止的写路由与名册/日志已落地；停止先写 runner
-  取消文件，未开始的 worker 退回 `pending`。依赖、重试与运行中队列仍未做。
+  取消文件，未开始的 worker 退回 `pending`。2026-12-29 落地任务依赖（`dependsOn`：
+  依赖未完成的认领返回 conflict 并列出阻塞 id，入队前 `validate_new_edge` 拒绝未知/重复/自依赖/成环）、
+  失败任务显式重试（`Board::retry` 仅对 Failed 放行，回 pending 并保留 `attempts`/`lastError`，
+  写新 journal 事件不改历史；`maxAttempts` 预算不重置）与运行中入队（pull worker 经
+  `claim_next` 消费运行中新增任务）。服务端新增 `POST /api/teams/{board}/tasks` 与
+  `POST /api/teams/{board}/tasks/{id}/retry`，团队板投影带 `waitingOn/missing/attempts/lastError/maxAttempts/ready`，
+  Web 团队板增加阻塞/失败展示、重试按钮与入队表单。边界：dispatcher 仍只在 roster 阶段批量认领。
 - 子代理：面板已支持对已有 `continuable` 追加一轮与中断；派发新子代理、工时视图
   仍未做，权限与深度限制仍由 `h-agent subagent` 决定。
 - Worktree：新增列出/创建/合并/回收路由；合并前要求父/子树 clean；冲突如实返回。
@@ -679,7 +695,13 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
     打开会话检查器（`SessionInspector` 的 `focusSeq`）并按目标事件所在页加载、选中原始 JSON；
     检查器里仍可继续加载更早/更新的事件，目标事件不在日志中时明确提示。
 - 首次运行向导：选 provider、测模型、选工作区、跑一条 smoke task；失败时给出
-  可执行的修复建议。
+  可执行的修复建议。2026-12-29 已落地：服务端 `GET /api/wizard/state`、`POST /api/wizard/workspace`、
+  `POST /api/wizard/smoke`（状态从既有启动快照与临时写探针派生，smoke 复用 `Admin::probe` 缝且
+  `ran`/`ok` 分离、未配置不伪造成功；失败按原因码给修复建议且不回传密钥）；Web `OnboardingWizard`
+  四步覆盖层（provider → 工作区 → smoke → 结果），每步「为什么需要 / 失败怎么办」，完成或跳过在
+  浏览器 localStorage 记 dismissed；首次加载快照里 provider 已就绪（既有安装或环境密钥）时向导
+  直接隐藏、不遮住控制台；后端路由缺失时优雅降级。边界：向导不写 config.json，工作区
+  选择不持久化到服务端。
 - 安装/更新：先做 Windows 安装包与版本检查；自动更新要签名与回滚，不急着做。
 
 **验收**：从空配置到完成一条 G1 任务不超过十分钟；每个设置项都有“为什么需要”
