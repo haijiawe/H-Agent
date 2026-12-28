@@ -197,6 +197,46 @@ export interface CiRerunAccepted {
   accepted: boolean;
 }
 
+export type CiReviewEvent = 'approve' | 'request-changes' | 'comment';
+
+export type CiMergeMethod = 'merge' | 'squash' | 'rebase';
+
+export interface CiReviewRequest {
+  repo: string;
+  pr: number;
+  event: CiReviewEvent;
+  body?: string;
+  /** The server refuses a review without this wire-level confirmation. */
+  confirm: true;
+}
+
+export interface CiCommentRequest {
+  repo: string;
+  pr: number;
+  body: string;
+  /** The server refuses a comment without this wire-level confirmation. */
+  confirm: true;
+}
+
+export interface CiMergeRequest {
+  repo: string;
+  pr: number;
+  method?: CiMergeMethod;
+  /** The server refuses a merge without this wire-level confirmation. */
+  confirm: true;
+}
+
+/** Receipt for a submitted review, comment or merge. */
+export interface CiActionReceipt {
+  action: string;
+  repo: string;
+  pr: number;
+  state: string;
+  url: string;
+  sha: string;
+  message: string;
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
@@ -464,5 +504,27 @@ export function parseCiRerunAccepted(value: unknown): CiRerunAccepted | null {
     runId,
     failedOnly: item['failedOnly'] === true,
     accepted: true,
+  };
+}
+
+/** Decode the 200 body of `POST /api/sessions/{id}/ci/{review,comment,merge}`. */
+export function parseCiActionReceipt(value: unknown): CiActionReceipt | null {
+  const item = record(value);
+  if (item === null) return null;
+  const action = text(item['action']);
+  const repo = text(item['repo']);
+  const pr = number(item['pr']);
+  const state = text(item['state']);
+  if (action === '' || repo === '' || pr === undefined || pr <= 0 || state === '') {
+    return null;
+  }
+  return {
+    action,
+    repo,
+    pr,
+    state,
+    url: text(item['url']),
+    sha: text(item['sha']),
+    message: text(item['message']),
   };
 }

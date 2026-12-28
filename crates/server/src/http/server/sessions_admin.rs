@@ -15,6 +15,47 @@ struct CiRerunBody {
     confirm: bool,
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CiReviewBody {
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    pr: u64,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CiCommentBody {
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    pr: u64,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CiMergeBody {
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    pr: u64,
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
 fn validated_team_dispatch(
     body: &crate::control_route::TeamDispatchRequest,
 ) -> std::result::Result<(String, Option<usize>), ApiFailure> {
@@ -242,6 +283,174 @@ impl Server {
                 failed_only: body.failed_only,
             })
             .map(|reply| Response::json(202, &reply))
+            .map_err(control_failure)
+    }
+
+    /// `POST /api/sessions/{id}/ci/review`: submit one pull-request review
+    /// after the caller explicitly confirms.
+    pub(in crate::server) fn handle_ci_review(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) || !self.session_path(id).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: CiReviewBody = self.parse_json(request)?.ok_or_else(|| {
+            ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a review needs repo, pr, event and confirm=true",
+            )
+        })?;
+        if !body.confirm {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "submitting a review requires explicit confirmation",
+            ));
+        }
+        let repo = body.repo.trim().to_string();
+        if repo.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "repo is required (owner/name)",
+            ));
+        }
+        if body.pr == 0 {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "pr must be a positive pull request number",
+            ));
+        }
+        if body.event.trim().is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "event must be approve, request-changes or comment",
+            ));
+        }
+        let admin = self.control_admin("submit a pull-request review")?;
+        admin
+            .ci_review(&crate::control_route::CiReviewRequest {
+                repo,
+                pr: body.pr,
+                event: body.event,
+                body: body.body,
+            })
+            .map(|reply| Response::json(200, &reply))
+            .map_err(control_failure)
+    }
+
+    /// `POST /api/sessions/{id}/ci/comment`: post one pull-request comment
+    /// after the caller explicitly confirms.
+    pub(in crate::server) fn handle_ci_comment(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) || !self.session_path(id).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: CiCommentBody = self.parse_json(request)?.ok_or_else(|| {
+            ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a comment needs repo, pr, body and confirm=true",
+            )
+        })?;
+        if !body.confirm {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "posting a comment requires explicit confirmation",
+            ));
+        }
+        let repo = body.repo.trim().to_string();
+        if repo.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "repo is required (owner/name)",
+            ));
+        }
+        if body.pr == 0 {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "pr must be a positive pull request number",
+            ));
+        }
+        if body.body.trim().is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "body is required",
+            ));
+        }
+        let admin = self.control_admin("post a pull-request comment")?;
+        admin
+            .ci_comment(&crate::control_route::CiCommentRequest {
+                repo,
+                pr: body.pr,
+                body: body.body,
+            })
+            .map(|reply| Response::json(200, &reply))
+            .map_err(control_failure)
+    }
+
+    /// `POST /api/sessions/{id}/ci/merge`: merge one pull request after the
+    /// caller explicitly confirms.
+    pub(in crate::server) fn handle_ci_merge(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) || !self.session_path(id).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: CiMergeBody = self.parse_json(request)?.ok_or_else(|| {
+            ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a merge needs repo, pr and confirm=true",
+            )
+        })?;
+        if !body.confirm {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "merging a pull request requires explicit confirmation",
+            ));
+        }
+        let repo = body.repo.trim().to_string();
+        if repo.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "repo is required (owner/name)",
+            ));
+        }
+        if body.pr == 0 {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "pr must be a positive pull request number",
+            ));
+        }
+        let admin = self.control_admin("merge a pull request")?;
+        admin
+            .ci_merge(&crate::control_route::CiMergeRequest {
+                repo,
+                pr: body.pr,
+                method: body.method,
+            })
+            .map(|reply| Response::json(200, &reply))
             .map_err(control_failure)
     }
 

@@ -2131,6 +2131,9 @@ h-agent github save --token-stdin [--json]
 h-agent github remove [--json]
 h-agent github ci status --repo <owner/name> [--ref <ref>] [--pr <n>] [--api <url>] [--token-stdin] [--json]
 h-agent github ci rerun <run-id> --repo <owner/name> --yes [--failed-only] [--api <url>] [--token-stdin] [--json]
+h-agent github ci review <pr> --repo <owner/name> --event approve|request-changes|comment [--body <text> | --body-file <path>] --yes [--api <url>] [--token-stdin] [--json]
+h-agent github ci comment <pr> --repo <owner/name> (--body <text> | --body-file <path>) --yes [--api <url>] [--token-stdin] [--json]
+h-agent github ci merge <pr> --repo <owner/name> [--method merge|squash|rebase] --yes [--api <url>] [--token-stdin] [--json]
 ```
 
 `save` 从 **stdin 读一行**；`--token-stdin` 在那里是必需的，因为 argv 里的令牌对本机
@@ -2144,7 +2147,13 @@ run id 的别名。`ci rerun <run-id>` 是对 GitHub 的写操作，必须带 `-
 在读取令牌或联系 GitHub 之前就以退出码 `2` 结束。`--failed-only` 要求 GitHub 只重跑
 失败作业。两条 CI 命令都用已保存的令牌，除非 `--token-stdin` 提供一行；除 loopback
 外拒绝 `http` 的 API 基地址，永远不打印令牌或包含令牌的错误正文；`--json` 打印一个
-JSON 对象。
+JSON 对象。`ci review`、`ci comment`、`ci merge` 都是 GitHub 写操作，各自必须带
+`--yes`；没有它时命令在读取令牌或联系 GitHub 之前就以退出码 `2` 结束。`ci review` 必须
+给 `--event approve|request-changes|comment`；正文可用 `--body <text>`、
+`--body-file <path>`（UTF-8）或 `--body -`（stdin），`request-changes` 与 `comment`
+必填、`approve` 可选，上限 65536 字符且不得含 NUL。`ci comment` 必须给正文；
+`ci merge` 可用 `--method merge|squash|rebase`（默认 `merge`）。`--body` 与
+`--body-file` 不能同时使用。
 
 没有凭据存储的构建（目前是非 Windows）用 `available:false` 回答 `status`，并用退出
 `1` 拒绝 `save`；它不会退化成一个没有保护的文件。`pr --publish` 在没有显式令牌时，
@@ -2153,13 +2162,19 @@ JSON 对象。
 - **stdout**：一行状态；`--json` 下是一个带 `available`、`saved`、`backend` 和
   `note` 的 JSON 对象。`ci status` 是每条 check/run 一行摘要（`--json` 下是完整 CI
   状态 JSON）；`ci rerun` 是一行已排队摘要或
-  `{"repo","runId","failedOnly","accepted":true}`。令牌永远不在 stdout 上。
+  `{"repo","runId","failedOnly","accepted":true}`；`ci review`、`ci comment`、
+  `ci merge` 是一行回执摘要（`<action> <repo>#<pr>: <state> ...`）或带 `action`、
+  `repo`、`pr`、`state`、`url`、`sha`、`message` 的 JSON 回执。令牌永远不在
+  stdout 上。
 - **stderr**：`h-agent github: <message>` 或 `h-agent github ci: <message>`，单行，带前缀。
-- **退出 `0`**：状态已读、令牌已保存、remove 完成（包括“本来就没有”），或已把重跑
-  请求交给 GitHub。**`1`**：凭据存储不可用或失败、令牌校验失败、stdin 为空，或
-  GitHub/凭据读取失败。**`2`**：未知命令/flag、`save` 缺少 `--token-stdin`、在
-  不接受 `--token-stdin` 的命令上使用它、缺 `--repo`、`ci status` 缺 `--ref`/`--pr`，
-  或 `ci rerun` 缺正整数 run id 或 `--yes`。
+- **退出 `0`**：状态已读、令牌已保存、remove 完成（包括“本来就没有”）、已把重跑
+  请求交给 GitHub，或评审、评论、合并已完成（GitHub 报告未合并时 `state` 为
+  `not-merged` 也算完成）。**`1`**：凭据存储不可用或失败、令牌校验失败、stdin 为空、
+  正文文件读取失败，或 GitHub/凭据读取失败。**`2`**：未知命令/flag、`save` 缺少
+  `--token-stdin`、在不接受 `--token-stdin` 的命令上使用它、缺 `--repo`、`ci status`
+  缺 `--ref`/`--pr`、`ci rerun` 缺正整数 run id 或 `--yes`、`ci review`/`ci comment`/
+  `ci merge` 缺正整数 PR 编号或 `--yes`、未知 `--event`/`--method`、缺必填正文 flag、
+  同时使用 `--body` 与 `--body-file`，或混用了其他子命令的 flag。
 
 ### 2.18 `h-agent memory <command>`
 

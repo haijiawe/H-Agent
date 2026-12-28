@@ -122,6 +122,34 @@ fn a_get_returns_the_body_and_the_status() {
 }
 
 #[test]
+fn a_put_json_request_sends_the_method_headers_and_body() {
+    let (base, served) = serve(1, |_, head| {
+        assert!(head.starts_with("PUT /merge HTTP/1.1"), "got {head:?}");
+        assert!(
+            head.contains("Content-Type: application/json"),
+            "got {head:?}"
+        );
+        assert!(head.contains("X-Test: yes"), "got {head:?}");
+        response(
+            "200 OK",
+            &[("Content-Type", "application/json")],
+            "{\"merged\":true}",
+        )
+    });
+    let client = Client::new(ClientOptions::default()).expect("client");
+    let answer = client
+        .put_json_with_headers(
+            &format!("{base}/merge"),
+            &[("X-Test".to_string(), "yes".to_string())],
+            b"{\"merge_method\":\"squash\"}",
+        )
+        .expect("put should succeed");
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.text(), "{\"merged\":true}");
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn connect_falls_through_to_the_ipv4_address_when_localhost_resolves_ipv6_first() {
     let (base, _) = serve(1, |_, _| response("200 OK", &[], "v4"));
     let port = base.rsplit(':').next().expect("port");

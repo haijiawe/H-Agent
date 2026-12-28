@@ -1,9 +1,9 @@
-//! `h-agent github ci <status|rerun>`: read PR/CI state and request a rerun.
+//! `h-agent github ci <status|rerun|review|comment|merge>`: read PR/CI state,
+//! request a rerun, submit a review or comment and merge a pull request.
 //!
 //! Read-only status can use the token saved by `h-agent github save` or one
-//! line on stdin. A rerun is a write and refuses to run without `--yes`; the
-//! console asks for the same explicit confirmation before calling the server
-//! route.
+//! line on stdin. Every write refuses to run without `--yes`; the console asks
+//! for the same explicit confirmation before calling the server route.
 
 use std::io::Write;
 
@@ -22,13 +22,24 @@ commands:
          the pull request's review queue.
   rerun <run-id> --repo <owner/name> --yes [--failed-only]
          Ask GitHub to rerun one workflow run. --yes is required.
+  review <pr> --repo <owner/name> --event approve|request-changes|comment
+         [--body <text> | --body-file <path>] --yes
+         Submit one pull-request review. --yes is required.
+  comment <pr> --repo <owner/name> (--body <text> | --body-file <path>) --yes
+         Post one conversation comment on a pull request. --yes is required.
+  merge <pr> --repo <owner/name> [--method merge|squash|rebase] --yes
+         Merge one pull request. --yes is required.
 
 flags:
   --repo <owner/name>  repository slug
   --ref <ref>          branch, tag or SHA (status; optional when --pr is set)
-  --pr <number>        pull request number (status)
+  --pr <number>        pull request number (status, review, comment, merge)
   --failed-only        rerun only failed jobs (rerun)
-  --yes                confirm the workflow rerun (rerun)
+  --event <event>      review verdict: approve, request-changes or comment
+  --body <text>        review or comment body; `-` reads it from stdin
+  --body-file <path>   read the review or comment body from a UTF-8 file
+  --method <method>    merge method: merge, squash or rebase (default merge)
+  --yes                confirm the GitHub write (rerun, review, comment, merge)
   --api <url>          API base; defaults to https://api.github.com
   --token-stdin        read one token line from stdin instead of the saved one
   --json               print one JSON object
@@ -46,6 +57,10 @@ struct Options {
     run_id: Option<u64>,
     failed_only: bool,
     yes: bool,
+    event: String,
+    body: String,
+    body_file: String,
+    method: String,
     api: String,
     token_stdin: bool,
     json: bool,
@@ -63,6 +78,9 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     match opt.action.as_str() {
         "status" => status(&opt, stdout, stderr),
         "rerun" => rerun(&opt, stdout, stderr),
+        "review" => review(&opt, stdout, stderr),
+        "comment" => comment(&opt, stdout, stderr),
+        "merge" => merge(&opt, stdout, stderr),
         other => {
             let _ = writeln!(
                 stderr,
@@ -76,6 +94,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
     let mut opt = Options {
         api: DEFAULT_API.to_string(),
+        method: "merge".to_string(),
         ..Options::default()
     };
     let mut index = 0;
@@ -88,7 +107,8 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             "--failed-only" => opt.failed_only = true,
             "--yes" => opt.yes = true,
             "-h" | "-help" | "--help" => return Err(EXIT_OK),
-            "--repo" | "--ref" | "--pr" | "--run" | "--api" => {
+            "--repo" | "--ref" | "--pr" | "--run" | "--api" | "--event" | "--body"
+            | "--body-file" | "--method" => {
                 let Some(value) = args.get(index) else {
                     let _ = writeln!(stderr, "h-agent github ci: {arg} needs a value\n\n{USAGE}");
                     return Err(EXIT_USAGE);
@@ -98,6 +118,10 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                     "--repo" => opt.repo = value.clone(),
                     "--ref" => opt.reference = value.clone(),
                     "--api" => opt.api = value.clone(),
+                    "--event" => opt.event = value.clone(),
+                    "--body" => opt.body = value.clone(),
+                    "--body-file" => opt.body_file = value.clone(),
+                    "--method" => opt.method = value.clone(),
                     "--pr" => match value.trim().parse::<u64>() {
                         Ok(number) if number > 0 => opt.pr = Some(number),
                         _ => {
@@ -127,13 +151,19 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
             }
             other if opt.action.is_empty() => opt.action = other.to_string(),
             other => {
-                if opt.action == "rerun" && opt.run_id.is_none() {
-                    match other.parse::<u64>() {
-                        Ok(number) if number > 0 => {
-                            opt.run_id = Some(number);
-                            continue;
+                let positional = match opt.action.as_str() {
+                    "rerun" => Some(("run", &mut opt.run_id)),
+                    "review" | "comment" | "merge" => Some(("pr", &mut opt.pr)),
+                    _ => None,
+                };
+                if let Some((_, slot)) = positional {
+                    if slot.is_none() {
+                        if let Ok(number) = other.parse::<u64>() {
+                            if number > 0 {
+                                *slot = Some(number);
+                                continue;
+                            }
                         }
-                        _ => {}
                     }
                 }
                 let _ = writeln!(
@@ -152,45 +182,123 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         let _ = writeln!(stderr, "h-agent github ci: --repo is required\n\n{USAGE}");
         return Err(EXIT_USAGE);
     }
-    if opt.action == "status" {
-        if opt.run_id.is_some() || opt.failed_only || opt.yes {
-            let _ = writeln!(
-                stderr,
-                "h-agent github ci: rerun flags are not valid with `status`\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+    match opt.action.as_str() {
+        "status" => {
+            if opt.run_id.is_some()
+                || opt.failed_only
+                || opt.yes
+                || !opt.event.is_empty()
+                || !opt.body.is_empty()
+                || !opt.body_file.is_empty()
+                || opt.method != "merge"
+            {
+                return usage_fail(stderr, "write flags are not valid with `status`");
+            }
+            if opt.pr.is_none() && opt.reference.trim().is_empty() {
+                return usage_fail(stderr, "status needs --ref or --pr");
+            }
         }
-        if opt.pr.is_none() && opt.reference.trim().is_empty() {
-            let _ = writeln!(
-                stderr,
-                "h-agent github ci: status needs --ref or --pr\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+        "rerun" => {
+            if opt.run_id.is_none() {
+                return usage_fail(stderr, "rerun needs a workflow run id");
+            }
+            if !opt.yes {
+                return usage_fail(stderr, "rerun is a GitHub write and requires --yes");
+            }
+            if opt.pr.is_some()
+                || !opt.reference.trim().is_empty()
+                || !opt.event.is_empty()
+                || !opt.body.is_empty()
+                || !opt.body_file.is_empty()
+                || opt.method != "merge"
+            {
+                return usage_fail(stderr, "status/review flags are not valid with `rerun`");
+            }
         }
-    } else if opt.action == "rerun" {
-        if opt.run_id.is_none() {
-            let _ = writeln!(
-                stderr,
-                "h-agent github ci: rerun needs a workflow run id\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+        "review" => {
+            if opt.pr.is_none() {
+                return usage_fail(stderr, "review needs a pull request number");
+            }
+            if opt.event.trim().is_empty() {
+                return usage_fail(
+                    stderr,
+                    "review needs --event approve|request-changes|comment",
+                );
+            }
+            let event = match github_ci::review_event_name(&opt.event) {
+                Ok(event) => event,
+                Err(error) => return usage_fail(stderr, &error),
+            };
+            if !opt.body.is_empty() && !opt.body_file.trim().is_empty() {
+                return usage_fail(stderr, "use either --body or --body-file, not both");
+            }
+            if event != "APPROVE" && opt.body.trim().is_empty() && opt.body_file.trim().is_empty() {
+                return usage_fail(
+                    stderr,
+                    "review needs --body or --body-file for request-changes and comment",
+                );
+            }
+            if !opt.yes {
+                return usage_fail(stderr, "review is a GitHub write and requires --yes");
+            }
+            if opt.run_id.is_some()
+                || opt.failed_only
+                || !opt.reference.trim().is_empty()
+                || opt.method != "merge"
+            {
+                return usage_fail(stderr, "status/rerun flags are not valid with `review`");
+            }
         }
-        if !opt.yes {
-            let _ = writeln!(
-                stderr,
-                "h-agent github ci: rerun is a GitHub write and requires --yes\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+        "comment" => {
+            if opt.pr.is_none() {
+                return usage_fail(stderr, "comment needs a pull request number");
+            }
+            if !opt.body.is_empty() && !opt.body_file.trim().is_empty() {
+                return usage_fail(stderr, "use either --body or --body-file, not both");
+            }
+            if opt.body.trim().is_empty() && opt.body_file.trim().is_empty() {
+                return usage_fail(stderr, "comment needs --body or --body-file");
+            }
+            if !opt.yes {
+                return usage_fail(stderr, "comment is a GitHub write and requires --yes");
+            }
+            if opt.run_id.is_some()
+                || opt.failed_only
+                || !opt.reference.trim().is_empty()
+                || !opt.event.is_empty()
+                || opt.method != "merge"
+            {
+                return usage_fail(stderr, "status/rerun flags are not valid with `comment`");
+            }
         }
-        if opt.pr.is_some() || !opt.reference.trim().is_empty() {
-            let _ = writeln!(
-                stderr,
-                "h-agent github ci: status flags are not valid with `rerun`\n\n{USAGE}"
-            );
-            return Err(EXIT_USAGE);
+        "merge" => {
+            if opt.pr.is_none() {
+                return usage_fail(stderr, "merge needs a pull request number");
+            }
+            if let Err(error) = github_ci::merge_method_name(&opt.method) {
+                return usage_fail(stderr, &error);
+            }
+            if !opt.yes {
+                return usage_fail(stderr, "merge is a GitHub write and requires --yes");
+            }
+            if opt.run_id.is_some()
+                || opt.failed_only
+                || !opt.reference.trim().is_empty()
+                || !opt.event.is_empty()
+                || !opt.body.is_empty()
+                || !opt.body_file.is_empty()
+            {
+                return usage_fail(stderr, "status/rerun flags are not valid with `merge`");
+            }
         }
+        _ => {}
     }
     Ok(opt)
+}
+
+fn usage_fail(stderr: &mut dyn Write, message: &str) -> Result<Options, i32> {
+    let _ = writeln!(stderr, "h-agent github ci: {message}\n\n{USAGE}");
+    Err(EXIT_USAGE)
 }
 
 fn resolve_token(token_stdin: bool) -> Result<String, String> {
@@ -299,6 +407,99 @@ fn rerun(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     EXIT_OK
 }
 
+fn action_body(opt: &Options) -> Result<String, String> {
+    if !opt.body_file.trim().is_empty() {
+        let path = opt.body_file.trim();
+        return std::fs::read_to_string(path)
+            .map_err(|err| format!("read --body-file {path}: {err}"));
+    }
+    if opt.body == "-" {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
+            .map_err(|err| format!("read body from stdin: {err}"))?;
+        return Ok(text);
+    }
+    Ok(opt.body.clone())
+}
+
+fn emit_receipt(
+    opt: &Options,
+    receipt: &github_ci::CiActionReceipt,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    if opt.json {
+        return crate::write_json(stdout, stderr, "github", receipt);
+    }
+    let mut detail = String::new();
+    if !receipt.url.is_empty() {
+        detail.push(' ');
+        detail.push_str(&receipt.url);
+    }
+    if !receipt.sha.is_empty() {
+        detail.push_str(&format!(" @ {}", receipt.sha));
+    }
+    if !receipt.message.is_empty() {
+        detail.push_str(&format!(" ({})", receipt.message));
+    }
+    let _ = writeln!(
+        stdout,
+        "{} {}#{}: {}{}",
+        receipt.action, receipt.repo, receipt.pr, receipt.state, detail
+    );
+    EXIT_OK
+}
+
+fn review(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let Some(pr) = opt.pr else {
+        return fail(stderr, "review needs a pull request number");
+    };
+    let token = match resolve_token(opt.token_stdin) {
+        Ok(token) => token,
+        Err(error) => return fail(stderr, &error),
+    };
+    let body = match action_body(opt) {
+        Ok(body) => body,
+        Err(error) => return fail(stderr, &error),
+    };
+    match github_ci::review(&opt.api, &opt.repo, pr, &opt.event, &body, &token) {
+        Ok(receipt) => emit_receipt(opt, &receipt, stdout, stderr),
+        Err(error) => fail(stderr, &error),
+    }
+}
+
+fn comment(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let Some(pr) = opt.pr else {
+        return fail(stderr, "comment needs a pull request number");
+    };
+    let token = match resolve_token(opt.token_stdin) {
+        Ok(token) => token,
+        Err(error) => return fail(stderr, &error),
+    };
+    let body = match action_body(opt) {
+        Ok(body) => body,
+        Err(error) => return fail(stderr, &error),
+    };
+    match github_ci::comment(&opt.api, &opt.repo, pr, &body, &token) {
+        Ok(receipt) => emit_receipt(opt, &receipt, stdout, stderr),
+        Err(error) => fail(stderr, &error),
+    }
+}
+
+fn merge(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let Some(pr) = opt.pr else {
+        return fail(stderr, "merge needs a pull request number");
+    };
+    let token = match resolve_token(opt.token_stdin) {
+        Ok(token) => token,
+        Err(error) => return fail(stderr, &error),
+    };
+    match github_ci::merge(&opt.api, &opt.repo, pr, &opt.method, &token) {
+        Ok(receipt) => emit_receipt(opt, &receipt, stdout, stderr),
+        Err(error) => fail(stderr, &error),
+    }
+}
+
 fn fail(stderr: &mut dyn Write, message: &str) -> i32 {
     let _ = writeln!(stderr, "h-agent github ci: {message}");
     EXIT_FAILURE
@@ -349,5 +550,81 @@ mod tests {
         assert_eq!(parse_err(&["rerun", "--repo", "o/r", "--yes"]), EXIT_USAGE);
         let opt = parse_ok(&["rerun", "--run", "7", "--repo", "o/r", "--yes"]);
         assert_eq!(opt.run_id, Some(7));
+    }
+
+    #[test]
+    fn review_comment_and_merge_require_confirmation_and_a_pr() {
+        let opt = parse_ok(&[
+            "review", "12", "--repo", "o/r", "--event", "approve", "--yes", "--json",
+        ]);
+        assert_eq!(opt.pr, Some(12));
+        assert_eq!(opt.event, "approve");
+        assert!(opt.yes);
+        assert_eq!(
+            parse_err(&["review", "12", "--repo", "o/r", "--event", "approve"]),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            parse_err(&["review", "--repo", "o/r", "--event", "approve", "--yes"]),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            parse_err(&["review", "12", "--repo", "o/r", "--yes"]),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            parse_err(&[
+                "review",
+                "12",
+                "--repo",
+                "o/r",
+                "--event",
+                "request-changes",
+                "--yes",
+            ]),
+            EXIT_USAGE
+        );
+        let opt = parse_ok(&[
+            "review",
+            "12",
+            "--repo",
+            "o/r",
+            "--event",
+            "request-changes",
+            "--body-file",
+            "review.md",
+            "--yes",
+        ]);
+        assert_eq!(opt.body_file, "review.md");
+
+        assert_eq!(
+            parse_err(&["comment", "12", "--repo", "o/r", "--body", "hi"]),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            parse_err(&["comment", "12", "--repo", "o/r", "--yes"]),
+            EXIT_USAGE
+        );
+        let opt = parse_ok(&["comment", "12", "--repo", "o/r", "--body", "hi", "--yes"]);
+        assert_eq!(opt.body, "hi");
+
+        assert_eq!(parse_err(&["merge", "12", "--repo", "o/r"]), EXIT_USAGE);
+        assert_eq!(
+            parse_err(&[
+                "merge",
+                "12",
+                "--repo",
+                "o/r",
+                "--method",
+                "fast-forward",
+                "--yes"
+            ]),
+            EXIT_USAGE
+        );
+        let opt = parse_ok(&[
+            "merge", "12", "--repo", "o/r", "--method", "squash", "--yes",
+        ]);
+        assert_eq!(opt.method, "squash");
+        assert_eq!(opt.pr, Some(12));
     }
 }

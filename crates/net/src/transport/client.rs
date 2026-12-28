@@ -237,6 +237,26 @@ impl Client {
         self.post_with_headers(url, "application/json", headers, payload)
     }
 
+    /// `PUT url` with a JSON body and extra request headers.
+    ///
+    /// Same credential rule as [`Client::post_json_with_headers`]. Kept beside
+    /// the POST helper for REST endpoints that define update semantics as PUT
+    /// (for example merging a pull request).
+    pub fn put_json_with_headers(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        payload: &[u8],
+    ) -> Result<Response> {
+        let parsed = Url::parse(url)?;
+        self.execute(
+            "PUT",
+            parsed,
+            Some(("application/json".to_string(), payload.to_vec())),
+            headers,
+        )
+    }
+
     /// `POST url` with an arbitrary content type and body.
     pub fn post(&self, url: &str, content_type: &str, payload: &[u8]) -> Result<Response> {
         self.post_with_headers(url, content_type, &[], payload)

@@ -279,6 +279,9 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 127 | `GET` | `/api/sessions/{id}/ci` | GitHub CI and review view for the session's recorded PR or a given repo/ref/pr using the saved credential: combined state, review queue, checks and workflow runs | `200` |
 | 128 | `POST` | `/api/sessions/{id}/ci/rerun` | Request a GitHub Actions workflow rerun after explicit `confirm: true`; `failedOnly` limits it to failed jobs | `202` |
 | 129 | `POST` | `/api/market/rollback` | Restore the previous version kept by the last forced replacement; refuse if the current install or snapshot was edited | `200` |
+| 130 | `POST` | `/api/sessions/{id}/ci/review` | Submit a pull-request review (`approve`, `request-changes` or `comment`) after explicit `confirm: true` | `200` |
+| 131 | `POST` | `/api/sessions/{id}/ci/comment` | Post a conversation comment on a pull request after explicit `confirm: true` | `200` |
+| 132 | `POST` | `/api/sessions/{id}/ci/merge` | Merge a pull request with `merge`, `squash` or `rebase` after explicit `confirm: true` | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3884,7 +3887,12 @@ failed jobs, otherwise the whole run is rerun.
 The delivery panel's "CI and reviews" section calls §4.107 and renders the
 state, review queue, checks and workflow runs. Its Rerun button opens an inline
 confirmation and only sends §4.108 with `confirm: true` after the operator
-confirms. The Create PR form similarly asks for a second confirmation before it
+confirms. The same section also offers review, comment and merge controls:
+each opens an inline confirmation and only sends §4.110, §4.111 or §4.112 with
+`confirm: true` after confirmation, keeping the confirmation and error visible
+when GitHub rejects the action. Review/comment/merge require the live server to
+be linked to a CLI admin with a saved GitHub token; a read-only mount hides the
+controls. The Create PR form similarly asks for a second confirmation before it
 calls `POST /api/sessions/{id}/pr/publish`.
 
 ### 4.109 `POST /api/market/rollback`
@@ -3903,6 +3911,52 @@ or missing `name` is `422`; an unknown bundle or a bundle with no snapshot is
 `404`; no CLI handle is `501`. The snapshot is consumed by a successful
 rollback, so repeated toggling needs another forced replacement; plugin
 configuration in `config.json` is not reset by a rollback.
+
+### 4.110 `POST /api/sessions/{id}/ci/review`
+
+Submit one pull-request review. The JSON body is
+`{"repo":"owner/name","pr":7,"event":"request-changes","body":"please add tests","confirm":true}`.
+`event` must be `approve`, `request-changes` (or `request_changes`) or `comment`.
+`body` is optional for `approve`, but `request-changes` and `comment` require a
+non-empty body; every body is capped at 65536 characters and must not contain
+NUL. `confirm` must be the boolean `true`: a missing or false `confirm` is `422`
+and the server does not contact GitHub. An unknown session is `404 not_found`,
+an empty `repo`, zero `pr`, unknown `event` or missing required body is `422`, a
+missing saved token is `409 conflict`, a server without a wired process runner
+is `501 not_implemented`, and a GitHub/network failure is `500`. `200` carries a
+receipt whose `state` is GitHub's review state (for example `APPROVED`) and
+whose `url` is the review's `html_url`.
+
+```json
+{"action":"review","repo":"owner/repo","pr":7,"state":"APPROVED","url":"https://github.com/owner/repo/pull/7#pullrequestreview-1","sha":"","message":""}
+```
+
+### 4.111 `POST /api/sessions/{id}/ci/comment`
+
+Post one conversation comment on a pull request. The JSON body is
+`{"repo":"owner/name","pr":7,"body":"thanks","confirm":true}`; `body` is
+required and follows the same 65536-character / no-NUL limit. Confirmation,
+`404`, `422`, `409`, `501` and `500` follow the same rules as §4.110. `200`
+returns a receipt with `state: "created"` and the comment's `html_url` in `url`.
+
+```json
+{"action":"comment","repo":"owner/repo","pr":7,"state":"created","url":"https://github.com/owner/repo/pull/7#issuecomment-1","sha":"","message":""}
+```
+
+### 4.112 `POST /api/sessions/{id}/ci/merge`
+
+Merge one pull request. The JSON body is
+`{"repo":"owner/name","pr":7,"method":"squash","confirm":true}`; `method` is
+optional and defaults to `merge`, and must be `merge`, `squash` or `rebase`.
+Confirmation, `404`, `422`, `409`, `501` and `500` follow the same rules as
+§4.110. `200` returns a receipt with `state: "merged"` when GitHub reports
+`merged: true`, otherwise `state: "not-merged"`, plus GitHub's `sha` and
+`message`. Draft pull requests, conflicting branches and repository rules are
+rejected by GitHub as a `500` failure. Merging cannot be undone from this API.
+
+```json
+{"action":"merge","repo":"owner/repo","pr":7,"state":"merged","url":"","sha":"abc123","message":"Pull Request successfully merged"}
+```
 
 ## 5. Error envelope
 

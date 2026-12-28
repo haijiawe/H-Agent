@@ -15,7 +15,10 @@ import { AgentClient, captureToken } from '../../api/core/client';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
 import type {
+  CiCommentRequest,
+  CiMergeRequest,
   CiRerunRequest,
+  CiReviewRequest,
   CiStatusQuery,
   DeliveryReport,
 } from '../../api/delivery/delivery';
@@ -170,6 +173,9 @@ export function HostTeamPanel({
     () => ({
       load: (id: string, query?: CiStatusQuery) => api.ciStatus(id, query),
       rerun: (id: string, request: CiRerunRequest) => api.rerunCi(id, request),
+      review: (id: string, request: CiReviewRequest) => api.reviewCi(id, request),
+      comment: (id: string, request: CiCommentRequest) => api.commentCi(id, request),
+      merge: (id: string, request: CiMergeRequest) => api.mergeCi(id, request),
     }),
     [api],
   );

@@ -2579,6 +2579,9 @@ h-agent github save --token-stdin [--json]
 h-agent github remove [--json]
 h-agent github ci status --repo <owner/name> [--ref <ref>] [--pr <n>] [--api <url>] [--token-stdin] [--json]
 h-agent github ci rerun <run-id> --repo <owner/name> --yes [--failed-only] [--api <url>] [--token-stdin] [--json]
+h-agent github ci review <pr> --repo <owner/name> --event approve|request-changes|comment [--body <text> | --body-file <path>] --yes [--api <url>] [--token-stdin] [--json]
+h-agent github ci comment <pr> --repo <owner/name> (--body <text> | --body-file <path>) --yes [--api <url>] [--token-stdin] [--json]
+h-agent github ci merge <pr> --repo <owner/name> [--method merge|squash|rebase] --yes [--api <url>] [--token-stdin] [--json]
 ```
 
 `save` reads **one line from stdin**; `--token-stdin` is mandatory there, because
@@ -2596,7 +2599,15 @@ without it the command exits `2` before reading a token or contacting GitHub.
 `--failed-only` asks GitHub to rerun only failed jobs. Both CI commands use the
 saved token unless `--token-stdin` supplies one line, reject `http` API bases
 other than loopback, never print the token or an error body containing it, and
-`--json` prints one JSON object.
+`--json` prints one JSON object. `ci review`, `ci comment` and `ci merge` are
+GitHub writes and each requires `--yes`; without it they exit `2` before reading
+a token or contacting GitHub. `ci review` requires `--event`
+`approve`, `request-changes` or `comment`; a body comes from `--body <text>`,
+`--body-file <path>` (UTF-8) or `--body -` (stdin), is required for
+`request-changes` and `comment`, optional for `approve`, and is capped at 65536
+characters without NUL. `ci comment` requires a body, and `ci merge` accepts
+`--method merge|squash|rebase` (default `merge`). `--body` and `--body-file`
+are mutually exclusive.
 
 A build without a credential store (non-Windows today) answers `status` with
 `available:false` and refuses `save` with exit `1`; it does not fall back to an
@@ -2606,17 +2617,25 @@ after the environment variables and the credentials file (§2.12).
 - **stdout**: one status line, or one JSON object with `available`, `saved`,
   `backend` and `note` after `--json`. For `ci status` it is one summary line per
   check/run (or the full CI status JSON after `--json`); for `ci rerun` one queued
-  line or `{"repo","runId","failedOnly","accepted":true}`. The token is never on
+  line or `{"repo","runId","failedOnly","accepted":true}`; for `ci review`,
+  `ci comment` and `ci merge` one receipt line
+  (`<action> <repo>#<pr>: <state> ...`) or the JSON receipt with `action`,
+  `repo`, `pr`, `state`, `url`, `sha` and `message`. The token is never on
   stdout.
 - **stderr**: `h-agent github: <message>` or `h-agent github ci: <message>`, one
   line, prefixed.
 - **Exit `0`**: the status was read, the token was saved, remove completed
-  (including "nothing was saved"), or a rerun was queued. **`1`**: the credential
-  store is unavailable or failed, the token failed validation, stdin was empty,
-  or GitHub/the credential lookup failed. **`2`**: unknown command/flag, `save`
+  (including "nothing was saved"), a rerun was queued, or a review, comment or
+  merge completed (including `state: "not-merged"` when GitHub reports the PR
+  was not merged). **`1`**: the credential store is unavailable or failed, the
+  token failed validation, stdin was empty, a body file could not be read, or
+  GitHub/the credential lookup failed. **`2`**: unknown command/flag, `save`
   without `--token-stdin`, `--token-stdin` outside a command that accepts it,
-  missing `--repo`, `ci status` without `--ref`/`--pr`, or `ci rerun` without a
-  positive run id or `--yes`.
+  missing `--repo`, `ci status` without `--ref`/`--pr`, `ci rerun` without a
+  positive run id or `--yes`, `ci review`/`ci comment`/`ci merge` without a
+  positive PR number or `--yes`, unknown `--event`/`--method`, missing required
+  body flags, using both `--body` and `--body-file`, or flags belonging to
+  another subcommand.
 
 ### 2.18 `h-agent memory <command>`
 

@@ -9,12 +9,13 @@
 use h_agent_protocol::{PluginCatalog, PluginInfo};
 use h_agent_server::api::Options;
 use h_agent_server::control_route::{
-    Admin, CiCheck, CiRerunReply, CiRerunRequest, CiRun, CiStatusReply, CiStatusRequest,
-    GithubCredentialStatus, MarketMutationReply, McpEntry, McpInstallRequest, McpOAuthStatus,
-    McpProbeReply, McpReport, McpServerFields, McpTool, McpUpdateRequest, MutationReply,
-    PluginImportReply, PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest,
-    Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest,
-    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    Admin, CiActionReply, CiCheck, CiCommentRequest, CiMergeRequest, CiRerunReply, CiRerunRequest,
+    CiReviewRequest, CiRun, CiStatusReply, CiStatusRequest, GithubCredentialStatus,
+    MarketMutationReply, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
+    McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
+    PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
+    SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
+    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
     SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
     TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
@@ -51,6 +52,9 @@ struct FakeAdmin {
     publishes: Mutex<Vec<(String, PrPublishRequest)>>,
     ci_statuses: Mutex<Vec<CiStatusRequest>>,
     ci_reruns: Mutex<Vec<CiRerunRequest>>,
+    ci_reviews: Mutex<Vec<CiReviewRequest>>,
+    ci_comments: Mutex<Vec<CiCommentRequest>>,
+    ci_merges: Mutex<Vec<CiMergeRequest>>,
     spawns: Mutex<Vec<(String, String, String, SubagentSpawnRequest)>>,
     skill_toggles: Mutex<Vec<(String, bool)>>,
     skill_updates: Mutex<Vec<(String, SkillUpdateRequest)>>,
@@ -744,6 +748,52 @@ impl Admin for FakeAdmin {
             run_id: request.run_id,
             failed_only: request.failed_only,
             accepted: true,
+        })
+    }
+
+    fn ci_review(&self, request: &CiReviewRequest) -> Result<CiActionReply, Problem> {
+        self.ci_reviews
+            .lock()
+            .expect("ci reviews")
+            .push(request.clone());
+        Ok(CiActionReply {
+            action: "review".into(),
+            repo: request.repo.clone(),
+            pr: request.pr,
+            state: "APPROVED".into(),
+            url: "https://example.invalid/pr/12#pullrequestreview-1".into(),
+            ..CiActionReply::default()
+        })
+    }
+
+    fn ci_comment(&self, request: &CiCommentRequest) -> Result<CiActionReply, Problem> {
+        self.ci_comments
+            .lock()
+            .expect("ci comments")
+            .push(request.clone());
+        Ok(CiActionReply {
+            action: "comment".into(),
+            repo: request.repo.clone(),
+            pr: request.pr,
+            state: "created".into(),
+            url: "https://example.invalid/pr/12#issuecomment-1".into(),
+            ..CiActionReply::default()
+        })
+    }
+
+    fn ci_merge(&self, request: &CiMergeRequest) -> Result<CiActionReply, Problem> {
+        self.ci_merges
+            .lock()
+            .expect("ci merges")
+            .push(request.clone());
+        Ok(CiActionReply {
+            action: "merge".into(),
+            repo: request.repo.clone(),
+            pr: request.pr,
+            state: "merged".into(),
+            sha: "abc123".into(),
+            message: "Pull Request successfully merged".into(),
+            ..CiActionReply::default()
         })
     }
 
@@ -1583,6 +1633,120 @@ fn ci_rerun_requires_explicit_confirmation_before_contacting_admin() {
         "POST",
         &format!("/api/sessions/{session}/ci/rerun"),
         Some(&json!({"repo": "owner/name", "runId": 42, "confirm": true})),
+    );
+    assert_eq!(status, 501);
+}
+
+#[test]
+fn ci_review_comment_and_merge_require_confirmation_before_contacting_admin() {
+    let fixture = Fixture::start("ci-pr-writes", true);
+    let session = fixture.create_session();
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/review"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "event": "approve"})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(fixture.admin.ci_reviews.lock().expect("reviews").is_empty());
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/review"),
+        Some(&json!({
+            "repo": "owner/name", "pr": 12, "event": "approve",
+            "body": "looks good", "confirm": true
+        })),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("review json");
+    assert_eq!(value["action"], "review");
+    assert_eq!(value["state"], "APPROVED");
+    assert_eq!(
+        value["url"],
+        "https://example.invalid/pr/12#pullrequestreview-1"
+    );
+    let reviews = fixture.admin.ci_reviews.lock().expect("reviews").clone();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].pr, 12);
+    assert_eq!(reviews[0].event, "approve");
+    assert_eq!(reviews[0].body, "looks good");
+
+    let (status, _) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/review"),
+        Some(&json!({"repo": "owner/name", "pr": 0, "event": "approve", "confirm": true})),
+    );
+    assert_eq!(status, 422);
+    let (status, _) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/review"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "confirm": true})),
+    );
+    assert_eq!(status, 422);
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/comment"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "body": "hi"})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(fixture
+        .admin
+        .ci_comments
+        .lock()
+        .expect("comments")
+        .is_empty());
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/comment"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "body": "hi", "confirm": true})),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("comment json");
+    assert_eq!(value["action"], "comment");
+    assert_eq!(value["state"], "created");
+    let comments = fixture.admin.ci_comments.lock().expect("comments").clone();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "hi");
+
+    let (status, _) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/comment"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "body": " ", "confirm": true})),
+    );
+    assert_eq!(status, 422);
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/merge"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "method": "squash"})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(fixture.admin.ci_merges.lock().expect("merges").is_empty());
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/merge"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "method": "squash", "confirm": true})),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("merge json");
+    assert_eq!(value["action"], "merge");
+    assert_eq!(value["state"], "merged");
+    assert_eq!(value["sha"], "abc123");
+    let merges = fixture.admin.ci_merges.lock().expect("merges").clone();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].pr, 12);
+    assert_eq!(merges[0].method, "squash");
+
+    let unwired = Fixture::start("ci-pr-writes-unwired", false);
+    let session = unwired.create_session();
+    let (status, _) = unwired.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/merge"),
+        Some(&json!({"repo": "owner/name", "pr": 12, "confirm": true})),
     );
     assert_eq!(status, 501);
 }

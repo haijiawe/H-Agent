@@ -44,7 +44,10 @@ import { TeamBoards } from '../collaboration/TeamBoards';
 import { UsagePanel } from './UsagePanel';
 import { DeliveryPanel } from '../delivery/DeliveryPanel';
 import type {
+  CiCommentRequest,
+  CiMergeRequest,
   CiRerunRequest,
+  CiReviewRequest,
   CiStatusQuery,
   DeliveryReport,
 } from '../../api/delivery/delivery';
@@ -649,6 +652,9 @@ export function SessionView({
     () => ({
       load: (id: string, query?: CiStatusQuery) => api.ciStatus(id, query),
       rerun: (id: string, request: CiRerunRequest) => api.rerunCi(id, request),
+      review: (id: string, request: CiReviewRequest) => api.reviewCi(id, request),
+      comment: (id: string, request: CiCommentRequest) => api.commentCi(id, request),
+      merge: (id: string, request: CiMergeRequest) => api.mergeCi(id, request),
     }),
     [api],
   );

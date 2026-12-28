@@ -285,6 +285,141 @@ describe('DeliveryPanel', () => {
     expect(container.textContent).toContain('重跑失败');
     unmount();
   });
+
+  it('submits PR reviews, comments, and merges only after confirmation', async () => {
+    const load = vi.fn(async () => ciStatus());
+    const rerun = vi.fn(async () => ({
+      repo: 'owner/repo',
+      runId: 42,
+      failedOnly: false,
+      accepted: true,
+    }));
+    const review = vi.fn(async (_session: string, request: { repo: string; pr: number }) => ({
+      action: 'review',
+      repo: request.repo,
+      pr: request.pr,
+      state: 'APPROVED',
+      url: 'https://example.test/review/1',
+      sha: '',
+      message: '',
+    }));
+    const comment = vi.fn(async (_session: string, request: { repo: string; pr: number }) => ({
+      action: 'comment',
+      repo: request.repo,
+      pr: request.pr,
+      state: 'created',
+      url: 'https://example.test/comment/1',
+      sha: '',
+      message: '',
+    }));
+    const merge = vi.fn(async (_session: string, request: { repo: string; pr: number }) => ({
+      action: 'merge',
+      repo: request.repo,
+      pr: request.pr,
+      state: 'merged',
+      url: 'https://example.test/pr/7',
+      sha: 'abc123def4567890',
+      message: 'Pull Request successfully merged',
+    }));
+    const { container, unmount } = mount(
+      <DeliveryPanel
+        report={{ session: 's' }}
+        sessionId="s"
+        ci={{ load, rerun, review, comment, merge }}
+      />,
+    );
+    typeInto(container.querySelector<HTMLInputElement>('[data-testid="ci-repo"]')!, 'owner/repo');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-refresh"]')!.click());
+    await waitFor(() => container.querySelector('[data-testid="ci-state"]') !== null);
+
+    const event = container.querySelector<HTMLSelectElement>('[data-testid="ci-review-event"]')!;
+    interact(() => {
+      event.value = 'request-changes';
+      event.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-review-open"]')!.click());
+    expect(container.querySelector('[data-testid="ci-action-confirm"]')).toBeNull();
+    expect(container.textContent).toContain('请先填写评审或评论内容');
+    expect(review).not.toHaveBeenCalled();
+
+    typeInto(container.querySelector<HTMLTextAreaElement>('[data-testid="ci-action-body"]')!, 'please add tests');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-review-open"]')!.click());
+    expect(container.querySelector('[data-testid="ci-action-confirm"]')).not.toBeNull();
+    expect(review).not.toHaveBeenCalled();
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-action-submit"]')!.click());
+    await waitFor(() => container.textContent?.includes('已提交评审：APPROVED') === true);
+    expect(review).toHaveBeenCalledWith('s', {
+      repo: 'owner/repo',
+      pr: 7,
+      event: 'request-changes',
+      body: 'please add tests',
+      confirm: true,
+    });
+    await waitFor(() => container.querySelector('[data-testid="ci-action-confirm"]') === null);
+
+    typeInto(container.querySelector<HTMLTextAreaElement>('[data-testid="ci-action-body"]')!, 'thanks');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-comment-open"]')!.click());
+    expect(comment).not.toHaveBeenCalled();
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-action-submit"]')!.click());
+    await waitFor(() => container.textContent?.includes('已发表评论。') === true);
+    expect(comment).toHaveBeenCalledWith('s', {
+      repo: 'owner/repo',
+      pr: 7,
+      body: 'thanks',
+      confirm: true,
+    });
+    await waitFor(() => container.querySelector('[data-testid="ci-action-confirm"]') === null);
+
+    const method = container.querySelector<HTMLSelectElement>('[data-testid="ci-merge-method"]')!;
+    interact(() => {
+      method.value = 'squash';
+      method.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-merge-open"]')!.click());
+    expect(container.querySelector('[data-testid="ci-action-confirm"]')?.textContent).toContain('压缩合并');
+    expect(merge).not.toHaveBeenCalled();
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-action-submit"]')!.click());
+    await waitFor(() => container.textContent?.includes('合并结果：merged') === true);
+    expect(merge).toHaveBeenCalledWith('s', {
+      repo: 'owner/repo',
+      pr: 7,
+      method: 'squash',
+      confirm: true,
+    });
+    expect(container.querySelector('[data-testid="ci-action-confirm"]')).toBeNull();
+    unmount();
+  });
+
+  it('keeps a PR action confirmation open and shows the error when GitHub rejects it', async () => {
+    const load = vi.fn(async () => ciStatus());
+    const rerun = vi.fn(async () => ({
+      repo: 'owner/repo',
+      runId: 42,
+      failedOnly: false,
+      accepted: true,
+    }));
+    const review = vi.fn(async () => {
+      throw new Error('github_ci: HTTP 403');
+    });
+    const { container, unmount } = mount(
+      <DeliveryPanel
+        report={{ session: 's' }}
+        sessionId="s"
+        ci={{ load, rerun, review }}
+      />,
+    );
+    typeInto(container.querySelector<HTMLInputElement>('[data-testid="ci-repo"]')!, 'owner/repo');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-refresh"]')!.click());
+    await waitFor(() => container.querySelector('[data-testid="ci-state"]') !== null);
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-review-open"]')!.click());
+    expect(review).not.toHaveBeenCalled();
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-action-submit"]')!.click());
+    await waitFor(() => container.textContent?.includes('github_ci: HTTP 403') === true);
+    expect(container.querySelector('[data-testid="ci-action-confirm"]')).not.toBeNull();
+    expect(container.textContent).toContain('操作失败');
+    expect(container.textContent).not.toContain('已提交评审');
+    unmount();
+  });
 });
 
 function ciStatus(): CiStatus {

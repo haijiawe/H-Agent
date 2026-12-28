@@ -423,6 +423,56 @@ pub struct CiRerunReply {
     pub accepted: bool,
 }
 
+/// `POST /api/sessions/{id}/ci/review`: submit one pull-request review. The
+/// route only forwards after the body carries `confirm: true`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiReviewRequest {
+    pub repo: String,
+    pub pr: u64,
+    pub event: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// `POST /api/sessions/{id}/ci/comment`: post one pull-request conversation
+/// comment. The route only forwards after the body carries `confirm: true`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiCommentRequest {
+    pub repo: String,
+    pub pr: u64,
+    pub body: String,
+}
+
+/// `POST /api/sessions/{id}/ci/merge`: merge one pull request. The route only
+/// forwards after the body carries `confirm: true`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiMergeRequest {
+    pub repo: String,
+    pub pr: u64,
+    #[serde(default)]
+    pub method: String,
+}
+
+/// Receipt shared by review, comment and merge writes. `state` is the GitHub
+/// review state, `created` for a comment, or `merged` / `not-merged`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiActionReply {
+    pub action: String,
+    pub repo: String,
+    pub pr: u64,
+    pub state: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
+    pub message: String,
+}
+
 /// What the browser gets once the publisher process has started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1025,6 +1075,33 @@ pub trait Admin: Send + Sync {
         let _ = request;
         Err(Problem::Io(
             "CI rerun is not available in this process".to_string(),
+        ))
+    }
+
+    /// Submit one pull-request review. Callers must require explicit operator
+    /// confirmation before reaching this method.
+    fn ci_review(&self, request: &CiReviewRequest) -> Result<CiActionReply, Problem> {
+        let _ = request;
+        Err(Problem::Io(
+            "pull-request review is not available in this process".to_string(),
+        ))
+    }
+
+    /// Post one pull-request conversation comment. Callers must require
+    /// explicit operator confirmation before reaching this method.
+    fn ci_comment(&self, request: &CiCommentRequest) -> Result<CiActionReply, Problem> {
+        let _ = request;
+        Err(Problem::Io(
+            "pull-request comment is not available in this process".to_string(),
+        ))
+    }
+
+    /// Merge one pull request. Callers must require explicit operator
+    /// confirmation before reaching this method.
+    fn ci_merge(&self, request: &CiMergeRequest) -> Result<CiActionReply, Problem> {
+        let _ = request;
+        Err(Problem::Io(
+            "pull-request merge is not available in this process".to_string(),
         ))
     }
 

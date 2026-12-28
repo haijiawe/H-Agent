@@ -150,8 +150,13 @@ import {
   parsePublishAccepted,
   parseCiStatus,
   parseCiRerunAccepted,
+  parseCiActionReceipt,
+  type CiActionReceipt,
+  type CiCommentRequest,
+  type CiMergeRequest,
   type CiRerunAccepted,
   type CiRerunRequest,
+  type CiReviewRequest,
   type CiStatus,
   type CiStatusQuery,
   type DeliveryReport,
@@ -777,6 +782,9 @@ export interface AgentApi {
   publishPr(id: string, request: PublishRequest): Promise<PublishAccepted>;
   ciStatus(id: string, query?: CiStatusQuery): Promise<CiStatus>;
   rerunCi(id: string, request: CiRerunRequest): Promise<CiRerunAccepted>;
+  reviewCi(id: string, request: CiReviewRequest): Promise<CiActionReceipt>;
+  commentCi(id: string, request: CiCommentRequest): Promise<CiActionReceipt>;
+  mergeCi(id: string, request: CiMergeRequest): Promise<CiActionReceipt>;
   /** Whether a GitHub token is saved in the OS credential store; never the token. */
   githubCredential(): Promise<GithubCredentialStatus>;
   /** Save one token; the server writes it to the OS store. */
@@ -1949,6 +1957,35 @@ export class AgentClient implements AgentApi {
       }
       return reply;
     });
+  }
+
+  ciAction(
+    id: string,
+    action: 'review' | 'comment' | 'merge',
+    request: CiReviewRequest | CiCommentRequest | CiMergeRequest,
+  ): Promise<CiActionReceipt> {
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/ci/${action}`,
+      { method: 'POST', body: JSON.stringify(request) },
+    ).then((value) => {
+      const receipt = parseCiActionReceipt(value);
+      if (receipt === null) {
+        throw new ApiError(`bad_ci_${action}`, '服务端没有返回 PR 写操作回执', 200);
+      }
+      return receipt;
+    });
+  }
+
+  reviewCi(id: string, request: CiReviewRequest): Promise<CiActionReceipt> {
+    return this.ciAction(id, 'review', request);
+  }
+
+  commentCi(id: string, request: CiCommentRequest): Promise<CiActionReceipt> {
+    return this.ciAction(id, 'comment', request);
+  }
+
+  mergeCi(id: string, request: CiMergeRequest): Promise<CiActionReceipt> {
+    return this.ciAction(id, 'merge', request);
   }
 
   githubCredential(): Promise<GithubCredentialStatus> {

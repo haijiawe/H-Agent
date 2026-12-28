@@ -542,6 +542,21 @@ pub const ROUTES: &[Route] = &[
         purpose: "重跑一次工作流运行；请求体必须带 confirm=true 才会调用 GitHub",
     },
     Route {
+        method: "POST",
+        path: "/api/sessions/{id}/ci/review",
+        purpose: "提交一次 PR 评审（approve/request-changes/comment）；请求体必须带 confirm=true",
+    },
+    Route {
+        method: "POST",
+        path: "/api/sessions/{id}/ci/comment",
+        purpose: "在 PR 下发一条评论；请求体必须带 confirm=true",
+    },
+    Route {
+        method: "POST",
+        path: "/api/sessions/{id}/ci/merge",
+        purpose: "合并一个 PR（merge/squash/rebase）；请求体必须带 confirm=true",
+    },
+    Route {
         method: "GET",
         path: "/api/sessions/{id}/worktrees",
         purpose: "列出这个会话工作区里的隔离检出与子代理 worktree（只读）",

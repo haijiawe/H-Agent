@@ -19,16 +19,16 @@ use h_agent_protocol::{
     WorkbenchPluginConfigDraft, WorkbenchPluginsConfig, WorkbenchPluginsDraft,
 };
 use h_agent_server::control_route::{
-    Admin, CiRerunReply, CiRerunRequest, CiStatusReply, CiStatusRequest, GithubCredentialStatus,
-    MarketInstallRequest, MarketMutationReply, MarketReport, MarketSearchReply,
-    MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan, McpInstallRequest,
-    McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply, PluginCallReply,
-    PluginCallRequest, PluginCompatibility, PluginImportReply, PluginImportRequest,
-    PluginRouteReply, PluginRouteRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest,
-    Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
-    TeamRosterEntry, TeamStopReply, TeamTaskReply,
+    Admin, CiActionReply, CiCommentRequest, CiMergeRequest, CiRerunReply, CiRerunRequest,
+    CiReviewRequest, CiStatusReply, CiStatusRequest, GithubCredentialStatus, MarketInstallRequest,
+    MarketMutationReply, MarketReport, MarketSearchReply, MarketSearchRequest, McpImportReply,
+    McpImportRequest, McpImportScan, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
+    McpUpdateRequest, MutationReply, PluginCallReply, PluginCallRequest, PluginCompatibility,
+    PluginImportReply, PluginImportRequest, PluginRouteReply, PluginRouteRequest,
+    PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest,
+    SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest,
+    SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest,
+    TeamEnqueueRequest, TeamRoster, TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
 
 const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
@@ -256,6 +256,29 @@ fn credential_status(status: crate::github_credential::Status) -> GithubCredenti
         saved: status.saved,
         backend: status.backend,
         note: status.note,
+    }
+}
+
+fn saved_github_token() -> Result<String, Problem> {
+    crate::github_credential::load()
+        .map_err(Problem::Io)?
+        .ok_or_else(|| {
+            Problem::Conflict(
+                "no GitHub token is saved; save one in the delivery panel or with `h-agent github save --token-stdin`"
+                    .into(),
+            )
+        })
+}
+
+fn ci_action_reply(receipt: crate::github_ci::CiActionReceipt) -> CiActionReply {
+    CiActionReply {
+        action: receipt.action,
+        repo: receipt.repo,
+        pr: receipt.pr,
+        state: receipt.state,
+        url: receipt.url,
+        sha: receipt.sha,
+        message: receipt.message,
     }
 }
 
@@ -1893,6 +1916,68 @@ impl Admin for Control {
             failed_only: request.failed_only,
             accepted: true,
         })
+    }
+
+    fn ci_review(&self, request: &CiReviewRequest) -> Result<CiActionReply, Problem> {
+        let repo = request.repo.trim();
+        crate::github_ci::validate_repo(repo).map_err(Problem::Invalid)?;
+        if request.pr == 0 {
+            return Err(Problem::Invalid("pr must be a positive number".into()));
+        }
+        let event =
+            crate::github_ci::review_event_name(&request.event).map_err(Problem::Invalid)?;
+        crate::github_ci::validate_action_body(&request.body, event != "APPROVE", "review")
+            .map_err(Problem::Invalid)?;
+        let token = saved_github_token()?;
+        let receipt = crate::github_ci::review(
+            crate::github_ci::DEFAULT_API,
+            repo,
+            request.pr,
+            &request.event,
+            &request.body,
+            &token,
+        )
+        .map_err(Problem::Io)?;
+        Ok(ci_action_reply(receipt))
+    }
+
+    fn ci_comment(&self, request: &CiCommentRequest) -> Result<CiActionReply, Problem> {
+        let repo = request.repo.trim();
+        crate::github_ci::validate_repo(repo).map_err(Problem::Invalid)?;
+        if request.pr == 0 {
+            return Err(Problem::Invalid("pr must be a positive number".into()));
+        }
+        crate::github_ci::validate_action_body(&request.body, true, "comment")
+            .map_err(Problem::Invalid)?;
+        let token = saved_github_token()?;
+        let receipt = crate::github_ci::comment(
+            crate::github_ci::DEFAULT_API,
+            repo,
+            request.pr,
+            &request.body,
+            &token,
+        )
+        .map_err(Problem::Io)?;
+        Ok(ci_action_reply(receipt))
+    }
+
+    fn ci_merge(&self, request: &CiMergeRequest) -> Result<CiActionReply, Problem> {
+        let repo = request.repo.trim();
+        crate::github_ci::validate_repo(repo).map_err(Problem::Invalid)?;
+        if request.pr == 0 {
+            return Err(Problem::Invalid("pr must be a positive number".into()));
+        }
+        crate::github_ci::merge_method_name(&request.method).map_err(Problem::Invalid)?;
+        let token = saved_github_token()?;
+        let receipt = crate::github_ci::merge(
+            crate::github_ci::DEFAULT_API,
+            repo,
+            request.pr,
+            &request.method,
+            &token,
+        )
+        .map_err(Problem::Io)?;
+        Ok(ci_action_reply(receipt))
     }
 
     fn github_credential(&self) -> Result<GithubCredentialStatus, Problem> {

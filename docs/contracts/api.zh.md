@@ -258,6 +258,9 @@ the Rust signatures live in the crates' README.md files.
 | 127 | `GET` | `/api/sessions/{id}/ci` | 用已保存凭据读取会话记录 PR 或指定 repo/ref/pr 的 GitHub CI 与评审状态：合并状态、评审队列、检查与工作流运行 | `200` |
 | 128 | `POST` | `/api/sessions/{id}/ci/rerun` | 在显式 `confirm: true` 后请求重跑一次 GitHub Actions 工作流；`failedOnly` 只重跑失败作业 | `202` |
 | 129 | `POST` | `/api/market/rollback` | 恢复上一次强制替换保留的上一版本；当前安装或快照被编辑过时拒绝 | `200` |
+| 130 | `POST` | `/api/sessions/{id}/ci/review` | 在显式 `confirm: true` 后提交一次 pull request 评审（`approve`、`request-changes` 或 `comment`） | `200` |
+| 131 | `POST` | `/api/sessions/{id}/ci/comment` | 在显式 `confirm: true` 后在 pull request 上发表一条会话评论 | `200` |
+| 132 | `POST` | `/api/sessions/{id}/ci/merge` | 在显式 `confirm: true` 后以 `merge`、`squash` 或 `rebase` 合并 pull request | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3205,7 +3208,10 @@ token。
 ```
 
 交付面板的「CI 与评审」分区调用 §4.107，展示状态、评审队列、检查与工作流运行；它的
-「重跑」按钮先展开内联确认，操作者确认后才带 `confirm: true` 发送 §4.108。创建 PR
+「重跑」按钮先展开内联确认，操作者确认后才带 `confirm: true` 发送 §4.108。同一分区
+还提供评审、评论与合并：每个动作先展开内联确认，确认后才带 `confirm: true` 发送
+§4.110、§4.111 或 §4.112；GitHub 拒绝时确认框与错误保持可见。评审、评论与合并要求
+在线服务端接上带已保存 GitHub token 的 CLI admin；只读挂载不显示这些控件。创建 PR
 表单同样会在调用 `POST /api/sessions/{id}/pr/publish` 之前要求第二次确认。
 
 ### 4.109 `POST /api/market/rollback`
@@ -3220,6 +3226,47 @@ token。
 `409` 并保持两个目录现状。`name` 为空或缺请求体是 `422`；未知 bundle 或没有快照的
 bundle 是 `404`；没有 CLI 控制句柄是 `501`。成功回滚会消费掉快照，想来回切换需要再做
 一次强制替换；回滚不会重置 `config.json` 里的插件配置。
+
+### 4.110 `POST /api/sessions/{id}/ci/review`
+
+提交一次 pull request 评审。JSON 请求体为
+`{"repo":"owner/name","pr":7,"event":"request-changes","body":"please add tests","confirm":true}`。
+`event` 必须是 `approve`、`request-changes`（或 `request_changes`）或 `comment`。
+`body` 在 `approve` 时可空，但 `request-changes` 与 `comment` 必须提供非空正文；
+正文上限 65536 字符，且不得包含 NUL。`confirm` 必须是布尔值 `true`：缺失或为 false
+都返回 `422`，且服务端不会联系 GitHub。未知会话返回 `404 not_found`，`repo` 为空、
+`pr` 为 0、未知 `event` 或缺少必填正文返回 `422`，没有已保存 token 返回
+`409 conflict`，服务端没有接上进程运行器返回 `501 not_implemented`，GitHub/网络失败
+返回 `500`。`200` 返回回执，`state` 取 GitHub 的评审状态（如 `APPROVED`），`url` 取
+该评审的 `html_url`。
+
+```json
+{"action":"review","repo":"owner/repo","pr":7,"state":"APPROVED","url":"https://github.com/owner/repo/pull/7#pullrequestreview-1","sha":"","message":""}
+```
+
+### 4.111 `POST /api/sessions/{id}/ci/comment`
+
+在 pull request 上发表一条会话评论。JSON 请求体为
+`{"repo":"owner/name","pr":7,"body":"thanks","confirm":true}`；`body` 必填，同样受
+65536 字符与禁止 NUL 的限制。确认要求、`404`、`422`、`409`、`501`、`500` 与 §4.110
+相同。`200` 返回回执，`state` 为 `"created"`，`url` 取评论的 `html_url`。
+
+```json
+{"action":"comment","repo":"owner/repo","pr":7,"state":"created","url":"https://github.com/owner/repo/pull/7#issuecomment-1","sha":"","message":""}
+```
+
+### 4.112 `POST /api/sessions/{id}/ci/merge`
+
+合并一个 pull request。JSON 请求体为
+`{"repo":"owner/name","pr":7,"method":"squash","confirm":true}`；`method` 可省略，默认
+`merge`，只能是 `merge`、`squash` 或 `rebase`。确认要求、`404`、`422`、`409`、`501`、
+`500` 与 §4.110 相同。`200` 返回回执：GitHub 报告 `merged: true` 时 `state` 为
+`"merged"`，否则为 `"not-merged"`，并带上 GitHub 的 `sha` 与 `message`。草稿 PR、
+冲突分支与仓库规则会被 GitHub 拒绝并表现为 `500` 失败。合并无法通过本 API 撤销。
+
+```json
+{"action":"merge","repo":"owner/repo","pr":7,"state":"merged","url":"","sha":"abc123","message":"Pull Request successfully merged"}
+```
 
 ## 5. 错误信封
 

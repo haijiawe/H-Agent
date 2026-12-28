@@ -19,7 +19,7 @@
 | `h-agent verify [flags]` | 按 `.h-agent/environment.json` 的 `verify.test|lint|build` 逐条跑验证命令，走沙箱；`--dry-run` 只列计划，`--json` 给稳定报告，`--remote-check` 只跑 SSH 共享树探测 |
 | `h-agent pr [flags]` | 从会话日志 + git status/stat 生成 PR 草稿；默认只读，`--verify` 跑验证，`--publish` 在干净工作树上推分支并创建 GitHub PR |
 | `h-agent github status|save|remove` | 查看、保存或删除系统凭据里的 GitHub token（永远不回显） |
-| `h-agent github ci status|rerun` | 用已保存凭据读取 PR 状态、评审队列、check-run 与工作流运行；`rerun <run-id> --repo … --yes` 请求重跑工作流（`--failed-only` 只重跑失败作业） |
+| `h-agent github ci status|rerun|review|comment|merge` | 用已保存凭据读取 PR 状态、评审队列、check-run 与工作流运行；`rerun <run-id> --repo … --yes` 请求重跑工作流（`--failed-only` 只重跑失败作业）；`review <pr> --repo … --event approve|request-changes|comment --yes`、`comment <pr> --repo … --body … --yes`、`merge <pr> --repo … [--method merge|squash|rebase] --yes` 在显式确认后提交评审、发表评论或合并 PR |
 | `h-agent index` | 读或重建 SQLite 索引（`--rebuild` / `--stats` / `--search`） |
 | `h-agent goal start|status|end` | 记录、查看、结束目标 |
 | `h-agent schedule add|list|remove|next|run` | 定时任务 |
@@ -48,12 +48,15 @@
 | 文件 | `GET .../files`、`GET .../file`、`PUT .../file`（可带 `expectedSha256`）、`POST .../revert` |
 | 诊断与阅读 | `GET .../diff`（带 `?path=` 时给逐行 diff）、`GET .../search?q=`、`GET .../attachments/{attachmentId}` |
 | 团队 | `GET /api/collaboration/teams.ts`、`GET /api/teams/{board}` |
-| 交付与 CI | `GET /api/sessions/{id}/delivery`、`POST .../pr/publish`、`GET .../ci`、`POST .../ci/rerun` |
+| 交付与 CI | `GET /api/sessions/{id}/delivery`、`POST .../pr/publish`、`GET .../ci`、`POST .../ci/rerun`、`POST .../ci/review`、`POST .../ci/comment`、`POST .../ci/merge` |
 
 交付面板的「CI 与评审」分区用 `GET /api/sessions/{id}/ci` 读取 PR、评审、check-run 与工作流运行；
-「重跑」先展开内联确认，确认后才带 `confirm: true` 调用 `POST .../ci/rerun`。「创建 PR」表单同样
-需要第二次确认才会启动发布进程。两个写动作都只读用系统凭据里的 GitHub token，服务端在缺少
-`confirm: true` 时不会联系 GitHub。
+「重跑」先展开内联确认，确认后才带 `confirm: true` 调用 `POST .../ci/rerun`；同一分区还提供
+「提交评审」「发表评论」「合并 PR」控件，同样各自先展开内联确认，确认后才带 `confirm: true`
+调用 `POST .../ci/review`、`POST .../ci/comment` 或 `POST .../ci/merge`，失败时确认框与错误保持
+可见。跳过确认的请求会被服务端以 `422` 拒绝且不会联系 GitHub。这些写动作只使用系统凭据里已
+保存的 GitHub token；只读的 Morrow 详情面不显示写控件。「创建 PR」表单同样需要第二次确认才
+会启动发布进程。
 
 路径、状态码与帧在 [contracts/api.md](../contracts/api.md)（译文 [contracts/api.zh.md](../contracts/api.zh.md)）。
 

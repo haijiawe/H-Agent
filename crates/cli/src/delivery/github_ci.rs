@@ -1,16 +1,17 @@
-//! Read GitHub PR / CI state and request one workflow rerun.
+//! Read GitHub PR / CI state, request one workflow rerun, submit a pull-request
+//! review or comment and merge a pull request.
 //!
 //! This is the shared backend for `h-agent github ci …` and the console's
-//! delivery panel. It only reads public GitHub REST endpoints and never puts a
+//! delivery panel. It only calls public GitHub REST endpoints and never puts a
 //! token in a URL, an error string or a log: the bearer header is the only
-//! place the credential lives. `rerun` is the single write and callers must
-//! obtain explicit confirmation before reaching it.
+//! place the credential lives. Every write (`rerun`, `review`, `comment`,
+//! `merge`) requires explicit confirmation from the caller before it is reached.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use h_agent_net::{Client, ClientOptions};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 const API_MAX_BYTES: usize = 2 << 20;
@@ -18,6 +19,7 @@ const MAX_CHECKS: usize = 100;
 const MAX_RUNS: usize = 10;
 const MAX_REVIEWS: usize = 30;
 const MAX_REQUESTED: usize = 20;
+const MAX_BODY_CHARS: usize = 65_536;
 const ERROR_CHARS: usize = 240;
 
 /// Default GitHub REST base. Hosted GitHub Enterprise callers pass `--api`.
@@ -83,6 +85,25 @@ pub struct CiPullRequest {
     pub requested: Vec<String>,
     #[serde(default)]
     pub reviews: Vec<CiReview>,
+}
+
+/// Receipt for one confirmed pull-request write: a review, a comment or a
+/// merge. `state` is GitHub's review state (`APPROVED`, `CHANGES_REQUESTED`,
+/// `COMMENTED`), `created` for a comment, or `merged` / `not-merged` for a
+/// merge.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiActionReceipt {
+    pub action: String,
+    pub repo: String,
+    pub pr: u64,
+    pub state: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
+    pub message: String,
 }
 
 /// The combined answer for one commit, branch or pull request.
@@ -293,22 +314,35 @@ impl Api {
             .map_err(|err| format!("GitHub API returned invalid JSON: {err}"))
     }
 
-    fn post_empty(&self, path: &str) -> Result<(), String> {
+    fn send_json(&self, method: &str, path: &str, payload: &Value) -> Result<Value, String> {
         let url = format!("{}{path}", self.base);
-        let response = self
-            .client
-            .post_json_with_headers(&url, &self.headers(), b"{}")
-            .map_err(|err| {
-                format!(
-                    "GitHub API: {}",
-                    clip(&one_line(err.message()), ERROR_CHARS)
-                )
-            })?;
-        if response.is_success() {
-            Ok(())
-        } else {
-            Err(api_error(&response))
+        let headers = self.headers();
+        let body = serde_json::to_vec(payload)
+            .map_err(|err| format!("GitHub API request could not be encoded: {err}"))?;
+        let response = match method {
+            "POST" => self.client.post_json_with_headers(&url, &headers, &body),
+            "PUT" => self.client.put_json_with_headers(&url, &headers, &body),
+            other => return Err(format!("GitHub API: method {other} is not supported")),
         }
+        .map_err(|err| {
+            format!(
+                "GitHub API: {}",
+                clip(&one_line(err.message()), ERROR_CHARS)
+            )
+        })?;
+        if !response.is_success() {
+            return Err(api_error(&response));
+        }
+        if response.body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&response.body)
+            .map_err(|err| format!("GitHub API returned invalid JSON: {err}"))
+    }
+
+    fn post_empty(&self, path: &str) -> Result<(), String> {
+        self.send_json("POST", path, &Value::Object(Map::new()))
+            .map(|_| ())
     }
 }
 
@@ -668,6 +702,180 @@ pub fn rerun(
     api.post_empty(&rerun_path(repo, run_id, failed_only))
 }
 
+/// Map the short review action used by the CLI and browser onto GitHub's
+/// `event` field. `comment` produces a submitted review with no verdict.
+pub fn review_event_name(event: &str) -> Result<&'static str, String> {
+    match event.trim().to_ascii_lowercase().as_str() {
+        "approve" => Ok("APPROVE"),
+        "request-changes" | "request_changes" => Ok("REQUEST_CHANGES"),
+        "comment" => Ok("COMMENT"),
+        _ => Err("review event must be approve, request-changes or comment".to_string()),
+    }
+}
+
+/// Map the short merge method onto GitHub's `merge_method` field.
+pub fn merge_method_name(method: &str) -> Result<&'static str, String> {
+    match method.trim().to_ascii_lowercase().as_str() {
+        "" | "merge" => Ok("merge"),
+        "squash" => Ok("squash"),
+        "rebase" => Ok("rebase"),
+        _ => Err("merge method must be merge, squash or rebase".to_string()),
+    }
+}
+
+fn validate_pr(pr: u64) -> Result<(), String> {
+    if pr == 0 {
+        Err("pr must be a positive number".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// Validate a review or comment body before any network call. `required`
+/// rejects a blank body; every body is capped at 65536 characters.
+pub fn validate_action_body(body: &str, required: bool, label: &str) -> Result<(), String> {
+    if required && body.trim().is_empty() {
+        return Err(format!("a {label} body is required for this action"));
+    }
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err(format!(
+            "the {label} body must be at most {MAX_BODY_CHARS} characters"
+        ));
+    }
+    if body.contains('\0') {
+        return Err(format!("the {label} body must not contain NUL bytes"));
+    }
+    Ok(())
+}
+
+fn review_path(repo: &str, pr: u64) -> String {
+    format!("/repos/{repo}/pulls/{pr}/reviews")
+}
+
+fn comment_path(repo: &str, pr: u64) -> String {
+    format!("/repos/{repo}/issues/{pr}/comments")
+}
+
+fn merge_path(repo: &str, pr: u64) -> String {
+    format!("/repos/{repo}/pulls/{pr}/merge")
+}
+
+fn review_payload(event: &str, body: &str) -> Value {
+    let mut payload = Map::new();
+    payload.insert("event".to_string(), Value::String(event.to_string()));
+    if !body.is_empty() {
+        payload.insert("body".to_string(), Value::String(body.to_string()));
+    }
+    Value::Object(payload)
+}
+
+fn comment_payload(body: &str) -> Value {
+    let mut payload = Map::new();
+    payload.insert("body".to_string(), Value::String(body.to_string()));
+    Value::Object(payload)
+}
+
+fn merge_payload(method: &str) -> Value {
+    let mut payload = Map::new();
+    payload.insert(
+        "merge_method".to_string(),
+        Value::String(method.to_string()),
+    );
+    Value::Object(payload)
+}
+
+/// Submit one pull-request review. Callers must obtain explicit confirmation.
+pub fn review(
+    api: &str,
+    repo: &str,
+    pr: u64,
+    event: &str,
+    body: &str,
+    token: &str,
+) -> Result<CiActionReceipt, String> {
+    let repo = repo.trim();
+    validate_repo(repo)?;
+    validate_pr(pr)?;
+    let event = review_event_name(event)?;
+    validate_action_body(body, event != "APPROVE", "review")?;
+    if token.trim().is_empty() {
+        return Err("a GitHub token is required".to_string());
+    }
+    let api = Api::new(api, token.trim())?;
+    let value = api.send_json("POST", &review_path(repo, pr), &review_payload(event, body))?;
+    Ok(CiActionReceipt {
+        action: "review".to_string(),
+        repo: repo.to_string(),
+        pr,
+        state: text_field(&value, "state"),
+        url: text_field(&value, "html_url"),
+        sha: String::new(),
+        message: text_field(&value, "message"),
+    })
+}
+
+/// Post one conversation comment on a pull request. Callers must obtain
+/// explicit confirmation.
+pub fn comment(
+    api: &str,
+    repo: &str,
+    pr: u64,
+    body: &str,
+    token: &str,
+) -> Result<CiActionReceipt, String> {
+    let repo = repo.trim();
+    validate_repo(repo)?;
+    validate_pr(pr)?;
+    validate_action_body(body, true, "comment")?;
+    if token.trim().is_empty() {
+        return Err("a GitHub token is required".to_string());
+    }
+    let api = Api::new(api, token.trim())?;
+    let value = api.send_json("POST", &comment_path(repo, pr), &comment_payload(body))?;
+    Ok(CiActionReceipt {
+        action: "comment".to_string(),
+        repo: repo.to_string(),
+        pr,
+        state: "created".to_string(),
+        url: text_field(&value, "html_url"),
+        sha: String::new(),
+        message: text_field(&value, "message"),
+    })
+}
+
+/// Merge one pull request with the chosen method. Callers must obtain explicit
+/// confirmation.
+pub fn merge(
+    api: &str,
+    repo: &str,
+    pr: u64,
+    method: &str,
+    token: &str,
+) -> Result<CiActionReceipt, String> {
+    let repo = repo.trim();
+    validate_repo(repo)?;
+    validate_pr(pr)?;
+    let method = merge_method_name(method)?;
+    if token.trim().is_empty() {
+        return Err("a GitHub token is required".to_string());
+    }
+    let api = Api::new(api, token.trim())?;
+    let value = api.send_json("PUT", &merge_path(repo, pr), &merge_payload(method))?;
+    let merged = value
+        .get("merged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(CiActionReceipt {
+        action: "merge".to_string(),
+        repo: repo.to_string(),
+        pr,
+        state: if merged { "merged" } else { "not-merged" }.to_string(),
+        url: String::new(),
+        sha: text_field(&value, "sha"),
+        message: text_field(&value, "message"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,5 +1008,48 @@ mod tests {
         assert!(rerun(DEFAULT_API, "o/r", 0, false, "token").is_err());
         assert!(status(DEFAULT_API, "bad", "main", None, "token").is_err());
         assert!(status(DEFAULT_API, "o/r", "", Some(0), "token").is_err());
+    }
+
+    #[test]
+    fn review_comment_and_merge_validate_before_any_network_call() {
+        assert!(review(DEFAULT_API, "o/r", 1, "approve", "", "").is_err());
+        assert!(review(DEFAULT_API, "o/r", 0, "approve", "", "token").is_err());
+        assert!(review(DEFAULT_API, "bad", 1, "approve", "", "token").is_err());
+        assert!(review(DEFAULT_API, "o/r", 1, "ship-it", "", "token").is_err());
+        assert!(review(DEFAULT_API, "o/r", 1, "request-changes", " ", "token").is_err());
+        assert!(review(DEFAULT_API, "o/r", 1, "comment", "\n", "token").is_err());
+        assert!(comment(DEFAULT_API, "o/r", 1, "  ", "token").is_err());
+        assert!(comment(DEFAULT_API, "o/r", 0, "hello", "token").is_err());
+        assert!(comment(DEFAULT_API, "o/r", 1, "hello", " ").is_err());
+        assert!(merge(DEFAULT_API, "o/r", 1, "fast-forward", "token").is_err());
+        assert!(merge(DEFAULT_API, "o/r", 0, "squash", "token").is_err());
+        assert!(merge(DEFAULT_API, "bad", 1, "merge", "token").is_err());
+        assert!(merge(DEFAULT_API, "o/r", 1, "rebase", "").is_err());
+        assert!(validate_action_body(&"x".repeat(MAX_BODY_CHARS + 1), true, "comment").is_err());
+        assert!(validate_action_body("a\0b", true, "comment").is_err());
+    }
+
+    #[test]
+    fn review_comment_and_merge_paths_and_payloads_are_typed() {
+        assert_eq!(review_event_name("approve").unwrap(), "APPROVE");
+        assert_eq!(
+            review_event_name("Request_Changes").unwrap(),
+            "REQUEST_CHANGES"
+        );
+        assert_eq!(review_event_name("comment").unwrap(), "COMMENT");
+        assert_eq!(merge_method_name("").unwrap(), "merge");
+        assert_eq!(merge_method_name("Squash").unwrap(), "squash");
+        assert_eq!(merge_method_name("rebase").unwrap(), "rebase");
+
+        assert_eq!(review_path("o/r", 12), "/repos/o/r/pulls/12/reviews");
+        assert_eq!(comment_path("o/r", 12), "/repos/o/r/issues/12/comments");
+        assert_eq!(merge_path("o/r", 12), "/repos/o/r/pulls/12/merge");
+        assert_eq!(review_payload("APPROVE", ""), json!({"event": "APPROVE"}));
+        assert_eq!(
+            review_payload("COMMENT", "looks good"),
+            json!({"event": "COMMENT", "body": "looks good"})
+        );
+        assert_eq!(comment_payload("hi"), json!({"body": "hi"}));
+        assert_eq!(merge_payload("squash"), json!({"merge_method": "squash"}));
     }
 }

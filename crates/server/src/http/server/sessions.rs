@@ -1320,6 +1320,24 @@ impl Server {
                 }
                 self.handle_ci_rerun(request, segments[1])
             }
+            4 if segments[2] == "ci" && segments[3] == "review" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_ci_review(request, segments[1])
+            }
+            4 if segments[2] == "ci" && segments[3] == "comment" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_ci_comment(request, segments[1])
+            }
+            4 if segments[2] == "ci" && segments[3] == "merge" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_ci_merge(request, segments[1])
+            }
             4 if segments[2] == "goal" && segments[3] == "end" => {
                 if request.method != "POST" {
                     return Err(method_not_allowed("POST"));
@@ -1466,6 +1484,15 @@ impl Server {
             "worktrees" => self.handle_worktrees(request, segments[1]),
             "ci" if segments.len() == 4 && segments[3] == "rerun" => {
                 self.handle_ci_rerun(request, segments[1])
+            }
+            "ci" if segments.len() == 4 && segments[3] == "review" => {
+                self.handle_ci_review(request, segments[1])
+            }
+            "ci" if segments.len() == 4 && segments[3] == "comment" => {
+                self.handle_ci_comment(request, segments[1])
+            }
+            "ci" if segments.len() == 4 && segments[3] == "merge" => {
+                self.handle_ci_merge(request, segments[1])
             }
             "revert" => self.handle_workspace_revert(request, segments[1]),
             _ => self.handle_session_method_not_allowed(segments),

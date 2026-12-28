@@ -5,8 +5,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   verifySummary,
+  type CiActionReceipt,
+  type CiCommentRequest,
+  type CiMergeMethod,
+  type CiMergeRequest,
   type CiRerunAccepted,
   type CiRerunRequest,
+  type CiReviewEvent,
+  type CiReviewRequest,
   type CiStatus,
   type CiStatusQuery,
   type DeliveryReport,
@@ -28,6 +34,12 @@ export interface CredentialApi {
 export interface CiApi {
   load: (session: string, query?: CiStatusQuery) => Promise<CiStatus>;
   rerun: (session: string, request: CiRerunRequest) => Promise<CiRerunAccepted>;
+  /** Submit a confirmed pull-request review; omitted on a read-only mount. */
+  review?: (session: string, request: CiReviewRequest) => Promise<CiActionReceipt>;
+  /** Post a confirmed pull-request comment; omitted on a read-only mount. */
+  comment?: (session: string, request: CiCommentRequest) => Promise<CiActionReceipt>;
+  /** Merge a pull request after confirmation; omitted on a read-only mount. */
+  merge?: (session: string, request: CiMergeRequest) => Promise<CiActionReceipt>;
 }
 
 export interface DeliveryPanelProps {
@@ -438,6 +450,23 @@ function ciTone(state: string): string {
   return '';
 }
 
+type PendingCiAction =
+  | { kind: 'review'; event: CiReviewEvent; body: string }
+  | { kind: 'comment'; body: string }
+  | { kind: 'merge'; method: CiMergeMethod };
+
+function reviewEventLabel(event: CiReviewEvent): string {
+  if (event === 'approve') return ui('批准');
+  if (event === 'request-changes') return ui('要求修改');
+  return ui('仅评论');
+}
+
+function mergeMethodLabel(method: CiMergeMethod): string {
+  if (method === 'squash') return ui('压缩合并');
+  if (method === 'rebase') return ui('变基合并');
+  return ui('创建合并提交');
+}
+
 function CiSection({
   sessionId,
   ci,
@@ -463,6 +492,13 @@ function CiSection({
   const [rerunBusy, setRerunBusy] = useState(false);
   const [rerunError, setRerunError] = useState<string | null>(null);
   const [rerunNotice, setRerunNotice] = useState<string | null>(null);
+  const [reviewEvent, setReviewEvent] = useState<CiReviewEvent>('approve');
+  const [actionBody, setActionBody] = useState('');
+  const [mergeMethod, setMergeMethod] = useState<CiMergeMethod>('merge');
+  const [pendingAction, setPendingAction] = useState<PendingCiAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const seeded = useRef(false);
   const autoLoaded = useRef(false);
 
@@ -538,6 +574,78 @@ function CiSection({
       })
       .finally(() => {
         setRerunBusy(false);
+      });
+  };
+
+  const startAction = (action: PendingCiAction): void => {
+    setActionError(null);
+    setActionNotice(null);
+    const needsBody =
+      action.kind === 'comment' ||
+      (action.kind === 'review' && action.event !== 'approve');
+    if (needsBody && action.body.trim() === '') {
+      setActionError(ui('请先填写评审或评论内容。'));
+      return;
+    }
+    setPendingAction(action);
+  };
+
+  const confirmAction = (): void => {
+    if (pendingAction === null || status === null || status.pr === undefined || actionBusy) {
+      return;
+    }
+    const prNumber = status.pr.number;
+    const repo = status.repo;
+    let call: Promise<CiActionReceipt> | null = null;
+    if (pendingAction.kind === 'review' && ci.review !== undefined) {
+      call = ci.review(sessionId, {
+        repo,
+        pr: prNumber,
+        event: pendingAction.event,
+        body: pendingAction.body,
+        confirm: true,
+      });
+    } else if (pendingAction.kind === 'comment' && ci.comment !== undefined) {
+      call = ci.comment(sessionId, {
+        repo,
+        pr: prNumber,
+        body: pendingAction.body,
+        confirm: true,
+      });
+    } else if (pendingAction.kind === 'merge' && ci.merge !== undefined) {
+      call = ci.merge(sessionId, {
+        repo,
+        pr: prNumber,
+        method: pendingAction.method,
+        confirm: true,
+      });
+    }
+    if (call === null) {
+      setActionError(ui('这个页面没有可用的 PR 写操作接口。'));
+      return;
+    }
+    setActionBusy(true);
+    setActionError(null);
+    call
+      .then((receipt) => {
+        if (receipt.action === 'review') {
+          setActionNotice(ui('已提交评审：{v1}', { v1: receipt.state }));
+        } else if (receipt.action === 'comment') {
+          setActionNotice(ui('已发表评论。'));
+        } else {
+          setActionNotice(ui('合并结果：{v1}', { v1: receipt.state }));
+        }
+        setPendingAction(null);
+        setActionBody('');
+        const query: CiStatusQuery = { repo, pr: prNumber };
+        if (status.reference !== '') query.ref = status.reference;
+        void loadStatus(query);
+      })
+      .catch((cause: unknown) => {
+        setActionError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => {
+        setActionBusy(false);
       });
   };
 
@@ -667,6 +775,159 @@ function CiSection({
                   ))}
                 </ul>
               )}
+              {!pull.merged &&
+                (ci.review !== undefined || ci.comment !== undefined || ci.merge !== undefined) && (
+                  <div className="delivery-ci-write" data-testid="ci-pr-actions">
+                    <h5 className="delivery-block-title">{ui('评审与合并')}</h5>
+                    <p className="muted delivery-note">
+                      {ui('这些操作会修改 GitHub 上的 PR；每次提交前都要在下面再次确认。')}
+                    </p>
+                    {(ci.review !== undefined || ci.comment !== undefined) && (
+                      <>
+                        {ci.review !== undefined && (
+                          <label className="delivery-draft">
+                            {ui('评审结论')}
+                            <select
+                              value={reviewEvent}
+                              onChange={(event) => setReviewEvent(event.target.value as CiReviewEvent)}
+                              disabled={actionBusy}
+                              data-testid="ci-review-event"
+                            >
+                              <option value="approve">{ui('批准')}</option>
+                              <option value="request-changes">{ui('要求修改')}</option>
+                              <option value="comment">{ui('仅评论')}</option>
+                            </select>
+                          </label>
+                        )}
+                        <label className="delivery-draft">
+                          {ui('评审或评论内容')}
+                          <textarea
+                            className="input"
+                            value={actionBody}
+                            onChange={(event) => setActionBody(event.target.value)}
+                            rows={3}
+                            placeholder={ui('可选（批准）；要求修改与评论必须填写')}
+                            disabled={actionBusy}
+                            data-testid="ci-action-body"
+                          />
+                        </label>
+                        <div className="delivery-publish-row">
+                          {ci.review !== undefined && (
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={actionBusy}
+                              onClick={() =>
+                                startAction({ kind: 'review', event: reviewEvent, body: actionBody })
+                              }
+                              data-testid="ci-review-open"
+                            >
+                              {ui('提交评审')}
+                            </button>
+                          )}
+                          {ci.comment !== undefined && (
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={actionBusy}
+                              onClick={() => startAction({ kind: 'comment', body: actionBody })}
+                              data-testid="ci-comment-open"
+                            >
+                              {ui('发表评论')}
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                    {ci.merge !== undefined && (
+                      <div className="delivery-publish-row">
+                        <label className="delivery-draft">
+                          {ui('合并方式')}
+                          <select
+                            value={mergeMethod}
+                            onChange={(event) => setMergeMethod(event.target.value as CiMergeMethod)}
+                            disabled={actionBusy}
+                            data-testid="ci-merge-method"
+                          >
+                            <option value="merge">{ui('创建合并提交')}</option>
+                            <option value="squash">{ui('压缩合并')}</option>
+                            <option value="rebase">{ui('变基合并')}</option>
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={actionBusy}
+                          onClick={() => startAction({ kind: 'merge', method: mergeMethod })}
+                          data-testid="ci-merge-open"
+                        >
+                          {ui('合并 PR')}
+                        </button>
+                      </div>
+                    )}
+                    {actionNotice === null ? null : (
+                      <p className="banner delivery-publish-accepted" role="status">
+                        {actionNotice}
+                      </p>
+                    )}
+                    {actionError !== null && pendingAction === null && (
+                      <p className="banner banner-error" role="alert">
+                        {actionError}
+                      </p>
+                    )}
+                    {pendingAction !== null && (
+                      <div
+                        className="delivery-ci-confirm"
+                        data-testid="ci-action-confirm"
+                        role="alertdialog"
+                      >
+                        <p className="muted delivery-note">
+                          {pendingAction.kind === 'review'
+                            ? ui('确认以“{v1}”提交 PR #{v2} 的评审？', {
+                                v1: reviewEventLabel(pendingAction.event),
+                                v2: String(pull.number),
+                              })
+                            : pendingAction.kind === 'comment'
+                              ? ui('确认在 PR #{v1} 发表这条评论？', {
+                                  v1: String(pull.number),
+                                })
+                              : ui('确认合并 PR #{v1}（{v2}）？合并后不可撤销。', {
+                                  v1: String(pull.number),
+                                  v2: mergeMethodLabel(pendingAction.method),
+                                })}
+                        </p>
+                        <div className="delivery-publish-row">
+                          <button
+                            type="button"
+                            className="button delivery-publish-submit"
+                            onClick={confirmAction}
+                            disabled={actionBusy}
+                            data-testid="ci-action-submit"
+                          >
+                            {actionBusy ? ui('提交中…') : ui('确认提交')}
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => {
+                              setPendingAction(null);
+                              setActionError(null);
+                            }}
+                            disabled={actionBusy}
+                            data-testid="ci-action-cancel"
+                          >
+                            {ui('取消')}
+                          </button>
+                        </div>
+                        {actionError === null ? null : (
+                          <p className="banner banner-error" role="alert">
+                            {ui('操作失败：{v1}', { v1: actionError })}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           )}
           <h5 className="delivery-block-title">{ui('检查')}</h5>
