@@ -18,6 +18,7 @@ import { ZH_CHROME } from './i18n.zh.chrome';
 import { ZH_SETTINGS } from './i18n.zh.settings';
 import { ZH_SESSION } from './i18n.zh.session';
 import { ZH_MORROW } from './i18n.zh.morrow';
+import { ZH_WIZARD } from './i18n.zh.wizard';
 
 export type Locale = 'zh' | 'en';
 
@@ -26,6 +27,7 @@ const ZH: Record<string, string> = {
   ...ZH_SETTINGS,
   ...ZH_SESSION,
   ...ZH_MORROW,
+  ...ZH_WIZARD,
 };
 
 // English lives in its own chunk (./i18n.en): buildEn folds the Chinese

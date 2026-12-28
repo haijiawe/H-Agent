@@ -126,8 +126,6 @@ mod search_route;
 /// Public because callers embed the server through [`Server`].
 #[path = "http/server.rs"]
 pub mod server;
-/// The subagent tree of one session joined with each child's timing. Private:
-/// a wire shape for one route, not part of this crate's boundary.
 #[path = "collaboration/subagent_route.rs"]
 mod subagent_route;
 /// Reads the boards `h-agent team run` leaves in the data dir. Private: it is
@@ -138,6 +136,10 @@ mod teams;
 /// one route, not part of this crate's boundary.
 #[path = "session/usage_route.rs"]
 mod usage_route;
+/// The subagent tree of one session joined with each child's timing. Private:
+/// a wire shape for one route, not part of this crate's boundary.
+#[path = "admin/wizard_route.rs"]
+pub mod wizard_route;
 /// The workspace a session was started in: list, read, diff, search, save and
 /// revert. Public because `h-agent web --ssh-fs` implements
 /// [`workspace_route::WorkspaceBackend`] in the CLI and hands it to

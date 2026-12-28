@@ -61,6 +61,21 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/wizard/state",
+        purpose: "首次运行向导：provider/凭据/模型与候选工作区是否就绪，按步给出类型化修复建议",
+    },
+    Route {
+        method: "POST",
+        path: "/api/wizard/workspace",
+        purpose: "校验候选工作区目录存在且可写；不写 config.json，不持久化选择",
+    },
+    Route {
+        method: "POST",
+        path: "/api/wizard/smoke",
+        purpose: "用已配置线路发一次最小真实探测；ran/ok/原因码分开，未配置或失败不伪造成功",
+    },
+    Route {
+        method: "GET",
         path: "/api/desktop/state",
         purpose: "主屏尺寸与 computer 工具最近一次指针/拖拽活动；不截屏，用于只读投屏叠层",
     },

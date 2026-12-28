@@ -86,6 +86,14 @@ import { parseUsage, parseUsageOverview, type SessionUsage, type UsageOverview }
 import { parseRecovery, type RecoveryPreview } from '../control/recovery';
 import { parseCatalog, type ProviderCatalog } from '../providers/models';
 import {
+  parseWizardSmoke,
+  parseWizardState,
+  parseWizardWorkspaceCheck,
+  type WizardSmoke,
+  type WizardState,
+  type WizardWorkspaceCheck,
+} from '../onboarding/wizard';
+import {
   parsePickStart,
   parsePickStatus,
   type WorkspacePickStart,
@@ -1395,6 +1403,24 @@ export class AgentClient implements AgentApi {
       method: 'POST',
       body: JSON.stringify({ provider, model, account }),
     }).then(parseProviderProbe);
+  }
+
+  /** First-run wizard readiness snapshot; a 404 here degrades to no wizard. */
+  wizardState(): Promise<WizardState> {
+    return this.request<unknown>('/api/wizard/state').then(parseWizardState);
+  }
+
+  /** Validate a candidate workspace folder exists and is writable. */
+  wizardCheckWorkspace(path: string): Promise<WizardWorkspaceCheck> {
+    return this.request<unknown>('/api/wizard/workspace', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }).then(parseWizardWorkspaceCheck);
+  }
+
+  /** One minimal real smoke request through the existing probe seam. */
+  wizardSmoke(): Promise<WizardSmoke> {
+    return this.request<unknown>('/api/wizard/smoke', { method: 'POST' }).then(parseWizardSmoke);
   }
 
   teams(): Promise<TeamBoardReport> {

@@ -8,6 +8,7 @@ import { EN_BY_ZH_CHROME, EN_EXTRA_CHROME } from './i18n.en.chrome';
 import { EN_BY_ZH_SETTINGS, EN_EXTRA_SETTINGS } from './i18n.en.settings';
 import { EN_BY_ZH_SESSION, EN_EXTRA_SESSION } from './i18n.en.session';
 import { EN_BY_ZH_MORROW, EN_EXTRA_MORROW } from './i18n.en.morrow';
+import { EN_EXTRA_WIZARD } from './i18n.en.wizard';
 
 const EN_BY_ZH: Record<string, string> = {
   ...EN_BY_ZH_CHROME,
@@ -21,6 +22,7 @@ const EN_EXTRA: Record<string, string> = {
   ...EN_EXTRA_SETTINGS,
   ...EN_EXTRA_SESSION,
   ...EN_EXTRA_MORROW,
+  ...EN_EXTRA_WIZARD,
 };
 
 /**
