@@ -1,0 +1,167 @@
+/* First-run wizard overlay. Reuses the approval dialog's scrim and raised
+ * surface; only tokens, no literal colors. */
+
+.onboarding-wizard-dialog {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.onboarding-wizard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-wizard-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.onboarding-wizard-subtitle {
+  margin: 4px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.onboarding-wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.onboarding-wizard-step {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+}
+
+.onboarding-wizard-step.is-active {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.onboarding-wizard-step.is-done {
+  color: var(--ink-muted);
+}
+
+.onboarding-wizard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 120px;
+}
+
+.onboarding-wizard-why {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.onboarding-wizard-fail {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.onboarding-wizard-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.onboarding-wizard-input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.onboarding-wizard-provider,
+.onboarding-wizard-smoke {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-wizard-ready {
+  margin: 0;
+  color: var(--good);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.onboarding-wizard-partial {
+  margin: 0;
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.onboarding-wizard-error {
+  margin: 0;
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.onboarding-wizard-workspace-status {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.onboarding-wizard-advice {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+}
+
+.onboarding-wizard-advice-title {
+  margin: 0;
+  color: var(--bad);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.onboarding-wizard-advice-action {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.onboarding-wizard-advice-raw {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.onboarding-wizard-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.onboarding-wizard-actions-right {
+  display: flex;
+  gap: 8px;
+}

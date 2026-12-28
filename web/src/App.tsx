@@ -14,6 +14,7 @@ import type { PluginInfo, SessionSummary } from './api/core/protocol';
 import { StatusAwaitingApproval, StatusIdle, StatusRunning, StatusEnded } from './api/core/protocol';
 import { setWorkbenchesClient } from './api/workspace/workbenches';
 import { AppFrame } from './components/frame/AppFrame';
+import { OnboardingWizard } from './components/onboarding/OnboardingWizard';
 import {
   RIGHTBAR_DEFAULT_RATIO,
   RIGHTBAR_MIN,
@@ -1128,6 +1129,7 @@ export function App({ baseUrl }: AppProps) {
 
   return (
     <div className="app">
+      <OnboardingWizard client={api} />
       {authRefused && token === '' && (
         <p className="banner banner-warn" role="status">{t('ui.e4ff85b198')}<code>?token=&lt;token&gt;</code>{t('ui.a607085841')}</p>
       )}

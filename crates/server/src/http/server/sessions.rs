@@ -379,6 +379,7 @@ impl Server {
             Some("capabilities") if segments.len() == 1 => self.handle_capabilities(request),
             Some("index") => self.handle_index(request, segments),
             Some("doctor") if segments.len() == 1 => self.handle_doctor(request),
+            Some("wizard") => self.handle_wizard(request, segments),
             Some("desktop") => self.handle_desktop(request, segments),
             Some("providers") => self.handle_providers(request, segments),
             Some("github") => self.handle_github(request, segments),
@@ -541,6 +542,69 @@ impl Server {
             }
             _ => Err(method_not_allowed("GET")),
         }
+    }
+
+    fn handle_wizard(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
+        let subpath = match segments {
+            [_, subpath] => *subpath,
+            _ => return Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        };
+        match subpath {
+            "state" if request.method == "GET" => self.wizard_state(request),
+            "state" => Err(method_not_allowed("GET")),
+            "workspace" if request.method == "POST" => self.wizard_workspace(request),
+            "workspace" => Err(method_not_allowed("POST")),
+            "smoke" if request.method == "POST" => self.wizard_smoke(request),
+            "smoke" => Err(method_not_allowed("POST")),
+            _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
+        }
+    }
+
+    /// `GET /api/wizard/state`: snapshot readiness plus a local folder check.
+    /// The optional `?workspace=` candidate is checked for existence and
+    /// writability; no folder choice is persisted here.
+    fn wizard_state(&self, request: &Request) -> ApiResult<Response> {
+        let candidate = request.query("workspace").unwrap_or_default();
+        let reply = crate::wizard_route::state_reply(&self.shared.options.providers, candidate);
+        Ok(Response::json(200, &reply))
+    }
+
+    /// `POST /api/wizard/workspace`: validate the named folder exists and accepts
+    /// a write. The choice itself stays on the browser side; this route only
+    /// probes the path the panel names.
+    fn wizard_workspace(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::wizard_route::WorkspaceRequest =
+            self.parse_json(request)?.unwrap_or_default();
+        let check = crate::wizard_route::check_workspace(&body.path);
+        Ok(Response::json(200, &check))
+    }
+
+    /// `POST /api/wizard/smoke`: one minimal real request through the existing
+    /// probe seam. An unwired seam returns `ran:false` instead of pretending a
+    /// call went out; every failure maps to a typed reason code.
+    fn wizard_smoke(&self, request: &Request) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::wizard_route::SmokeRequest = self.parse_json(request)?.unwrap_or_default();
+        let snapshot = &self.shared.options.providers;
+        let Some(admin) = self.shared.options.provider_admin.as_ref() else {
+            let reply = crate::wizard_route::map_admin_error(
+                &crate::providers_route::AdminError::unavailable(
+                    "provider administration is not available in this process",
+                ),
+            );
+            return Ok(Response::json(200, &reply));
+        };
+        let probe_request = crate::providers_route::ProbeRequest {
+            provider: body.provider,
+            account: body.account,
+            model: body.model,
+        };
+        let reply = match admin.probe(probe_request) {
+            Ok(probe) => crate::wizard_route::map_probe(&probe, snapshot),
+            Err(error) => crate::wizard_route::map_admin_error(&error),
+        };
+        Ok(Response::json(200, &reply))
     }
 
     fn handle_desktop(&self, request: &Request, segments: &[&str]) -> ApiResult<Response> {
