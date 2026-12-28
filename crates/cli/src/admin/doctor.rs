@@ -966,18 +966,20 @@ fn check_general_search(options: &DoctorOptions<'_>) -> Check {
     )
 }
 
-/// Whether `read_media` can transcribe: it needs an operator command.
+/// Whether the ASR adapter can run: it needs an operator command. The same
+/// command backs both the `transcribe` tool and the `read_media` transcript.
 fn check_general_asr() -> Check {
     match std::env::var("H_AGENT_ASR_CMD") {
         Ok(value) if !value.trim().is_empty() => Check::new(
             "general.asr",
             Status::Ok,
-            "H_AGENT_ASR_CMD is set; read_media transcript can run",
+            "H_AGENT_ASR_CMD is set; the transcribe tool and read_media transcript can run",
         ),
         _ => Check::new(
             "general.asr",
             Status::Skip,
-            "no H_AGENT_ASR_CMD; read_media transcript is unavailable",
+            "no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable \
+             (set a local ASR command that includes {input})",
         ),
     }
 }

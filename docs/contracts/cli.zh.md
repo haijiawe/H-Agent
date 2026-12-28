@@ -369,7 +369,7 @@ stdout/stderr 的分工是契约：
 `read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
-加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
+加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
@@ -429,6 +429,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 | `verify` | **ask** | allow，但仅限工作区内 | allow |
 | `browser_check`、`browser_session` | **ask** | **ask** | allow |
 | `lsp` | **ask** | **ask** | allow |
+| `transcribe` | **ask** | **ask** | allow |
 | `pty` | deny | deny | allow |
 | `worktree` | deny | **ask** | allow |
 | `present` | allow | allow | allow |
@@ -443,7 +444,8 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 那是进程而不是文件读。`read_image` 同样分两种：普通读图是 **allow**，带 `ocr: true` 时
 两种受限模式都变成 **ask**，因为它启动操作者提供的 OCR 命令（默认 Tesseract）；非法
 `lang` 在启动任何进程前以 `bad_args` 拒绝。缺少 OCR 命令或可执行文件返回
-`ocr_unavailable`；退出码非零、输出超限或不是 TSV 返回 `ocr_failed`。`full-access` 与
+`ocr_unavailable`；退出码非零、输出超限或不是 TSV 返回 `ocr_failed`。`transcribe` 启动自己的操作者提供 ASR 命令，
+两种受限模式同样变成 **ask**。它读取本地音频路径；命令来自 `H_AGENT_ASR_CMD`（模板必须含 `{input}`，可选 `{start}`/`{end}` 接收分段起止秒数）。长音频按有界上限分段，逐段带上起止范围调用，段文本合并为带每段 start/end 与全文的转写；分段临时文件调用结束即删除。非音频容器（WAV/MP3/FLAC/OGG/MP4/MOV/M4A 魔数之外）在启动引擎前以 `binary` 拒绝；缺命令或无法启动返回 `asr_unavailable`；退出码非零、超时、输出超限或无可用文本返回 `asr_failed`。全文 40000 字符封顶并标 `transcribedTruncated`，`meta` 记录段数、时长、引擎、字符数与截断标记。`H_AGENT_ASR_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。`full-access` 与
 其他命令一样保持 allow。`attach` 把整个文件（最多 8 MiB）作为 Audio/Video part 返回；
 它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
 WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
@@ -559,8 +561,8 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 还描述着一件正在发生的效果。解析不出本版本 receipt 的文件永远不删。清理是 best effort：
 删不掉不会让工具失败。
 
-八个带路径的文件工具（`fs_read`、`fs_write`、`fs_edit`、`fs_glob`、
-`fs_grep`、`read_image`、`read_media`、`read_pdf`）也接受 `escalate: true`，但只针对一个确切的工作区外路径。在
+九个带路径的文件工具（`fs_read`、`fs_write`、`fs_edit`、`fs_glob`、
+`fs_grep`、`read_image`、`read_media`、`read_pdf`、`transcribe`）也接受 `escalate: true`，但只针对一个确切的工作区外路径。在
 `workspace-write` 下，这个路径会把正常判定变成恰好一次 `ask`；工作区内路径
 带这个 flag 不会询问，`read-only` 保持拒绝。操作者规则里显式的 deny 仍然
 优先于升级。肯定回答后，执行器设置同一个 `Call.approved_escalation` 证明，
@@ -568,7 +570,7 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 `escalation_requires_approval`，不读也不写。获批的 `read_image` 会把绝对路径
 写进 `meta.imagePath`，并标 `meta.outsideWorkspace=true`；后续轮次只有在这份
 宿主写入的标记存在时才重读该路径。`read_pdf` 用同一份证明读取工作区外 PDF，但不产生
-下一轮需要重读的像素。在 `full-access` 下，策略允许后执行器会直接给这八种路径工具
+下一轮需要重读的像素。在 `full-access` 下，策略允许后执行器会直接给这九种路径工具
 同一个无界证明，不弹审批；文件工具就此跟随 `shell`，不再保留第二道工作区包含。
 
 这条规则属于本地工具集：`--ssh-fs` 的远端 `read_image` 与 `read_media` 都没有 `escalate`，因为本地审批对
@@ -708,7 +710,7 @@ flag：
 | 13 | `general.office` | 不依赖外部程序的原生文档路径是否完整：DOCX/XLSX/PPTX 全部就绪时是 `ok`，否则是 `skip` 并带上缺什么的汇总。格式转换由 `office` 那一行报告，不在这里。 |
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
-| 16 | `general.asr` | `H_AGENT_ASR_CMD` 是否已设置且非空：是则 `ok`，否则 `skip`（`read_media` 的 transcript 不可用）。 |
+| 16 | `general.asr` | `H_AGENT_ASR_CMD` 是否已设置且非空：是则 `ok`，否则 `skip`（`transcribe` 工具与 `read_media` 的 transcript 不可用）。 |
 | 17 | `general.ocr` | `PATH` 上有没有 `tesseract`：有则 `ok` 并给出路径（只能经 shell 调用；没有第一等 OCR 工具），否则 `skip`。 |
 | 18 | `general.data` | `PATH` 上有没有 `sqlite3`：有则 `ok` 并给出路径，否则 `skip`。两种情况下 CSV/JSON 都能经 `fs_read` 加 shell 读取；这一行报告的是 SQLite 的缺口，不是 harness 故障。 |
 
@@ -741,7 +743,7 @@ WARN  office     docx=native xlsx=native pptx=native convert=missing
 OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
-SKIP  general.asr      no H_AGENT_ASR_CMD; read_media transcript is unavailable
+SKIP  general.asr      no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 

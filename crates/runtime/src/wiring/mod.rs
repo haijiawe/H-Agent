@@ -741,6 +741,14 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
         && options.sandbox == "full-access"
         && options.remote_fs.is_none()
         && options.remote.is_none();
+    // The ASR adapter runs an operator-supplied local command. Detection here
+    // keeps an unconfigured host from advertising a tool that always fails;
+    // remote file mode has no local audio to hand it, so it omits the tool too.
+    tool_options.asr = options.remote_fs.is_none()
+        && std::env::var("H_AGENT_ASR_CMD")
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+
     // Language servers are named by the operator, never discovered on the
     // model's behalf. An empty list means no `lsp` tool at all.
     let lsp_servers: Vec<h_agent_tool::LspServer> = options
