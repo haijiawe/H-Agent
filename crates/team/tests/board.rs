@@ -229,8 +229,17 @@ fn a_dependency_holds_a_task_until_its_blocker_completes() {
         .expect("add b");
 
     assert_eq!(ready_ids(&board), vec!["a"], "b must not be ready yet");
-    // Not ready means not claimable-by-the-dispatcher, but the strict claim is
-    // what a caller uses; the dependency is about readiness, not about a lock.
+    // The strict claim refuses a task whose blockers have not completed:
+    // readiness and the claim gate are the same rule, enforced under the CAS.
+    let refused = board
+        .claim("b", 1, "beta")
+        .expect_err("b is still blocked, so it must not be claimable");
+    assert_eq!(refused.kind(), ErrorKind::Conflict);
+    assert!(
+        refused.message().contains("blocked"),
+        "{}",
+        refused.message()
+    );
     board.claim("a", 1, "alpha").expect("claim a");
     board.complete("a", 2).expect("complete a");
     assert_eq!(
@@ -238,6 +247,9 @@ fn a_dependency_holds_a_task_until_its_blocker_completes() {
         vec!["b"],
         "b becomes ready once a is done"
     );
+    board
+        .claim("b", 1, "beta")
+        .expect("claim b after a finished");
 }
 
 #[test]
@@ -669,4 +681,92 @@ fn a_failed_task_keeps_its_attempts_and_error_and_stops_at_its_budget() {
         manual.message()
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn retry_restores_a_failed_task_to_pending_keeping_its_history() {
+    let dir = temp_dir("retry-keep");
+    let board = Board::open(&dir).expect("board");
+    let task = board
+        .add_task(NewTask::new("bounded").max_attempts(2))
+        .expect("add");
+    let first = board.try_claim(&task.id, "w1").expect("claim 1");
+    let reopened = board
+        .fail(&task.id, first.revision, "first broke")
+        .expect("fail 1");
+    assert_eq!(reopened.status, Status::Pending);
+    assert_eq!(reopened.attempts, 1);
+
+    let second = board.try_claim(&task.id, "w2").expect("claim 2");
+    let failed = board
+        .fail(&task.id, second.revision, "second broke")
+        .expect("fail 2");
+    assert_eq!(failed.status, Status::Failed);
+    assert_eq!(failed.attempts, 2);
+    assert_eq!(failed.last_error.as_deref(), Some("second broke"));
+
+    // The explicit retry opens the next attempt without erasing the history:
+    // the count and the last reason stay on the row, the owner and lease go.
+    let retried = board.retry(&task.id, failed.revision).expect("retry");
+    assert_eq!(retried.status, Status::Pending);
+    assert!(retried.owner.is_none());
+    assert_eq!(retried.attempts, 2);
+    assert_eq!(retried.last_error.as_deref(), Some("second broke"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_retried_exhausted_task_stays_unclaimable_until_the_budget_is_raised() {
+    let dir = temp_dir("retry-budget-gate");
+    let board = Board::open(&dir).expect("board");
+    let task = board
+        .add_task(NewTask::new("bounded").max_attempts(1))
+        .expect("add");
+    let first = board.try_claim(&task.id, "w1").expect("claim");
+    let failed = board
+        .fail(&task.id, first.revision, "broke")
+        .expect("exhaust");
+    assert_eq!(failed.status, Status::Failed);
+
+    let retried = board.retry(&task.id, failed.revision).expect("retry");
+    assert_eq!(retried.status, Status::Pending);
+    // The claim gate still enforces the ceiling: a retried exhausted task is
+    // not handed out again until the budget grows, the same rule as reopen.
+    let refused = board
+        .try_claim(&task.id, "w2")
+        .expect_err("budget is still spent");
+    assert_eq!(refused.kind(), ErrorKind::Conflict);
+    assert!(
+        refused.message().contains("allowed attempt"),
+        "{}",
+        refused.message()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn retry_refuses_a_task_that_is_not_failed() {
+    let board = board("retry-not-failed");
+    let task = board
+        .add_task(NewTask::new("pending").id("t"))
+        .expect("add");
+    let error = board
+        .retry(&task.id, task.revision)
+        .expect_err("pending cannot be retried");
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+    assert!(error.message().contains("pending"), "{}", error.message());
+
+    let claimed = board.try_claim("t", "w").expect("claim");
+    let error = board
+        .retry("t", claimed.revision)
+        .expect_err("in_progress cannot be retried");
+    assert_eq!(error.kind(), ErrorKind::Conflict);
+}
+
+#[test]
+fn retry_refuses_an_unknown_task() {
+    let board = board("retry-missing");
+    let error = board.retry("ghost", 1).expect_err("missing task");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
 }

@@ -152,11 +152,14 @@ import {
   parseTeamLog,
   parseTeamRoster,
   parseTeamStop,
+  parseTeamTaskReply,
   type PromptReply,
   type TeamDispatchReply,
+  type TeamEnqueueRequest,
   type TeamLog,
   type TeamRoster,
   type TeamStopReply,
+  type TeamTaskReply,
 } from '../control/control';
 // Aliased: `capabilities` and `presents` both export a `parseReport`, and they
 // parse different answers. Two imports of one name would silently keep the last.
@@ -836,6 +839,10 @@ export interface AgentApi {
   dispatchTeam(team: string, maxParallel?: number): Promise<TeamDispatchReply>;
   /** Re-run a team into an existing board; completed tasks are skipped. */
   retryTeam(board: string, team: string, maxParallel?: number): Promise<TeamDispatchReply>;
+  /** Enqueue one task on an existing board; unknown blockers are refused server-side. */
+  enqueueTask(board: string, request: TeamEnqueueRequest): Promise<TeamTaskReply>;
+  /** Retry one failed task on an existing board; a non-failed task is a 409. */
+  retryTeamTask(board: string, id: string): Promise<TeamTaskReply>;
   /** Read the CLI-owned roster for the dispatch form; never writes it. */
   teamRoster(): Promise<TeamRoster>;
   /** Read one dispatch's background log, bounded by the server. */
@@ -2002,6 +2009,20 @@ export class AgentClient implements AgentApi {
       }
       return reply;
     });
+  }
+
+  enqueueTask(board: string, request: TeamEnqueueRequest): Promise<TeamTaskReply> {
+    return this.request<unknown>(
+      `/api/teams/${encodeURIComponent(board)}/tasks`,
+      { method: 'POST', body: JSON.stringify(request) },
+    ).then((value) => parseTeamTaskReply(board, value));
+  }
+
+  retryTeamTask(board: string, id: string): Promise<TeamTaskReply> {
+    return this.request<unknown>(
+      `/api/teams/${encodeURIComponent(board)}/tasks/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    ).then((value) => parseTeamTaskReply(board, value));
   }
 
   worktrees(id: string): Promise<WorktreeReport> {

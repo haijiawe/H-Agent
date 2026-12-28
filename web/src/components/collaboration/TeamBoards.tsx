@@ -30,7 +30,14 @@ import {
   type WorkerState,
 } from '../../api/collaboration/teams';
 import { t as ui } from '../../i18n';
-import type { TeamDispatchReply, TeamLog, TeamRoster, TeamStopReply } from '../../api/control/control';
+import type {
+  TeamDispatchReply,
+  TeamEnqueueRequest,
+  TeamLog,
+  TeamRoster,
+  TeamStopReply,
+  TeamTaskReply,
+} from '../../api/control/control';
 
 
 export interface TeamBoardsProps {
@@ -59,6 +66,10 @@ export interface TeamBoardsProps {
   stop?: (board: string) => Promise<TeamStopReply>;
   /** Re-run the same team into this board; completed tasks are skipped. */
   retry?: (board: string, team: string) => Promise<TeamDispatchReply>;
+  /** Enqueue one task on this board; omitted means no enqueue form. */
+  enqueue?: (board: string, request: TeamEnqueueRequest) => Promise<TeamTaskReply>;
+  /** Retry one failed task; omitted means no per-task retry button. */
+  retryTask?: (board: string, id: string) => Promise<TeamTaskReply>;
 }
 
 /** The three states, with the evidence each one stands on. */
@@ -137,7 +148,13 @@ function StateCounts({ workers }: { workers: readonly TeamWorker[] }) {
   );
 }
 
-function TaskTable({ tasks }: { tasks: readonly TeamTask[] }) {
+function TaskTable({
+  tasks,
+  onRetryTask,
+}: {
+  tasks: readonly TeamTask[];
+  onRetryTask?: (id: string) => void;
+}) {
   if (tasks.length === 0) {
     return <p className="muted team-board-note">{ui('ui.4ae2a51314')}</p>;
   }
@@ -150,18 +167,31 @@ function TaskTable({ tasks }: { tasks: readonly TeamTask[] }) {
           <th scope="col">{ui('ui.62e951a692')}</th>
           <th scope="col">{ui('ui.974d383f36')}</th>
           <th scope="col">{ui('依赖')}</th>
+          <th scope="col">{ui('重试')}</th>
         </tr>
       </thead>
       <tbody>
         {tasks.map((task, index) => (
           <tr key={`${task.id}:${String(index)}`}>
             <td className="mono">{task.id === '' ? '—' : task.id}</td>
-            <td>{task.subject === '' ? <span className="muted">{ui('ui.5ad970235a')}</span> : task.subject}</td>
+            <td>
+              {task.subject === '' ? <span className="muted">{ui('ui.5ad970235a')}</span> : task.subject}
+              {task.lastError !== null && (
+                <div className="team-task-last-error">
+                  {ui('失败原因：{v1}', { v1: task.lastError })}
+                </div>
+              )}
+            </td>
             <td
               className={`team-task-status team-task-status-${statusClass(task.status)}`}
               title={statusLabel(task.status)}
             >
               {statusLabel(task.status)}
+              {task.attempts > 0 && (
+                <span className="team-task-attempts">
+                  {ui('尝试 {v1} 次', { v1: String(task.attempts) })}
+                </span>
+              )}
             </td>
             <td className="team-task-owner">
               {task.owner === null ? (
@@ -175,6 +205,29 @@ function TaskTable({ tasks }: { tasks: readonly TeamTask[] }) {
                 <span className="muted">—</span>
               ) : (
                 <span className="mono">{task.blockedBy.join(', ')}</span>
+              )}
+              {task.waitingOn.length > 0 && (
+                <div className="team-task-waiting">
+                  {ui('等待依赖：{v1}', { v1: task.waitingOn.join(', ') })}
+                </div>
+              )}
+              {task.missing.length > 0 && (
+                <div className="team-task-missing">
+                  {ui('缺少依赖：{v1}', { v1: task.missing.join(', ') })}
+                </div>
+              )}
+            </td>
+            <td className="team-task-retry">
+              {task.status === 'failed' && onRetryTask !== undefined ? (
+                <button
+                  type="button"
+                  className="button team-task-retry-button"
+                  onClick={() => onRetryTask(task.id)}
+                >
+                  {ui('重试该任务')}
+                </button>
+              ) : (
+                <span className="muted">—</span>
               )}
             </td>
           </tr>
@@ -246,6 +299,8 @@ function BoardItem({
   onStop,
   onLog,
   onRetry,
+  onEnqueue,
+  onRetryTask,
 }: {
   board: TeamBoard;
   open: boolean;
@@ -253,6 +308,8 @@ function BoardItem({
   onStop?: (board: string) => Promise<TeamStopReply>;
   onLog?: (board: string) => Promise<TeamLog>;
   onRetry?: (board: string, team: string) => Promise<TeamDispatchReply>;
+  onEnqueue?: (board: string, request: TeamEnqueueRequest) => Promise<TeamTaskReply>;
+  onRetryTask?: (board: string, id: string) => Promise<TeamTaskReply>;
 }) {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -260,6 +317,12 @@ function BoardItem({
   const [retrying, setRetrying] = useState(false);
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [taskRetryError, setTaskRetryError] = useState<string | null>(null);
+  const [enqueueSubject, setEnqueueSubject] = useState('');
+  const [enqueueBlocked, setEnqueueBlocked] = useState('');
+  const [enqueueMax, setEnqueueMax] = useState('');
+  const [enqueueBusy, setEnqueueBusy] = useState(false);
+  const [enqueueError, setEnqueueError] = useState<string | null>(null);
   const [log, setLog] = useState<TeamLog | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
@@ -275,6 +338,36 @@ function BoardItem({
     ) : (
       <span className="team-board-parallel mono">{String(board.parallel)}</span>
     );
+
+  const retryOneTask = (id: string): void => {
+    if (onRetryTask === undefined) return;
+    setTaskRetryError(null);
+    onRetryTask(board.board, id).catch((cause: unknown) => {
+      setTaskRetryError(describeError(cause));
+    });
+  };
+
+  const submitEnqueue = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (onEnqueue === undefined) return;
+    const blockedBy = enqueueBlocked
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '');
+    const maxAttempts = Number.parseInt(enqueueMax, 10);
+    const request: TeamEnqueueRequest = { subject: enqueueSubject.trim(), blockedBy };
+    if (Number.isFinite(maxAttempts) && maxAttempts > 0) request.maxAttempts = maxAttempts;
+    setEnqueueBusy(true);
+    setEnqueueError(null);
+    onEnqueue(board.board, request)
+      .then(() => {
+        setEnqueueSubject('');
+        setEnqueueBlocked('');
+        setEnqueueMax('');
+      })
+      .catch((cause: unknown) => setEnqueueError(describeError(cause)))
+      .finally(() => setEnqueueBusy(false));
+  };
 
   return (
     <li className="team-board">
@@ -454,7 +547,62 @@ function BoardItem({
             </>
           )}
           <h4 className="team-board-detail-head">{ui('ui.3172b317f9')}</h4>
-          <TaskTable tasks={board.tasks} />
+          {taskRetryError === null ? null : (
+            <p className="banner banner-error team-task-retry-error" role="alert">
+              {ui('重试失败：{v1}', { v1: taskRetryError })}
+            </p>
+          )}
+          <TaskTable tasks={board.tasks} onRetryTask={onRetryTask === undefined ? undefined : retryOneTask} />
+          {onEnqueue !== undefined && (
+            <form className="teams-enqueue" onSubmit={submitEnqueue}>
+              <label className="teams-enqueue-label">
+                {ui('任务内容')}
+                <input
+                  className="input teams-enqueue-subject"
+                  value={enqueueSubject}
+                  onChange={(event) => setEnqueueSubject(event.target.value)}
+                  placeholder={ui('这个任务要做什么')}
+                  aria-label={ui('任务内容')}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="teams-enqueue-label">
+                {ui('依赖（逗号分隔）')}
+                <input
+                  className="input teams-enqueue-blocked"
+                  value={enqueueBlocked}
+                  onChange={(event) => setEnqueueBlocked(event.target.value)}
+                  placeholder={ui('如 t1, t2')}
+                  aria-label={ui('依赖（逗号分隔）')}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="teams-enqueue-label">
+                {ui('尝试次数上限')}
+                <input
+                  className="input teams-enqueue-max"
+                  type="number"
+                  min={1}
+                  value={enqueueMax}
+                  onChange={(event) => setEnqueueMax(event.target.value)}
+                  placeholder={ui('默认')}
+                  aria-label={ui('尝试次数上限')}
+                />
+              </label>
+              <button
+                type="submit"
+                className="button button-primary teams-enqueue-submit"
+                disabled={enqueueBusy || enqueueSubject.trim() === ''}
+              >
+                {enqueueBusy ? ui('入队中…') : ui('入队')}
+              </button>
+            </form>
+          )}
+          {enqueueError === null ? null : (
+            <p className="banner banner-error teams-enqueue-error" role="alert">
+              {ui('入队失败：{v1}', { v1: enqueueError })}
+            </p>
+          )}
           <h4 className="team-board-detail-head">{ui('ui.40531bf0a9')}</h4>
           <WorkerTable workers={board.workers} />
         </div>
@@ -463,7 +611,7 @@ function BoardItem({
   );
 }
 
-export function TeamBoards({ load, dispatch, roster, log, stop, retry }: TeamBoardsProps) {
+export function TeamBoards({ load, dispatch, roster, log, stop, retry, enqueue, retryTask }: TeamBoardsProps) {
   const [report, setReport] = useState<TeamBoardReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
@@ -595,6 +743,29 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry }: TeamBoa
     });
   };
 
+  const enqueueTaskOnBoard = (
+    board: string,
+    request: TeamEnqueueRequest,
+  ): Promise<TeamTaskReply> => {
+    if (enqueue === undefined) {
+      return Promise.reject(new Error(ui('这个挂载没有入队入口')));
+    }
+    return enqueue(board, request).then((reply) => {
+      setAttempt((previous) => previous + 1);
+      return reply;
+    });
+  };
+
+  const retryTaskOnBoard = (board: string, id: string): Promise<TeamTaskReply> => {
+    if (retryTask === undefined) {
+      return Promise.reject(new Error(ui('这个挂载没有重试入口')));
+    }
+    return retryTask(board, id).then((reply) => {
+      setAttempt((previous) => previous + 1);
+      return reply;
+    });
+  };
+
   return (
     <section className="teams" aria-label={ui('ui.3d9e5b1255')}>
       <div className="teams-head">
@@ -691,6 +862,8 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry }: TeamBoa
               onStop={stop === undefined ? undefined : stopBoard}
               onLog={log}
               onRetry={retry === undefined ? undefined : retryBoard}
+              onEnqueue={enqueue === undefined ? undefined : enqueueTaskOnBoard}
+              onRetryTask={retryTask === undefined ? undefined : retryTaskOnBoard}
             />
           ))}
         </ul>

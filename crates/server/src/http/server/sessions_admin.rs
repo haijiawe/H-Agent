@@ -706,6 +706,71 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
+    /// `POST /api/teams/{board}/tasks`: enqueue one task on an existing board.
+    /// The CLI validates the dependency edge before writing; the browser only
+    /// renders the row the board now carries.
+    pub(in crate::server) fn handle_team_enqueue(
+        &self,
+        request: &Request,
+        board: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !plain_name(board) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such board"));
+        }
+        let body: crate::control_route::TeamEnqueueRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "an enqueue needs a subject")
+            })?;
+        if body.subject.trim().is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a task needs a subject",
+            ));
+        }
+        let admin = self.shared.options.control_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "this server has no process runner, so it cannot enqueue a task",
+            )
+        })?;
+        let reply = admin
+            .enqueue_team_task(board, &body)
+            .map_err(control_failure)?;
+        Ok(Response::json(201, &reply))
+    }
+
+    /// `POST /api/teams/{board}/tasks/{id}/retry`: retry one failed task. A
+    /// task that is not `failed` is a typed conflict; an exhausted budget is
+    /// refused later by the claim gate, not here.
+    pub(in crate::server) fn handle_team_task_retry(
+        &self,
+        request: &Request,
+        board: &str,
+        task_id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !plain_name(board) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such board"));
+        }
+        if !plain_name(task_id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such task"));
+        }
+        let admin = self.shared.options.control_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "this server has no process runner, so it cannot retry a task",
+            )
+        })?;
+        let reply = admin
+            .retry_team_task(board, task_id)
+            .map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     pub(in crate::server) fn handle_team_board(&self, name: &str) -> ApiResult<Response> {
         // The name is a single path segment or it is nothing. `teams::one`
         // refuses `..`, `.` and every separator before it builds a path, the

@@ -310,6 +310,16 @@ pub const ROUTES: &[Route] = &[
         purpose: "请求停止这次团队派工；本进程的子进程会等宽限后杀掉，别处启动的只写取消文件",
     },
     Route {
+        method: "POST",
+        path: "/api/teams/{board}/tasks",
+        purpose: "运行中向工作板入队新任务；预检依赖未知或成环，依赖未满足的任务保持阻塞",
+    },
+    Route {
+        method: "POST",
+        path: "/api/teams/{board}/tasks/{id}/retry",
+        purpose: "把一个失败任务退回待办，保留尝试次数与上次失败原因；预算上限仍由认领闸门拦截",
+    },
+    Route {
         method: "GET",
         path: "/api/presents",
         purpose: "列出被交给操作者的文件（present 工具的清单）",

@@ -1591,14 +1591,22 @@ fn a_board_written_by_hand_is_listed() {
                 "subject": "Add the teams route",
                 "status": "completed",
                 "owner": "api-reviewer",
-                "blockedBy": []
+                "blockedBy": [],
+                "waitingOn": [],
+                "missing": [],
+                "attempts": 0,
+                "ready": false
             },
             {
                 "id": "t2",
                 "subject": "Write the contract",
                 "status": "pending",
                 "owner": null,
-                "blockedBy": []
+                "blockedBy": [],
+                "waitingOn": [],
+                "missing": [],
+                "attempts": 0,
+                "ready": true
             }
         ])
     );

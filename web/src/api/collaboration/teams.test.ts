@@ -35,7 +35,19 @@ function worker(ok: unknown): TeamWorker {
 }
 
 function task(status: string): TeamTask {
-  return { id: 't', subject: 's', status, owner: null, blockedBy: [] };
+  return {
+    id: 't',
+    subject: 's',
+    status,
+    owner: null,
+    blockedBy: [],
+    waitingOn: [],
+    missing: [],
+    attempts: 0,
+    lastError: null,
+    maxAttempts: null,
+    ready: true,
+  };
 }
 
 describe('parseBoards', () => {

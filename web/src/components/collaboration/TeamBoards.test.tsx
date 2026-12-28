@@ -3,6 +3,7 @@
 // cannot decide (`ok: null`) must not be rounded to success or failure.
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/core/client';
+import type { TeamEnqueueRequest } from '../../api/control/control';
 import { TeamBoards } from './TeamBoards';
 import { interact, mount, typeInto, waitFor } from '../../test/render';
 
@@ -426,6 +427,106 @@ describe('TeamBoards', () => {
     await waitFor(() => !text(unwired.container).includes('正在读取团队任务板'));
     expect(unwired.container.querySelector('datalist')).toBeNull();
     unwired.unmount();
+    view.unmount();
+  });
+
+  it('shows a failed task its error, attempts, blockers, and a per-task retry button', async () => {
+    const retryTask = vi.fn(async (board: string, id: string) => ({
+      board,
+      id,
+      subject: 'do a thing',
+      status: 'pending',
+      owner: null,
+      blockedBy: ['t2'],
+      waitingOn: ['t2'],
+      missing: ['ghost'],
+      attempts: 2,
+      lastError: 'broke',
+      maxAttempts: 3,
+      ready: true,
+    }));
+    const view = mount(
+      <TeamBoards
+        load={() =>
+          Promise.resolve({
+            boards: [
+              baseBoard({
+                tasks: [
+                  {
+                    id: 't1',
+                    subject: 'do a thing',
+                    status: 'failed',
+                    owner: null,
+                    blockedBy: ['t2'],
+                    waitingOn: ['t2'],
+                    missing: ['ghost'],
+                    attempts: 2,
+                    lastError: 'broke',
+                    maxAttempts: 3,
+                    ready: false,
+                  },
+                ],
+              }),
+            ],
+          })
+        }
+        retryTask={retryTask}
+      />,
+    );
+    await waitFor(() => view.container.querySelector('.team-board-toggle') !== null);
+    interact(() => toggle(view).click());
+    const rendered = text(view.container);
+    expect(rendered).toContain('broke');
+    expect(rendered).toContain('尝试 2 次');
+    expect(rendered).toContain('等待依赖：t2');
+    expect(rendered).toContain('缺少依赖：ghost');
+
+    const button = view.container.querySelector<HTMLButtonElement>('.team-task-retry-button');
+    if (button === null) throw new Error('no per-task retry button');
+    interact(() => button.click());
+    await waitFor(() => retryTask.mock.calls.length > 0);
+    expect(retryTask).toHaveBeenCalledWith(BOARD, 't1');
+    view.unmount();
+  });
+
+  it('enqueues a new task on a board through the form', async () => {
+    const enqueue = vi.fn(async (board: string, request: TeamEnqueueRequest) => ({
+      board,
+      id: 't-new',
+      subject: request.subject,
+      status: 'pending',
+      owner: null,
+      blockedBy: request.blockedBy ?? [],
+      waitingOn: [],
+      missing: [],
+      attempts: 0,
+      lastError: null,
+      maxAttempts: request.maxAttempts ?? null,
+      ready: true,
+    }));
+    const view = mount(
+      <TeamBoards load={() => Promise.resolve({ boards: [baseBoard()] })} enqueue={enqueue} />,
+    );
+    await waitFor(() => view.container.querySelector('.team-board-toggle') !== null);
+    interact(() => toggle(view).click());
+    await waitFor(() => view.container.querySelector('.teams-enqueue') !== null);
+
+    const subject = view.container.querySelector<HTMLInputElement>('.teams-enqueue-subject');
+    const blocked = view.container.querySelector<HTMLInputElement>('.teams-enqueue-blocked');
+    const max = view.container.querySelector<HTMLInputElement>('.teams-enqueue-max');
+    if (subject === null || blocked === null || max === null) throw new Error('no enqueue inputs');
+    typeInto(subject, 'write the notes');
+    typeInto(blocked, 't1, t2');
+    typeInto(max, '3');
+    interact(() =>
+      view.container.querySelector<HTMLFormElement>('.teams-enqueue')?.requestSubmit(),
+    );
+    await waitFor(() => enqueue.mock.calls.length > 0);
+    expect(enqueue).toHaveBeenCalledWith(BOARD, {
+      subject: 'write the notes',
+      blockedBy: ['t1', 't2'],
+      maxAttempts: 3,
+    });
     view.unmount();
   });
 

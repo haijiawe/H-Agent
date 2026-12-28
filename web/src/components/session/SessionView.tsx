@@ -928,6 +928,8 @@ export function SessionView({
         log={(board) => api.teamLog(board)}
         stop={(board) => api.stopTeam(board)}
         retry={(board, team) => api.retryTeam(board, team)}
+        enqueue={(board, request) => api.enqueueTask(board, request)}
+        retryTask={(board, id) => api.retryTeamTask(board, id)}
       />
     ),
   };

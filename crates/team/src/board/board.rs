@@ -509,7 +509,7 @@ impl Board {
             ));
         }
         let lease_until = lease_ms.map(|ms| now_epoch_ms().saturating_add(ms));
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, state| {
             match task.status {
                 Status::Pending => {}
                 Status::InProgress => {
@@ -540,6 +540,32 @@ impl Board {
                         ),
                     ))
                 }
+            }
+            // A task whose dependencies have not all completed must not be
+            // claimed or dispatched: the gate runs under the same write lock as
+            // the claim itself, so the blocker statuses are current at write
+            // time rather than read from a stale snapshot.
+            let holding: Vec<&str> = task
+                .blocked_by
+                .iter()
+                .filter(|dep| {
+                    state
+                        .tasks
+                        .get(dep.as_str())
+                        .map(|other| other.status != Status::Completed)
+                        .unwrap_or(true)
+                })
+                .map(|dep| dep.as_str())
+                .collect();
+            if !holding.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "team: task {id:?} is blocked on {}: {}",
+                        holding.len(),
+                        holding.join(", ")
+                    ),
+                ));
             }
             if let Some(max) = task.max_attempts {
                 if task.attempts >= max {
@@ -655,7 +681,7 @@ impl Board {
     /// Mark a task completed. The owner is kept: "who did it" is the fact a
     /// report is usually asked for afterwards.
     pub fn complete(&self, id: &str, expected_revision: u32) -> Result<Task> {
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             if task.status == Status::Completed {
                 return Err(Error::new(
                     ErrorKind::Conflict,
@@ -671,11 +697,43 @@ impl Board {
 
     /// Put a task back to pending and drop its owner.
     pub fn reopen(&self, id: &str, expected_revision: u32) -> Result<Task> {
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             if task.status == Status::Pending && task.owner.is_none() {
                 return Err(Error::new(
                     ErrorKind::Conflict,
                     format!("team: task {id:?} is already pending and unowned"),
+                ));
+            }
+            task.status = Status::Pending;
+            task.owner = None;
+            task.lease_until = None;
+            Ok(())
+        })
+    }
+
+    /// Explicitly retry a task that has failed on its final attempt.
+    ///
+    /// Unlike [`Board::reopen`], this refuses a task that is not `failed`. The
+    /// attempt count and the last failure reason are kept on the task as
+    /// history: a retry does not erase what the earlier attempt said, it only
+    /// opens the next attempt. The next successful claim clears
+    /// [`Task::last_error`], exactly as it does for an automatic reopen.
+    ///
+    /// The attempt ceiling is enforced at claim time, not here: an exhausted
+    /// task stays unclaimable until the operator raises `maxAttempts` with an
+    /// edit, the same gate the automatic reopen passes through.
+    ///
+    /// * Missing task → [`ErrorKind::NotFound`].
+    /// * Task not `failed` → [`ErrorKind::Conflict`].
+    pub fn retry(&self, id: &str, expected_revision: u32) -> Result<Task> {
+        self.transition(id, expected_revision, |task, _state| {
+            if task.status != Status::Failed {
+                return Err(Error::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "team: task {id:?} is {}; only a failed task can be retried",
+                        task.status.as_str()
+                    ),
                 ));
             }
             task.status = Status::Pending;
@@ -690,7 +748,7 @@ impl Board {
     /// does not have to open the worker transcript to learn why it stopped.
     pub fn fail(&self, id: &str, expected_revision: u32, reason: &str) -> Result<Task> {
         let reason = clipped(reason);
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             if task.status == Status::Completed {
                 return Err(Error::new(
                     ErrorKind::Conflict,
@@ -721,7 +779,7 @@ impl Board {
                 ));
             }
         }
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             if let Some(subject) = patch.subject {
                 task.subject = subject.trim().to_string();
             }
@@ -749,7 +807,7 @@ impl Board {
                 deduped.push(dependency);
             }
         }
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             if task.status == Status::Completed && !deduped.is_empty() {
                 return Err(Error::new(
                     ErrorKind::Conflict,
@@ -776,7 +834,7 @@ impl Board {
                 ));
             }
         }
-        self.transition(id, expected_revision, |task| {
+        self.transition(id, expected_revision, |task, _state| {
             task.owner = owner.as_ref().map(|owner| owner.trim().to_string());
             Ok(())
         })
@@ -904,11 +962,19 @@ impl Board {
     /// file.
     fn transition<F>(&self, id: &str, expected_revision: u32, apply: F) -> Result<Task>
     where
-        F: FnOnce(&mut Task) -> Result<()>,
+        F: FnOnce(&mut Task, &State) -> Result<()>,
     {
         let _file = self.lock_file()?;
         let mut guard = lock(&self.state);
         let mut next = read_state(&self.path())?;
+        // A snapshot the apply closure can read immutably while the mutable
+        // borrow below only touches one row. The mutation the closure applies
+        // cannot depend on the row it just changed, so a pre-write snapshot is
+        // the honest view here.
+        let snapshot = State {
+            revision: next.revision,
+            tasks: next.tasks.clone(),
+        };
         let task = next.tasks.get_mut(id).ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
@@ -925,7 +991,7 @@ impl Board {
                 ),
             ));
         }
-        if let Err(error) = apply(task) {
+        if let Err(error) = apply(task, &snapshot) {
             // Keep the cache on the disk truth even when this caller's
             // transition was refused.
             let _ = self.refresh_cache_locked(&mut guard);

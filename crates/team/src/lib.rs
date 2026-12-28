@@ -81,7 +81,8 @@ pub use review::{
 };
 pub use run::{Plan, Report, TaskCounts, WorkerReport, DEFAULT_MAX_PARALLEL, WORKERS_DIR};
 pub use task_graph::{
-    validate_board, validate_plan, validate_tasks, TeamTaskGraphError, TeamTaskGraphViolation,
+    validate_board, validate_new_edge, validate_plan, validate_tasks, TeamTaskGraphError,
+    TeamTaskGraphViolation,
 };
 pub use view::{project, Counts, TaskView, View};
 pub use worker::{

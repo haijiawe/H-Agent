@@ -26,11 +26,53 @@ use h_agent_server::control_route::{
     PluginImportRequest, PluginRouteReply, PluginRouteRequest, PluginUpdateReply, PrPublishReply,
     PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest,
     SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
+    TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
 
 const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
+
+/// Map the team board's typed failure onto the route's problem vocabulary.
+/// The board's own message names the task and the reason; the route keeps it.
+fn map_team_error(error: h_agent_core::Error) -> Problem {
+    match error.kind() {
+        h_agent_core::ErrorKind::NotFound => Problem::NotFound("no such board or task"),
+        h_agent_core::ErrorKind::Conflict => Problem::Conflict(error.message().to_string()),
+        h_agent_core::ErrorKind::Invalid => Problem::Invalid(error.message().to_string()),
+        h_agent_core::ErrorKind::Io => Problem::Io(error.message().to_string()),
+        _ => Problem::Io(error.message().to_string()),
+    }
+}
+
+/// Project one board task for the enqueue / retry reply. The waiting-on and
+/// missing lists come from the board's own projection, so the browser sees the
+/// same blocker view the CLI and tests do.
+fn task_reply(board: &str, task: &h_agent_team::Task, root: &Path) -> TeamTaskReply {
+    let view = h_agent_team::project(root)
+        .ok()
+        .and_then(|view| view.tasks.into_iter().find(|row| row.id == task.id));
+    let (waiting_on, missing, ready) = match view {
+        Some(row) => {
+            let ready = row.is_ready();
+            (row.waiting_on, row.missing, ready)
+        }
+        None => (Vec::new(), Vec::new(), false),
+    };
+    TeamTaskReply {
+        board: board.to_string(),
+        id: task.id.clone(),
+        subject: task.subject.clone(),
+        status: task.status.as_str().to_string(),
+        owner: task.owner.clone(),
+        blocked_by: task.blocked_by.clone(),
+        waiting_on,
+        missing,
+        attempts: task.attempts,
+        last_error: task.last_error.clone(),
+        max_attempts: task.max_attempts,
+        ready,
+    }
+}
 
 /// One serialized plugin host generation: `(installed_directory_revision, host)`.
 type PluginHostGeneration = Option<(String, Host)>;
@@ -798,6 +840,49 @@ impl Admin for Control {
 
     fn stop_team(&self, board: &str) -> Result<TeamStopReply, Problem> {
         self.stop_team_inner(board)
+    }
+
+    fn enqueue_team_task(
+        &self,
+        board: &str,
+        request: &TeamEnqueueRequest,
+    ) -> Result<TeamTaskReply, Problem> {
+        let root = crate::bridges::team_root(&self.data_dir).join(board);
+        if !root.is_dir() {
+            return Err(NOT_FOUND);
+        }
+        let handle = h_agent_team::Board::open(&root)
+            .map_err(|error| Problem::Io(format!("open board: {error}")))?;
+        // Pre-flight the edge against the tasks already on the board: unknown
+        // blockers and cycles are refused before the board file changes.
+        h_agent_team::validate_new_edge(&handle.tasks(), "__enqueue__", &request.blocked_by)
+            .map_err(|error| Problem::Invalid(error.message().to_string()))?;
+        let mut new_task = h_agent_team::NewTask::new(request.subject.trim());
+        new_task.description = request.description.trim().to_string();
+        new_task.blocked_by = request.blocked_by.clone();
+        new_task.max_attempts = request.max_attempts;
+        let task = handle.add_task(new_task).map_err(map_team_error)?;
+        // Append a fresh journal entry; the existing history is never rewritten.
+        if let Ok(journal) = h_agent_team::Journal::open(&root) {
+            let _ = journal.record("operator", "enqueue", &task.subject);
+        }
+        Ok(task_reply(board, &task, &root))
+    }
+
+    fn retry_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem> {
+        let root = crate::bridges::team_root(&self.data_dir).join(board);
+        if !root.is_dir() {
+            return Err(NOT_FOUND);
+        }
+        let handle = h_agent_team::Board::open(&root)
+            .map_err(|error| Problem::Io(format!("open board: {error}")))?;
+        let task = handle.task(id).ok_or(NOT_FOUND)?;
+        let revision = task.revision;
+        let retried = handle.retry(id, revision).map_err(map_team_error)?;
+        if let Ok(journal) = h_agent_team::Journal::open(&root) {
+            let _ = journal.record("operator", "retry", &retried.subject);
+        }
+        Ok(task_reply(board, &retried, &root))
     }
 
     fn workbenches(&self) -> Result<Vec<WorkbenchInfo>, Problem> {

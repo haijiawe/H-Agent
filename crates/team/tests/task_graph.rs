@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use h_agent_core::ErrorKind;
 use h_agent_team::{
-    validate_board, validate_plan, Board, NewTask, Plan, TeamTaskGraphError, TeamTaskGraphViolation,
+    validate_board, validate_new_edge, validate_plan, Board, NewTask, Plan, TeamTaskGraphError,
+    TeamTaskGraphViolation,
 };
 
 fn temp_dir(label: &str) -> PathBuf {
@@ -210,4 +211,51 @@ fn validate_plan_accepts_a_sound_board() {
 
     let plan = Plan::new(&root).member("w1", "do it");
     assert!(validate_plan(&plan).is_ok());
+}
+
+#[test]
+fn a_new_edge_missing_its_blocker_is_refused_before_the_write() {
+    let board = board("new-edge-missing");
+    board
+        .add_task(NewTask::new("present").id("a"))
+        .expect("add a");
+
+    let error = validate_new_edge(&board.tasks(), "b", &["ghost".to_string()])
+        .expect_err("unknown blocker must be refused");
+    assert_eq!(error.violation(), TeamTaskGraphViolation::Missing);
+    assert_eq!(error.tasks(), ["b", "ghost"]);
+}
+
+#[test]
+fn a_new_self_dependency_is_refused_as_a_cycle() {
+    let board = board("new-edge-self");
+    board.add_task(NewTask::new("a").id("a")).expect("add a");
+
+    let error = validate_new_edge(&board.tasks(), "solo", &["solo".to_string()])
+        .expect_err("self dependency must be refused");
+    assert_eq!(error.violation(), TeamTaskGraphViolation::Cycle);
+    assert_eq!(error.tasks(), ["solo", "solo"]);
+}
+
+#[test]
+fn a_new_edge_closing_the_existing_ring_is_refused() {
+    let board = board("new-edge-cycle");
+    board.add_task(NewTask::new("a").id("a")).expect("add a");
+    board
+        .add_task(NewTask::new("b").id("b").blocked_by(["a"]))
+        .expect("add b");
+
+    // Adding `a` blocked by `b` closes the two-task ring.
+    let error = validate_new_edge(&board.tasks(), "a", &["b".to_string()])
+        .expect_err("cycle must be refused");
+    assert_eq!(error.violation(), TeamTaskGraphViolation::Cycle);
+}
+
+#[test]
+fn a_new_edge_on_an_existing_blocker_is_accepted() {
+    let board = board("new-edge-ok");
+    board.add_task(NewTask::new("a").id("a")).expect("add a");
+
+    let existing = board.tasks();
+    assert!(validate_new_edge(&existing, "b", &["a".to_string()]).is_ok());
 }

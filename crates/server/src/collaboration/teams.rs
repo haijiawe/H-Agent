@@ -78,8 +78,8 @@ pub struct Task {
     id: String,
     subject: String,
     /// The exact string `board.json` carries (`pending`, `in_progress`,
-    /// `completed`); an unknown value is passed through with a diagnostic
-    /// rather than dropped, because unknown data is still data.
+    /// `completed`, `failed`); an unknown value is passed through with a
+    /// diagnostic rather than dropped, because unknown data is still data.
     status: String,
     owner: Option<String>,
     /// The task ids this row waits on, as `blockedBy` spells them. The graph is
@@ -87,6 +87,22 @@ pub struct Task {
     /// not something this reader repairs.
     #[serde(rename = "blockedBy")]
     blocked_by: Vec<String>,
+    /// Blockers that are still present but have not completed.
+    #[serde(rename = "waitingOn")]
+    waiting_on: Vec<String>,
+    /// Blockers that name a task which is not on the board at all.
+    #[serde(rename = "missing")]
+    missing: Vec<String>,
+    /// Claims spent on this task so far.
+    attempts: u32,
+    /// Why the last attempt failed, if it did.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "lastError")]
+    last_error: Option<String>,
+    /// Claim budget, when the task has one.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "maxAttempts")]
+    max_attempts: Option<u32>,
+    /// Whether every blocker is completed and present and the task may be claimed.
+    ready: bool,
 }
 
 /// One `workers/<name>.jsonl` transcript.
@@ -271,6 +287,16 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
         diagnostics.push(format!("{BOARD_FILE} has no tasks array"));
         return Vec::new();
     };
+    // Two passes: the blocker view needs the whole board's statuses, so first
+    // collect every row's id and status, then project each row against that map.
+    let mut statuses: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+            statuses.insert(id.to_string(), status.to_string());
+        }
+    }
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         // `id` is the identity a client addresses a task by: without one a row
@@ -288,7 +314,7 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
         };
         let status = match row.get("status").and_then(Value::as_str) {
             Some(status) => {
-                if !matches!(status, "pending" | "in_progress" | "completed") {
+                if !matches!(status, "pending" | "in_progress" | "completed" | "failed") {
                     diagnostics.push(format!(
                         "task {id} has status {status:?}, which this build does not know"
                     ));
@@ -332,12 +358,41 @@ fn read_tasks(dir: &Path, diagnostics: &mut Vec<String>) -> Vec<Task> {
                 Vec::new()
             }
         };
+        let mut waiting_on = Vec::new();
+        let mut missing = Vec::new();
+        for blocker in &blocked_by {
+            match statuses.get(blocker.as_str()) {
+                Some(s) if s == "completed" => {}
+                Some(_) => waiting_on.push(blocker.clone()),
+                None => missing.push(blocker.clone()),
+            }
+        }
+        let attempts = row
+            .get("attempts")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0);
+        let last_error = match row.get("lastError") {
+            Some(Value::String(reason)) => Some(reason.clone()),
+            _ => None,
+        };
+        let max_attempts = row
+            .get("maxAttempts")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        let ready = waiting_on.is_empty() && missing.is_empty() && status == "pending";
         tasks.push(Task {
             id: id.to_string(),
             subject,
             status,
             owner,
             blocked_by,
+            waiting_on,
+            missing,
+            attempts,
+            last_error,
+            max_attempts,
+            ready,
         });
     }
     tasks

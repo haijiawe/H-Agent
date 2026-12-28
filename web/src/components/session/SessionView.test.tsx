@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/core/client';
 import type { AgentApi } from '../../api/core/client';
+import type { TeamEnqueueRequest } from '../../api/control/control';
 import type { CancelResponse, EventsPage, SessionDetail } from '../../api/core/types';
 import type { EventEnvelope } from '../../api/core/events';
 import { SessionView } from './SessionView';
@@ -244,6 +245,34 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
     })),
     stopTeam: vi.fn(async (board: string) => ({ board, stopped: true, requested: true })),
     retryTeam: vi.fn(async (team: string) => ({ team, board: `${team}-b`, pid: 1, log: '' })),
+    enqueueTask: vi.fn(async (board: string, request: TeamEnqueueRequest) => ({
+      board,
+      id: 't1',
+      subject: request.subject,
+      status: 'pending',
+      owner: null,
+      blockedBy: request.blockedBy ?? [],
+      waitingOn: [],
+      missing: [],
+      attempts: 0,
+      lastError: null,
+      maxAttempts: request.maxAttempts ?? null,
+      ready: true,
+    })),
+    retryTeamTask: vi.fn(async (board: string, id: string) => ({
+      board,
+      id,
+      subject: '',
+      status: 'pending',
+      owner: null,
+      blockedBy: [],
+      waitingOn: [],
+      missing: [],
+      attempts: 1,
+      lastError: null,
+      maxAttempts: null,
+      ready: true,
+    })),
     selectModel: vi.fn(async (model: string) => ({ model, runtime: true, message: 'switched' })),
     currentModel: vi.fn(async () => ({ model: 'deepseek-v4', runtime: true })),
     providerCatalog: vi.fn(async () => ({
