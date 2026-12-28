@@ -344,32 +344,123 @@ function ProviderDefaults({
   );
 }
 
+interface CatalogTarget {
+  key: string;
+  provider: string;
+  account: string;
+  label: string;
+  running: boolean;
+}
+
+function catalogTargetKey(provider: string, account: string): string {
+  return `${provider}\u001f${account}`;
+}
+
+function catalogTargets(
+  lines: ProviderLine[],
+  runningProvider: string,
+  runningAccount: string,
+): CatalogTarget[] {
+  const targets: CatalogTarget[] = [];
+  const seen = new Set<string>();
+  const push = (provider: string, account: string, label: string): void => {
+    const key = catalogTargetKey(provider, account);
+    if (seen.has(key)) return;
+    seen.add(key);
+    targets.push({
+      key,
+      provider,
+      account,
+      label,
+      running: provider === runningProvider && account === runningAccount,
+    });
+  };
+
+  // 正在运行的线路与账号永远排第一，即使快照里暂时还没有它的账号列表。
+  const runningLine = lines.find((line) => line.id === runningProvider);
+  push(
+    runningProvider,
+    runningAccount,
+    `${runningLine?.label || runningProvider || ui('settings.provider.unknown')} · ${accountLabel(runningAccount)}`,
+  );
+  for (const line of lines) {
+    const accounts =
+      line.accounts.length > 0
+        ? line.accounts
+        : [{ id: '', label: '', active: false }];
+    for (const account of accounts) {
+      push(
+        line.id,
+        account.id,
+        `${line.label || line.id} · ${accountLabel(account.id)}`,
+      );
+    }
+  }
+  return targets;
+}
+
 function ProviderCatalog({
   load,
+  lines,
+  runningProvider,
+  runningAccount,
   configured,
   onPick,
   defaults,
   api,
   writer,
 }: {
-  load: () => Promise<ProviderCatalog>;
+  load: (provider: string, account: string) => Promise<ProviderCatalog>;
+  lines: ProviderLine[];
+  runningProvider: string;
+  runningAccount: string;
   configured: string;
   onPick: (model: string) => void;
   defaults: ModelDefaults;
   api: string;
   writer?: ProviderWriter;
 }) {
+  const runningKey = catalogTargetKey(runningProvider, runningAccount);
+  const targets = catalogTargets(lines, runningProvider, runningAccount);
+  const [target, setTarget] = useState(runningKey);
   const [report, setReport] = useState<ProviderCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [picked, setPicked] = useState('');
+  const selected = targets.find((item) => item.key === target) ?? {
+    key: runningKey,
+    provider: runningProvider,
+    account: runningAccount,
+    label: '',
+    running: true,
+  };
+  const isRunning = selected.running;
+
+  useEffect(() => {
+    setTarget(runningKey);
+    setReport(null);
+    setError(null);
+    setPicked('');
+    setQuery('');
+    setFilter('all');
+  }, [runningKey]);
+
+  const chooseTarget = (key: string): void => {
+    setTarget(key);
+    setReport(null);
+    setError(null);
+    setPicked('');
+    setQuery('');
+    setFilter('all');
+  };
 
   const run = (): void => {
     setBusy(true);
     setError(null);
-    load()
+    setPicked('');
+    load(selected.provider, selected.account)
       .then(setReport)
       .catch((failure: unknown) => {
         setError(failure instanceof Error ? failure.message : String(failure));
@@ -379,9 +470,9 @@ function ProviderCatalog({
 
   const rows = report?.models ?? [];
   const isConfigured = (row: (typeof rows)[number]): boolean =>
-    configured !== '' ? row.id === configured : row.configured;
+    isRunning && configured !== '' ? row.id === configured : row.configured;
   const current = rows.find(isConfigured);
-  const efforts = current?.reasoningEfforts ?? [];
+  const efforts = isRunning ? current?.reasoningEfforts ?? [] : [];
   const search = query.trim().toLowerCase();
   const visible = rows.filter((row) => {
     if (
@@ -422,6 +513,26 @@ function ProviderCatalog({
               : ui('settings.provider.catalog.reload')}
         </button>
       </div>
+
+      <label className="settings-provider-field settings-provider-catalog-target">
+        <span>{ui('settings.provider.catalog.target')}</span>
+        <select
+          className="settings-input settings-provider-text"
+          data-testid="settings-provider-catalog-target"
+          value={selected.key}
+          onChange={(event) => chooseTarget(event.target.value)}
+          disabled={busy || targets.length <= 1}
+        >
+          {targets.map((item) => (
+            <option key={item.key} value={item.key}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        {isRunning ? null : (
+          <span className="settings-note">{ui('settings.provider.catalog.readOnly')}</span>
+        )}
+      </label>
 
       {error === null ? null : (
         <p className="settings-callout settings-provider-error" role="alert">
@@ -549,7 +660,7 @@ function ProviderCatalog({
                               {ui('settings.provider.catalog.current')}
                             </span>
                           ) : null}
-                          {isCurrent ? null : (
+                          {isCurrent || !isRunning ? null : (
                             <button
                               type="button"
                               className="button button-ghost settings-model-pick"
@@ -945,7 +1056,10 @@ export function ProviderSection({
 
       {showBuiltin && catalog !== undefined ? (
         <ProviderCatalog
-          load={() => catalog(report.provider, report.account)}
+          load={catalog}
+          lines={visibleLines}
+          runningProvider={report.provider}
+          runningAccount={report.account}
           configured={liveModel}
           onPick={setModel}
           defaults={liveModel === report.model ? report.defaults : EMPTY_DEFAULTS}

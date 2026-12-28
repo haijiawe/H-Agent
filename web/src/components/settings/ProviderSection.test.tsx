@@ -467,6 +467,112 @@ describe('ProviderSection', () => {
     expect(text(live.container)).toContain('已把 claude-haiku-3 填入下方模型框');
   });
 
+  it('browses another line or account read-only without reusing the running model state', async () => {
+    const catalog = vi.fn(async (provider: string, account: string) => ({
+      ok: true,
+      provider,
+      account,
+      status: 200,
+      latencyMs: 18,
+      message: `${provider}/${account} 1 个模型`,
+      truncated: false,
+      models: [
+        {
+          id: provider === 'glm-coding-plan-key' ? 'glm-4.6' : 'claude-sonnet-4',
+          name: '',
+          contextWindowTokens: 128000,
+          maxOutputTokens: 4096,
+          reasoning: false,
+          reasoningEfforts: [],
+          capabilities: ['tools'],
+          configured: true,
+        },
+      ],
+    }));
+    live = mount(
+      <ProviderSection
+        report={report()}
+        loading={false}
+        error={null}
+        writer={writer()}
+        catalog={catalog}
+        onRetry={() => undefined}
+      />,
+    );
+    const target = live.container.querySelector<HTMLSelectElement>(
+      '[data-testid="settings-provider-catalog-target"]',
+    );
+    expect(target).not.toBeNull();
+    expect(Array.from(target?.options ?? []).map((option) => option.textContent)).toEqual([
+      'Claude subscription · 默认凭据',
+      'Claude subscription · work',
+      'GLM Coding Plan (key) · 默认凭据',
+    ]);
+
+    const fetch = live.container.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-provider-catalog"]',
+    );
+    interact(() => {
+      fetch?.click();
+    });
+    await flush();
+    expect(catalog).toHaveBeenLastCalledWith('anthropic', '');
+    expect(
+      live.container.querySelector('[data-testid="settings-provider-catalog-summary"]'),
+    ).not.toBeNull();
+
+    const glm = Array.from(target?.options ?? []).find((option) =>
+      (option.textContent ?? '').includes('GLM Coding Plan'),
+    );
+    expect(glm).toBeDefined();
+    interact(() => {
+      if (target !== null && glm !== undefined) {
+        target.value = glm.value;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(
+      live.container.querySelector('[data-testid="settings-provider-catalog-summary"]'),
+    ).toBeNull();
+
+    interact(() => {
+      fetch?.click();
+    });
+    await flush();
+    expect(catalog).toHaveBeenLastCalledWith('glm-coding-plan-key', '');
+    const body = text(live.container);
+    expect(body).toContain('glm-coding-plan-key/ 1 个模型');
+    expect(body).toContain('glm-4.6');
+    expect(body).toContain('非当前运行线路只读');
+    expect(
+      live.container.querySelector(
+        '[data-testid="settings-provider-catalog-model-glm-4.6"] button',
+      ),
+    ).toBeNull();
+
+    const work = Array.from(target?.options ?? []).find(
+      (option) => option.textContent === 'Claude subscription · work',
+    );
+    expect(work).toBeDefined();
+    interact(() => {
+      if (target !== null && work !== undefined) {
+        target.value = work.value;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    interact(() => {
+      fetch?.click();
+    });
+    await flush();
+    expect(catalog).toHaveBeenLastCalledWith('anthropic', 'work');
+    expect(text(live.container)).toContain('非当前运行线路只读');
+    expect(
+      live.container.querySelector(
+        '[data-testid="settings-provider-catalog-model-claude-sonnet-4"] button',
+      ),
+    ).toBeNull();
+  });
+
   it('applies a model on the running line without asking for a restart', async () => {
     const api = writer();
     live = mount(

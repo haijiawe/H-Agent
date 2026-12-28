@@ -65,7 +65,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 能力 | 现在到哪 | 缺口 |
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
-| Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测；每条内置线路的每个账号有独立令牌文件 | 逐线路模型目录、成本/上下文视图仍未做 |
+| Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
 | Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注与模板填充、XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地；`doctor` 报 native | 缺合并拆分、批量转换 |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
@@ -439,7 +439,12 @@ baseline 文件保留的是单轮 8/8；因为 repeat 轮没有全过，按“�
    - 已落地 `POST /api/providers/probe`：对当前或内置线路发一次最小真实请求，
      返回 `ok`、上游状态与延迟；失败仍是 `200`，只给固定说明，不回显凭据或正文。
      设置页有“探测”按钮；它不替代逐线路模型目录。
-   - 逐线路模型目录、成本/上下文视图仍是后续项；没有数据的项显示“未测量”，不猜。
+   - 已落地（2026-12-28，逐线路模型目录）：设置页「上游模型目录」可在已配置线路与
+     账号之间切换，按所选线路/账号调用 `GET /api/providers/catalog?provider=…&account=…`；
+     型号、上下文/最大输出、Reasoning effort 与能力只显示上游返回的字段，`configured`
+     按目标线路模型标记。非当前运行线路/账号只读浏览，不提供「填入/应用模型」；当前
+     运行线路仍可填入下方模型框并热切换。成本/上下文聚合见下方「用量总览与费用估算」
+     （`GET /api/usage`、设置页「用量」、按线路/工具聚合与可选价格表估算费用）。
 3. **队列可见**
    - 已落地只读 `GET /api/sessions/{id}/inbox`：next-turn/next-step、消息 id、
      文本与 `lastSeq`；会话工具里的「队列」面板每 4 秒重读一次。
@@ -618,6 +623,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
     与单会话 `Usage` 都带 `pricedMessages` / `unpricedMessages`，配置后带可选 `costUsd`；
     一个价格都没配时不出现 `costUsd`，不会编造金额。设置页「系统 → 用量」分区
     （`UsageOverviewSection.tsx`）只读渲染模型、线路、工具三张表、会话排行与可选估算费用。
+    本节「成本/观测」条目已落地（按会话/线路/工具聚合、可选费用估算与 trace 跳转）。
   - 已落地（trace 面板跳到原始事件）：Morrow 轨迹面板节点详情的「查看原始事件 #seq」
     打开会话检查器（`SessionInspector` 的 `focusSeq`）并按目标事件所在页加载、选中原始 JSON；
     检查器里仍可继续加载更早/更新的事件，目标事件不在日志中时明确提示。

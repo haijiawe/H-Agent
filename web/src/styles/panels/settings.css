@@ -1431,6 +1431,11 @@
   flex: 0 0 auto;
 }
 
+.settings-provider-catalog-target {
+  max-width: 520px;
+  margin: 8px 0 6px;
+}
+
 .settings-provider-catalog-summary {
   display: flex;
   flex-wrap: wrap;
