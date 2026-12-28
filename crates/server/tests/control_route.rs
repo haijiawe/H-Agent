@@ -9,8 +9,9 @@
 use h_agent_protocol::{PluginCatalog, PluginInfo};
 use h_agent_server::api::Options;
 use h_agent_server::control_route::{
-    Admin, GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply,
-    McpReport, McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
+    Admin, CiCheck, CiRerunReply, CiRerunRequest, CiRun, CiStatusReply, CiStatusRequest,
+    GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
+    McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
     PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
     SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
     SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
@@ -48,6 +49,8 @@ struct FakeAdmin {
     stops: Mutex<Vec<String>>,
     rosters: Mutex<u32>,
     publishes: Mutex<Vec<(String, PrPublishRequest)>>,
+    ci_statuses: Mutex<Vec<CiStatusRequest>>,
+    ci_reruns: Mutex<Vec<CiRerunRequest>>,
     spawns: Mutex<Vec<(String, String, String, SubagentSpawnRequest)>>,
     skill_toggles: Mutex<Vec<(String, bool)>>,
     skill_updates: Mutex<Vec<(String, SkillUpdateRequest)>>,
@@ -695,6 +698,51 @@ impl Admin for FakeAdmin {
             session: session.to_string(),
             accepted: true,
             log: format!("C:/data/pull-requests/{session}.log"),
+        })
+    }
+
+    fn ci_status(&self, request: &CiStatusRequest) -> Result<CiStatusReply, Problem> {
+        self.ci_statuses
+            .lock()
+            .expect("ci statuses")
+            .push(request.clone());
+        Ok(CiStatusReply {
+            repo: request.repo.clone(),
+            reference: request.reference.clone(),
+            sha: "abc123".into(),
+            branch: "main".into(),
+            state: "failure".into(),
+            legacy_state: "failure".into(),
+            checks: vec![CiCheck {
+                source: "check".into(),
+                name: "build".into(),
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                ..CiCheck::default()
+            }],
+            checks_truncated: false,
+            runs: vec![CiRun {
+                id: 42,
+                name: "CI".into(),
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                ..CiRun::default()
+            }],
+            pr: None,
+            fetched_at: 1_700_000_000_000,
+        })
+    }
+
+    fn ci_rerun(&self, request: &CiRerunRequest) -> Result<CiRerunReply, Problem> {
+        self.ci_reruns
+            .lock()
+            .expect("ci reruns")
+            .push(request.clone());
+        Ok(CiRerunReply {
+            repo: request.repo.clone(),
+            run_id: request.run_id,
+            failed_only: request.failed_only,
+            accepted: true,
         })
     }
 }
@@ -1378,6 +1426,147 @@ fn a_publish_starts_the_pr_writer_and_keeps_the_token_out_of_the_echo() {
     let publishes = fixture.admin.publishes.lock().expect("publishes").clone();
     assert_eq!(publishes.len(), 2);
     assert_eq!(publishes[1].1.token, "");
+}
+
+#[test]
+fn ci_status_reads_a_reference_and_returns_checks_and_runs() {
+    let fixture = Fixture::start("ci-status", true);
+    let session = fixture.create_session();
+
+    let (status, bytes) = fixture.api_body(
+        "GET",
+        &format!("/api/sessions/{session}/ci?repo=owner/name&ref=main"),
+        None,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["repo"], "owner/name");
+    assert_eq!(value["state"], "failure");
+    assert_eq!(value["checks"][0]["name"], "build");
+    assert_eq!(value["runs"][0]["id"], 42);
+    let statuses = fixture.admin.ci_statuses.lock().expect("statuses").clone();
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].repo, "owner/name");
+    assert_eq!(statuses[0].reference, "main");
+    assert_eq!(statuses[0].pr, None);
+
+    // A recorded PR report supplies repo, branch and PR number when the query
+    // leaves them out; explicit query values still win.
+    let report_dir = fixture
+        .data_dir
+        .join("reports")
+        .join("sessions")
+        .join(&session);
+    fs::create_dir_all(&report_dir).expect("report dir");
+    fs::write(
+        report_dir.join("pr.json"),
+        json!({
+            "version": 1,
+            "recordedAt": 1700000000000_i64,
+            "report": {
+                "title": "Add CI",
+                "markdown": "# Add CI",
+                "git": {"repo": "owner/from-report", "branch": "feat/ci", "head": "abc", "base": "main", "clean": true, "changedFiles": 1},
+                "publish": {
+                    "requested": true, "attempted": true, "pushed": false,
+                    "branch": "feat/ci", "repo": "owner/from-report",
+                    "pullRequest": {"number": 7, "url": "https://example.invalid/pr/7", "state": "open", "draft": true, "title": "Add CI"}
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("write report");
+
+    let (status, bytes) = fixture.api("GET", &format!("/api/sessions/{session}/ci"));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let statuses = fixture.admin.ci_statuses.lock().expect("statuses").clone();
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[1].repo, "owner/from-report");
+    assert_eq!(statuses[1].reference, "feat/ci");
+    assert_eq!(statuses[1].pr, Some(7));
+
+    let (status, _) = fixture.api(
+        "GET",
+        &format!("/api/sessions/{session}/ci?repo=other/repo&ref=release"),
+    );
+    assert_eq!(status, 200);
+    let statuses = fixture.admin.ci_statuses.lock().expect("statuses").clone();
+    assert_eq!(statuses[2].repo, "other/repo");
+    assert_eq!(statuses[2].reference, "release");
+    assert_eq!(statuses[2].pr, Some(7), "a report PR number still applies");
+}
+
+#[test]
+fn ci_status_needs_repo_or_ref_and_a_wired_admin() {
+    let fixture = Fixture::start("ci-validation", true);
+    let session = fixture.create_session();
+    let (status, _) = fixture.api("GET", &format!("/api/sessions/{session}/ci"));
+    assert_eq!(status, 422);
+    let (status, _) = fixture.api(
+        "GET",
+        &format!("/api/sessions/{session}/ci?repo=owner/name&pr=0"),
+    );
+    assert_eq!(status, 422);
+    let (status, _) = fixture.api(
+        "GET",
+        &format!("/api/sessions/{session}/ci?repo=owner/name"),
+    );
+    assert_eq!(status, 422);
+
+    let unwired = Fixture::start("ci-unwired", false);
+    let session = unwired.create_session();
+    let (status, bytes) = unwired.api(
+        "GET",
+        &format!("/api/sessions/{session}/ci?repo=owner/name&ref=main"),
+    );
+    assert_eq!(status, 501, "{}", String::from_utf8_lossy(&bytes));
+}
+
+#[test]
+fn ci_rerun_requires_explicit_confirmation_before_contacting_admin() {
+    let fixture = Fixture::start("ci-rerun", true);
+    let session = fixture.create_session();
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/rerun"),
+        Some(&json!({"repo": "owner/name", "runId": 42})),
+    );
+    assert_eq!(status, 422, "{}", String::from_utf8_lossy(&bytes));
+    assert!(fixture.admin.ci_reruns.lock().expect("reruns").is_empty());
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/rerun"),
+        Some(&json!({"repo": "owner/name", "runId": 42, "failedOnly": true, "confirm": true})),
+    );
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["accepted"], true);
+    assert_eq!(value["runId"], 42);
+    assert_eq!(value["failedOnly"], true);
+    let reruns = fixture.admin.ci_reruns.lock().expect("reruns").clone();
+    assert_eq!(reruns.len(), 1);
+    assert_eq!(reruns[0].repo, "owner/name");
+    assert_eq!(reruns[0].run_id, 42);
+    assert!(reruns[0].failed_only);
+
+    let (status, _) = fixture.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/rerun"),
+        Some(&json!({"repo": "owner/name", "runId": 0, "confirm": true})),
+    );
+    assert_eq!(status, 422);
+
+    let unwired = Fixture::start("ci-rerun-unwired", false);
+    let session = unwired.create_session();
+    let (status, _) = unwired.api_body(
+        "POST",
+        &format!("/api/sessions/{session}/ci/rerun"),
+        Some(&json!({"repo": "owner/name", "runId": 42, "confirm": true})),
+    );
+    assert_eq!(status, 501);
 }
 
 #[test]

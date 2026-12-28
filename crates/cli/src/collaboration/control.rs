@@ -19,13 +19,14 @@ use h_agent_protocol::{
     WorkbenchPluginConfigDraft, WorkbenchPluginsConfig, WorkbenchPluginsDraft,
 };
 use h_agent_server::control_route::{
-    Admin, GithubCredentialStatus, MarketInstallRequest, MarketMutationReply, MarketReport,
-    MarketSearchReply, MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan,
-    McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply,
-    PluginCallReply, PluginCallRequest, PluginCompatibility, PluginImportReply,
-    PluginImportRequest, PluginRouteReply, PluginRouteRequest, PluginUpdateReply, PrPublishReply,
-    PrPublishRequest, Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest,
-    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    Admin, CiRerunReply, CiRerunRequest, CiStatusReply, CiStatusRequest, GithubCredentialStatus,
+    MarketInstallRequest, MarketMutationReply, MarketReport, MarketSearchReply,
+    MarketSearchRequest, McpImportReply, McpImportRequest, McpImportScan, McpInstallRequest,
+    McpOAuthStatus, McpProbeReply, McpReport, McpUpdateRequest, MutationReply, PluginCallReply,
+    PluginCallRequest, PluginCompatibility, PluginImportReply, PluginImportRequest,
+    PluginRouteReply, PluginRouteRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest,
+    Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply,
+    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
     SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
     TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
@@ -1761,6 +1762,66 @@ impl Admin for Control {
             session: session.to_string(),
             accepted: true,
             log: log_path.display().to_string(),
+        })
+    }
+
+    fn ci_status(&self, request: &CiStatusRequest) -> Result<CiStatusReply, Problem> {
+        let repo = request.repo.trim();
+        crate::github_ci::validate_repo(repo).map_err(Problem::Invalid)?;
+        let reference = request.reference.trim();
+        if request.pr.is_none() || !reference.is_empty() {
+            crate::github_ci::validate_reference(reference).map_err(Problem::Invalid)?;
+        }
+        let token = crate::github_credential::load()
+            .map_err(Problem::Io)?
+            .ok_or_else(|| {
+                Problem::Conflict(
+                    "no GitHub token is saved; save one in the delivery panel or with `h-agent github save --token-stdin`"
+                        .into(),
+                )
+            })?;
+        let status = crate::github_ci::status(
+            crate::github_ci::DEFAULT_API,
+            repo,
+            reference,
+            request.pr,
+            &token,
+        )
+        .map_err(Problem::Io)?;
+        let value = serde_json::to_value(status)
+            .map_err(|err| Problem::Io(format!("encode CI status: {err}")))?;
+        serde_json::from_value(value).map_err(|err| Problem::Io(format!("decode CI status: {err}")))
+    }
+
+    fn ci_rerun(&self, request: &CiRerunRequest) -> Result<CiRerunReply, Problem> {
+        let repo = request.repo.trim();
+        crate::github_ci::validate_repo(repo).map_err(Problem::Invalid)?;
+        if request.run_id == 0 {
+            return Err(Problem::Invalid(
+                "runId must be a positive workflow run id".into(),
+            ));
+        }
+        let token = crate::github_credential::load()
+            .map_err(Problem::Io)?
+            .ok_or_else(|| {
+                Problem::Conflict(
+                    "no GitHub token is saved; save one in the delivery panel or with `h-agent github save --token-stdin`"
+                        .into(),
+                )
+            })?;
+        crate::github_ci::rerun(
+            crate::github_ci::DEFAULT_API,
+            repo,
+            request.run_id,
+            request.failed_only,
+            &token,
+        )
+        .map_err(Problem::Io)?;
+        Ok(CiRerunReply {
+            repo: repo.to_string(),
+            run_id: request.run_id,
+            failed_only: request.failed_only,
+            accepted: true,
         })
     }
 

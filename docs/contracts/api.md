@@ -276,6 +276,8 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 124 | `GET` | `/api/memory/explain` | Explain why recall kept each entry: rank, matched terms and reason codes | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | Where the last turn stopped: unfinished points and which actions cannot be safely redone | `200` |
 | 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, with optional cost estimation when a price table is configured | `200` |
+| 127 | `GET` | `/api/sessions/{id}/ci` | GitHub CI and review view for the session's recorded PR or a given repo/ref/pr using the saved credential: combined state, review queue, checks and workflow runs | `200` |
+| 128 | `POST` | `/api/sessions/{id}/ci/rerun` | Request a GitHub Actions workflow rerun after explicit `confirm: true`; `failedOnly` limits it to failed jobs | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -3822,6 +3824,53 @@ with model, provider and tool tables. Pricing reuses the three
 `unpricedMessages` counts all token-bearing messages; when `priced` is true,
 token-bearing messages are counted in `pricedMessages` and `costUsd` (missing
 rates count as 0).
+
+### 4.107 `GET /api/sessions/{id}/ci`
+
+Read-only GitHub CI and review view for one session. The server reads the saved
+GitHub credential and never accepts or returns a token on this route.
+
+An unknown session is `404 not_found`. `422 unprocessable_entity` is returned
+when `repo` is empty, `pr` is not a positive integer, or neither `ref` nor `pr`
+can be resolved. Omitted `repo`, `ref` and `pr` fall back to the session's
+recorded `reports/sessions/<id>/pr.json`: `repo` from `pullRequest.git.repo`
+then `pullRequest.publish.repo`; `pr` from `pullRequest.publish.pullRequest.number`;
+`ref` from `pullRequest.publish.branch`, then `pullRequest.git.branch` when `pr`
+is known. A server without a wired process runner answers `501 not_implemented`;
+no saved token is `409 conflict`, and a GitHub failure is `500`. The reply
+resolves `pr` or `ref` to a commit, reads up to 100 check-runs
+(`checksTruncated` marks overflow), folds the legacy commit status
+(`legacyState`) into `checks` with source `status`, lists the newest 10 workflow
+runs for that commit, and for a PR also returns submitted reviews and requested
+reviewers. `state` prefers pending over failure over success and is `none` when
+nothing reported; `fetchedAt` is an epoch-millisecond timestamp.
+
+```json
+{"repo":"owner/repo","reference":"main","sha":"abc123","branch":"main","state":"success","legacyState":"success","checks":[{"source":"check-runs","name":"build","status":"completed","conclusion":"success","url":"https://github.com/owner/repo/runs/1","startedAt":"2026-12-29T00:00:00Z","completedAt":"2026-12-29T00:01:00Z"}],"checksTruncated":false,"runs":[{"id":42,"name":"CI","event":"push","status":"completed","conclusion":"failure","branch":"master","headSha":"abc123","url":"https://github.com/owner/repo/actions/runs/42","createdAt":"2026-12-29T00:00:00Z","updatedAt":"2026-12-29T00:01:00Z"}],"pr":{"number":7,"title":"Fix CI","state":"open","draft":false,"merged":false,"url":"https://github.com/owner/repo/pull/7","branch":"fix/ci","base":"main","requested":["bob"],"reviews":[{"author":"alice","state":"APPROVED","submittedAt":"2026-12-29T00:02:00Z"}]},"fetchedAt":1700000000000}
+```
+
+### 4.108 `POST /api/sessions/{id}/ci/rerun`
+
+Request a GitHub Actions workflow rerun for one run. The JSON body is
+`{"repo":"owner/name","runId":42,"failedOnly":false,"confirm":true}`;
+`failedOnly` defaults to `false`. `confirm` must be the boolean `true`: a
+missing, false or non-boolean `confirm` is `422 unprocessable_entity` and the
+server does not contact GitHub. An unknown session is `404 not_found`, an empty
+`repo` or zero `runId` is `422`, a missing saved token is `409 conflict`, a
+server without a wired process runner is `501 not_implemented`, and a GitHub
+failure is `500`. `202` means GitHub accepted the rerun request; it does not
+mean the new run has finished. `failedOnly: true` asks GitHub to rerun only the
+failed jobs, otherwise the whole run is rerun.
+
+```json
+{"repo":"owner/repo","runId":42,"failedOnly":true,"accepted":true}
+```
+
+The delivery panel's "CI and reviews" section calls §4.107 and renders the
+state, review queue, checks and workflow runs. Its Rerun button opens an inline
+confirmation and only sends §4.108 with `confirm: true` after the operator
+confirms. The Create PR form similarly asks for a second confirmation before it
+calls `POST /api/sessions/{id}/pr/publish`.
 
 ## 5. Error envelope
 

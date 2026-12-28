@@ -148,6 +148,12 @@ import {
   parseDelivery,
   parseGithubCredential,
   parsePublishAccepted,
+  parseCiStatus,
+  parseCiRerunAccepted,
+  type CiRerunAccepted,
+  type CiRerunRequest,
+  type CiStatus,
+  type CiStatusQuery,
   type DeliveryReport,
   type GithubCredentialStatus,
   type PublishAccepted,
@@ -769,6 +775,8 @@ export interface AgentApi {
    */
   delivery(id: string): Promise<DeliveryReport>;
   publishPr(id: string, request: PublishRequest): Promise<PublishAccepted>;
+  ciStatus(id: string, query?: CiStatusQuery): Promise<CiStatus>;
+  rerunCi(id: string, request: CiRerunRequest): Promise<CiRerunAccepted>;
   /** Whether a GitHub token is saved in the OS credential store; never the token. */
   githubCredential(): Promise<GithubCredentialStatus>;
   /** Save one token; the server writes it to the OS store. */
@@ -1887,6 +1895,42 @@ export class AgentClient implements AgentApi {
       const reply = parsePublishAccepted(value);
       if (reply === null) {
         throw new ApiError('bad_pr_publish', '服务端没有确认发布进程已启动', 202);
+      }
+      return reply;
+    });
+  }
+
+  ciStatus(id: string, query: CiStatusQuery = {}): Promise<CiStatus> {
+    const params: string[] = [];
+    if (query.repo !== undefined && query.repo.trim() !== '') {
+      params.push(`repo=${encodeURIComponent(query.repo.trim())}`);
+    }
+    if (query.ref !== undefined && query.ref.trim() !== '') {
+      params.push(`ref=${encodeURIComponent(query.ref.trim())}`);
+    }
+    if (query.pr !== undefined && query.pr > 0) {
+      params.push(`pr=${String(query.pr)}`);
+    }
+    const suffix = params.length === 0 ? '' : `?${params.join('&')}`;
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/ci${suffix}`,
+    ).then((value) => {
+      const status = parseCiStatus(value);
+      if (status === null) {
+        throw new ApiError('bad_ci_status', '服务端没有返回 CI 状态', 200);
+      }
+      return status;
+    });
+  }
+
+  rerunCi(id: string, request: CiRerunRequest): Promise<CiRerunAccepted> {
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/ci/rerun`,
+      { method: 'POST', body: JSON.stringify(request) },
+    ).then((value) => {
+      const reply = parseCiRerunAccepted(value);
+      if (reply === null) {
+        throw new ApiError('bad_ci_rerun', '服务端没有确认已请求重跑', 202);
       }
       return reply;
     });

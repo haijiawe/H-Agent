@@ -88,7 +88,7 @@ agent <command> [flags]
 | `h-agent eval [flags]` | — | stdout 上的每任务一行结果，或一个 JSON 对象 | `0`、`1` 或 `2` |
 | `h-agent verify [flags]` | — | stdout 上的每条命令一行结果，或一个 JSON 对象；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent pr [flags]` | — | stdout 上一份 Markdown PR 草稿，或一个 JSON 对象；诊断输出到 stderr；`--publish` 还会推送分支并创建 GitHub PR | `0`、`1` 或 `2` |
-| `h-agent github <command>` | — | stdout 上的凭据状态，或保存/删除确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
+| `h-agent github <command>` | — | stdout 上的凭据状态、CI/PR 状态，或保存/删除/重跑确认；令牌本身永远不打印 | `0`、`1` 或 `2` |
 | `h-agent index [flags]` | — | stdout 上的统计、命中或 JSON | `0`、`1` 或 `2` |
 | `h-agent memory <command>` | — | stdout 上的活条目、追加的条目/forget 行，或一份 compact/purge 计划/报告 | `0`、`1` 或 `2` |
 | `h-agent cost [flags]` | — | stdout 上的 token/成本报告或一个 JSON 对象；读不了的日志写 stderr | `0`、`1` 或 `2` |
@@ -166,7 +166,7 @@ usage:
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
   h-agent pr [flags]             render a PR draft from a session log
-  h-agent github <command>       save or remove the GitHub token for PR publish
+  h-agent github <command>       save, remove or inspect a GitHub token; read CI/PR state and rerun a workflow
   h-agent index [flags]          rebuild or query the search index
   h-agent memory <command>       list, forget, compact, or purge the memory notebook
   h-agent goal <command>         record, inspect or close a goal
@@ -2129,6 +2129,8 @@ Windows 账户下的 Windows Credential Manager，目标名 `agent:github:token`
 h-agent github status [--json]
 h-agent github save --token-stdin [--json]
 h-agent github remove [--json]
+h-agent github ci status --repo <owner/name> [--ref <ref>] [--pr <n>] [--api <url>] [--token-stdin] [--json]
+h-agent github ci rerun <run-id> --repo <owner/name> --yes [--failed-only] [--api <url>] [--token-stdin] [--json]
 ```
 
 `save` 从 **stdin 读一行**；`--token-stdin` 在那里是必需的，因为 argv 里的令牌对本机
@@ -2136,16 +2138,28 @@ h-agent github remove [--json]
 `save` 替换旧值；`remove` 删除它，本来就没有保存时仍然退出 `0`。`status` 报告
 `available`、`saved`、`backend` 和 `note`，永远不打印令牌。
 
+`ci status` 读取合并状态、check-run、工作流运行，以及带 `--pr` 时该 pull request 的
+已提交评审与等待中的评审人；必须给 `--ref` 或 `--pr`，`--run <id>` 可作为位置参数
+run id 的别名。`ci rerun <run-id>` 是对 GitHub 的写操作，必须带 `--yes`；没有它时命令
+在读取令牌或联系 GitHub 之前就以退出码 `2` 结束。`--failed-only` 要求 GitHub 只重跑
+失败作业。两条 CI 命令都用已保存的令牌，除非 `--token-stdin` 提供一行；除 loopback
+外拒绝 `http` 的 API 基地址，永远不打印令牌或包含令牌的错误正文；`--json` 打印一个
+JSON 对象。
+
 没有凭据存储的构建（目前是非 Windows）用 `available:false` 回答 `status`，并用退出
 `1` 拒绝 `save`；它不会退化成一个没有保护的文件。`pr --publish` 在没有显式令牌时，
 按 §2.12 的顺序走到这里。
 
 - **stdout**：一行状态；`--json` 下是一个带 `available`、`saved`、`backend` 和
-  `note` 的 JSON 对象。令牌永远不在 stdout 上。
-- **stderr**：`h-agent github: <message>`，单行，带前缀。
-- **退出 `0`**：状态已读、令牌已保存，或 remove 完成（包括“本来就没有”）。
-  **`1`**：凭据存储不可用或失败、令牌校验失败，或 stdin 为空。**`2`**：未知命令/flag、`save`
-  缺少 `--token-stdin`，或 `--token-stdin` 出现在 `save` 之外。
+  `note` 的 JSON 对象。`ci status` 是每条 check/run 一行摘要（`--json` 下是完整 CI
+  状态 JSON）；`ci rerun` 是一行已排队摘要或
+  `{"repo","runId","failedOnly","accepted":true}`。令牌永远不在 stdout 上。
+- **stderr**：`h-agent github: <message>` 或 `h-agent github ci: <message>`，单行，带前缀。
+- **退出 `0`**：状态已读、令牌已保存、remove 完成（包括“本来就没有”），或已把重跑
+  请求交给 GitHub。**`1`**：凭据存储不可用或失败、令牌校验失败、stdin 为空，或
+  GitHub/凭据读取失败。**`2`**：未知命令/flag、`save` 缺少 `--token-stdin`、在
+  不接受 `--token-stdin` 的命令上使用它、缺 `--repo`、`ci status` 缺 `--ref`/`--pr`，
+  或 `ci rerun` 缺正整数 run id 或 `--yes`。
 
 ### 2.18 `h-agent memory <command>`
 

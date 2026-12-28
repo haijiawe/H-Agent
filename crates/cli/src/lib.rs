@@ -140,6 +140,10 @@ pub mod telemetry;
 // delivery: verify reports, PR drafts, GitHub credentials and publish
 #[path = "delivery/delivery.rs"]
 pub mod delivery;
+#[path = "delivery/github_ci.rs"]
+pub mod github_ci;
+#[path = "delivery/github_ci_cmd.rs"]
+pub mod github_ci_cmd;
 #[path = "delivery/github_credential.rs"]
 pub mod github_credential;
 #[path = "delivery/github_cmd.rs"]
@@ -417,7 +421,7 @@ usage:
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
   h-agent pr [flags]             render a PR draft from a session log
-  h-agent github <command>       save or remove the GitHub token for PR publish
+  h-agent github <command>       save, remove or inspect a GitHub token; read CI/PR state and rerun a workflow
   h-agent index [flags]          rebuild or query the search index
   h-agent memory <command>       list, forget, compact, or purge the memory notebook
   h-agent goal <command>         record, inspect or close a goal

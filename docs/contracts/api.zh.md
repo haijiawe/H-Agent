@@ -255,6 +255,8 @@ the Rust signatures live in the crates' README.md files.
 | 124 | `GET` | `/api/memory/explain` | 解释为什么召回：每条的名次、命中词与原因码 | `200` |
 | 125 | `GET` | `/api/sessions/{id}/recovery` | 上一轮停在哪：未收尾的停点与哪些动作不能安全重做 | `200` |
 | 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型/线路/工具分组与会话排行，配置价格表后估算费用 | `200` |
+| 127 | `GET` | `/api/sessions/{id}/ci` | 用已保存凭据读取会话记录 PR 或指定 repo/ref/pr 的 GitHub CI 与评审状态：合并状态、评审队列、检查与工作流运行 | `200` |
+| 128 | `POST` | `/api/sessions/{id}/ci/rerun` | 在显式 `confirm: true` 后请求重跑一次 GitHub Actions 工作流；`failedOnly` 只重跑失败作业 | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -3155,6 +3157,46 @@ id 的日志，按修改时间从新到旧，最多读 200 个，并按与 `§4.
 `§4.67` 的三个 `H_AGENT_PRICE_*_PER_M` 环境变量与同一套回退算法：`priced=false` 时
 不出现 `costUsd`，`pricedMessages` 为 0、`unpricedMessages` 数所有带 token 的消息；
 `priced=true` 时带 token 的消息计入 `pricedMessages` 与 `costUsd`（未记录的单价按 0）。
+
+### 4.107 `GET /api/sessions/{id}/ci`
+
+只读的 GitHub CI 与评审视图。服务端读取已保存的 GitHub 凭据，本路由既不接收也不回显
+token。
+
+未知会话返回 `404 not_found`。`repo` 为空、`pr` 不是正整数，或 `ref` 与 `pr` 都解析
+不出来时返回 `422 unprocessable_entity`。省略的 `repo`、`ref`、`pr` 回落到会话记录的
+`reports/sessions/<id>/pr.json`：`repo` 依次取 `pullRequest.git.repo`、
+`pullRequest.publish.repo`；`pr` 取 `pullRequest.publish.pullRequest.number`；`ref` 取
+`pullRequest.publish.branch`，已知 `pr` 时再取 `pullRequest.git.branch`。服务端没有接上
+进程运行器时返回 `501 not_implemented`；没有已保存 token 返回 `409 conflict`；GitHub
+调用失败返回 `500`。回复把 `pr` 或 `ref` 解析到提交，读取最多 100 条 check-run（溢出由
+`checksTruncated` 标记），把旧式提交状态（`legacyState`）以 source=`status` 合并进
+`checks`，列出该提交最新的 10 次工作流运行；是 PR 时还返回已提交评审与等待中的评审人。
+`state` 的优先级为 pending 高于 failure、failure 高于 success，没有任何回报时为 `none`；
+`fetchedAt` 是 epoch 毫秒时间戳。
+
+```json
+{"repo":"owner/repo","reference":"main","sha":"abc123","branch":"main","state":"success","legacyState":"success","checks":[{"source":"check-runs","name":"build","status":"completed","conclusion":"success","url":"https://github.com/owner/repo/runs/1","startedAt":"2026-12-29T00:00:00Z","completedAt":"2026-12-29T00:01:00Z"}],"checksTruncated":false,"runs":[{"id":42,"name":"CI","event":"push","status":"completed","conclusion":"failure","branch":"master","headSha":"abc123","url":"https://github.com/owner/repo/actions/runs/42","createdAt":"2026-12-29T00:00:00Z","updatedAt":"2026-12-29T00:01:00Z"}],"pr":{"number":7,"title":"Fix CI","state":"open","draft":false,"merged":false,"url":"https://github.com/owner/repo/pull/7","branch":"fix/ci","base":"main","requested":["bob"],"reviews":[{"author":"alice","state":"APPROVED","submittedAt":"2026-12-29T00:02:00Z"}]},"fetchedAt":1700000000000}
+```
+
+### 4.108 `POST /api/sessions/{id}/ci/rerun`
+
+请求 GitHub Actions 重跑一次工作流运行。JSON 请求体为
+`{"repo":"owner/name","runId":42,"failedOnly":false,"confirm":true}`；
+`failedOnly` 默认为 `false`。`confirm` 必须是布尔值 `true`：缺失、为 false 或不是布尔值
+都返回 `422 unprocessable_entity`，且服务端不会联系 GitHub。未知会话返回
+`404 not_found`，`repo` 为空或 `runId` 为 0 返回 `422`，没有已保存 token 返回
+`409 conflict`，服务端没有接上进程运行器返回 `501 not_implemented`，GitHub 调用失败返回
+`500`。`202` 只表示 GitHub 已接受重跑请求，不代表新运行已经结束。`failedOnly: true`
+要求 GitHub 只重跑失败作业，否则重跑整个运行。
+
+```json
+{"repo":"owner/repo","runId":42,"failedOnly":true,"accepted":true}
+```
+
+交付面板的「CI 与评审」分区调用 §4.107，展示状态、评审队列、检查与工作流运行；它的
+「重跑」按钮先展开内联确认，操作者确认后才带 `confirm: true` 发送 §4.108。创建 PR
+表单同样会在调用 `POST /api/sessions/{id}/pr/publish` 之前要求第二次确认。
 
 ## 5. 错误信封
 

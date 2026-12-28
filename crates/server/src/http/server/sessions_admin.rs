@@ -2,6 +2,19 @@
 
 use super::*;
 
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CiRerunBody {
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    run_id: u64,
+    #[serde(default)]
+    failed_only: bool,
+    #[serde(default)]
+    confirm: bool,
+}
+
 fn validated_team_dispatch(
     body: &crate::control_route::TeamDispatchRequest,
 ) -> std::result::Result<(String, Option<usize>), ApiFailure> {
@@ -94,6 +107,140 @@ impl Server {
         })?;
         admin
             .publish_pr(id, &body)
+            .map(|reply| Response::json(202, &reply))
+            .map_err(control_failure)
+    }
+
+    /// `GET /api/sessions/{id}/ci`: read PR review state, check-runs and
+    /// workflow runs with the saved GitHub credential. `repo`, `ref` and `pr`
+    /// default to the recorded PR report when omitted.
+    pub(in crate::server) fn handle_ci_status(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        if !valid_session_id(id) || !self.session_path(id).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let report = crate::delivery_route::read(&self.shared.options.data_dir, id)
+            .ok()
+            .and_then(|report| report.pull_request);
+        let report_text = |pointer: &str| -> String {
+            report
+                .as_ref()
+                .and_then(|value| value.pointer(pointer))
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let mut repo = request.query("repo").unwrap_or("").trim().to_string();
+        if repo.is_empty() {
+            repo = report_text("/git/repo");
+            if repo.is_empty() {
+                repo = report_text("/publish/repo");
+            }
+        }
+        if repo.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "repo is required (owner/name)",
+            ));
+        }
+        let pr = match request
+            .query("pr")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(raw) => match raw.parse::<u64>() {
+                Ok(number) if number > 0 => Some(number),
+                _ => {
+                    return Err(ApiFailure::new(
+                        422,
+                        code::UNPROCESSABLE,
+                        "pr must be a positive integer",
+                    ))
+                }
+            },
+            None => report
+                .as_ref()
+                .and_then(|value| value.pointer("/publish/pullRequest/number"))
+                .and_then(|value| value.as_u64())
+                .filter(|number| *number > 0),
+        };
+        let mut reference = request.query("ref").unwrap_or("").trim().to_string();
+        if reference.is_empty() {
+            reference = report_text("/publish/branch");
+        }
+        if reference.is_empty() && pr.is_some() {
+            reference = report_text("/git/branch");
+        }
+        if reference.is_empty() && pr.is_none() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "ref (branch, tag or SHA) or pr is required",
+            ));
+        }
+        let admin = self.control_admin("read CI status")?;
+        admin
+            .ci_status(&crate::control_route::CiStatusRequest {
+                repo,
+                reference,
+                pr,
+            })
+            .map(|reply| Response::json(200, &reply))
+            .map_err(control_failure)
+    }
+
+    /// `POST /api/sessions/{id}/ci/rerun`: rerun one workflow run after the
+    /// caller explicitly confirms. The confirmation is part of the wire shape
+    /// so a stray request without it is refused before GitHub is contacted.
+    pub(in crate::server) fn handle_ci_rerun(
+        &self,
+        request: &Request,
+        id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(id) || !self.session_path(id).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        let body: CiRerunBody = self.parse_json(request)?.ok_or_else(|| {
+            ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a rerun needs repo, runId and confirm=true",
+            )
+        })?;
+        if !body.confirm {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "rerunning a workflow requires explicit confirmation",
+            ));
+        }
+        let repo = body.repo.trim().to_string();
+        if repo.is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "repo is required (owner/name)",
+            ));
+        }
+        if body.run_id == 0 {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "runId must be a positive workflow run id",
+            ));
+        }
+        let admin = self.control_admin("rerun CI")?;
+        admin
+            .ci_rerun(&crate::control_route::CiRerunRequest {
+                repo,
+                run_id: body.run_id,
+                failed_only: body.failed_only,
+            })
             .map(|reply| Response::json(202, &reply))
             .map_err(control_failure)
     }

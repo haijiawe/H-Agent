@@ -95,7 +95,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent eval [flags]` | — | one line per task, or one JSON object, on stdout | `0`, `1` or `2` |
 | `h-agent verify [flags]` | — | one line per command, or one JSON object, on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent pr [flags]` | — | a Markdown PR draft or one JSON object on stdout; diagnostics on stderr; `--publish` also pushes a branch and creates the GitHub pull request | `0`, `1` or `2` |
-| `h-agent github <command>` | — | credential status, or a saved/removed confirmation on stdout; the token itself is never printed | `0`, `1` or `2` |
+| `h-agent github <command>` | — | credential status, CI/PR state on stdout, or a saved/removed/rerun confirmation; the token itself is never printed | `0`, `1` or `2` |
 | `h-agent index [flags]` | — | stats, hits or JSON on stdout | `0`, `1` or `2` |
 | `h-agent memory <command>` | — | live entries, an appended entry/forget row, or a compact/purge plan/report on stdout | `0`, `1` or `2` |
 | `h-agent cost [flags]` | — | a token/cost report, or one JSON object, on stdout; unreadable logs on stderr | `0`, `1` or `2` |
@@ -176,7 +176,7 @@ usage:
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
   h-agent pr [flags]             render a PR draft from a session log
-  h-agent github <command>       save or remove the GitHub token for PR publish
+  h-agent github <command>       save, remove or inspect a GitHub token; read CI/PR state and rerun a workflow
   h-agent index [flags]          rebuild or query the search index
   h-agent memory <command>       list, forget, compact, or purge the memory notebook
   h-agent goal <command>         record, inspect or close a goal
@@ -2577,6 +2577,8 @@ in a file this crate writes, and never in argv.
 h-agent github status [--json]
 h-agent github save --token-stdin [--json]
 h-agent github remove [--json]
+h-agent github ci status --repo <owner/name> [--ref <ref>] [--pr <n>] [--api <url>] [--token-stdin] [--json]
+h-agent github ci rerun <run-id> --repo <owner/name> --yes [--failed-only] [--api <url>] [--token-stdin] [--json]
 ```
 
 `save` reads **one line from stdin**; `--token-stdin` is mandatory there, because
@@ -2586,19 +2588,35 @@ replaces the previous value; `remove` deletes it and deleting nothing is still
 exit `0`. `status` reports `available`, `saved`, `backend` and a `note`, and
 never prints the token.
 
+`ci status` reads the combined state, check-runs, workflow runs and (with
+`--pr`) the pull request's submitted reviews and requested reviewers; `--ref`
+or `--pr` is required, and `--run <id>` is accepted as an alias for the
+positional run id. `ci rerun <run-id>` is a GitHub write and requires `--yes`;
+without it the command exits `2` before reading a token or contacting GitHub.
+`--failed-only` asks GitHub to rerun only failed jobs. Both CI commands use the
+saved token unless `--token-stdin` supplies one line, reject `http` API bases
+other than loopback, never print the token or an error body containing it, and
+`--json` prints one JSON object.
+
 A build without a credential store (non-Windows today) answers `status` with
 `available:false` and refuses `save` with exit `1`; it does not fall back to an
 unprotected file. A `pr --publish` with no explicit token consults this store
 after the environment variables and the credentials file (§2.12).
 
 - **stdout**: one status line, or one JSON object with `available`, `saved`,
-  `backend` and `note` after `--json`. The token is never on stdout.
-- **stderr**: `h-agent github: <message>`, one line, prefixed.
-- **Exit `0`**: the status was read, the token was saved, or remove completed
-  (including "nothing was saved"). **`1`**: the credential store is unavailable
-  or failed, the token failed validation, or stdin was empty. **`2`**: unknown
-  command/flag, `save` without `--token-stdin`, or `--token-stdin` outside
-  `save`.
+  `backend` and `note` after `--json`. For `ci status` it is one summary line per
+  check/run (or the full CI status JSON after `--json`); for `ci rerun` one queued
+  line or `{"repo","runId","failedOnly","accepted":true}`. The token is never on
+  stdout.
+- **stderr**: `h-agent github: <message>` or `h-agent github ci: <message>`, one
+  line, prefixed.
+- **Exit `0`**: the status was read, the token was saved, remove completed
+  (including "nothing was saved"), or a rerun was queued. **`1`**: the credential
+  store is unavailable or failed, the token failed validation, stdin was empty,
+  or GitHub/the credential lookup failed. **`2`**: unknown command/flag, `save`
+  without `--token-stdin`, `--token-stdin` outside a command that accepts it,
+  missing `--repo`, `ci status` without `--ref`/`--pr`, or `ci rerun` without a
+  positive run id or `--yes`.
 
 ### 2.18 `h-agent memory <command>`
 

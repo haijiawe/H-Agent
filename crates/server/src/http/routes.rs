@@ -528,6 +528,16 @@ pub const ROUTES: &[Route] = &[
     },
     Route {
         method: "GET",
+        path: "/api/sessions/{id}/ci",
+        purpose: "读取 PR 状态、评审队列、CI check-runs 与工作流运行（使用已保存的 GitHub 凭据）",
+    },
+    Route {
+        method: "POST",
+        path: "/api/sessions/{id}/ci/rerun",
+        purpose: "重跑一次工作流运行；请求体必须带 confirm=true 才会调用 GitHub",
+    },
+    Route {
+        method: "GET",
         path: "/api/sessions/{id}/worktrees",
         purpose: "列出这个会话工作区里的隔离检出与子代理 worktree（只读）",
     },

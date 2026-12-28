@@ -73,7 +73,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`）、项目知识索引（模型工具 `knowledge_search` 检索工作区文档、技能说明与历史会话，每条带来源/引用/行号/片段/命中词，不把整库塞进 system prompt） | 检索默认词法打分（向量检索是 `memory.embedding` 可选项），没有内置向量索引 |
 | 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可对 `continuable` 子代理追加一轮、写取消标记，可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件 | 不能从界面新建子代理、重试或恢复子代理；重启后旧板仍只读 |
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。市场有已安装列表、索引搜索、安装与卸载。 | 缺浏览器插件安装、来源/签名校验、权限声明与失败回滚；MCP 缺持久连接日志与单工具授权 |
-| PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
+| PR/CI | CLI 能 verify、生成/发布 PR，并可用 `h-agent github ci status|rerun` 读取 PR/评审/check-run/工作流运行与重跑（`--yes` / `--failed-only`，2026-12-29）；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`；会话页交付面板已有 verify/PR 草稿/发布表单（两步确认）与「CI 与评审」分区（状态、评审队列、check-run、工作流运行，重跑需内联二次确认）；服务端有 `GET /api/sessions/{id}/ci` 与 `POST /api/sessions/{id}/ci/rerun` | 真实 GitHub 网络调用未做集成联调（仅纯函数单测与 mock 路由测试）；评审队列只读，不能在浏览器提交评审/评论/合并；CI 分区只在会话页与团队面板接线，只读的 Morrow 详情面不接写动作；发布仍由本机 CLI 进程执行 |
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
 | 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线；`transcribe` 一等转写工具已落地（2026-12-29，经 `H_AGENT_ASR_CMD`，长音频分段 + 时间戳，`asr_unavailable`/`asr_failed`） | 缺图像生成/编辑、视频理解一等工具；OCR 需本机 Tesseract 或操作者命令 |
 | 评测/观测 | `h-agent eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
@@ -677,6 +677,16 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 - 市场：本地 CLI 已有摘要校验、篡改检测、安装/卸载与 `pack`；设置页插件节已接同一套 `/api/market` 列表、搜索、安装与卸载；下一步是浏览器里的来源/签名展示与失败回滚。
 - PR/CI/review：只读面板先接 `h-agent pr` 的草稿、verify 结果、CI 状态；写操作
   （发布 PR、重跑 CI）必须显式确认。
+  - 当前状态（2026-12-29）：`GET /api/sessions/{id}/ci` 用已保存的 GitHub token 读取 PR、
+    评审队列、check-run（溢出标记 `checksTruncated`）、旧式提交状态与最新 10 次工作流运行，
+    缺省参数回落到会话的 `pr.json`；`POST /api/sessions/{id}/ci/rerun` 要求请求体显式
+    `confirm: true`，否则在联系 GitHub 前返回 `422`。CLI 对应
+    `h-agent github ci status|rerun`（`rerun` 无 `--yes` 退出 2）。会话页交付面板的「CI 与
+    评审」分区自动加载并可手动刷新，展示 PR/评审/检查/运行；「重跑」按钮先显示内联确认与
+    「仅重跑失败作业」勾选，确认后才发送请求；「创建 PR」表单改为两步确认。边界：真实
+    GitHub 调用只做了纯函数单测与 mock 路由测试，未做真实网络联调；评审队列只读，不提供
+    提交评审/评论/合并；只读的 Morrow 详情面不接 CI 写动作；重跑返回 `202` 仅表示 GitHub
+    已接收请求，新运行的结果需刷新查看。
 - 成本/观测：按会话/线路/工具聚合 token，配置价格表后按消息估算费用；trace 面板能跳到原始事件。
   - 当前状态（2026-12-28，用量总览与费用估算）：单会话已有 `GET /api/sessions/{id}/usage` 与
     `UsagePanel`（带可选估算费用）；跨会话 `GET /api/usage`（`crates/server/src/session/usage_route.rs`

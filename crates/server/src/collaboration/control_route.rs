@@ -307,6 +307,122 @@ pub struct GithubCredentialRequest {
     pub token: String,
 }
 
+/// `GET /api/sessions/{id}/ci`: read PR review state, check-runs and workflow
+/// runs using the saved GitHub credential. `reference` may be empty when `pr`
+/// is set; the PR head then supplies the commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiStatusRequest {
+    pub repo: String,
+    #[serde(default)]
+    pub reference: String,
+    #[serde(default)]
+    pub pr: Option<u64>,
+}
+
+/// One check-run or legacy commit status row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiCheck {
+    pub source: String,
+    pub name: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub started_at: String,
+    #[serde(default)]
+    pub completed_at: String,
+}
+
+/// One GitHub Actions workflow run for the resolved commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiRun {
+    pub id: u64,
+    pub name: String,
+    pub event: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conclusion: Option<String>,
+    pub branch: String,
+    pub head_sha: String,
+    pub url: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// One submitted pull-request review.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiReview {
+    pub author: String,
+    pub state: String,
+    pub submitted_at: String,
+}
+
+/// The pull request a status lookup resolved, including the review queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub draft: bool,
+    pub merged: bool,
+    pub url: String,
+    pub branch: String,
+    pub base: String,
+    #[serde(default)]
+    pub requested: Vec<String>,
+    #[serde(default)]
+    pub reviews: Vec<CiReview>,
+}
+
+/// The combined CI answer returned to the browser.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiStatusReply {
+    pub repo: String,
+    pub reference: String,
+    pub sha: String,
+    pub branch: String,
+    pub state: String,
+    #[serde(default)]
+    pub legacy_state: String,
+    #[serde(default)]
+    pub checks: Vec<CiCheck>,
+    #[serde(default)]
+    pub checks_truncated: bool,
+    #[serde(default)]
+    pub runs: Vec<CiRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<CiPullRequest>,
+    pub fetched_at: i64,
+}
+
+/// `POST /api/sessions/{id}/ci/rerun`: request one workflow rerun. The route
+/// only forwards after the body carries `confirm: true`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiRerunRequest {
+    pub repo: String,
+    pub run_id: u64,
+    #[serde(default)]
+    pub failed_only: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiRerunReply {
+    pub repo: String,
+    pub run_id: u64,
+    pub failed_only: bool,
+    pub accepted: bool,
+}
+
 /// What the browser gets once the publisher process has started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -870,6 +986,25 @@ pub trait Admin: Send + Sync {
         session: &str,
         request: &PrPublishRequest,
     ) -> Result<PrPublishReply, Problem>;
+
+    /// Read PR review state, check-runs and workflow runs for one repository
+    /// reference using the saved GitHub credential. A missing credential is a
+    /// conflict; network and API failures are I/O problems.
+    fn ci_status(&self, request: &CiStatusRequest) -> Result<CiStatusReply, Problem> {
+        let _ = request;
+        Err(Problem::Io(
+            "CI status is not available in this process".to_string(),
+        ))
+    }
+
+    /// Ask GitHub to rerun one workflow run. Callers must require explicit
+    /// operator confirmation before reaching this method.
+    fn ci_rerun(&self, request: &CiRerunRequest) -> Result<CiRerunReply, Problem> {
+        let _ = request;
+        Err(Problem::Io(
+            "CI rerun is not available in this process".to_string(),
+        ))
+    }
 
     /// Whether a GitHub token is saved, without returning it.
     fn github_credential(&self) -> Result<GithubCredentialStatus, Problem>;

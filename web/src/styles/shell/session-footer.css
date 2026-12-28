@@ -429,6 +429,65 @@
   margin-top: 8px;
 }
 
+.delivery-publish-confirm,
+.delivery-ci-confirm {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sunken);
+}
+
+.delivery-ci {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.delivery-ci .delivery-note {
+  margin: 4px 0 8px;
+}
+
+.delivery-ci-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.delivery-ci-form label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  font-size: 12px;
+}
+
+.delivery-ci-pr {
+  margin: 6px 0 8px;
+  font-size: 12px;
+}
+
+.delivery-ci-pr p {
+  margin: 2px 0 4px;
+}
+
+.delivery-ci-list {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.delivery-ci-list li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-ci-confirm .delivery-draft {
+  margin: 4px 0 6px;
+}
+
 .delivery-table {
   width: 100%;
   border-collapse: collapse;
@@ -499,6 +558,16 @@
   .delivery-credential-form .button,
   .delivery-publish-submit {
     width: 100%;
+  }
+
+  .delivery-ci-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .delivery-ci-form label {
+    width: 100%;
+    min-width: 0;
   }
 
   .delivery-when {

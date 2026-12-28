@@ -22,6 +22,9 @@ commands:
   status              report whether a token is saved
   save --token-stdin  read one token line from stdin and save it
   remove              delete the saved token
+  ci status …         read PR/review state, check-runs and workflow runs
+  ci rerun <run-id> --repo <owner/name> --yes [--failed-only]
+                      ask GitHub to rerun one workflow run (explicit write)
 
 flags:
   --token-stdin       read the token from stdin (save only; never argv)
@@ -42,6 +45,9 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
         return EXIT_OK;
+    }
+    if args.first().map(String::as_str) == Some("ci") {
+        return crate::github_ci_cmd::run(&args[1..], stdout, stderr);
     }
     let opt = match parse(args, stderr) {
         Ok(opt) => opt,

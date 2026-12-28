@@ -1313,6 +1313,12 @@ impl Server {
                 }
                 self.handle_pr_publish(request, segments[1])
             }
+            4 if segments[2] == "ci" && segments[3] == "rerun" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_ci_rerun(request, segments[1])
+            }
             4 if segments[2] == "goal" && segments[3] == "end" => {
                 if request.method != "POST" {
                     return Err(method_not_allowed("POST"));
@@ -1398,7 +1404,7 @@ impl Server {
             "delete" | "fork" | "messages" | "retry" | "cancel" | "steer" | "workbench"
             | "approve" | "permission" | "rename" | "archive" | "command" | "compact"
             | "feedback" | "revert" | "title" => Some("POST"),
-            "goal" | "subagents" | "worktrees" => Some("GET, POST"),
+            "goal" | "subagents" | "worktrees" | "ci" => Some("GET, POST"),
             "file" => Some("GET, PUT"),
             _ => None,
         }
@@ -1425,6 +1431,7 @@ impl Server {
             "activity" => self.handle_activity(request, segments[1]),
             "subagents" => self.handle_subagents(segments[1]),
             "delivery" => self.handle_delivery(segments[1]),
+            "ci" => self.handle_ci_status(request, segments[1]),
             "guard" => self.handle_guard(segments[1]),
             "worktrees" => self.handle_worktrees(request, segments[1]),
             "checkpoints" => self.handle_checkpoints(segments[1]),
@@ -1456,6 +1463,9 @@ impl Server {
             "goal" => self.handle_goal_start(request, segments[1]),
             "subagents" => self.handle_subagent_spawn(request, segments[1]),
             "worktrees" => self.handle_worktrees(request, segments[1]),
+            "ci" if segments.len() == 4 && segments[3] == "rerun" => {
+                self.handle_ci_rerun(request, segments[1])
+            }
             "revert" => self.handle_workspace_revert(request, segments[1]),
             _ => self.handle_session_method_not_allowed(segments),
         }

@@ -119,6 +119,84 @@ export interface DeliveryReport {
   pullRequest?: PrReport;
 }
 
+/** One check-run or legacy commit status row from `GET /api/sessions/{id}/ci`. */
+export interface CiCheck {
+  source: string;
+  name: string;
+  status: string;
+  conclusion?: string;
+  url: string;
+  startedAt: string;
+  completedAt: string;
+}
+
+export interface CiRun {
+  id: number;
+  name: string;
+  event: string;
+  status: string;
+  conclusion?: string;
+  branch: string;
+  headSha: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CiReview {
+  author: string;
+  state: string;
+  submittedAt: string;
+}
+
+export interface CiPullRequest {
+  number: number;
+  title: string;
+  state: string;
+  draft: boolean;
+  merged: boolean;
+  url: string;
+  branch: string;
+  base: string;
+  requested: string[];
+  reviews: CiReview[];
+}
+
+export interface CiStatus {
+  repo: string;
+  reference: string;
+  sha: string;
+  branch: string;
+  state: string;
+  legacyState: string;
+  checks: CiCheck[];
+  checksTruncated: boolean;
+  runs: CiRun[];
+  pr?: CiPullRequest;
+  fetchedAt: number;
+}
+
+export interface CiStatusQuery {
+  repo?: string;
+  ref?: string;
+  pr?: number;
+}
+
+export interface CiRerunRequest {
+  repo: string;
+  runId: number;
+  failedOnly?: boolean;
+  /** The server refuses a rerun without this wire-level confirmation. */
+  confirm: true;
+}
+
+export interface CiRerunAccepted {
+  repo: string;
+  runId: number;
+  failedOnly: boolean;
+  accepted: boolean;
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
@@ -257,4 +335,134 @@ export function parseDelivery(value: unknown): DeliveryReport {
 /** `2/3 passed` — counts only, never a percentage from a missing denominator. */
 export function verifySummary(report: VerifyReport): string {
   return `${String(report.passed)}/${String(report.total)} passed`;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry !== '') out.push(entry);
+  }
+  return out;
+}
+
+function ciChecks(value: unknown): CiCheck[] {
+  if (!Array.isArray(value)) return [];
+  const out: CiCheck[] = [];
+  for (const entry of value) {
+    const row = record(entry);
+    if (row === null) continue;
+    const name = text(row['name']);
+    if (name === '') continue;
+    const check: CiCheck = {
+      source: text(row['source'], 'check'),
+      name,
+      status: text(row['status']),
+      url: text(row['url']),
+      startedAt: text(row['startedAt']),
+      completedAt: text(row['completedAt']),
+    };
+    const conclusion = text(row['conclusion']);
+    if (conclusion !== '') check.conclusion = conclusion;
+    out.push(check);
+  }
+  return out;
+}
+
+function ciRuns(value: unknown): CiRun[] {
+  if (!Array.isArray(value)) return [];
+  const out: CiRun[] = [];
+  for (const entry of value) {
+    const row = record(entry);
+    if (row === null) continue;
+    const id = number(row['id']);
+    if (id === undefined || id <= 0) continue;
+    const run: CiRun = {
+      id,
+      name: text(row['name']),
+      event: text(row['event']),
+      status: text(row['status']),
+      branch: text(row['branch']),
+      headSha: text(row['headSha']),
+      url: text(row['url']),
+      createdAt: text(row['createdAt']),
+      updatedAt: text(row['updatedAt']),
+    };
+    const conclusion = text(row['conclusion']);
+    if (conclusion !== '') run.conclusion = conclusion;
+    out.push(run);
+  }
+  return out;
+}
+
+function ciPullRequest(value: unknown): CiPullRequest | undefined {
+  const item = record(value);
+  if (item === null) return undefined;
+  const pullNumber = number(item['number']);
+  if (pullNumber === undefined || pullNumber <= 0) return undefined;
+  const reviews: CiReview[] = [];
+  const rawReviews = item['reviews'];
+  if (Array.isArray(rawReviews)) {
+    for (const entry of rawReviews) {
+      const row = record(entry);
+      if (row === null) continue;
+      reviews.push({
+        author: text(row['author']),
+        state: text(row['state']),
+        submittedAt: text(row['submittedAt']),
+      });
+    }
+  }
+  return {
+    number: pullNumber,
+    title: text(item['title']),
+    state: text(item['state']),
+    draft: item['draft'] === true,
+    merged: item['merged'] === true,
+    url: text(item['url']),
+    branch: text(item['branch']),
+    base: text(item['base']),
+    requested: stringList(item['requested']),
+    reviews,
+  };
+}
+
+/** Decode `GET /api/sessions/{id}/ci`. A missing repo makes the answer invalid. */
+export function parseCiStatus(value: unknown): CiStatus | null {
+  const item = record(value);
+  if (item === null) return null;
+  const repo = text(item['repo']);
+  if (repo === '') return null;
+  const status: CiStatus = {
+    repo,
+    reference: text(item['reference']),
+    sha: text(item['sha']),
+    branch: text(item['branch']),
+    state: text(item['state'], 'none'),
+    legacyState: text(item['legacyState']),
+    checks: ciChecks(item['checks']),
+    checksTruncated: item['checksTruncated'] === true,
+    runs: ciRuns(item['runs']),
+    fetchedAt: number(item['fetchedAt']) ?? 0,
+  };
+  const pr = ciPullRequest(item['pr']);
+  if (pr !== undefined) status.pr = pr;
+  return status;
+}
+
+/** Decode the 202 body of `POST /api/sessions/{id}/ci/rerun`. */
+export function parseCiRerunAccepted(value: unknown): CiRerunAccepted | null {
+  const item = record(value);
+  if (item === null) return null;
+  const runId = number(item['runId']);
+  const repo = text(item['repo']);
+  if (item['accepted'] !== true || runId === undefined || runId <= 0 || repo === '') {
+    return null;
+  }
+  return {
+    repo,
+    runId,
+    failedOnly: item['failedOnly'] === true,
+    accepted: true,
+  };
 }

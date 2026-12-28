@@ -14,7 +14,11 @@ import { createPortal } from 'react-dom';
 import { AgentClient, captureToken } from '../../api/core/client';
 import type { CapabilityReport } from '../../api/control/capabilities';
 import type { SubagentRow, SubagentTree } from '../../api/collaboration/subagents';
-import type { DeliveryReport } from '../../api/delivery/delivery';
+import type {
+  CiRerunRequest,
+  CiStatusQuery,
+  DeliveryReport,
+} from '../../api/delivery/delivery';
 import { readFile } from '../../api/workspace/workbench';
 import type { MorrowPresent } from '../shared/types';
 import type { SessionDetailSection } from '../../components/session/SessionDetails';
@@ -162,6 +166,13 @@ export function HostTeamPanel({
     }),
     [api],
   );
+  const ciApi = useMemo(
+    () => ({
+      load: (id: string, query?: CiStatusQuery) => api.ciStatus(id, query),
+      rerun: (id: string, request: CiRerunRequest) => api.rerunCi(id, request),
+    }),
+    [api],
+  );
 
   // The preview reads through the same workspace-scoped route as the editor;
   // an absolute path is never sent to the browser file API.
@@ -231,6 +242,7 @@ export function HostTeamPanel({
           sessionId={sessionId}
           publish={(id, request) => api.publishPr(id, request)}
           credential={credentialApi}
+          ci={ciApi}
           defaultOpen
         />
       </div>

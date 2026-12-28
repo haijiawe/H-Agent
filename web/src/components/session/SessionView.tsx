@@ -43,7 +43,11 @@ import { SessionDetails, type SessionDetailSection } from './SessionDetails';
 import { TeamBoards } from '../collaboration/TeamBoards';
 import { UsagePanel } from './UsagePanel';
 import { DeliveryPanel } from '../delivery/DeliveryPanel';
-import type { DeliveryReport } from '../../api/delivery/delivery';
+import type {
+  CiRerunRequest,
+  CiStatusQuery,
+  DeliveryReport,
+} from '../../api/delivery/delivery';
 import { Transcript } from '../transcript/Transcript';
 import { ChatViewHost } from '../transcript/ChatViewHost';
 import { setExternalLinkOpener } from '../ui/Markdown';
@@ -641,6 +645,13 @@ export function SessionView({
     }),
     [api],
   );
+  const ciApi = useMemo(
+    () => ({
+      load: (id: string, query?: CiStatusQuery) => api.ciStatus(id, query),
+      rerun: (id: string, request: CiRerunRequest) => api.rerunCi(id, request),
+    }),
+    [api],
+  );
   const stateWord = state.connecting
     ? ui("status.connecting")
     : state.needsResync
@@ -916,6 +927,7 @@ export function SessionView({
         sessionId={sessionId}
         publish={(id, request) => api.publishPr(id, request)}
         credential={credentialApi}
+        ci={ciApi}
         defaultOpen
       />
     ),

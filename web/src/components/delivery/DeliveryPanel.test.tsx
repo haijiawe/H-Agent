@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DeliveryPanel } from './DeliveryPanel';
-import type { DeliveryReport, GithubCredentialStatus } from '../../api/delivery/delivery';
+import type {
+  CiRerunRequest,
+  CiStatus,
+  DeliveryReport,
+  GithubCredentialStatus,
+} from '../../api/delivery/delivery';
 import { flush, interact, mount, typeInto, waitFor } from '../../test/render';
 
 function credential(saved: boolean): GithubCredentialStatus {
@@ -164,6 +169,11 @@ describe('DeliveryPanel', () => {
     const form = container.querySelector<HTMLFormElement>('[data-testid="publish-form"]');
     typeInto(form!.querySelector<HTMLInputElement>('input[placeholder="owner/name"]')!, 'owner/repo');
     interact(() => form!.requestSubmit());
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="publish-confirm-submit"]');
+    expect(confirm).not.toBeNull();
+    interact(() => confirm!.click());
     await waitFor(() => publish.mock.calls.length === 1);
     expect(publish).toHaveBeenCalledWith('s', {
       repo: 'owner/repo',
@@ -193,6 +203,11 @@ describe('DeliveryPanel', () => {
     typeInto(form!.querySelector<HTMLInputElement>('input[placeholder="owner/name"]')!, 'owner/repo');
     typeInto(form!.querySelector<HTMLInputElement>('input[type="password"]')!, token);
     interact(() => form!.requestSubmit());
+    await flush();
+    expect(publish).not.toHaveBeenCalled();
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="publish-confirm-submit"]');
+    expect(confirm).not.toBeNull();
+    interact(() => confirm!.click());
     await waitFor(() => publish.mock.calls.length === 1);
     expect(publish).toHaveBeenCalledWith('s', {
       repo: 'owner/repo',
@@ -203,4 +218,121 @@ describe('DeliveryPanel', () => {
     await flush();
     unmount();
   });
+
+  it('loads CI state, shows the review queue, and reruns only after confirmation', async () => {
+    const load = vi.fn(async () => ciStatus());
+    const rerun = vi.fn(async (_session: string, request: CiRerunRequest) => ({
+      repo: request.repo,
+      runId: request.runId,
+      failedOnly: request.failedOnly === true,
+      accepted: true,
+    }));
+    const { container, unmount } = mount(
+      <DeliveryPanel
+        report={{ session: 's' }}
+        sessionId="s"
+        ci={{ load, rerun }}
+      />,
+    );
+    typeInto(container.querySelector<HTMLInputElement>('[data-testid="ci-repo"]')!, 'owner/repo');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-refresh"]')!.click());
+    await waitFor(() => container.querySelector('[data-testid="ci-state"]') !== null);
+    expect(load).toHaveBeenCalledWith('s', { repo: 'owner/repo' });
+    expect(container.textContent).toContain('success');
+    expect(container.textContent).toContain('#7 Fix CI');
+    expect(container.textContent).toContain('alice');
+    expect(container.textContent).toContain('build');
+    expect(container.textContent).toContain('42');
+
+    const rerunButton = container.querySelector<HTMLButtonElement>('[data-testid="ci-rerun-42"]');
+    expect(rerunButton).not.toBeNull();
+    interact(() => rerunButton!.click());
+    expect(container.querySelector('[data-testid="ci-rerun-confirm"]')).not.toBeNull();
+    expect(rerun).not.toHaveBeenCalled();
+    const submit = container.querySelector<HTMLButtonElement>('[data-testid="ci-rerun-submit"]');
+    expect(submit).not.toBeNull();
+    interact(() => submit!.click());
+    await waitFor(() => container.textContent?.includes('已请求重跑 #42') === true);
+    expect(rerun).toHaveBeenCalledWith('s', {
+      repo: 'owner/repo',
+      runId: 42,
+      failedOnly: true,
+      confirm: true,
+    });
+    expect(container.querySelector('[data-testid="ci-rerun-confirm"]')).toBeNull();
+    unmount();
+  });
+
+  it('keeps a CI rerun failure visible without closing the confirmation', async () => {
+    const load = vi.fn(async () => ciStatus());
+    const rerun = vi.fn(async () => {
+      throw new Error('github_ci: HTTP 403');
+    });
+    const { container, unmount } = mount(
+      <DeliveryPanel
+        report={{ session: 's' }}
+        sessionId="s"
+        ci={{ load, rerun }}
+      />,
+    );
+    typeInto(container.querySelector<HTMLInputElement>('[data-testid="ci-repo"]')!, 'owner/repo');
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-refresh"]')!.click());
+    await waitFor(() => container.querySelector('[data-testid="ci-state"]') !== null);
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-rerun-42"]')!.click());
+    interact(() => container.querySelector<HTMLButtonElement>('[data-testid="ci-rerun-submit"]')!.click());
+    await waitFor(() => container.textContent?.includes('github_ci: HTTP 403') === true);
+    expect(container.querySelector('[data-testid="ci-rerun-confirm"]')).not.toBeNull();
+    expect(container.textContent).toContain('重跑失败');
+    unmount();
+  });
 });
+
+function ciStatus(): CiStatus {
+  return {
+    repo: 'owner/repo',
+    reference: 'main',
+    sha: 'abc123def4567890',
+    branch: 'main',
+    state: 'success',
+    legacyState: 'success',
+    checks: [
+      {
+        source: 'check-runs',
+        name: 'build',
+        status: 'completed',
+        conclusion: 'success',
+        url: 'https://example.test/check/1',
+        startedAt: '2026-12-29T00:00:00Z',
+        completedAt: '2026-12-29T00:01:00Z',
+      },
+    ],
+    checksTruncated: false,
+    runs: [
+      {
+        id: 42,
+        name: 'CI',
+        event: 'push',
+        status: 'completed',
+        conclusion: 'failure',
+        branch: 'master',
+        headSha: 'abc123def4567890',
+        url: 'https://example.test/run/42',
+        createdAt: '2026-12-29T00:00:00Z',
+        updatedAt: '2026-12-29T00:01:00Z',
+      },
+    ],
+    pr: {
+      number: 7,
+      title: 'Fix CI',
+      state: 'open',
+      draft: false,
+      merged: false,
+      url: 'https://example.test/pr/7',
+      branch: 'fix/ci',
+      base: 'master',
+      requested: ['bob'],
+      reviews: [{ author: 'alice', state: 'APPROVED', submittedAt: '2026-12-29T00:02:00Z' }],
+    },
+    fetchedAt: 1_700_000_000_000,
+  };
+}
