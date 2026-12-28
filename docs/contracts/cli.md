@@ -2300,8 +2300,9 @@ reports live or unreadable entries separately.
 
 ### 2.16 `h-agent office <command>`
 
-Reads, writes and edits OOXML packages natively. It does not invoke Python,
-LibreOffice, or an Office installation, and it does not shell out to one.
+Native subcommands (`read`, `write`, `edit`, `merge`, `split`) do not invoke
+Python, LibreOffice, or an Office installation. `convert` is the explicit
+external path: it runs a local LibreOffice (`soffice`) in headless mode.
 
 ```text
 h-agent office read <path> [--sheet <name>] [--json]
@@ -2309,6 +2310,7 @@ h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
 h-agent office merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]
 h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
+h-agent office convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir> [--overwrite] [--json]
 ```
 
 Supported today:
@@ -2344,11 +2346,11 @@ Supported today:
   for byte. Matching is per text element, so a phrase another editor split
   across runs is not stitched back together; `replace` may be empty.
 
-Not supported in this slice: styles
+Not supported natively in this slice: styles
 beyond the built-in DOCX heading 1–6 and table styles, PPTX themes, and
-conversion to PDF/ODT. A conversion request is a
-refusal, not an empty file; `doctor` says whether LibreOffice is available for
-that separate path.
+conversion without LibreOffice. `convert` handles PDF/ODT/Office conversion
+through local LibreOffice; `doctor` says whether it is available for that
+separate path.
 
 `read` accepts `.docx`, `.xlsx` and `.pptx`. The format is inferred from the
 extension. A successful read prints a summary; with `--json` it prints one
@@ -2502,21 +2504,44 @@ is a usage error (exit `2`), as is `--by blocks` without `--blocks`. The
 `bytes`, `paragraphs`, `tables`). Neither command adds a model tool; they are
 CLI-only.
 
+`convert <path>... --to <format> --into <dir> [--overwrite] [--json]` batch
+converts through local LibreOffice (`soffice`). Inputs may be files or
+directories (directories are scanned recursively for Office documents; `.txt`
+and `.csv` are converted only when named explicitly), and outputs mirror the
+relative tree under `--into` (`docs/sub/a.docx` becomes
+`<dir>/docs/sub/a.pdf`). Targets are `pdf`, `png`, `docx`, `odt`, `xlsx`,
+`ods`, `pptx` and `odp`; Writer targets accept docx/odt/rtf/doc/txt, Calc
+targets accept xlsx/ods/csv/xls, Impress targets accept pptx/odp/ppt, and
+pdf/png accept all of them. Incompatible targets, unsupported inputs, output
+collisions and an input equal to its output are `office_unsupported` or
+`office_exists` before any conversion; existing outputs are `office_exists`
+without `--overwrite`. Each file converts in a scratch directory, then its
+output is copied to the destination only if the converter succeeded and the
+input hash is unchanged. A failed file is reported in `failed` and does not
+stop the rest; exit is `1` if any failed. Missing LibreOffice is
+`office_converter_missing` (exit `1`). The `--json` report has `to`, `into`,
+`converter`, `total`, `converted[]` (`input`, `output`, `bytes`), `failed[]`
+(`input`, `error`) and `missingFonts[]`.
+
 - **stdout**: the human summary, or one JSON object after `--json`. A write
   report always has `path`, `format` and `bytes` (plus `replaced` for a
   template fill); an edit report has `path`, `format`, `bytes`, `replacements`
   and `partsChanged`; a merge report has `path`, `format`, `bytes`, `inputs`,
   `paragraphs` and `tables`; a split report has `path`, `format`, `by` and
-  `parts[]` (`path`, `bytes`, `paragraphs`, `tables`).
+  `parts[]` (`path`, `bytes`, `paragraphs`, `tables`); a convert report has `to`,
+  `into`, `converter`, `total`, `converted[]` (`input`, `output`, `bytes`),
+  `failed[]` (`input`, `error`) and `missingFonts[]`.
 - **stderr**: `h-agent office: <code>: <message>` for a format or I/O failure;
   `h-agent office: <message>` plus the usage text for a usage error.
-- **Exit `0`**: the file was read, written, edited, merged or split and the
-  summary was emitted. **`1`**: `office_format`, `office_spec`,
-  `office_unsupported`, `office_malformed`, `office_exists` or `office_io`; the
-  file is not claimed as written. **`2`**: missing path, missing `--spec`/its
-  value, missing `--find`/`--replace` or its value, missing `--into`/its value,
-  a merge with fewer than two inputs, invalid split flag combinations, an
-  empty `--find`, an unknown command or flag, or more than one path.
+- **Exit `0`**: the file was read, written, edited, merged, split or converted
+  and the summary was emitted. **`1`**: `office_format`, `office_spec`,
+  `office_unsupported`, `office_malformed`, `office_exists`,
+  `office_converter_missing` or `office_io`; the file is not claimed as written.
+  **`2`**: missing path, missing `--spec`/its value, missing `--find`/`--replace`
+  or its value, missing `--into`/its value, missing `--to` or an unknown target,
+  a merge with fewer than two inputs, invalid split flag combinations, an empty
+  `--find`, an unknown command or flag, or more than one path for a single-path
+  command.
 
 ### 2.17 `h-agent github <command>`
 

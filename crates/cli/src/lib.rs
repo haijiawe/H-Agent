@@ -61,6 +61,8 @@ pub mod knowledge_tool;
 pub mod office;
 #[path = "office/office_cmd.rs"]
 pub mod officecmd;
+#[path = "office/office_convert.rs"]
+pub mod officeconvert;
 #[path = "office/office_external.rs"]
 pub mod officeexternal;
 

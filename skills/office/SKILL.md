@@ -227,20 +227,34 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   拆分为 `path`、`format`、`by`（`heading`/`blocks`）、`parts[]`（每项 `path`、`bytes`、
   `paragraphs`、`tables`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
 
-## 8. 转换（PDF、ODT、旧格式）
+## 8. 转换（PDF、ODT、Office 格式与旧格式）
 
 先跑：
 
     h-agent doctor
 
-只有报告 `convert` 可用时，才用：
+只有报告 `convert` 可用（本机装有 LibreOffice）时，才用：
 
-    soffice --headless --convert-to pdf --outdir . in.docx
+    h-agent office convert report.docx --to pdf --into out/ --json
+    h-agent office convert docs/ --to odt --into out/ --json
+    h-agent office convert a.docx b.docx --to pdf --into out/ --overwrite --json
+
+- 输入可以是一个或多个文件或目录；目录会递归扫描 Office 文档（`.docx`/`.odt`/`.rtf`/`.doc`、
+  `.xlsx`/`.ods`/`.xls`、`.pptx`/`.odp`/`.ppt`），`.txt`/`.csv` 只有显式指定时才转换。
+- 目标 `--to` 为 `pdf`、`png`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp`。Writer 目标
+  只能转 Writer 文档，Calc/Impress 同理；`pdf`/`png` 接受全部。
+- 输出默认按相对目录镜像到 `--into` 下（`docs/sub/a.docx` → `out/docs/sub/a.pdf`）；已有
+  输出没有 `--overwrite` 时会在任何转换前以 `office_exists` 拒绝。输入文件不会被修改。
+- 单个文件失败不影响其余文件，报告 `failed[]`，有失败时退出 `1`；缺少 LibreOffice 返回
+  `office_converter_missing`（退出 `1`）。绝不写 0 字节的 `.pdf`。
+- `--json` 报告有 `to`、`into`、`converter`、`total`、`converted[]`、`failed[]`、
+  `missingFonts[]`。
 
 `convert=missing` 时是一次明确拒绝：这台机器没装 LibreOffice，它是独立应用，
-不是 `pip install` 能补的，转换文件没有生成。绝不写 0 字节的 `.pdf`。
+不是 `pip install` 能补的，转换文件没有生成。
 
-LibreOffice 是转换器，不是生成器：用它改格式，不要用它造内容。
+LibreOffice 是转换器，不是生成器：用它改格式，不要用它造内容。原生 `read`/`write`/`edit`/
+`merge`/`split` 不依赖 LibreOffice。
 
 ## 9. 报告成功之前先验证
 
@@ -258,7 +272,8 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 计数为零：这个文件不是交付物，要说出来，而不是报成已完成。
 - 只报告你实际打印/读到的字段。不要补一个没量过的“格式正确”“版式完美”。
 - 命令失败时，stderr 的错误码是 `office_format`、`office_spec`、`office_unsupported`、
-  `office_malformed`、`office_exists` 或 `office_io`；原样报告，不要改写成“文件已生成”。
+  `office_malformed`、`office_exists`、`office_converter_missing` 或 `office_io`；原样报告，
+  不要改写成“文件已生成”。
 
 ## 规矩
 
@@ -267,6 +282,7 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
   （按列、作用于表头以下的数值与公式）；批注只支持 DOCX 段落/标题块级锚点（不能锚定到
-  表格单元格或文字范围）。其余不支持的能力——跨 run 文本替换、PDF/ODT 转换、追加带富部件
-  文档的 DOCX 合并、非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的替代方案（例如
-  用 `h-agent office edit` 改单 run 文本，或先把追加文档整理成纯段落/表格并统一样式后再合并）。
+  表格单元格或文字范围）。其余不支持的能力——跨 run 文本替换、追加带富部件文档的 DOCX 合并、
+  非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的替代方案（例如用
+  `h-agent office edit` 改单 run 文本，或先把追加文档整理成纯段落/表格并统一样式后再合并）。
+  转换走 `h-agent office convert`，需要本机 LibreOffice。

@@ -99,7 +99,7 @@ fn file_url(path: &Path) -> String {
     }
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_string()
     } else {
@@ -161,7 +161,7 @@ fn resolve_out_dir(
     }
 }
 
-fn run_soffice(
+pub(crate) fn run_soffice(
     program: &Path,
     profile: &Path,
     extra: &[String],
@@ -187,7 +187,7 @@ fn run_soffice(
         .map_err(|error| error.message().to_string())
 }
 
-fn output_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn output_files(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -201,7 +201,7 @@ fn output_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn converter_text(result: &h_agent_exec::Result) -> String {
+pub(crate) fn converter_text(result: &h_agent_exec::Result) -> String {
     let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&result.stderr));
@@ -211,7 +211,7 @@ fn converter_text(result: &h_agent_exec::Result) -> String {
 /// Lines from the converter's diagnostics that mention missing or substituted
 /// fonts. LibreOffice is not consistent about where it reports them, so both
 /// streams are scanned and the matching lines are returned for the operator.
-fn missing_font_lines(text: &str) -> Vec<String> {
+pub(crate) fn missing_font_lines(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
@@ -238,12 +238,12 @@ fn missing_font_lines(text: &str) -> Vec<String> {
     lines
 }
 
-fn sha256_file(path: &Path) -> std::result::Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> std::result::Result<String, String> {
     let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     Ok(h_agent_core::sha256_hex(&bytes))
 }
 
-fn scratch_profile(tag: &str) -> PathBuf {
+pub(crate) fn scratch_profile(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "h-agent-office-{tag}-{}-{}",
         std::process::id(),

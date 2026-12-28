@@ -10,7 +10,7 @@ use std::path::Path;
 
 use h_agent_tool::builtin::office::{fmt as officefmt, OfficeError, OfficeSummary, WriteSpec};
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 usage: h-agent office <command> [flags]
 
 commands:
@@ -22,6 +22,8 @@ commands:
                               append plain DOCX inputs into a new document
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
                               split a DOCX into stem-01.docx, stem-02.docx, ...
+  convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir>
+                              batch convert documents through local LibreOffice
 
 flags:
   --json                      machine-readable output
@@ -29,8 +31,9 @@ flags:
   --sheet <name>              read only the named XLSX sheet
   --find <text>               `edit`: exact text to look for
   --replace <text>            `edit`: replacement text (may be empty)
-  --overwrite                 merge/split: replace existing output files
-  --into <dir>                split: destination directory
+  --overwrite                 merge/split/convert: replace existing output files
+  --into <dir>                split/convert: destination directory
+  --to <format>               convert: target format
   --by <heading|blocks>       split: boundary mode (default heading)
   --level <1-6>               split --by heading: heading level (default 1)
   --blocks <N>                split --by blocks: max blocks per part
@@ -51,6 +54,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "edit" => edit(&args[1..], stdout, stderr),
         "merge" => merge(&args[1..], stdout, stderr),
         "split" => split(&args[1..], stdout, stderr),
+        "convert" => crate::officeconvert::run(&args[1..], stdout, stderr),
         other => {
             let _ = writeln!(stderr, "h-agent office: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
@@ -494,13 +498,13 @@ fn print_human(stdout: &mut dyn Write, summary: &OfficeSummary) {
     }
 }
 
-fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
+pub(crate) fn usage_error(stderr: &mut dyn Write, message: &str) -> i32 {
     let _ = writeln!(stderr, "h-agent office: {message}\n");
     let _ = stderr.write_all(USAGE.as_bytes());
     2
 }
 
-fn report_error(stderr: &mut dyn Write, error: &OfficeError) -> i32 {
+pub(crate) fn report_error(stderr: &mut dyn Write, error: &OfficeError) -> i32 {
     let _ = writeln!(stderr, "h-agent office: {}: {error}", error.code());
     1
 }

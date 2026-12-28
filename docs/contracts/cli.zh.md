@@ -1925,8 +1925,9 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
 
 ### 2.16 `h-agent office <command>`
 
-原生读写并编辑 OOXML 包。它不调用 Python、LibreOffice 或 Office 安装，也不把工作转交给
-它们。
+原生子命令（`read`、`write`、`edit`、`merge`、`split`）不调用 Python、
+LibreOffice 或 Office 安装。`convert` 是显式的外部路径：以 headless 模式运行本机
+LibreOffice（`soffice`）。
 
 ```text
 h-agent office read <path> [--sheet <name>] [--json]
@@ -1934,6 +1935,7 @@ h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
 h-agent office merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]
 h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
+h-agent office convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir> [--overwrite] [--json]
 ```
 
 今天支持：
@@ -1960,9 +1962,10 @@ h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--bl
   无关备注）逐字节原样保留。匹配按单个文本元素进行，所以被第三方编辑器拆到多个 run 的
   短语不会被重新拼起来；`replace` 可以为空。
 
-这一片不支持的：内置 DOCX
-标题 1–6 与表格样式之外的样式、PPTX 主题，以及转成 PDF/ODT。转换请求是一次明确的拒绝，不是空文件；
-`doctor` 会报告那条独立路径所需的 LibreOffice 是否可用。
+这一片原生不支持的：内置 DOCX
+标题 1–6 与表格样式之外的样式、PPTX 主题，以及不依赖 LibreOffice 的转换。`convert` 通过
+本机 LibreOffice 完成 PDF/ODT/Office 转换；`doctor` 会报告那条独立路径所需的 LibreOffice
+是否可用。
 
 `read` 接受 `.docx`、`.xlsx` 和 `.pptx`，格式从扩展名推断。成功时打印摘要；加
 `--json` 时打印一个对象，始终有 `path`、`format`、`bytes`，并按非空与否附带
@@ -2081,18 +2084,34 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 `format`、`by` 和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`）。这两个命令不新增
 模型工具，只走 CLI。
 
+`convert <path>... --to <format> --into <dir> [--overwrite] [--json]` 通过本机
+LibreOffice（`soffice`）批量转换。输入可以是文件或目录（目录递归扫描 Office 文档；`.txt`
+与 `.csv` 只有显式指定时才转换），输出按相对目录镜像到 `--into` 下
+（`docs/sub/a.docx` 变成 `<dir>/docs/sub/a.pdf`）。目标为 `pdf`、`png`、`docx`、`odt`、
+`xlsx`、`ods`、`pptx`、`odp`；Writer 目标接受 docx/odt/rtf/doc/txt，Calc 目标接受
+xlsx/ods/csv/xls，Impress 目标接受 pptx/odp/ppt，pdf/png 接受全部。目标不兼容、输入不支持、
+输出冲突以及输入等于输出会在任何转换前返回 `office_unsupported` 或 `office_exists`；已有
+输出未给 `--overwrite` 时返回 `office_exists`。每个文件先在临时目录转换，只有转换器成功且
+输入哈希未变时才把输出复制到目标；单个失败写入 `failed` 且不中断其余文件，有失败时退出 `1`。
+缺少 LibreOffice 返回 `office_converter_missing`（退出 `1`）。`--json` 报告有 `to`、`into`、
+`converter`、`total`、`converted[]`（`input`、`output`、`bytes`）、`failed[]`（`input`、
+`error`）和 `missingFonts[]`。
+
 - **stdout**：人类可读的摘要，或 `--json` 下的一个 JSON 对象。写入报告始终有
   `path`、`format` 和 `bytes`（模板填充另有 `replaced`）；编辑报告有 `path`、`format`、
   `bytes`、`replacements` 和 `partsChanged`；合并报告有 `path`、`format`、`bytes`、
   `inputs`、`paragraphs` 和 `tables`；拆分报告有 `path`、`format`、`by` 和 `parts[]`
-  （`path`、`bytes`、`paragraphs`、`tables`）。
+  （`path`、`bytes`、`paragraphs`、`tables`）；转换报告有 `to`、`into`、`converter`、
+  `total`、`converted[]`（`input`、`output`、`bytes`）、`failed[]`（`input`、`error`）
+  和 `missingFonts[]`。
 - **stderr**：格式或 I/O 失败时是 `h-agent office: <code>: <message>`；用法错误时是
   `h-agent office: <message>` 加用法文本。
-- **退出 `0`**：文件已读、已写、已编辑、已合并或已拆分，摘要已输出。**`1`**：
+- **退出 `0`**：文件已读、已写、已编辑、已合并、已拆分或已转换，摘要已输出。**`1`**：
   `office_format`、`office_spec`、`office_unsupported`、`office_malformed`、
-  `office_exists` 或 `office_io`；不声称文件已写出。**`2`**：缺路径、缺 `--spec` 或它的值、
-  缺 `--find`/`--replace` 或它的值、缺 `--into` 或它的值、merge 少于两个输入、非法拆分
-  flag 组合、`--find` 为空、未知命令或 flag，或多于一个路径。
+  `office_exists`、`office_converter_missing` 或 `office_io`；不声称文件已写出。
+  **`2`**：缺路径、缺 `--spec` 或它的值、缺 `--find`/`--replace` 或它的值、缺 `--into` 或
+  它的值、缺 `--to` 或未知目标、merge 少于两个输入、非法拆分 flag 组合、`--find` 为空、
+  未知命令或 flag，或单路径命令多于一个路径。
 
 ### 2.17 `h-agent github <command>`
 
