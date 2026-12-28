@@ -66,7 +66,7 @@ fn describe_tool(name: &str) -> &'static str {
         "read_media" => "读取音频/视频的容器、时长、编码与分辨率；抽帧需 ffmpeg，转写需操作者配置 ASR 命令，attach 可把整文件交给支持的模型",
         "data_inspect" => "描述一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：行列数、列类型、空值、数值列 IQR 异常值摘要与有界样本（只读）",
         "data_query" => "查询一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：过滤、分组、聚合（count/sum/avg/min/max/median 等）、投影、排序与分页，或对 SQLite 执行单条只读 SQL（只读）",
-        "chart" => "把柱状/折线/面积/饼图或流程图渲染成独立的 SVG 文件（纯 Rust，无浏览器、无网络）",
+        "chart" => "把柱状/折线/面积/饼图或流程图渲染成独立的 SVG 或 PNG 文件（纯 Rust，无浏览器、无网络）",
         "office_read" => "读取 DOCX/XLSX/PPTX 原生结构：段落、表格、工作表单元格与幻灯片文字/备注（只读）",
         "office_write" => "按 JSON 规格创建 DOCX/XLSX/PPTX：文档块/模板填充、工作表与带图片或表格的幻灯片；默认不覆盖已有文件",
         "office_edit" => "在现有 DOCX/XLSX/PPTX 的文本元素里原地替换，其余包内部件逐字节保留",

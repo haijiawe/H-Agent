@@ -20,7 +20,7 @@
 | [33-adr-approval-deadline-hold.md](33-adr-approval-deadline-hold.md) | 审批/提问的截止时间归 Host，hold 取消定时器而不写事件 |
 | [34-adr-skill-discovery-and-attachments.md](34-adr-skill-discovery-and-attachments.md) | `general` 的 `skill` 常驻、附件有界递归清单与加载结果里的技能目录 |
 | [35-adr-eval-stats-and-recall-fusion.md](35-adr-eval-stats-and-recall-fusion.md) | eval 的 Wilson 区间、抖动单列与稳定率门禁；记忆召回的 RRF 融合与轻度新近加权 |
-| [36-adr-data-chart-office-market-kinds.md](36-adr-data-chart-office-market-kinds.md) | `data_query` 与纯 Rust SVG `chart`、Office 图片/模板/备注/表格增强/原地编辑、market bundle 的 `kind` |
+| [36-adr-data-chart-office-market-kinds.md](36-adr-data-chart-office-market-kinds.md) | `data_query` 与纯 Rust SVG/PNG `chart`、Office 图片/模板/备注/表格增强/原地编辑、market bundle 的 `kind` |
 | [37-adr-release-panic-boundary.md](37-adr-release-panic-boundary.md) | release 为什么保留 `panic = "abort"`、`catch_unwind` 为何只是 unwind 构建的诊断兜底，以及不受信扩展为何必须进程外隔离 |
 | [38-adr-plugin-import-transaction.md](38-adr-plugin-import-transaction.md) | 插件导入为什么需要持久事务日志、锁内重验、冲突保留与下次启动恢复 |
 | [39-adr-native-ui-high-trust-confirmation.md](39-adr-native-ui-high-trust-confirmation.md) | 原生 UI 为什么默认拒绝、必须显式高信任确认才能导入/更新/启用 |

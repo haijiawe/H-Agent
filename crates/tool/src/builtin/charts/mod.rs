@@ -1,11 +1,14 @@
-//! `chart`: render a chart or a flow diagram to a standalone SVG file.
+//! `chart`: render a chart or a flow diagram to a standalone SVG or PNG file.
 //!
-//! Everything here is pure Rust string building: no browser, no plotting
-//! library, no external command. The layout arithmetic (nice axis ticks,
-//! label skipping, pie arc angles, flow wrapping) is the reason this lives in
-//! the tool crate instead of being a prompt that asks a shell to draw: the
-//! output is deterministic for the same numbers on every machine, and the SVG
-//! opens in any browser or image viewer without a network round trip.
+//! Everything here is pure Rust: SVG output is built as a string, PNG output is
+//! painted by the sibling `raster` module (built-in 5x7 ASCII font plus a
+//! zlib/CRC encoder over existing `flate2`). No browser, no plotting library,
+//! no external command. The layout arithmetic (nice axis ticks, label
+//! skipping, pie arc angles, flow wrapping) is the reason this lives in the
+//! tool crate instead of being a prompt that asks a shell to draw: the output
+//! is deterministic for the same numbers on every machine, and both formats
+//! open in any browser or image viewer without a network round trip. PNG text
+//! is limited to the built-in ASCII font; CJK labels need SVG.
 //!
 //! Input comes either inline (`labels` + `values`/`series`) or from a table
 //! file (`file` + `x`/`y`), parsed by the same reader `data_inspect` and
@@ -22,6 +25,8 @@ use crate::contract::{decode_args, Call, Result, CODE_IO_ERROR};
 use crate::Tool;
 
 use crate::builtin::data::{load, Column};
+
+mod raster;
 
 pub const CODE_CHART_EXISTS: &str = "chart_exists";
 
@@ -144,17 +149,19 @@ impl Tool for ChartTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "chart".into(),
-            description: "Render a chart or flow diagram to a standalone SVG file (no browser, \
-                no network). Kinds: bar, line, area, pie take labels + values or series, or a \
-                table file with x and y columns; flow takes ordered steps drawn as boxes joined \
-                by arrows. Writes one new .svg; refuses to replace an existing file unless \
-                overwrite is true. Example: {\"path\":\"out/sales.svg\",\"kind\":\"bar\",\
-                \"title\":\"Sales\",\"labels\":[\"Q1\",\"Q2\"],\"values\":[12,18]}"
+            description: "Render a chart or flow diagram to a standalone SVG or PNG file (no \
+                browser, no network). Kinds: bar, line, area, pie take labels + values or \
+                series, or a table file with x and y columns; flow takes ordered steps drawn \
+                as boxes joined by arrows. Choose .svg (full Unicode text) or .png (built-in \
+                ASCII font; CJK labels fall back to placeholder boxes). Writes one new file; \
+                refuses to replace an existing file unless overwrite is true. Example: \
+                {\"path\":\"out/sales.png\",\"kind\":\"bar\",\"title\":\"Sales\",\
+                \"labels\":[\"Q1\",\"Q2\"],\"values\":[12,18]}"
                 .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Output .svg path, relative to the workspace unless absolute."},
+                    "path": {"type": "string", "description": "Output .svg or .png path, relative to the workspace unless absolute."},
                     "kind": {"type": "string", "enum": ["bar", "line", "area", "pie", "flow"]},
                     "title": {"type": "string"},
                     "file": {"type": "string", "description": "CSV, TSV, JSON or Markdown table to chart instead of inline labels/values."},
@@ -209,14 +216,16 @@ impl Tool for ChartTool {
             Ok(path) => path,
             Err(result) => return result,
         };
-        let is_svg = path
+        let extension = path
             .extension()
             .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-        if !is_svg {
+            .unwrap_or("");
+        let is_svg = extension.eq_ignore_ascii_case("svg");
+        let is_png = extension.eq_ignore_ascii_case("png");
+        if !is_svg && !is_png {
             return Result::error(
                 crate::contract::ERR_BAD_ARGS,
-                format!("chart: {:?} must end with .svg", args.path),
+                format!("chart: {:?} must end with .svg or .png", args.path),
             );
         }
         let width = args
@@ -237,30 +246,37 @@ impl Tool for ChartTool {
             .as_deref()
             .map(str::trim)
             .filter(|title| !title.is_empty());
-        let (svg, summary) = match &data {
-            Data::Flow { steps } => {
-                let svg = draw_flow(width, height, title, steps);
-                let summary = format!("steps: {}", steps.len());
-                (svg, summary)
-            }
+        let summary = match &data {
+            Data::Flow { steps } => format!("steps: {}", steps.len()),
             Data::Series { labels, series } => match kind {
                 Kind::Pie => {
-                    let values = series[0].values.clone();
-                    let svg = draw_pie(width, height, title, labels, &values);
-                    (
-                        svg,
-                        format!("labels: {}, slices: {}", labels.len(), values.len()),
-                    )
+                    let slices = series.first().map(|item| item.values.len()).unwrap_or(0);
+                    format!("labels: {}, slices: {slices}", labels.len())
                 }
-                Kind::Flow => unreachable!("flow data never carries series"),
-                _ => {
-                    let svg = draw_cartesian(width, height, title, kind, labels, series);
-                    (
-                        svg,
-                        format!("labels: {}, series: {}", labels.len(), series.len()),
-                    )
-                }
+                _ => format!("labels: {}, series: {}", labels.len(), series.len()),
             },
+        };
+        let bytes: Vec<u8> = if is_png {
+            match raster::render(width, height, title, kind, &data) {
+                Ok(bytes) => bytes,
+                Err(message) => {
+                    return Result::error(crate::contract::ERR_BAD_ARGS, message);
+                }
+            }
+        } else {
+            let svg = match &data {
+                Data::Flow { steps } => draw_flow(width, height, title, steps),
+                Data::Series { labels, series } => match kind {
+                    Kind::Pie => {
+                        let empty: Vec<Option<f64>> = Vec::new();
+                        let values = series.first().map(|item| &item.values).unwrap_or(&empty);
+                        draw_pie(width, height, title, labels, values)
+                    }
+                    Kind::Flow => draw_flow(width, height, title, &[]),
+                    _ => draw_cartesian(width, height, title, kind, labels, series),
+                },
+            };
+            svg.into_bytes()
         };
         if path.exists() {
             if !args.overwrite {
@@ -289,12 +305,13 @@ impl Tool for ChartTool {
                 }
             }
         }
-        if let Err(error) = fs::write(&path, svg.as_bytes()) {
+        if let Err(error) = fs::write(&path, &bytes) {
             return Result::error(
                 CODE_IO_ERROR,
                 format!("chart: cannot write {}: {error}", path.display()),
             );
         }
+        let format = if is_png { "png" } else { "svg" };
         let body = format!(
             "chart: {}\nfile: {}\nsize: {width}x{height}\n{summary}\n",
             kind.name(),
@@ -303,7 +320,8 @@ impl Tool for ChartTool {
         Result::ok(body)
             .with_meta("path", json!(path.display().to_string()))
             .with_meta("kind", json!(kind.name()))
-            .with_meta("bytes", json!(svg.len()))
+            .with_meta("format", json!(format))
+            .with_meta("bytes", json!(bytes.len()))
     }
 }
 
@@ -1567,12 +1585,13 @@ mod tests {
         assert!(bad_kind.is_error);
         assert!(bad_kind.output.contains("unknown kind"));
 
-        let not_svg = ChartTool.call(call(
+        let not_supported = ChartTool.call(call(
             &dir,
-            json!({"path": "x.png", "kind": "bar", "labels": ["a"], "values": [1]}),
+            json!({"path": "x.jpg", "kind": "bar", "labels": ["a"], "values": [1]}),
         ));
-        assert!(not_svg.is_error);
-        assert!(not_svg.output.contains(".svg"));
+        assert!(not_supported.is_error);
+        assert!(not_supported.output.contains(".svg or .png"));
+        assert!(!dir.join("x.jpg").exists());
 
         let mismatch = ChartTool.call(call(
             &dir,
@@ -1610,6 +1629,169 @@ mod tests {
         assert!(escape.is_error);
         assert_eq!(escape.code, CODE_OUTSIDE_WORKSPACE);
         assert!(!dir.join("x.svg").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+        assert_eq!(
+            &bytes[..8],
+            &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+        );
+        let mut offset = 8usize;
+        let mut width = 0u32;
+        let mut height = 0u32;
+        let mut color_type = 0u8;
+        let mut idat = Vec::new();
+        let mut saw_end = false;
+        while offset + 8 <= bytes.len() {
+            let len = u32::from_be_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ]) as usize;
+            let kind = &bytes[offset + 4..offset + 8];
+            let start = offset + 8;
+            let end = start + len;
+            assert!(end + 4 <= bytes.len(), "truncated chunk");
+            if kind == b"IHDR" {
+                width = u32::from_be_bytes([
+                    bytes[start],
+                    bytes[start + 1],
+                    bytes[start + 2],
+                    bytes[start + 3],
+                ]);
+                height = u32::from_be_bytes([
+                    bytes[start + 4],
+                    bytes[start + 5],
+                    bytes[start + 6],
+                    bytes[start + 7],
+                ]);
+                color_type = bytes[start + 9];
+            } else if kind == b"IDAT" {
+                idat.extend_from_slice(&bytes[start..end]);
+            } else if kind == b"IEND" {
+                saw_end = true;
+            }
+            offset = end + 4;
+        }
+        assert!(saw_end, "PNG must end with IEND");
+        assert_eq!(color_type, 2, "8-bit RGB PNG expected");
+        let mut decoder = flate2::read::ZlibDecoder::new(idat.as_slice());
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut decoder, &mut raw).expect("inflate PNG pixels");
+        (width, height, raw)
+    }
+
+    #[test]
+    fn png_charts_render_every_kind_and_decode_to_non_blank_pixels() {
+        let dir = scratch("png");
+        let cases = [
+            (
+                "bar.png",
+                json!({
+                    "path": "bar.png", "kind": "bar", "title": "Sales Q1",
+                    "labels": ["Q1", "Q2", "Q3"],
+                    "series": [
+                        {"name": "2025", "values": [12, 18, 9]},
+                        {"name": "2026", "values": [15, 22, 14]}
+                    ]
+                }),
+            ),
+            (
+                "line.png",
+                json!({
+                    "path": "line.png", "kind": "line", "width": 480, "height": 300,
+                    "labels": ["Jan", "Feb", "Mar"], "values": [3, null, 7]
+                }),
+            ),
+            (
+                "area.png",
+                json!({
+                    "path": "area.png", "kind": "area", "labels": ["A", "B", "C"],
+                    "values": [2, 5, 4]
+                }),
+            ),
+            (
+                "pie.png",
+                json!({
+                    "path": "pie.png", "kind": "pie", "title": "Share",
+                    "labels": ["直接访问", "Search", "Other"], "values": [50, 30, 20]
+                }),
+            ),
+            (
+                "flow.png",
+                json!({
+                    "path": "flow.png", "kind": "flow", "title": "Pipeline",
+                    "steps": ["Plan", "Build", "Verify", "Ship"]
+                }),
+            ),
+        ];
+        for (name, args) in cases {
+            let result = ChartTool.call(call(&dir, args));
+            assert!(!result.is_error, "{name}: {}", result.output);
+            assert_eq!(result.meta["format"], json!("png"), "{name}");
+            assert!(result.meta["kind"].is_string(), "{name}");
+            let bytes = fs::read(dir.join(name)).expect("png file");
+            assert_eq!(result.meta["bytes"], json!(bytes.len()));
+            let (width, height, raw) = decode_png(&bytes);
+            if name == "line.png" {
+                assert_eq!(width, 480);
+                assert_eq!(height, 300);
+            } else {
+                assert_eq!(width, 720);
+                assert_eq!(height, 420);
+            }
+            assert_eq!(raw.len(), (width as usize * 3 + 1) * height as usize);
+            let mut colored = 0usize;
+            for row in 0..height as usize {
+                let start = row * (width as usize * 3 + 1) + 1;
+                for pixel in raw[start..start + width as usize * 3].as_chunks::<3>().0 {
+                    if *pixel != [255, 255, 255] {
+                        colored += 1;
+                    }
+                }
+            }
+            assert!(colored > 500, "{name}: only {colored} colored pixels");
+            assert!(bytes.len() > 1000, "{name}: PNG unexpectedly tiny");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn png_chart_respects_overwrite_and_keeps_svg_behavior() {
+        let dir = scratch("png-overwrite");
+        let first = ChartTool.call(call(
+            &dir,
+            json!({"path": "one.png", "kind": "bar", "labels": ["A"], "values": [1]}),
+        ));
+        assert!(!first.is_error, "{}", first.output);
+        let original = fs::read(dir.join("one.png")).expect("first png");
+        let again = ChartTool.call(call(
+            &dir,
+            json!({"path": "one.png", "kind": "bar", "labels": ["A", "B"], "values": [1, 2]}),
+        ));
+        assert!(again.is_error);
+        assert_eq!(again.code, CODE_CHART_EXISTS);
+        assert_eq!(fs::read(dir.join("one.png")).expect("unchanged"), original);
+        let replaced = ChartTool.call(call(
+            &dir,
+            json!({
+                "path": "one.png", "kind": "bar", "labels": ["A", "B"], "values": [1, 2],
+                "overwrite": true
+            }),
+        ));
+        assert!(!replaced.is_error, "{}", replaced.output);
+        assert_ne!(fs::read(dir.join("one.png")).expect("new png"), original);
+
+        let svg = ChartTool.call(call(
+            &dir,
+            json!({"path": "one.svg", "kind": "bar", "labels": ["A"], "values": [1]}),
+        ));
+        assert!(!svg.is_error, "{}", svg.output);
+        assert_eq!(svg.meta["format"], json!("svg"));
+        let body = fs::read_to_string(dir.join("one.svg")).expect("svg");
+        assert!(body.starts_with("<svg "));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -20,7 +20,7 @@ gate: cargo run -q -p archcheck --offline
 
 `data_query` 用同一套加载入口（`data::load`）查询同一批表格（含 JSONL 与 SQLite 表/视图，SQLite 用同一个可选 `table` 参数；超过 32 MiB 的 CSV/TSV/JSONL/NDJSON 流式读取前 50000 行前缀并显式注明）：`where` 过滤（`= != < <= > >= contains in empty not_empty`，多个条件按 AND）、`groupBy`（一列或多列）+ `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`，聚合时取代 `select`）、`select`、`sort`、`limit`/`offset`；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，单次最多返回 500 行（`limit` 默认 50），结果 `meta` 带 `rowsMatched`/`rowsReturned`/`totalRows`/`columns`。SQLite 还可传 `sql` 执行单条只读 `SELECT`/`WITH`（不能与结构化条件同用）：只读连接 + `query_only` + defensive 配置 + 仅允许 SELECT/READ/FUNCTION/RECURSIVE 的 authorizer + 5 秒进度回调（或调用截止时间）中断，最多读 50000 行并标 `truncated`，结果 `meta` 回显 `sql` 便于复算。策略 `Read`，三种模式 `allow`，只读本地文件，`--ssh-fs` 下不注册；子代理只读白名单包含它。
 
-`chart` 纯 Rust 字符串拼装独立 SVG（不启动浏览器、不依赖绘图库、不走网络）：`bar`/`line`/`area`/`pie` 取内联 `labels`+`values`/`series`，或 `file`+`x`/`y` 读同一套表格解析器；`flow` 把有序 `steps` 画成带箭头的框；支持 `title`、`width`/`height`（240–2000，默认 720×420）、`overwrite`。只写一个 `.svg` 文件（已存在且未 `overwrite` 返回 `chart_exists`），策略 `Write` 且写路径受工作区 containment 约束，`--ssh-fs` 下不注册；子代理只读白名单不包含它。
+`chart` 纯 Rust 渲染独立 SVG/PNG（不启动浏览器、不依赖绘图库、不走网络）：SVG 为字符串拼装，PNG 由 `raster.rs` 画进 RGB 像素缓冲并用现有 `flate2` 编码（内置 ASCII 5x7 位图字体，非 ASCII 标签画占位框，中文标签请用 SVG）；`bar`/`line`/`area`/`pie` 取内联 `labels`+`values`/`series`，或 `file`+`x`/`y` 读同一套表格解析器；`flow` 把有序 `steps` 画成带箭头的框；支持 `title`、`width`/`height`（240–2000，默认 720×420）、`overwrite`。按扩展名写一个 `.svg` 或 `.png` 文件（已存在且未 `overwrite` 返回 `chart_exists`；`meta.format` 为 `svg`/`png`），策略 `Write` 且写路径受工作区 containment 约束，`--ssh-fs` 下不注册；子代理只读白名单不包含它。
 
 `office_read`、`office_write`、`office_edit` 是本地原生 OOXML 工具，和 `h-agent office` 命令共用 `src/builtin/office/fmt.rs`：不依赖 Office、Python 或 LibreOffice，只处理 DOCX/XLSX/PPTX。`office_read` 返回文档段落/表格/页眉页脚文本/批注、工作表单元格（公式保留字符串，不重算）或幻灯片文字/备注；`office_write` 按 JSON 规格创建文件（DOCX 文本块/表格/图片/页眉页脚/批注/模板占位符、XLSX 列宽/表头加粗/冻结首行/数字格式、PPTX 标题/要点/图片/表格/演讲者备注），默认拒绝覆盖已有文件；`office_edit` 只在现有文本元素内替换并逐字节保留其余包内部件。三者的路径都经共享工作区解析器（支持已批准的一次工作区外操作），`--ssh-fs` 下不注册，子代理只读白名单不包含它们。策略：`office_read` 为 `Read`（`workspace-write` 下只读放行），`office_write`/`office_edit` 为 `Write`（`workspace-write` 放行、`read-only` 拒绝）。同一库还给 CLI 提供 DOCX `merge`/`split`（`fmt/ops.rs`）；合并/拆分只走 `h-agent office`，不新增模型工具。
 
@@ -71,7 +71,7 @@ gate: cargo run -q -p archcheck --offline
 | `src/builtin/runtime/` | `shell`、`pty`、后台 `job`、桌面 `computer` |
 | `src/builtin/media/` | 图片、音视频、PDF 读取 |
 | `src/builtin/data/` | `data_inspect` 与 `data_query`：CSV/TSV/JSON/JSONL/Markdown 表与 SQLite 表/视图的结构描述、查询与聚合 |
-| `src/builtin/charts/` | `chart`：纯 Rust SVG 柱状/折线/面积/饼图与流程图 |
+| `src/builtin/charts/` | `chart`：纯 Rust SVG/PNG 柱状/折线/面积/饼图与流程图（`raster.rs` 负责 PNG） |
 | `src/builtin/office/` | `office_read`/`office_write`/`office_edit` 与原生 OOXML 读写层（`fmt.rs`，`h-agent office` 命令共用） |
 | `src/builtin/web/` | `web_fetch`/`web_search`、`research`（研究编排，复用前两者的抓取与检索，PDF 复用 `read_pdf` 的文本层抽取）、浏览器检查与会话，以及内嵌的 `browser_helper.mjs` |
 | `src/builtin/workspace/` | checkpoint、worktree、present、verify、environment 和远端文件面 |

@@ -374,7 +374,7 @@ const DECLARED: &[(&str, Class, &str)] = &[
     // so a builtin that is not on it is not a tool yet.
     ("data_inspect", Class::Read, ""),
     ("data_query", Class::Read, ""),
-    // `chart` renders an SVG and writes it to a workspace path; like fs_write,
+    // `chart` renders an SVG or PNG and writes it to a workspace path; like fs_write,
     // the sandbox and the tool's own path guard own where that write lands.
     ("chart", Class::Write, PATH_ANY),
     // Native OOXML read/write/edit over local workspace files. `office_read`

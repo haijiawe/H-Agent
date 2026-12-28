@@ -82,3 +82,11 @@ market` 只认插件，技能与工作台只能手工拷贝。四个决定都坚
 - 行为变化：索引里 `kind` 未知或技能/工作台 bundle 缺标记文件会在安装前拒绝；
   `pack` 输出多一行 `kind`。回滚点是提交本身；旧的 `plugin` 索引与 bundle 仍原样可读、
   可装。
+
+## 3. 2026-12-28 增补：`chart` 增加 PNG 输出
+
+`chart` 在原有纯 Rust SVG 之外新增 `.png`（`crates/tool/src/builtin/charts/raster.rs`）：
+仍不新增依赖、不启动浏览器、不联网，PNG 由自写 RGB 画布与 CRC32/PNG 编码加现有
+`flate2` zlib 生成，复用同一套布局与五种 kind，`meta.format` 标 `svg`/`png`。
+PNG 文本使用内置 ASCII 5x7 位图字体，非 ASCII 字符画占位框，中文标签仍需 SVG。
+路径约束、`chart_exists`/`overwrite`、策略与注册范围均不变。

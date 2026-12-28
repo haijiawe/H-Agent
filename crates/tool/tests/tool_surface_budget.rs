@@ -58,7 +58,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   `quietForMs`, `waitReason`) so a model does not mistake dispatch for
 ///   success. Those are capabilities, not prose; the surface moves to 8200.
 /// - 2026-12-20: `data_query` (bounded filter/group/aggregate/sort over the
-///   same table reader as `data_inspect`) and `chart` (pure-Rust SVG bar / line
+///   same table reader as `data_inspect`) and `chart` (pure-Rust SVG/PNG bar / line
 ///   / area / pie / flow renderer) join the local surface (30 tools, 9313
 ///   estimated). Both are new general-delivery capabilities, not prose; the
 ///   surface ceiling moves to 9400 and is not a reserve for future tools.

@@ -67,7 +67,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
 | Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（仅 CLI），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地；`doctor` 报 native | 缺批量转换 |
-| 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
+| 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG/PNG，可经 `present` 交付 | 无（PNG 图表 2026-12-28 已落地；PNG 文本限内置 ASCII 字体） |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
 | 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`）、项目知识索引（模型工具 `knowledge_search` 检索工作区文档、技能说明与历史会话，每条带来源/引用/行号/片段/命中词，不把整库塞进 system prompt） | 检索默认词法打分（向量检索是 `memory.embedding` 可选项），没有内置向量索引 |
@@ -207,6 +207,18 @@ initials? }`；`paragraph` 是 0 起始的非空段落/标题块下标（与 `re
 `merge_and_split_cli_reject_bad_flag_combinations`。`skills/office/SKILL.md`、
 `docs/contracts/cli.md`/`cli.zh.md`、`docs/manual/reference.md`、`crates/tool/README.md` 同步。
 仍未做：批量转换、跨 run 文本替换、带富部件追加文档的合并（需先整理成纯段落/表格并统一样式）。
+
+**2026-12-28 增补（chart PNG 图表）**：新增 `crates/tool/src/builtin/charts/raster.rs`（`mod.rs` 以子模块
+接入，不新增依赖）：自写 RGB 画布（抗锯齿线段/圆/多边形/饼图切片/圆角矩形）、CRC32 与 PNG 编码（IHDR
+color type 2、filter 0 扫描线、现有 `flate2` zlib），内置 ASCII 5x7 位图字体，非 ASCII 字符画占位框。
+`chart` 按输出扩展名选择 `.svg`（原字符串渲染不变，支持完整 Unicode 文本）或 `.png`（同一套布局常量与
+`bar`/`line`/`area`/`pie`/`flow` 五种 kind），`meta` 新增 `format: "svg"|"png"`，`chart_exists`/`overwrite`
+语义不变；其他扩展名报 `.svg or .png`。测试：`charts/mod.rs` 新增
+`png_charts_render_every_kind_and_decode_to_non_blank_pixels`（校验签名、IHDR 宽高与 RGB 色彩类型、zlib
+解压后非空白像素）与 `png_chart_respects_overwrite_and_keeps_svg_behavior`；
+`refuses_invalid_requests_without_writing` 改为用 `.jpg` 验证非法扩展名并确认不落盘。
+`crates/tool/README.md`、`docs/manual/using.md`、`workbenches/general/WORKBENCH.md` 与能力清单描述同步。
+边界：PNG 不嵌入字体，中文等非 ASCII 标签只显示占位框，需要中文文本时请输出 SVG。
 
 结论：**内核成熟，通用产品面仍是半成品。** 这不是“再补几个工具”的问题，而是
 持久执行、Provider 管理、通用工具契约和验收体系四件事没有收口。
@@ -514,8 +526,8 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
 2. **数据工具**
    - 新增 `data` 工具：`read`（CSV/JSON/JSONL/SQLite）、`query`（只读 SQL）、
      `chart`（SVG/PNG）、`summarize`（列类型、缺失、异常值）。
-   - 当前状态（2026-12-27）：`data_inspect` 与 `data_query` 已支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取（结构化过滤/分组/聚合，SQLite 只读连接 + `query_only`，读表上限 50000 行并显式注明）；`data_query` 另支持 SQLite 单条只读 SQL（authorizer 白名单、5 秒超时、`meta.sql` 回显）；`data_inspect`/`data_query` 对超过 32 MiB 的 CSV/TSV/JSONL/NDJSON 流式读取前 50000 行并在 `note` 标明前缀（其他格式仍受 32 MiB 限制）；`data_inspect` 另对数值列（≥4 个有限值）按 Tukey IQR 围栏给异常值计数/围栏/样例并写入 `meta.outliers`；`h-agent trace <sessionId> --data-log <file>` 可导出每次 `data_inspect`/`data_query` 调用与结果 JSONL（含 `args` 与 `meta`，可复算）；`chart` 已支持纯 Rust SVG 柱状/折线/面积/饼图/流程图（无 PNG）；
-     仍缺 PNG 图表。
+   - 当前状态（2026-12-27）：`data_inspect` 与 `data_query` 已支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取（结构化过滤/分组/聚合，SQLite 只读连接 + `query_only`，读表上限 50000 行并显式注明）；`data_query` 另支持 SQLite 单条只读 SQL（authorizer 白名单、5 秒超时、`meta.sql` 回显）；`data_inspect`/`data_query` 对超过 32 MiB 的 CSV/TSV/JSONL/NDJSON 流式读取前 50000 行并在 `note` 标明前缀（其他格式仍受 32 MiB 限制）；`data_inspect` 另对数值列（≥4 个有限值）按 Tukey IQR 围栏给异常值计数/围栏/样例并写入 `meta.outliers`；`h-agent trace <sessionId> --data-log <file>` 可导出每次 `data_inspect`/`data_query` 调用与结果 JSONL（含 `args` 与 `meta`，可复算）；`chart` 已支持纯 Rust SVG/PNG 柱状/折线/面积/饼图/流程图，PNG 用内置 ASCII 字体、非 ASCII 标签为占位框
+（2026-12-28 增补，见 §1.4）。
    - 查询在只读副本或只读连接上跑；默认限制行数、字节数和时间；结果带
      `rows`/`truncated`/`source`。
    - 图表输出到工作区，`present` 登记；数字与查询语句一起进日志，保证可复算。
