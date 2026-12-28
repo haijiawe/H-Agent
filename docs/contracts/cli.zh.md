@@ -1932,6 +1932,8 @@ manifest、日志、对应终态 run 记录，以及没有活守护进程时遗�
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
+h-agent office merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]
+h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
 ```
 
 今天支持：
@@ -2058,15 +2060,39 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 才重写文件；没有任何匹配时仍退出 `0`，报告 `replacements: 0`，字节不被改动。超过 512
 个部件、单个部件超过 64 MiB，或 XML 部件合计超过 128 MiB 的包是 `office_malformed`。
 
+`merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]` 至少需要两个 `.docx` 输入，
+把后续文档的每个顶层段落/表格块按顺序追加到基础文档最终 `w:sectPr` 之前；基础文档的完整包
+（页眉页脚、批注、图片）原样保留。每个追加文档必须是纯包：除 `[Content_Types].xml`、
+`_rels/.rels`、`word/document.xml`、`word/styles.xml`、`word/_rels/document.xml.rels`、
+`docProps/core.xml` 和 `docProps/app.xml` 外不能含其它部件；它的 `word/styles.xml` 必须与
+基础文档逐字节一致，文档关系里只能有 styles 关系，正文块不能引用其它部件或使用不支持的
+特性（drawing/图片/object/文本框、批注、页眉页脚引用、脚注尾注、超链接、书签、编号、域、
+修订、AlternateContent 或关系属性）。任何违反都是 `office_unsupported`；输出已存在是
+`office_exists`；未给 `--overwrite` 时两者都在写任何文件前失败。
+
+`split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]`
+只拆分 `.docx`。默认是 `--by heading --level 1`，在每个顶层 `HeadingN` 段落前开始新部分；
+`--by blocks --blocks N` 按顶层块数固定分块。拆分必须产生 2–200 个部分，否则是
+`office_spec`。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…；每个部分复制输入的完整包
+部件，只把 `word/document.xml` 替换成对应块加基础文档最终 `w:sectPr`。未给 `--overwrite`
+时，已存在的输出会在写任何文件前以 `office_exists` 拒绝。heading 带 `--blocks`、blocks 带
+`--level` 是用法错误（退出 `2`），`--by blocks` 缺少 `--blocks` 也是。`--json` 的合并报告
+有 `path`、`format`、`bytes`、`inputs`、`paragraphs` 和 `tables`；拆分报告有 `path`、
+`format`、`by` 和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`）。这两个命令不新增
+模型工具，只走 CLI。
+
 - **stdout**：人类可读的摘要，或 `--json` 下的一个 JSON 对象。写入报告始终有
   `path`、`format` 和 `bytes`（模板填充另有 `replaced`）；编辑报告有 `path`、`format`、
-  `bytes`、`replacements` 和 `partsChanged`。
+  `bytes`、`replacements` 和 `partsChanged`；合并报告有 `path`、`format`、`bytes`、
+  `inputs`、`paragraphs` 和 `tables`；拆分报告有 `path`、`format`、`by` 和 `parts[]`
+  （`path`、`bytes`、`paragraphs`、`tables`）。
 - **stderr**：格式或 I/O 失败时是 `h-agent office: <code>: <message>`；用法错误时是
   `h-agent office: <message>` 加用法文本。
-- **退出 `0`**：文件已读、已写或已编辑，摘要已输出。**`1`**：`office_format`、
-  `office_spec`、`office_unsupported`、`office_malformed` 或 `office_io`；不声称文件
-  已写出。**`2`**：缺路径、缺 `--spec` 或它的值、缺 `--find`/`--replace` 或它的值、
-  `--find` 为空、未知命令或 flag，或多于一个路径。
+- **退出 `0`**：文件已读、已写、已编辑、已合并或已拆分，摘要已输出。**`1`**：
+  `office_format`、`office_spec`、`office_unsupported`、`office_malformed`、
+  `office_exists` 或 `office_io`；不声称文件已写出。**`2`**：缺路径、缺 `--spec` 或它的值、
+  缺 `--find`/`--replace` 或它的值、缺 `--into` 或它的值、merge 少于两个输入、非法拆分
+  flag 组合、`--find` 为空、未知命令或 flag，或多于一个路径。
 
 ### 2.17 `h-agent github <command>`
 

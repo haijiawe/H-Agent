@@ -1554,3 +1554,306 @@ fn pptx_refuses_body_conflicts_and_bad_tables_without_writing() {
     }
     let _ = fs::remove_dir_all(dir);
 }
+
+fn simple_docx_spec(blocks: Vec<Block>, header: Option<&str>) -> WriteSpec {
+    WriteSpec {
+        format: None,
+        blocks,
+        sheets: Vec::new(),
+        slides: Vec::new(),
+        template: None,
+        header: header.map(str::to_string),
+        footer: None,
+        comments: Vec::new(),
+        values: BTreeMap::new(),
+    }
+}
+
+fn rewrite_zip_part(path: &Path, part: &str, replacement: &[u8]) {
+    use std::io::Read as _;
+    let mut archive = open_zip(path).expect("open package");
+    let mut files = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).expect("zip entry");
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().expect("entry name").into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).expect("read part");
+        if name == part {
+            bytes = replacement.to_vec();
+        }
+        files.push((name, bytes));
+    }
+    drop(archive);
+    write_zip_bytes(path, files).expect("rewrite package");
+}
+
+#[test]
+fn docx_merge_appends_blocks_and_keeps_base_package_parts() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let second = dir.join("second.docx");
+    let out = dir.join("merged.docx");
+    let mut base_spec = simple_docx_spec(
+        vec![
+            Block::Heading {
+                text: "Base".into(),
+                level: 1,
+            },
+            Block::Paragraph {
+                text: "Base body".into(),
+                style: None,
+            },
+            Block::Table {
+                rows: vec![vec!["a".into(), "b".into()]],
+            },
+        ],
+        Some("Base header"),
+    );
+    base_spec.comments = vec![DocxComment {
+        text: "Keep this note".into(),
+        paragraph: 1,
+        author: None,
+        initials: None,
+    }];
+    write(&base, &base_spec).unwrap();
+    write(
+        &second,
+        &simple_docx_spec(
+            vec![
+                Block::Heading {
+                    text: "Second".into(),
+                    level: 1,
+                },
+                Block::Paragraph {
+                    text: "Second body".into(),
+                    style: None,
+                },
+                Block::Table {
+                    rows: vec![vec!["c".into()]],
+                },
+            ],
+            None,
+        ),
+    )
+    .unwrap();
+
+    let summary = merge_docx(&out, &[base.clone(), second.clone()]).unwrap();
+    assert_eq!(summary.inputs, 2);
+    assert_eq!(summary.format, "docx");
+    assert_eq!(summary.paragraphs, 4);
+    assert_eq!(summary.tables, 2);
+
+    let merged = read(&out).unwrap();
+    assert_eq!(
+        merged.paragraphs,
+        vec!["Base", "Base body", "Second", "Second body"]
+    );
+    assert_eq!(merged.tables.len(), 2);
+    assert_eq!(merged.header.as_deref(), Some("Base header"));
+    assert_eq!(merged.comments.len(), 1);
+    assert_eq!(merged.comments[0].text, "Keep this note");
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(document.matches("<w:sectPr").count(), 1, "{document}");
+    assert!(
+        document.find("Base body").unwrap() < document.find("Second body").unwrap(),
+        "{document}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn docx_merge_refuses_rich_or_differently_styled_appended_docs_without_writing() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let skewed = dir.join("skewed.docx");
+    let out = dir.join("merged.docx");
+    write(
+        &base,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Base".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    write(
+        &rich,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Rich".into(),
+                style: None,
+            }],
+            Some("Second header"),
+        ),
+    )
+    .unwrap();
+    write(
+        &skewed,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Skewed".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    let styles = zip_text(&skewed, "word/styles.xml");
+    rewrite_zip_part(&skewed, "word/styles.xml", format!("{styles}\n").as_bytes());
+
+    let error = merge_docx(&out, &[base.clone(), rich]).unwrap_err();
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
+    assert!(error.message.contains("header1.xml"), "{}", error.message);
+    assert!(!out.exists());
+
+    let error = merge_docx(&out, &[base.clone(), skewed]).unwrap_err();
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
+    assert!(
+        error.message.contains("different word/styles.xml"),
+        "{}",
+        error.message
+    );
+    assert!(!out.exists());
+
+    let hyperlink = dir.join("hyperlink.docx");
+    write(
+        &hyperlink,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Has link".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    let document = zip_text(&hyperlink, "word/document.xml");
+    let poisoned = document.replace(
+        "<w:sectPr>",
+        r#"<w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink><w:sectPr>"#,
+    );
+    rewrite_zip_part(&hyperlink, "word/document.xml", poisoned.as_bytes());
+    let error = merge_docx(&out, &[base, hyperlink]).unwrap_err();
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
+    assert!(
+        error.message.contains("hyperlink") || error.message.contains("relationship"),
+        "{}",
+        error.message
+    );
+    assert!(!out.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn docx_split_by_heading_and_blocks_preserves_package_parts() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("report.docx");
+    write(
+        &source,
+        &simple_docx_spec(
+            vec![
+                Block::Heading {
+                    text: "One".into(),
+                    level: 1,
+                },
+                Block::Paragraph {
+                    text: "Alpha".into(),
+                    style: None,
+                },
+                Block::Table {
+                    rows: vec![vec!["cell".into()]],
+                },
+                Block::Heading {
+                    text: "Two".into(),
+                    level: 1,
+                },
+                Block::Paragraph {
+                    text: "Beta".into(),
+                    style: None,
+                },
+                Block::Heading {
+                    text: "Three".into(),
+                    level: 1,
+                },
+                Block::Paragraph {
+                    text: "Gamma".into(),
+                    style: None,
+                },
+            ],
+            Some("Shared header"),
+        ),
+    )
+    .unwrap();
+
+    let heading_dir = dir.join("headings");
+    let summary = split_docx(&source, &heading_dir, SplitMode::Heading(1), false).unwrap();
+    assert_eq!(summary.by, "heading");
+    assert_eq!(summary.parts.len(), 3);
+    assert_eq!(
+        heading_dir.join("report-01.docx").to_string_lossy(),
+        summary.parts[0].path
+    );
+    let first = read(&heading_dir.join("report-01.docx")).unwrap();
+    assert_eq!(first.paragraphs, vec!["One", "Alpha"]);
+    assert_eq!(first.tables.len(), 1);
+    assert_eq!(first.header.as_deref(), Some("Shared header"));
+    assert!(
+        zip_names(&heading_dir.join("report-01.docx")).contains(&"word/header1.xml".to_string())
+    );
+    let second = read(&heading_dir.join("report-02.docx")).unwrap();
+    assert_eq!(second.paragraphs, vec!["Two", "Beta"]);
+    assert_eq!(second.header.as_deref(), Some("Shared header"));
+    let third = read(&heading_dir.join("report-03.docx")).unwrap();
+    assert_eq!(third.paragraphs, vec!["Three", "Gamma"]);
+    let document = zip_text(&heading_dir.join("report-03.docx"), "word/document.xml");
+    assert_eq!(document.matches("<w:sectPr").count(), 1, "{document}");
+
+    let block_dir = dir.join("blocks");
+    let summary = split_docx(&source, &block_dir, SplitMode::Blocks(2), false).unwrap();
+    assert_eq!(summary.by, "blocks");
+    assert_eq!(summary.parts.len(), 4);
+    let total_paragraphs: usize = summary.parts.iter().map(|part| part.paragraphs).sum();
+    assert_eq!(total_paragraphs, 6);
+    let second = read(&block_dir.join("report-02.docx")).unwrap();
+    assert_eq!(second.paragraphs, Vec::<String>::new());
+    assert_eq!(second.tables.len(), 1);
+    let third = read(&block_dir.join("report-03.docx")).unwrap();
+    assert_eq!(third.paragraphs, vec!["Two", "Beta"]);
+
+    let conflict_dir = dir.join("conflict");
+    fs::create_dir_all(&conflict_dir).unwrap();
+    fs::write(conflict_dir.join("report-02.docx"), b"keep").unwrap();
+    let error = split_docx(&source, &conflict_dir, SplitMode::Heading(1), false).unwrap_err();
+    assert_eq!(error.code(), CODE_OFFICE_EXISTS);
+    assert!(!conflict_dir.join("report-01.docx").exists());
+    assert_eq!(
+        fs::read(conflict_dir.join("report-02.docx")).unwrap(),
+        b"keep"
+    );
+
+    let plain = dir.join("plain.docx");
+    write(
+        &plain,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Only body".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    let error = split_docx(&plain, &dir.join("none"), SplitMode::Heading(1), false).unwrap_err();
+    assert_eq!(error.code(), CODE_OFFICE_SPEC);
+    assert!(!dir.join("none").exists());
+    let _ = fs::remove_dir_all(dir);
+}

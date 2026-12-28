@@ -10,7 +10,10 @@ pub mod fmt;
 #[path = "tools.rs"]
 pub mod tools;
 
-pub use fmt::{EditSummary, OfficeError, OfficeResult, OfficeSummary, WriteSpec};
+pub use fmt::{
+    merge_docx, split_docx, EditSummary, MergeSummary, OfficeError, OfficeResult, OfficeSummary,
+    SplitMode, SplitPart, SplitSummary, WriteSpec,
+};
 pub use tools::{
     OfficeEditTool, OfficeReadTool, OfficeWriteTool, EDIT_NAME, READ_NAME, WRITE_NAME,
 };

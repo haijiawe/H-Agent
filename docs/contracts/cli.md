@@ -2307,6 +2307,8 @@ LibreOffice, or an Office installation, and it does not shell out to one.
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
+h-agent office merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]
+h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
 ```
 
 Supported today:
@@ -2470,18 +2472,51 @@ least one replacement happened; a run with no match still exits `0` and reports
 `replacements: 0` without touching the bytes. Packages over 512 parts, parts
 over 64 MiB, or XML parts over 128 MiB in total are `office_malformed`.
 
+`merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]` needs at
+least two `.docx` inputs and appends every top-level paragraph/table block of
+the later documents before the base document's final `w:sectPr`; the base
+package is preserved (headers/footers, comments, media). Each appended document
+must be a plain package whose only parts are `[Content_Types].xml`,
+`_rels/.rels`, `word/document.xml`, `word/styles.xml`,
+`word/_rels/document.xml.rels`, `docProps/core.xml` and `docProps/app.xml`; its
+`word/styles.xml` must be byte-identical to the base, its document
+relationships may contain only the styles relationship, and its blocks must not
+reference other parts or use unsupported features (drawings/pictures/objects/
+text boxes, comments, header/footer references, footnotes/endnotes, hyperlinks,
+bookmarks, numbering, fields, tracked changes, AlternateContent or relationship
+attributes). Any violation is `office_unsupported`; an existing output is
+`office_exists`; both fail before anything is written unless `--overwrite`.
+
+`split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
+[--overwrite] [--json]` splits only `.docx`. The default is
+`--by heading --level 1`, starting a part at each top-level `HeadingN`
+paragraph; `--by blocks --blocks N` groups top-level blocks in fixed chunks. A
+split must yield 2–200 parts or it is `office_spec`. Outputs are
+`{stem}-01.docx`, `{stem}-02.docx`, ...; every part copies the input's complete
+package parts and replaces only `word/document.xml` with its blocks plus the
+base final `w:sectPr`. Existing outputs are `office_exists` before any file is
+written unless `--overwrite`. `--blocks` with heading or `--level` with blocks
+is a usage error (exit `2`), as is `--by blocks` without `--blocks`. The
+`--json` merge report has `path`, `format`, `bytes`, `inputs`, `paragraphs` and
+`tables`; the split report has `path`, `format`, `by` and `parts[]` (`path`,
+`bytes`, `paragraphs`, `tables`). Neither command adds a model tool; they are
+CLI-only.
+
 - **stdout**: the human summary, or one JSON object after `--json`. A write
   report always has `path`, `format` and `bytes` (plus `replaced` for a
   template fill); an edit report has `path`, `format`, `bytes`, `replacements`
-  and `partsChanged`.
+  and `partsChanged`; a merge report has `path`, `format`, `bytes`, `inputs`,
+  `paragraphs` and `tables`; a split report has `path`, `format`, `by` and
+  `parts[]` (`path`, `bytes`, `paragraphs`, `tables`).
 - **stderr**: `h-agent office: <code>: <message>` for a format or I/O failure;
   `h-agent office: <message>` plus the usage text for a usage error.
-- **Exit `0`**: the file was read, written or edited and the summary was
-  emitted. **`1`**: `office_format`, `office_spec`, `office_unsupported`,
-  `office_malformed` or `office_io`; the file is not claimed as written.
-  **`2`**: missing path, missing `--spec`/its value, missing
-  `--find`/`--replace` or its value, an empty `--find`, an unknown command or
-  flag, or more than one path.
+- **Exit `0`**: the file was read, written, edited, merged or split and the
+  summary was emitted. **`1`**: `office_format`, `office_spec`,
+  `office_unsupported`, `office_malformed`, `office_exists` or `office_io`; the
+  file is not claimed as written. **`2`**: missing path, missing `--spec`/its
+  value, missing `--find`/`--replace` or its value, missing `--into`/its value,
+  a merge with fewer than two inputs, invalid split flag combinations, an
+  empty `--find`, an unknown command or flag, or more than one path.
 
 ### 2.17 `h-agent github <command>`
 

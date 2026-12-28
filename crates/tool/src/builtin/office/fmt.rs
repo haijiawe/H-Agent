@@ -33,6 +33,11 @@ pub const CODE_OFFICE_UNSUPPORTED: &str = "office_unsupported";
 pub const CODE_OFFICE_MALFORMED: &str = "office_malformed";
 pub const CODE_OFFICE_IO: &str = "office_io";
 pub const CODE_OFFICE_SPEC: &str = "office_spec";
+pub const CODE_OFFICE_EXISTS: &str = "office_exists";
+
+#[path = "fmt/ops.rs"]
+mod ops;
+pub use ops::{merge_docx, split_docx, MergeSummary, SplitMode, SplitPart, SplitSummary};
 
 /// A single OOXML part larger than this is rejected instead of inflated into
 /// memory. Real document parts are far smaller; the cap turns a zip bomb into

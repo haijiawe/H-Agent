@@ -132,7 +132,7 @@ node scripts/sync.cjs --no-commit             # 只推送并对齐当前 HEAD
   「交互 PTY」模式（ConPTY / POSIX PTY，双向流 + xterm 模拟，见 [14-adr-terminal.md](../decisions/14-adr-terminal.md) §7）。
   独立的 `pty` 工具见 [使用与能力](using.md#51-内置工具) §5.1，不是默认 shell。
 - **工作台前端**已进阶段一/二：停靠 chrome、手稿页、设置页、计划条与改动页都已接线；仍未做的是中列对话的完整呈现层重构与词条收编（[15-workbenches.md](../decisions/15-workbenches.md) §8）。
-- **Office 原生读写与编辑**已落地：`h-agent office` 支持 DOCX/XLSX/PPTX 读写与原地文本替换，含 DOCX PNG/JPEG 图片、可选页眉页脚（`header`/`footer`）、批注（`comments`）与 `{{key}}` 模板填充、XLSX 列宽/表头加粗/冻结首行/按列数字格式 `numberFormats`、PPTX 演讲者备注与幻灯片内嵌 PNG/JPEG 图片/表格（每页正文三选一，表格首行加粗、最多 12 行 8 列）；原生格式层与 `office_read`/`office_write`/`office_edit` 已下沉到 `h-agent-tool` 的 `builtin::office`，作为本地无条件工具在 runtime/SDK/HTTP/chat/web 共享（`--ssh-fs` 下不注册）。仍未做的是合并/拆分、跨 run 文本替换（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
+- **Office 原生读写与编辑**已落地：`h-agent office` 支持 DOCX/XLSX/PPTX 读写与原地文本替换，含 DOCX PNG/JPEG 图片、可选页眉页脚（`header`/`footer`）、批注（`comments`）与 `{{key}}` 模板填充、XLSX 列宽/表头加粗/冻结首行/按列数字格式 `numberFormats`、PPTX 演讲者备注与幻灯片内嵌 PNG/JPEG 图片/表格（每页正文三选一，表格首行加粗、最多 12 行 8 列）；原生格式层与 `office_read`/`office_write`/`office_edit` 已下沉到 `h-agent-tool` 的 `builtin::office`，作为本地无条件工具在 runtime/SDK/HTTP/chat/web 共享（`--ssh-fs` 下不注册）。DOCX 合并与拆分已落地（仅 CLI：`office merge` 保留基础包并把纯段落/表格追加文档接到末尾，`office split` 按标题级别或固定块数拆分并复制完整包部件；追加文档带富部件或样式不一致返回 `office_unsupported`）。仍未做的是批量转换、跨 run 文本替换（见 [27](../planning/27-general-agent-roadmap.md) §1.4）。
 - **office 的格式转换**不可用（doctor 报 `convert=missing`），需要 LibreOffice。
 - **Windows 没有按主机名的网络 allowlist。** AppContainer 路径的 `allow_net` 是整开整关；
   配置 `net_allowlist` 会退回只限制写的 ACL 受限令牌，`enforcement=partial`、`Support.network=false`

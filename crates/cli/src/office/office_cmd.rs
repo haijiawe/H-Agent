@@ -18,6 +18,10 @@ commands:
   write <path> --spec <file>  write a .docx, .xlsx or .pptx from a JSON spec
   edit <path> --find <text> --replace <text>
                               replace text in place inside an existing package
+  merge <out.docx> <in.docx> <in.docx>...
+                              append plain DOCX inputs into a new document
+  split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
+                              split a DOCX into stem-01.docx, stem-02.docx, ...
 
 flags:
   --json                      machine-readable output
@@ -25,6 +29,11 @@ flags:
   --sheet <name>              read only the named XLSX sheet
   --find <text>               `edit`: exact text to look for
   --replace <text>            `edit`: replacement text (may be empty)
+  --overwrite                 merge/split: replace existing output files
+  --into <dir>                split: destination directory
+  --by <heading|blocks>       split: boundary mode (default heading)
+  --level <1-6>               split --by heading: heading level (default 1)
+  --blocks <N>                split --by blocks: max blocks per part
 ";
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -40,6 +49,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "read" => read(&args[1..], stdout, stderr),
         "write" => write(&args[1..], stdout, stderr),
         "edit" => edit(&args[1..], stdout, stderr),
+        "merge" => merge(&args[1..], stdout, stderr),
+        "split" => split(&args[1..], stdout, stderr),
         other => {
             let _ = writeln!(stderr, "h-agent office: unknown command {other:?}\n");
             let _ = stderr.write_all(USAGE.as_bytes());
@@ -252,6 +263,181 @@ fn edit(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 
             }
         }
         Err(error) => report_error(stderr, &error),
+    }
+}
+
+fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let mut paths: Vec<String> = Vec::new();
+    let mut overwrite = false;
+    let mut json = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => json = true,
+            "--overwrite" => overwrite = true,
+            "-h" | "-help" | "--help" => {
+                let _ = stdout.write_all(USAGE.as_bytes());
+                return 0;
+            }
+            value if value.starts_with('-') => {
+                return usage_error(stderr, &format!("unknown flag {value:?}"));
+            }
+            value => paths.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if paths.len() < 3 {
+        return usage_error(
+            stderr,
+            "merge needs an output path and at least two .docx inputs",
+        );
+    }
+    let output = Path::new(&paths[0]);
+    let inputs: Vec<std::path::PathBuf> = paths[1..].iter().map(std::path::PathBuf::from).collect();
+    if output.exists() && !overwrite {
+        let error = OfficeError::new(
+            officefmt::CODE_OFFICE_EXISTS,
+            format!(
+                "{} already exists; pass --overwrite to replace it",
+                output.display()
+            ),
+        );
+        return report_error(stderr, &error);
+    }
+    match officefmt::merge_docx(output, &inputs) {
+        Ok(summary) => {
+            if json {
+                print_any_json(stdout, stderr, &summary)
+            } else {
+                let _ = writeln!(
+                    stdout,
+                    "merged {} input(s) into {}: {} paragraph(s), {} table(s), {} bytes",
+                    summary.inputs, summary.path, summary.paragraphs, summary.tables, summary.bytes
+                );
+                0
+            }
+        }
+        Err(error) => report_error(stderr, &error),
+    }
+}
+
+fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let mut path = None;
+    let mut into = None;
+    let mut by = "heading".to_string();
+    let mut level = None;
+    let mut blocks = None;
+    let mut overwrite = false;
+    let mut json = false;
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        match flag {
+            "--json" => json = true,
+            "--overwrite" => overwrite = true,
+            "--into" | "--by" | "--level" | "--blocks" => {
+                let Some(value) = args.get(index + 1) else {
+                    return usage_error(stderr, &format!("{flag} needs a value"));
+                };
+                if value.starts_with('-') {
+                    return usage_error(stderr, &format!("{flag} needs a value"));
+                }
+                match flag {
+                    "--into" => into = Some(value.clone()),
+                    "--by" => by = value.clone(),
+                    "--level" => match value.parse::<usize>() {
+                        Ok(number) => level = Some(number),
+                        Err(_) => {
+                            return usage_error(stderr, "--level needs a positive integer");
+                        }
+                    },
+                    _ => match value.parse::<usize>() {
+                        Ok(number) => blocks = Some(number),
+                        Err(_) => {
+                            return usage_error(stderr, "--blocks needs a positive integer");
+                        }
+                    },
+                }
+                index += 1;
+            }
+            "-h" | "-help" | "--help" => {
+                let _ = stdout.write_all(USAGE.as_bytes());
+                return 0;
+            }
+            value if value.starts_with('-') => {
+                return usage_error(stderr, &format!("unknown flag {value:?}"));
+            }
+            value => {
+                if path.is_some() {
+                    return usage_error(stderr, "split takes exactly one path");
+                }
+                path = Some(value.to_string());
+            }
+        }
+        index += 1;
+    }
+    let (Some(path), Some(into)) = (path, into) else {
+        return usage_error(stderr, "split needs a path and --into <dir>");
+    };
+    let mode = match by.as_str() {
+        "heading" => {
+            if blocks.is_some() {
+                return usage_error(stderr, "--blocks only applies to --by blocks");
+            }
+            officefmt::SplitMode::Heading(level.unwrap_or(1))
+        }
+        "blocks" => {
+            if level.is_some() {
+                return usage_error(stderr, "--level only applies to --by heading");
+            }
+            let Some(size) = blocks else {
+                return usage_error(stderr, "--by blocks needs --blocks N");
+            };
+            officefmt::SplitMode::Blocks(size)
+        }
+        other => {
+            return usage_error(
+                stderr,
+                &format!("--by must be heading or blocks, got {other:?}"),
+            );
+        }
+    };
+    match officefmt::split_docx(Path::new(&path), Path::new(&into), mode, overwrite) {
+        Ok(summary) => {
+            if json {
+                print_any_json(stdout, stderr, &summary)
+            } else {
+                let _ = writeln!(
+                    stdout,
+                    "split {} into {} part(s):",
+                    summary.path,
+                    summary.parts.len()
+                );
+                for part in &summary.parts {
+                    let _ = writeln!(
+                        stdout,
+                        "  {} ({} bytes, {} paragraph(s), {} table(s))",
+                        part.path, part.bytes, part.paragraphs, part.tables
+                    );
+                }
+                0
+            }
+        }
+        Err(error) => report_error(stderr, &error),
+    }
+}
+
+fn print_any_json<T: serde::Serialize>(
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    value: &T,
+) -> i32 {
+    match serde_json::to_value(value) {
+        Ok(value) => crate::write_json(stdout, stderr, "office", &value),
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent office: encode report: {error}");
+            1
+        }
     }
 }
 
@@ -739,6 +925,191 @@ mod tests {
 
         let _ = fs::remove_file(&docx);
         let _ = fs::remove_file(&bad);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn merge_and_split_cli_handle_json_and_existing_outputs() {
+        let base = temp_xlsx().with_extension("docx");
+        let second = temp_xlsx().with_extension("docx");
+        let merged = temp_xlsx().with_extension("docx");
+        let spec = temp_xlsx().with_extension("json");
+        let spec_path = spec.to_string_lossy().into_owned();
+        for (path, json) in [
+            (
+                &base,
+                r#"{"format":"docx","blocks":[{"type":"heading","text":"A","level":1},{"type":"paragraph","text":"Alpha"},{"type":"heading","text":"B","level":1},{"type":"paragraph","text":"Beta"}]}"#,
+            ),
+            (
+                &second,
+                r#"{"format":"docx","blocks":[{"type":"heading","text":"C","level":1},{"type":"paragraph","text":"Gamma"}]}"#,
+            ),
+        ] {
+            fs::write(&spec, json).expect("write docx spec");
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run(
+                &[
+                    "write".into(),
+                    path.to_string_lossy().into_owned(),
+                    "--spec".into(),
+                    spec_path.clone(),
+                    "--json".into(),
+                ],
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+        }
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "merge".into(),
+                merged.to_string_lossy().into_owned(),
+                base.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "merge failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("merge json");
+        assert_eq!(report["inputs"], 2);
+        assert_eq!(report["paragraphs"], 6);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "merge".into(),
+                merged.to_string_lossy().into_owned(),
+                base.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        assert!(String::from_utf8_lossy(&err).contains("office_exists"));
+
+        let into = temp_xlsx().with_extension("parts");
+        let into_string = into.to_string_lossy().into_owned();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                merged.to_string_lossy().into_owned(),
+                "--into".into(),
+                into_string.clone(),
+                "--by".into(),
+                "heading".into(),
+                "--level".into(),
+                "1".into(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "split failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("split json");
+        assert_eq!(report["by"], "heading");
+        assert_eq!(report["parts"].as_array().map(Vec::len), Some(3));
+        let stem = merged.file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(into.join(format!("{stem}-01.docx")).exists());
+        assert!(into.join(format!("{stem}-03.docx")).exists());
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                merged.to_string_lossy().into_owned(),
+                "--into".into(),
+                into_string,
+                "--by".into(),
+                "heading".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        assert!(String::from_utf8_lossy(&err).contains("office_exists"));
+
+        let _ = fs::remove_dir_all(&into);
+        let _ = fs::remove_file(&merged);
+        let _ = fs::remove_file(&base);
+        let _ = fs::remove_file(&second);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn merge_and_split_cli_reject_bad_flag_combinations() {
+        let docx = temp_xlsx().with_extension("docx");
+        let spec = docx.with_extension("json");
+        let docx_path = docx.to_string_lossy().into_owned();
+        fs::write(
+            &spec,
+            r#"{"format":"docx","blocks":[{"type":"paragraph","text":"Only"}]}"#,
+        )
+        .expect("write docx spec");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                docx_path.clone(),
+                "--spec".into(),
+                spec.to_string_lossy().into_owned(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0);
+        let into = temp_xlsx().with_extension("parts");
+        let into_string = into.to_string_lossy().into_owned();
+        let cases: Vec<Vec<String>> = vec![
+            vec!["merge".into(), docx_path.clone()],
+            vec![
+                "split".into(),
+                docx_path.clone(),
+                "--into".into(),
+                into_string.clone(),
+                "--by".into(),
+                "heading".into(),
+                "--blocks".into(),
+                "2".into(),
+            ],
+            vec![
+                "split".into(),
+                docx_path.clone(),
+                "--into".into(),
+                into_string.clone(),
+                "--by".into(),
+                "blocks".into(),
+            ],
+            vec![
+                "split".into(),
+                docx_path,
+                "--into".into(),
+                into_string,
+                "--by".into(),
+                "blocks".into(),
+                "--level".into(),
+                "2".into(),
+            ],
+        ];
+        for args in cases {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run(&args, &mut out, &mut err);
+            assert_eq!(code, 2, "args {args:?}: {}", String::from_utf8_lossy(&err));
+        }
+        assert!(!into.exists());
+        let _ = fs::remove_file(&docx);
         let _ = fs::remove_file(&spec);
     }
 }

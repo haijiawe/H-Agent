@@ -66,7 +66,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
-| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注与模板填充、XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地；`doctor` 报 native | 缺合并拆分、批量转换 |
+| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（仅 CLI），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地；`doctor` 报 native | 缺批量转换 |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG，可经 `present` 交付 | 仍缺 PNG 图表 |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
@@ -189,6 +189,24 @@ initials? }`；`paragraph` 是 0 起始的非空段落/标题块下标（与 `re
 `write_docx_accepts_comments_and_refuses_them_without_targets`，工具层
 `embeds_images_and_edits_text_in_place` 覆盖批注读回。
 仍未做：合并/拆分、PDF/ODT 转换。
+
+**2026-12-28 增补（DOCX 合并与拆分，仅 CLI）**：新增 `fmt/ops.rs`（在 `fmt.rs` 以子模块接入并导出）与
+`h-agent office merge` / `split`。`merge` 保留第一个基础文档的完整 OOXML 包（页眉页脚、批注、
+图片、主题等），把后续文档的顶层 `w:p`/`w:tbl` 追加到最终 `<w:sectPr>` 之前；追加文档只允许
+`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、`word/styles.xml`、
+`word/_rels/document.xml.rels`、`docProps/core.xml`、`docProps/app.xml`，且 `styles.xml` 必须与
+基础文档逐字节一致、关系只能有 styles，正文块拒绝 drawing/pict/object/文本框、批注、页眉页脚引用、
+脚注尾注、超链接、书签、编号、域、修订、AlternateContent 与跨部件引用，违反返回 `office_unsupported`
+且不落盘。`split` 只支持 `.docx`，默认按顶层 `Heading1` 切块，也支持 `--by blocks --blocks N`；
+产生 2–200 个 `{stem}-NN.docx`，每个输出复制输入完整包部件、只替换 `word/document.xml`，目标已存在
+默认 `office_exists` 且不写任何文件（`--overwrite` 才覆盖），非法 flag 组合退出 `2`。暂不新增模型
+工具。测试：`fmt/tests.rs` 单测 `docx_merge_appends_blocks_and_keeps_base_package_parts`、
+`docx_merge_refuses_rich_or_differently_styled_appended_docs_without_writing`、
+`docx_split_by_heading_and_blocks_preserves_package_parts`，CLI 单测
+`merge_and_split_cli_handle_json_and_existing_outputs`、
+`merge_and_split_cli_reject_bad_flag_combinations`。`skills/office/SKILL.md`、
+`docs/contracts/cli.md`/`cli.zh.md`、`docs/manual/reference.md`、`crates/tool/README.md` 同步。
+仍未做：批量转换、跨 run 文本替换、带富部件追加文档的合并（需先整理成纯段落/表格并统一样式）。
 
 结论：**内核成熟，通用产品面仍是半成品。** 这不是“再补几个工具”的问题，而是
 持久执行、Provider 管理、通用工具契约和验收体系四件事没有收口。
@@ -475,9 +493,9 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
    - 先新增 `h-agent office` CLI，底层是 Rust OOXML 库：`read`、`write`、`edit`、
      `convert`，支持 `.docx`/`.xlsx`/`.pptx`/PDF 导出；参数是文档结构，不是一段
      Python 代码。
-   - 当前状态（2026-12-20）：`read`/`write`/`edit` 已可用（`convert` 仍走 LibreOffice）；
-     仍缺合并/拆分与统一内置 `office` 工具契约（工具契约 2026-12-22 已补齐；
-     XLSX 数字格式、PPTX 图片/表格、DOCX 页眉页脚/批注 2026-12-28 已落地，见 §1.4 增补）。
+   - 当前状态（2026-12-28）：`read`/`write`/`edit` 与 `merge`/`split` 已可用（`convert` 仍走
+     LibreOffice）；统一内置 `office` 工具契约、XLSX 数字格式、PPTX 图片/表格、DOCX 页眉页脚/
+     批注、DOCX 合并/拆分均已落地，见 §1.4 增补；合并/拆分为 CLI 能力，不新增模型工具。
    - `skills/office/SKILL.md` 继续作为操作说明，但改成调用 `h-agent office`；等 CLI
      稳定后，再把同一库包成内置 `office` 工具（可选），不先维护两套接口。
    - 容器层用 Rust 实现 ZIP/OOXML 读写，落在 `zip` crate 的 `deflate-flate2`
@@ -486,7 +504,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      工作表/值/公式，PPTX 的标题/要点文本；数字格式、模板、DOCX 页眉页脚/批注与 PPTX 图片/表格（2026-12-28）
      已由后续增补落地，版式定制仍属后续。
      读取要能读回自己写出的文件，并给出结构计数。
-   - 第二段补编辑现有文件、模板、图片、页眉页脚、批注（2026-12-28 已落地）、合并/拆分；不支持的 OOXML
+   - 第二段补编辑现有文件、模板、图片、页眉页脚、批注、合并/拆分（2026-12-28 已落地）；不支持的 OOXML
      特性要明确报 `office_unsupported`，不能静默丢内容。
    - 转换仍可调用 LibreOffice（PDF/ODT/旧格式）；它是外部渲染器，不是生成器。
      缺失时拒绝并说明，不写 0 字节文件。

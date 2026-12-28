@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注与 `{{key}}` 模板填充，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 CLI 侧 DOCX 合并/按标题或块数拆分，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -19,7 +19,8 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 
 - **DOCX**：写段落、标题、表格、PNG/JPEG 内嵌图片、可选页眉页脚（`header`/`footer`）
   和批注（`comments`）；或把一个已有 `.docx` 当模板，用 `values` 替换 `{{key}}` 占位符
-  （模板只读）；读段落、表格、页眉页脚文本和批注。
+  （模板只读）；读段落、表格、页眉页脚文本和批注；CLI 侧支持 DOCX 合并（`merge`）与按标题
+  级别或固定块数拆分（`split`），模型工具不提供合并/拆分。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
@@ -197,7 +198,36 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `replacements: 0`，文件字节不变；读回确认后再决定是否要换写法重试。
 - 与所有编辑一样，先确认要改的是既有文件，不要用它去“创造”新文件（用 `office_write`）。
 
-## 7. 转换（PDF、ODT、旧格式）
+## 7. 合并与拆分（DOCX，仅 CLI）
+
+    h-agent office merge out.docx base.docx extra.docx [--overwrite] [--json]
+    h-agent office split report.docx --into parts/ [--by heading] [--level 1] [--json]
+    h-agent office split report.docx --into parts/ --by blocks --blocks 20 [--overwrite] [--json]
+
+合并与拆分只有 CLI，没有对应的模型工具。规则：
+
+- `merge` 至少需要两个 `.docx` 输入，把后续文档的顶层 `w:p`/`w:tbl` 块按顺序追加到第一个
+  （基础）文档最终 `<w:sectPr>` 之前；基础文档的完整 OOXML 包（页眉页脚、批注、图片、主题等）
+  原样保留。
+- 追加文档必须是纯段落/表格包：除 `[Content_Types].xml`、`_rels/.rels`、
+  `word/document.xml`、`word/styles.xml`、`word/_rels/document.xml.rels`、
+  `docProps/core.xml`、`docProps/app.xml` 外不能带其它部件（页眉页脚、图片、批注等都会被
+  拒绝）；`word/styles.xml` 必须与基础文档逐字节一致，文档关系里只能有 styles 关系；正文块
+  不能含 drawing/pict/object/文本框、批注、页眉页脚引用、脚注尾注、超链接、书签、编号、域、
+  修订、AlternateContent 或跨部件引用。任何不满足都返回 `office_unsupported` 且不写输出。
+- `split` 只支持 `.docx`；`--into <dir>` 必填；默认 `--by heading --level 1`，在每个顶层
+  `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块。至少产生 2 个部分、最多
+  200 个，否则 `office_spec` 且不写文件。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…，
+  每个输出复制输入完整包部件（样式/页眉页脚/图片/批注/关系）并只把 `word/document.xml`
+  改写为对应块加基础文档最终 `<w:sectPr>`。
+- 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 才覆盖。
+  `--by heading` 不能带 `--blocks`，`--by blocks` 必须带 `--blocks N` 且不能带 `--level`，
+  非法组合退出 `2`。
+- `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`；
+  拆分为 `path`、`format`、`by`（`heading`/`blocks`）、`parts[]`（每项 `path`、`bytes`、
+  `paragraphs`、`tables`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
+
+## 8. 转换（PDF、ODT、旧格式）
 
 先跑：
 
@@ -212,7 +242,7 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 
 LibreOffice 是转换器，不是生成器：用它改格式，不要用它造内容。
 
-## 8. 报告成功之前先验证
+## 9. 报告成功之前先验证
 
 写完或改完必须用同一个 CLI 读回：
 
@@ -228,7 +258,7 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 计数为零：这个文件不是交付物，要说出来，而不是报成已完成。
 - 只报告你实际打印/读到的字段。不要补一个没量过的“格式正确”“版式完美”。
 - 命令失败时，stderr 的错误码是 `office_format`、`office_spec`、`office_unsupported`、
-  `office_malformed` 或 `office_io`；原样报告，不要改写成“文件已生成”。
+  `office_malformed`、`office_exists` 或 `office_io`；原样报告，不要改写成“文件已生成”。
 
 ## 规矩
 
@@ -237,6 +267,6 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
   （按列、作用于表头以下的数值与公式）；批注只支持 DOCX 段落/标题块级锚点（不能锚定到
-  表格单元格或文字范围）。其余不支持的能力——合并/拆分、
-  跨 run 文本替换、PDF/ODT 转换——遇到时先说明
-  不支持，再给可验收的替代方案（例如用 `h-agent office edit` 改单 run 文本）。
+  表格单元格或文字范围）。其余不支持的能力——跨 run 文本替换、PDF/ODT 转换、追加带富部件
+  文档的 DOCX 合并、非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的替代方案（例如
+  用 `h-agent office edit` 改单 run 文本，或先把追加文档整理成纯段落/表格并统一样式后再合并）。
