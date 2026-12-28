@@ -1,16 +1,17 @@
-//! `research`: a bounded research pass over the public web.
+//! `research`: a bounded multi-round research pass over the public web.
 //!
 //! One call does what a turn would otherwise spell out step by step: take the
 //! question (or the search plan the model wrote), search each query, fetch the
-//! most distinct results, reduce each page to text, and return a Markdown
-//! dossier whose every source carries its URL, title and fetch time. It is
-//! deliberately not an autonomous agent: it does not follow links, log in, or
-//! rank pages by authority. Each HTML source does list a few same-site links
-//! it found, for a `web_fetch` follow-up the model chooses explicitly. A source
-//! it cannot open is listed as failed with the reason; it never writes around a
-//! missing source. A fetched PDF is read through the same text-layer reader
-//! `read_pdf` uses: a scanned PDF has no text to excerpt and is listed as
-//! failed rather than summarized.
+//! most distinct results, reduce each page to text, then optionally derive up
+//! to two follow-up queries from the first-round excerpts and fetch the
+//! remaining sources. It returns a Markdown dossier whose every source carries
+//! its URL, title and fetch time. It is deliberately not an autonomous agent:
+//! it does not follow links, log in, or rank pages by authority. Each HTML
+//! source does list a few same-site links it found, for a `web_fetch` follow-up
+//! the model chooses explicitly. A source it cannot open is listed as failed
+//! with the reason; it never writes around a missing source. A fetched PDF is
+//! read through the same text-layer reader `read_pdf` uses: a scanned PDF has
+//! no text to excerpt and is listed as failed rather than summarized.
 
 use std::sync::Arc;
 
@@ -32,6 +33,20 @@ const MAX_SOURCES: u32 = 8;
 /// One query, or the whole question, is a plan; more than this many searches
 /// stops being a plan and starts being a crawl.
 const MAX_PLAN_QUERIES: usize = 4;
+/// Search rounds per call. The second round is derived from first-round pages.
+const MAX_ROUNDS: u32 = 2;
+/// Follow-up queries the second round may run.
+const MAX_FOLLOW_UPS: usize = 2;
+/// Words ignored when picking terms from first-round excerpts.
+const STOP_TERMS: &[&str] = &[
+    "about", "after", "again", "against", "also", "among", "another", "because", "before", "being",
+    "between", "both", "could", "does", "doing", "done", "down", "during", "each", "from",
+    "further", "have", "having", "here", "into", "just", "like", "more", "most", "much", "must",
+    "next", "only", "other", "over", "same", "should", "some", "such", "than", "that", "their",
+    "them", "then", "there", "these", "they", "this", "those", "through", "under", "until", "very",
+    "what", "when", "where", "which", "while", "will", "with", "within", "without", "would",
+    "your", "been", "were", "using", "used", "make", "made", "https", "http", "html", "www",
+];
 /// Hits asked of the search tool per query: enough to survive URL duplicates.
 const HITS_PER_QUERY: u32 = 8;
 /// Characters kept from each page. The model can call `web_fetch` on a cited
@@ -54,6 +69,8 @@ struct ResearchArgs {
     queries: Option<Vec<String>>,
     #[serde(default)]
     max_sources: Option<u32>,
+    #[serde(default)]
+    rounds: Option<u32>,
 }
 
 /// The `research` tool.
@@ -134,10 +151,11 @@ When to use: the question needs several pages compared or cited, not one lookup.
 `queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
 Duplicate URLs and identical page text are collapsed; PDF sources are read from their text layer. \
-HTML sources list up to 5 same-site links (listed, not fetched) so a follow-up web_fetch can open \
-the right page. A source that cannot be opened is \
-listed as failed with the reason and gets no excerpt — never summarize or invent it. Pages \
-are fetched without logging in; hand account-only sites to browser_session."
+Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills the \
+remaining sources; `rounds: 1` for a single pass. HTML sources list up to 5 \
+same-site links (listed, not fetched) so a follow-up web_fetch can open the right page. A source \
+that cannot be opened is listed as failed with the reason and gets no excerpt — never summarize \
+or invent it. Pages are fetched without logging in; hand account-only sites to browser_session."
                 .to_string(),
             schema: json!({
                 "type":"object",
@@ -148,7 +166,8 @@ are fetched without logging in; hand account-only sites to browser_session."
                         "items":{"type":"string"},
                         "description":"Optional search plan: up to 4 distinct queries. Defaults to splitting query on ';', newlines or '|'."
                     },
-                    "maxSources":{"type":"integer","description":"How many distinct results to fetch and excerpt. Defaults to 4; clamped to 1-8."}
+                    "maxSources":{"type":"integer","description":"How many distinct results to fetch and excerpt. Defaults to 4; clamped to 1-8."},
+                    "rounds":{"type":"integer","description":"Search rounds, 1 or 2. Default 2 adds up to 2 follow-ups from round-1 excerpts."}
                 },
                 "required":["query"],
                 "additionalProperties":false
@@ -173,12 +192,13 @@ are fetched without logging in; hand account-only sites to browser_session."
             .max_sources
             .unwrap_or(DEFAULT_MAX_SOURCES)
             .clamp(1, MAX_SOURCES) as usize;
-        self.run(query, &plan, max_sources)
+        let rounds = args.rounds.unwrap_or(MAX_ROUNDS).clamp(1, MAX_ROUNDS);
+        self.run(query, &plan, max_sources, rounds)
     }
 }
 
 impl ResearchTool {
-    fn run(&self, query: &str, plan: &[String], max_sources: usize) -> Result {
+    fn run(&self, query: &str, plan: &[String], max_sources: usize, rounds: u32) -> Result {
         let search = WebSearchTool::new(self.limits, Arc::clone(&self.client), self.config.clone());
         let mut per_query: Vec<Vec<Candidate>> = Vec::with_capacity(plan.len());
         let mut search_failures: Vec<(String, String)> = Vec::new();
@@ -188,25 +208,7 @@ impl ResearchTool {
             match search.hits(planned, HITS_PER_QUERY) {
                 Ok(hits) => {
                     searched += 1;
-                    let mut seen: Vec<String> = Vec::new();
-                    let mut list = Vec::new();
-                    for Hit { title, url, .. } in hits {
-                        let url = url.trim().to_string();
-                        if !(url.starts_with("http://") || url.starts_with("https://")) {
-                            continue;
-                        }
-                        let key = url_key(&url);
-                        if seen.contains(&key) {
-                            continue;
-                        }
-                        seen.push(key);
-                        list.push(Candidate {
-                            title,
-                            url,
-                            query: planned.clone(),
-                        });
-                    }
-                    per_query.push(list);
+                    per_query.push(candidates_for(planned, hits));
                 }
                 Err(error) => {
                     search_failures.push((planned.clone(), error.output.clone()));
@@ -225,9 +227,46 @@ impl ResearchTool {
             }
         }
 
-        let picked = pick(&per_query, max_sources);
-        let sources = self.fetch_all(&picked);
-        render(query, plan, &sources, &search_failures, self.limits)
+        let mut follow_ups: Vec<String> = Vec::new();
+        let sources = if rounds <= 1 || max_sources == 1 {
+            let picked = pick(&per_query, max_sources);
+            self.fetch_all(&picked)
+        } else {
+            // Reserve half of the source budget for round 2 so the follow-up
+            // queries have somewhere to put what they find.
+            let first_quota = max_sources.div_ceil(2);
+            let picked = pick(&per_query, first_quota);
+            let fetched_keys: Vec<String> = picked
+                .iter()
+                .map(|candidate| url_key(&candidate.url))
+                .collect();
+            let mut sources = self.fetch_all(&picked);
+            follow_ups = follow_up_queries(plan, &sources);
+            let remaining = max_sources.saturating_sub(sources.len());
+            if !follow_ups.is_empty() && remaining > 0 {
+                let mut second_query: Vec<Vec<Candidate>> = Vec::with_capacity(follow_ups.len());
+                for planned in &follow_ups {
+                    match search.hits(planned, HITS_PER_QUERY) {
+                        Ok(hits) => second_query.push(candidates_for(planned, hits)),
+                        Err(error) => {
+                            search_failures.push((planned.clone(), error.output.clone()));
+                            second_query.push(Vec::new());
+                        }
+                    }
+                }
+                let picked_second = pick_excluding(&second_query, remaining, &fetched_keys);
+                sources.extend(self.fetch_all(&picked_second));
+            }
+            sources
+        };
+        render(
+            query,
+            plan,
+            &follow_ups,
+            &sources,
+            &search_failures,
+            self.limits,
+        )
     }
 
     fn fetch_all(&self, candidates: &[&Candidate]) -> Vec<Source> {
@@ -311,6 +350,28 @@ impl ResearchTool {
         }
         sources
     }
+}
+
+fn candidates_for(planned: &str, hits: Vec<Hit>) -> Vec<Candidate> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut list = Vec::new();
+    for Hit { title, url, .. } in hits {
+        let url = url.trim().to_string();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            continue;
+        }
+        let key = url_key(&url);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        list.push(Candidate {
+            title,
+            url,
+            query: planned.to_string(),
+        });
+    }
+    list
 }
 
 fn failed(candidate: &Candidate, reason: String) -> Source {
@@ -656,8 +717,17 @@ fn url_key(url: &str) -> String {
 /// Pick up to `max_sources` candidates, round-robin across the plan's queries
 /// so one sub-question's first hit cannot crowd out the others.
 fn pick(per_query: &[Vec<Candidate>], max_sources: usize) -> Vec<&Candidate> {
+    pick_excluding(per_query, max_sources, &[])
+}
+
+/// Like `pick`, but never returns a candidate whose URL key is in `excluded`.
+fn pick_excluding<'a>(
+    per_query: &'a [Vec<Candidate>],
+    max_sources: usize,
+    excluded: &[String],
+) -> Vec<&'a Candidate> {
     let mut picked: Vec<&Candidate> = Vec::new();
-    let mut taken: Vec<String> = Vec::new();
+    let mut taken: Vec<String> = excluded.to_vec();
     let mut depth = 0usize;
     loop {
         let mut progressed = false;
@@ -682,6 +752,102 @@ fn pick(per_query: &[Vec<Candidate>], max_sources: usize) -> Vec<&Candidate> {
         depth += 1;
     }
     picked
+}
+
+/// Build the second-round queries from terms that first-round pages mention
+/// but the query plan has not searched yet. Terms are ranked by how many
+/// distinct pages use them, capped at `MAX_FOLLOW_UPS`.
+fn follow_up_queries(plan: &[String], sources: &[Source]) -> Vec<String> {
+    let base = plan.first().map(String::as_str).unwrap_or_default();
+    let mut known: Vec<String> = plan.iter().map(|query| query.to_lowercase()).collect();
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for source in sources {
+        let Outcome::Ok {
+            excerpt,
+            duplicate_of: None,
+            ..
+        } = &source.outcome
+        else {
+            continue;
+        };
+        let mut local: Vec<String> = Vec::new();
+        for term in extract_terms(&source.title)
+            .into_iter()
+            .chain(extract_terms(excerpt))
+        {
+            if known.iter().any(|query| query.contains(&term)) || local.contains(&term) {
+                continue;
+            }
+            local.push(term);
+        }
+        for term in local {
+            if let Some(entry) = counts.iter_mut().find(|entry| entry.0 == term) {
+                entry.1 += 1;
+            } else {
+                counts.push((term, 1));
+            }
+        }
+    }
+    counts.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    let mut follow_ups = Vec::new();
+    for (term, _) in counts {
+        let candidate = if base.is_empty() {
+            term.clone()
+        } else {
+            format!("{base} {term}")
+        };
+        let lower = candidate.to_lowercase();
+        if known.contains(&lower) {
+            continue;
+        }
+        known.push(lower);
+        follow_ups.push(candidate);
+        if follow_ups.len() >= MAX_FOLLOW_UPS {
+            break;
+        }
+    }
+    follow_ups
+}
+
+/// Candidate follow-up terms in one piece of text: ASCII words of at least
+/// four characters and short CJK runs. Everything is lowercased.
+fn extract_terms(text: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut word = String::new();
+    let mut cjk = String::new();
+    let flush_word = |word: &mut String, terms: &mut Vec<String>| {
+        if word.len() >= 4
+            && !word.chars().all(|ch| ch.is_ascii_digit())
+            && !STOP_TERMS.contains(&word.as_str())
+            && !terms.contains(word)
+        {
+            terms.push(word.clone());
+        }
+        word.clear();
+    };
+    let flush_cjk = |cjk: &mut String, terms: &mut Vec<String>| {
+        let count = cjk.chars().count();
+        if (2..=12).contains(&count) && !terms.contains(cjk) {
+            terms.push(cjk.clone());
+        }
+        cjk.clear();
+    };
+    for ch in text.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ((ch == '+' || ch == '#') && !word.is_empty()) {
+            word.push(ch);
+            flush_cjk(&mut cjk, &mut terms);
+            continue;
+        }
+        flush_word(&mut word, &mut terms);
+        if ('\u{4e00}'..='\u{9fff}').contains(&ch) || ('\u{3400}'..='\u{4dbf}').contains(&ch) {
+            cjk.push(ch);
+        } else {
+            flush_cjk(&mut cjk, &mut terms);
+        }
+    }
+    flush_word(&mut word, &mut terms);
+    flush_cjk(&mut cjk, &mut terms);
+    terms
 }
 
 /// Reduce a page to its first `max_chars` characters with every whitespace run
@@ -751,6 +917,7 @@ fn iso8601_utc(millis: i64) -> String {
 fn render(
     query: &str,
     plan: &[String],
+    follow_ups: &[String],
     sources: &[Source],
     search_failures: &[(String, String)],
     limits: Limits,
@@ -762,6 +929,14 @@ fn render(
         output.push_str(&format!("{}. {planned}\n", index + 1));
     }
     output.push('\n');
+    if !follow_ups.is_empty() {
+        output.push_str("## Follow-up round\n");
+        output.push_str("Queries derived from first-round excerpts:\n");
+        for planned in follow_ups {
+            output.push_str(&format!("- {planned}\n"));
+        }
+        output.push('\n');
+    }
 
     // Citation numbers are 1-based and only ever name a source with content:
     // a failed page or a duplicate is never something to cite as evidence.
@@ -946,6 +1121,7 @@ looks relevant.\n",
     let (output, truncated) = truncate(&output, limits);
     let mut result = Result::ok(output).with_meta("count", json!(ok_count));
     result = result.with_meta("failed", json!(failed_count));
+    result = result.with_meta("rounds", json!(if follow_ups.is_empty() { 1 } else { 2 }));
     if link_count > 0 {
         result = result.with_meta("links", json!(link_count));
     }
@@ -1076,7 +1252,7 @@ mod tests {
             ok_source("B", "https://b.example", "beta body", None),
         ];
         let plan = texts(&["q"]);
-        let result = render("q", &plan, &sources, &[], Limits::default());
+        let result = render("q", &plan, &[], &sources, &[], Limits::default());
         assert!(!result.is_error, "{}", result.output);
         let out = result.output;
         assert!(out.contains("### [1] A"), "{out}");
@@ -1104,6 +1280,7 @@ mod tests {
         let result = render(
             "q",
             &texts(&["q"]),
+            &[],
             &[],
             &[("q".to_string(), "web_search: endpoint down".to_string())],
             Limits::default(),
@@ -1194,7 +1371,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
         if let Outcome::Ok { pdf_pages, .. } = &mut source.outcome {
             *pdf_pages = Some(2);
         }
-        let result = render("q", &texts(&["q"]), &[source], &[], Limits::default());
+        let result = render("q", &texts(&["q"]), &[], &[source], &[], Limits::default());
         let out = result.output;
         assert!(out.contains("- Format: PDF (2 pages)"), "{out}");
         assert!(out.contains("scanned PDF has no extractable text"), "{out}");
@@ -1292,7 +1469,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
                 },
             ];
         }
-        let result = render("q", &texts(&["q"]), &[source], &[], Limits::default());
+        let result = render("q", &texts(&["q"]), &[], &[source], &[], Limits::default());
         let out = result.output;
         assert!(
             out.contains(
@@ -1305,5 +1482,91 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             "{out}"
         );
         assert_eq!(result.meta.get("links"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn follow_up_queries_rank_terms_from_first_round_pages() {
+        let sources = vec![
+            ok_source(
+                "Tokio Runtime Guide",
+                "https://a.example",
+                "Tokio executor scheduling and Tokio runtime tuning",
+                None,
+            ),
+            ok_source(
+                "Async Rust Notes",
+                "https://b.example",
+                "Tokio runtime examples and executor pools",
+                None,
+            ),
+            failed_source("https://missing.example", "HTTP 404"),
+        ];
+        let plan = texts(&["rust async"]);
+        let follow_ups = follow_up_queries(&plan, &sources);
+        assert_eq!(follow_ups.len(), 2, "{follow_ups:?}");
+        assert!(follow_ups
+            .iter()
+            .all(|query| query.starts_with("rust async ")));
+        let first = follow_ups.first().map(String::as_str).unwrap_or_default();
+        assert!(first.ends_with("tokio"), "{follow_ups:?}");
+    }
+
+    #[test]
+    fn follow_up_queries_do_not_repeat_searched_terms() {
+        let sources = vec![ok_source(
+            "Tokio",
+            "https://a.example",
+            "tokio tokio tokio tokio",
+            None,
+        )];
+        let plan = texts(&["rust async tokio"]);
+        assert!(follow_up_queries(&plan, &sources).is_empty());
+        let failed = vec![failed_source("https://missing.example", "HTTP 404")];
+        assert!(follow_up_queries(&plan, &failed).is_empty());
+    }
+
+    #[test]
+    fn follow_up_queries_handle_chinese_terms_and_title_fallbacks() {
+        let sources = vec![ok_source("向量数据库选型", "https://a.example", "", None)];
+        let plan = texts(&["数据库 对比"]);
+        let follow_ups = follow_up_queries(&plan, &sources);
+        assert_eq!(follow_ups, vec!["数据库 对比 向量数据库选型".to_string()]);
+    }
+
+    #[test]
+    fn extract_terms_skips_stop_words_numbers_and_long_runs() {
+        let terms = extract_terms(
+            "The 2026 guide, and https://example.com with 超长中文句子超过十二个字会被忽略",
+        );
+        assert!(terms.contains(&"guide".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"2026".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"the".to_string()), "{terms:?}");
+        assert!(!terms.contains(&"with".to_string()), "{terms:?}");
+        assert!(
+            !terms.iter().any(|term| term.chars().count() > 12),
+            "{terms:?}"
+        );
+    }
+
+    #[test]
+    fn the_report_lists_the_follow_up_round_when_present() {
+        let sources = vec![ok_source("A", "https://a.example", "alpha body", None)];
+        let follow_ups = texts(&["q tokio"]);
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &follow_ups,
+            &sources,
+            &[],
+            Limits::default(),
+        );
+        let out = result.output;
+        assert!(
+            out.contains(
+                "## Follow-up round\nQueries derived from first-round excerpts:\n- q tokio\n"
+            ),
+            "{out}"
+        );
+        assert_eq!(result.meta.get("rounds"), Some(&json!(2)));
     }
 }

@@ -377,7 +377,10 @@ fn research_searches_fetches_cites_and_marks_failures() {
     });
 
     let tool = research(&base, "");
-    let result = tool.call(call("research", json!({ "query": "alpha; beta" })));
+    let result = tool.call(call(
+        "research",
+        json!({ "query": "alpha; beta", "rounds": 1 }),
+    ));
     server.join().expect("server thread");
     assert!(!result.is_error, "{}", result.output);
     let out = result.output;
@@ -467,7 +470,7 @@ fn research_lists_same_site_links_without_following_them() {
         }
     });
     let tool = research(&base, "");
-    let result = tool.call(call("research", json!({ "query": "links" })));
+    let result = tool.call(call("research", json!({ "query": "links", "rounds": 1 })));
     server.join().expect("server thread");
     assert!(!result.is_error, "{}", result.output);
     let out = result.output;
@@ -551,7 +554,7 @@ trailer << /Root 1 0 R >>\n\
     });
 
     let tool = research(&base, "");
-    let result = tool.call(call("research", json!({ "query": "papers" })));
+    let result = tool.call(call("research", json!({ "query": "papers", "rounds": 1 })));
     server.join().expect("server thread");
     assert!(!result.is_error, "{}", result.output);
     let out = result.output;
@@ -616,6 +619,72 @@ fn research_reports_no_results_without_inventing_sources() {
     assert!(!result.output.contains("### ["), "{}", result.output);
     assert_eq!(result.meta.get("count"), Some(&json!(0)));
     assert_eq!(result.meta.get("failed"), Some(&json!(0)));
+}
+
+#[test]
+fn research_runs_a_second_round_from_first_round_excerpts() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        let mut searches = 0usize;
+        for _ in 0..6 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = if searches == 0 {
+                    format!(r#"{{"results":[{{"title":"Tokio Guide","url":"{origin}/one"}}]}}"#)
+                } else {
+                    format!(
+                        r#"{{"results":[{{"title":"Follow Up Two","url":"{origin}/two"}},{{"title":"Follow Up Three","url":"{origin}/three"}}]}}"#
+                    )
+                };
+                searches += 1;
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                let body = match path.as_str() {
+                    "/one" => "tokio executor runtime details",
+                    "/two" => "second page text",
+                    _ => "third page text",
+                };
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    body,
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+
+    let tool = research(&base, "");
+    let result = tool.call(call("research", json!({ "query": "rust async" })));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(
+        out.contains(
+            "## Follow-up round\nQueries derived from first-round excerpts:\n- rust async tokio\n- rust async guide\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("- Found via: rust async tokio\n"), "{out}");
+    assert!(out.contains("### [1] Tokio Guide"), "{out}");
+    assert!(out.contains("### [2] Follow Up Two"), "{out}");
+    assert!(out.contains("### [3] Follow Up Three"), "{out}");
+    assert_eq!(result.meta.get("count"), Some(&json!(3)));
+    assert_eq!(result.meta.get("rounds"), Some(&json!(2)));
 }
 
 #[test]
