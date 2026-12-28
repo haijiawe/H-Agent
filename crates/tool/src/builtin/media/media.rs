@@ -393,6 +393,15 @@ fn inspect(path: &Path, size: u64, display: &str) -> std::result::Result<MediaIn
     inspect_bytes(&head, &tail, size, display)
 }
 
+/// Container-reported duration in seconds, if the parser can read one. Shared
+/// with the ASR adapter so segment time offsets follow the same header the
+/// metadata reader parses. `None` for an unreadable file or a container that
+/// reports no duration.
+pub fn probe_duration_seconds(path: &Path) -> Option<f64> {
+    let size = fs::metadata(path).ok()?.len();
+    inspect(path, size, "").ok()?.duration_seconds
+}
+
 /// Parse the two edges of a container. Local reads and the SSH reader both hand
 /// their bytes here, so a remote file and a local file are judged by the same
 /// parser rather than by two copies that can drift.

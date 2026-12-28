@@ -245,7 +245,7 @@ impl Rules {
             return None;
         }
         let verb = match call.name.as_str() {
-            "fs_read" | "read_image" | "read_pdf" | "read_media" => "read",
+            "fs_read" | "read_image" | "read_pdf" | "read_media" | "transcribe" => "read",
             "fs_write" | "fs_edit" => "write",
             "fs_glob" | "fs_grep" => "search",
             _ => return None,
@@ -368,6 +368,7 @@ const DECLARED: &[(&str, Class, &str)] = &[
     ("read_image", Class::Read, ""),
     ("read_pdf", Class::Read, ""),
     ("read_media", Class::Read, ""),
+    ("transcribe", Class::Read, ""),
     // Reads a table in the workspace and reports its shape. It was wired for
     // months without a row here, which meant every confined mode denied it by
     // fallback: the tool was advertised and never ran. The table is the gate,
@@ -624,6 +625,10 @@ fn media_engine_action(call: &Call) -> Option<&'static str> {
     let Value::Object(args) = &call.args else {
         return None;
     };
+    if call.name == "transcribe" {
+        // The whole tool is an engine call: it has no plain-read mode.
+        return Some("transcription");
+    }
     if call.name == "read_image" {
         let ocr = matches!(args.get("ocr"), Some(Value::Bool(true)));
         return ocr.then_some("OCR");
@@ -1255,6 +1260,12 @@ mod tests {
             serde_json::json!({"path": "scan.png", "ocr": true}),
             "/ws",
         );
+        let transcribe = Call::new(
+            "c",
+            "transcribe",
+            serde_json::json!({"path": "talk.wav"}),
+            "/ws",
+        );
         let image = Call::new(
             "c",
             "read_image",
@@ -1288,11 +1299,17 @@ mod tests {
                 Decision::Ask,
                 "{mode}: OCR is an external process"
             );
+            assert_eq!(
+                rules.decide(&transcribe).0,
+                Decision::Ask,
+                "{mode}: transcription is an external process"
+            );
         }
         let full = default_rules("full-access");
         assert_eq!(full.decide(&frames).0, Decision::Allow);
         assert_eq!(full.decide(&transcript).0, Decision::Allow);
         assert_eq!(full.decide(&ocr).0, Decision::Allow);
+        assert_eq!(full.decide(&transcribe).0, Decision::Allow);
     }
 
     #[test]

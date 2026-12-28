@@ -67,6 +67,8 @@ pub mod pty;
 #[path = "runtime/shell.rs"]
 pub mod shell;
 
+#[path = "media/asr.rs"]
+pub mod asr;
 #[path = "media/image.rs"]
 pub mod image;
 #[path = "media/media.rs"]
@@ -104,6 +106,7 @@ use crate::world::{ExecutionSurface, ExecutionWorld};
 use crate::Tool;
 
 pub use ask::{AskUserTool, ASK_CODE_UNANSWERED};
+pub use asr::{TranscribeTool, CODE_ASR_FAILED, CODE_ASR_UNAVAILABLE};
 pub use browser::{
     BrowserCheck, RemoteBrowserCheck, CODE_BAD_URL, CODE_BROWSER_MISSING, CODE_CHECK_FAILED,
     CODE_RUNTIME_MISSING,
@@ -247,6 +250,10 @@ pub struct Options {
     /// only in `full-access` on Windows: pointer and keyboard input cannot be
     /// confined by the process sandbox.
     pub computer: bool,
+    /// Whether a local ASR command is configured (`H_AGENT_ASR_CMD`). When set,
+    /// `transcribe` registers; an unset command means the tool is absent rather
+    /// than a call that always fails.
+    pub asr: bool,
     /// Somewhere a human can be reached. Without it ask_user is not registered:
     /// a question nobody can answer must be a missing tool, not a failing one.
     pub asker: Option<Arc<dyn Asker>>,
@@ -500,6 +507,13 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         if !lsp.servers.is_empty() && options.remote_fs.is_none() {
             tools.push(Arc::new(LspTool::new(limits, lsp.servers.clone())));
         }
+    }
+
+    // The ASR adapter runs an operator-supplied local command against the local
+    // workspace. Without a configured command the tool is absent; remote file
+    // mode has no local audio to hand it, so it is omitted there too.
+    if options.asr && options.remote_fs.is_none() {
+        tools.push(Arc::new(TranscribeTool));
     }
 
     // A terminal is a real pseudoconsole, not a pipe pair. It is only offered

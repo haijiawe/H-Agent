@@ -415,7 +415,8 @@ Twenty-four tools are registered locally no matter what: the six file/process to
 background command must not become a second way to run unconfined; `session_trace`
 and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
-`lsp` joins when `lsp.servers` has at least one usable server; `pty` joins only on
+`lsp` joins when `lsp.servers` has at least one usable server; `transcribe` joins when
+`H_AGENT_ASR_CMD` is set to a non-empty local ASR command; `pty` joins only on
 Windows and Unix under `full-access`. Under `--ssh-fs` the unconditional set has different
 membership: the five remote `fs_*` tools, remote `read_image`, remote `read_media`, `environment`,
 `verify`, `present`, `progress`, `worktree`, `shell` and `todo_write`; `verify` reads the
@@ -495,6 +496,7 @@ and `subagent` bridges.
 | `verify` | **ask** | allow inside the workspace | allow |
 | `browser_check`, `browser_session` | **ask** | **ask** | allow |
 | `lsp` | **ask** | **ask** | allow |
+| `transcribe` | **ask** | **ask** | allow |
 | `pty` | deny | deny | allow |
 | `worktree` | deny | **ask** | allow |
 | `present` | allow | allow | allow |
@@ -512,7 +514,20 @@ but `ocr: true` turns both confined modes into **ask** because it starts the
 operator-supplied OCR command (default Tesseract); a malformed `lang` is rejected
 with `bad_args` before any process starts. Missing OCR command or executable
 returns `ocr_unavailable`; a non-zero exit, oversized output or non-TSV output
-returns `ocr_failed`. `full-access` leaves them allowed like every other command.
+returns `ocr_failed`. `transcribe` starts its own operator-supplied ASR command,
+so both confined modes turn it into **ask** the same way. It reads a local audio
+path; the command comes from `H_AGENT_ASR_CMD` (template must contain `{input}`;
+optional `{start}`/`{end}` receive the segment range in seconds). Long audio is
+split into bounded segments, each invoked with its range, and the segment texts
+are merged into a full transcript with per-segment start/end; temporary segment
+files are removed after the call. A non-audio container (outside WAV/MP3/FLAC/
+OGG/MP4/MOV/M4A magic) is refused with `binary` before the engine starts; a
+missing or unstartable command returns `asr_unavailable`; a non-zero exit,
+timeout, oversized output or no usable text returns `asr_failed`. The transcript
+is capped at 40000 characters and flagged `transcribedTruncated`; `meta` records
+segment count, duration, engine, character count and the truncation flag. The
+tool is absent when `H_AGENT_ASR_CMD` is unset, and it does not register under
+`--ssh-fs`. `full-access` leaves them allowed like every other command.
 `attach` returns the whole file (at most 8 MiB) as an Audio/Video part; it is
 still a read, so it follows the same row. Gemini accepts audio and video
 inline; OpenAI Chat and Responses accept WAV/MP3 audio; Anthropic and the
@@ -670,8 +685,8 @@ still describe an effect in flight. Files that do not parse as a receipt of this
 version are never deleted. Pruning is best effort: a deletion failure does not
 fail the tool.
 
-The eight path-taking file tools (`fs_read`, `fs_write`, `fs_edit`, `fs_glob`,
-`fs_grep`, `read_image`, `read_media`, `read_pdf`) also accept `escalate: true`, but only for one exact
+The nine path-taking file tools (`fs_read`, `fs_write`, `fs_edit`, `fs_glob`,
+`fs_grep`, `read_image`, `read_media`, `read_pdf`, `transcribe`) also accept `escalate: true`, but only for one exact
 path outside the workspace. This is the local set: the `--ssh-fs` remote
 `read_image` and `read_media` have no `escalate`, because a local approval prompt has no authority
 on the remote host; `read_pdf` is not registered remotely at all. Under `workspace-write` that path turns the normal
@@ -684,7 +699,7 @@ same `Call.approved_escalation` proof, and the tool resolves that one path with
 `read_image` records the absolute `meta.imagePath` and
 `meta.outsideWorkspace=true`; a later turn re-reads that path only when the
 result carries the host-written flag. Under `full-access` the executor grants
-the same unconfined proof to these eight path tools whenever policy allows the
+the same unconfined proof to these nine path tools whenever policy allows the
 call, without asking; the file tools then follow `shell` instead of keeping a
 second containment boundary.
 
@@ -841,7 +856,7 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 13 | `general.office` | Whether the native document path is complete without an external program: `ok` when DOCX/XLSX/PPTX are all ready, `skip` with the missing summary otherwise. Conversion is reported by `office`, not here. |
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
-| 16 | `general.asr` | Whether `H_AGENT_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (`read_media` transcript is unavailable). |
+| 16 | `general.asr` | Whether `H_AGENT_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (the `transcribe` tool and `read_media` transcript are unavailable). |
 | 17 | `general.ocr` | Whether `tesseract` is on `PATH`: `ok` with its path (reachable through the shell; there is no first-class OCR tool), `skip` otherwise. |
 | 18 | `general.data` | Whether `sqlite3` is on `PATH`: `ok` with its path, `skip` otherwise. CSV/JSON are readable through `fs_read` plus the shell in either case; this row reports the SQLite gap, it is not a harness failure. |
 
@@ -874,7 +889,7 @@ WARN  office     docx=native xlsx=native pptx=native convert=missing
 OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
-SKIP  general.asr      no H_AGENT_ASR_CMD; read_media transcript is unavailable
+SKIP  general.asr      no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
