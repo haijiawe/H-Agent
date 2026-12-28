@@ -278,6 +278,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, with optional cost estimation when a price table is configured | `200` |
 | 127 | `GET` | `/api/sessions/{id}/ci` | GitHub CI and review view for the session's recorded PR or a given repo/ref/pr using the saved credential: combined state, review queue, checks and workflow runs | `200` |
 | 128 | `POST` | `/api/sessions/{id}/ci/rerun` | Request a GitHub Actions workflow rerun after explicit `confirm: true`; `failedOnly` limits it to failed jobs | `202` |
+| 129 | `POST` | `/api/market/rollback` | Restore the previous version kept by the last forced replacement; refuse if the current install or snapshot was edited | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3494,10 +3495,16 @@ anything was written:
 Returns the local install record:
 
 ```json
-{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
+{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","description":"Demo bundle","author":"Acme","homepage":"https://example.com/alpha","kind":"plugin","source":"https://example.com/index.json","signedBy":"acme","signatureStatus":"verified","previousVersion":"0.9.0","sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
 ```
 
-`bundles` is the CLI's own list. `root` is the directory the CLI would use for
+`bundles` is the CLI's own list. Each bundle also carries `description`,
+`author`, `homepage`, `kind`, `source`, `signedBy`, `signatureStatus` and
+`previousVersion` (empty strings when the record has no such value, e.g. an old
+install or no rollback snapshot). `signatureStatus` is `verified` for a signed
+record, `unsigned` otherwise; the detailed statuses below are reported by
+search. `previousVersion` names the one snapshot kept by the last successful
+`--force` replacement. `root` is the directory the CLI would use for
 this data directory, not a second guess by the server. `501` when this process
 has no CLI control handle.
 
@@ -3507,7 +3514,11 @@ has no CLI control handle.
 {"index":"https://example.com/index.json","query":"alpha"}
 ```
 
-Answers `{"query":"alpha","host":"windows/amd64","bundles":[…]}`. The index URL
+Answers `{"query":"alpha","host":"windows/amd64","bundles":[…]}`. Each result
+also reports `author`, `homepage`, `kind` (default `plugin`), `sha256`,
+`signedBy` and `signatureStatus` (`verified`, `unsigned`, `unknown-key`,
+`no-keyring`, `unusable-keyring` or `invalid`; a broken keyring degrades the
+label and never fails the search). The index URL
 is the operator's choice; this build has no built-in store and no account. A
 missing index or query is `422`; an unreadable index is `500` with the CLI's
 message. Search is a read: it downloads only the index, never a bundle.
@@ -3521,9 +3532,12 @@ message. Search is a read: it downloads only the index, never a bundle.
 `name` is an exact `name` or `name@version`; ranges are refused by the CLI.
 The install checks the index's `sha256` and `size` before writing anything under
 `<dataDir>/market`, writes `201` with `{"name","version","message"}`, and never
-executes the bundle. `force` uninstalls the old copy first and still refuses if
-an installed file was edited. `404` when the index has no such bundle; `409`
-when a file was edited.
+executes the bundle. `force` replaces an installed copy transactionally and
+still refuses if an installed file was edited; a failed replacement leaves the
+old version unchanged and says so in the error message. On success the old
+version is kept under `<market>/.previous/<name>` as a one-step rollback
+snapshot. `404` when the index has no such bundle; `409`
+when a file was edited; `422` when `index` or `name` is empty.
 
 ### 4.97 `POST /api/market/remove`
 
@@ -3533,7 +3547,8 @@ when a file was edited.
 
 Deletes exactly the files recorded at install time, after comparing each digest.
 `200` with `{"name","version","message"}`. An edited file is `409`, not a
-silent delete; an unknown bundle is `404`.
+silent delete; an unknown bundle is `404`. A successful removal also drops any
+rollback snapshot kept for that name.
 
 ### 4.98 `POST /api/shutdown`
 
@@ -3871,6 +3886,23 @@ state, review queue, checks and workflow runs. Its Rerun button opens an inline
 confirmation and only sends §4.108 with `confirm: true` after the operator
 confirms. The Create PR form similarly asks for a second confirmation before it
 calls `POST /api/sessions/{id}/pr/publish`.
+
+### 4.109 `POST /api/market/rollback`
+
+```json
+{"name":"alpha"}
+```
+
+Restores the one-step snapshot kept by the last successful `--force`
+replacement under `<market>/.previous/<name>`, writes `200` with
+`{"name","version","message"}` (the message names the displaced version), and
+bumps the capability epoch so the next turn loads the restored files. The
+snapshot is verified before the swap; an edited current install or an edited
+snapshot is refused with `409` and leaves both directories in place. An empty
+or missing `name` is `422`; an unknown bundle or a bundle with no snapshot is
+`404`; no CLI handle is `501`. The snapshot is consumed by a successful
+rollback, so repeated toggling needs another forced replacement; plugin
+configuration in `config.json` is not reset by a rollback.
 
 ## 5. Error envelope
 

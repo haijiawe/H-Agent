@@ -36,6 +36,7 @@ commands:
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
+  rollback <name>      restore the previous version kept by the last replacement
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -45,7 +46,8 @@ flags:
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
-                       keeps the old version if the replacement fails
+                       keeps the old version if the replacement fails, and on success
+                       keeps it as a one-step rollback snapshot for `rollback`
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -116,9 +118,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     let positional = positional(&reordered, &command);
     match command.as_str() {
         "list" => list(&store, &opt, stdout, stderr),
-        "search" => search(&opt, &positional, stdout, stderr),
+        "search" => search(&store, &opt, &positional, stdout, stderr),
         "install" => install(&store, &opt, &positional, stdout, stderr),
         "remove" => remove(&store, &opt, &positional, stdout, stderr),
+        "rollback" => rollback(&store, &opt, &positional, stdout, stderr),
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
         other => {
@@ -248,12 +251,22 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
         let rows: Vec<serde_json::Value> = records
             .iter()
             .map(|record| {
+                let previous = h_agent_market::previous_of(store, &record.name)
+                    .ok()
+                    .flatten();
                 serde_json::json!({
                     "name": record.name,
                     "version": record.version,
+                    "description": record.description.clone().unwrap_or_default(),
+                    "author": record.author.clone().unwrap_or_default(),
+                    "homepage": record.homepage.clone().unwrap_or_default(),
+                    "kind": record.kind.clone().unwrap_or_default(),
+                    "source": record.source.clone().unwrap_or_default(),
                     "sha256": record.sha256,
                     "installedAt": record.installed_at,
-                    "signedBy": record.signed_by,
+                    "signedBy": record.signed_by.clone().unwrap_or_default(),
+                    "signatureStatus": if record.signed_by.is_some() { "verified" } else { "unsigned" },
+                    "previousVersion": previous.as_ref().map(|kept| kept.record.version.clone()).unwrap_or_default(),
                     "files": record.files.len(),
                     "path": store.bundle_dir(&record.name).display().to_string(),
                 })
@@ -296,6 +309,7 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
 }
 
 fn search(
+    store: &Store,
     opt: &Options,
     positional: &[&str],
     stdout: &mut dyn Write,
@@ -309,6 +323,10 @@ fn search(
         Ok(index) => index,
         Err(code) => return code,
     };
+    // The keyring only decides the `signatureStatus` label shown beside a
+    // result; a broken or absent keyring never stops a search.
+    let keyring: std::result::Result<Option<h_agent_market::TrustedKeys>, h_agent_core::Error> =
+        trusted_keys(store, opt);
     let needle = needle.to_lowercase();
     let hits: Vec<&Bundle> = index
         .bundles
@@ -326,14 +344,21 @@ fn search(
         let rows: Vec<serde_json::Value> = hits
             .iter()
             .map(|bundle| {
+                let (signed_by, status) = signature_view(bundle, &keyring);
                 serde_json::json!({
                     "name": bundle.name,
                     "version": bundle.version,
                     "description": bundle.description,
+                    "author": bundle.author.clone().unwrap_or_default(),
+                    "homepage": bundle.homepage.clone().unwrap_or_default(),
+                    "kind": bundle.kind.clone().unwrap_or_else(|| "plugin".to_string()),
                     "tarball": bundle.tarball,
+                    "sha256": bundle.sha256,
                     "size": bundle.size,
                     "platform": bundle.platform_label(),
                     "fitsThisHost": bundle.fits(&here),
+                    "signedBy": signed_by.unwrap_or_default(),
+                    "signatureStatus": status,
                 })
             })
             .collect();
@@ -412,6 +437,9 @@ fn install(
         Ok(client) => client,
         Err(err) => return fail(stderr, "h-agent market", &err),
     };
+    // Only used to tell the operator, on a failed forced replacement, that the
+    // version already on disk was left alone.
+    let had_previous = opt.force && store.get(&bundle.name).ok().flatten().is_some();
     // Trust before downloading: a bundle signed by a key this root does not know
     // is a refusal about the index, and answering it after the transfer would
     // make an untrusted publisher cost bandwidth.
@@ -444,7 +472,13 @@ fn install(
             Ok(replaced) => replaced,
             Err(err) => {
                 let _ = std::fs::remove_file(&tarball);
-                return fail(stderr, "h-agent market", &err);
+                let note = if had_previous {
+                    " (previous version kept unchanged)"
+                } else {
+                    ""
+                };
+                let _ = writeln!(stderr, "h-agent market: {}{note}", err.message());
+                return EXIT_FAILURE;
             }
         }
     } else {
@@ -463,6 +497,9 @@ fn install(
     // The tarball has done its job: keeping it would double the disk cost of
     // every install and give a stale copy a chance to be reinstalled later.
     let _ = std::fs::remove_file(&tarball);
+    // Source is informational: the install already succeeded, so a failure to
+    // annotate the record must not turn it into a failed install.
+    let _ = h_agent_market::record_source(store, &installed.name, &opt.index);
     if opt.json {
         return crate::write_json(
             stdout,
@@ -542,6 +579,76 @@ fn report_removed(stdout: &mut dyn Write, removed: &Removed) {
         removed.version,
         removed.files.len()
     );
+}
+
+fn rollback(
+    store: &Store,
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(name) = positional.first() else {
+        let _ = writeln!(stderr, "h-agent market: rollback needs a bundle name");
+        return EXIT_USAGE;
+    };
+    let rolled = match h_agent_market::rollback(store, name) {
+        Ok(rolled) => rolled,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({
+                "name": rolled.name,
+                "version": rolled.version,
+                "displacedVersion": rolled.displaced_version,
+                "path": rolled.path.display().to_string(),
+                "signedBy": rolled.signed_by,
+                "files": rolled.files,
+            }),
+        );
+    }
+    let _ = writeln!(
+        stdout,
+        "{} {} restored (rolled back from {})",
+        rolled.name, rolled.version, rolled.displaced_version
+    );
+    let _ = writeln!(stdout, "  {}", rolled.path.display());
+    EXIT_OK
+}
+
+/// How a search row's signature reads to an operator.
+///
+/// `signed_by` is whatever key id the index claims; the status says whether
+/// that claim actually verified against this root's keyring. An unsigned entry
+/// has no signer and the status `unsigned`.
+fn signature_view(
+    bundle: &Bundle,
+    keyring: &std::result::Result<Option<h_agent_market::TrustedKeys>, h_agent_core::Error>,
+) -> (Option<String>, &'static str) {
+    let Some(signature) = &bundle.signature else {
+        return (None, "unsigned");
+    };
+    let signed_by = Some(signature.key_id.clone());
+    let status = match keyring {
+        Err(_) => "unusable-keyring",
+        Ok(None) => "no-keyring",
+        Ok(Some(keys)) => match h_agent_market::verify(bundle, keys) {
+            Ok(_) => "verified",
+            Err(err)
+                if err
+                    .message()
+                    .starts_with(h_agent_market::ERR_SIGNATURE_UNKNOWN_KEY) =>
+            {
+                "unknown-key"
+            }
+            Err(_) => "invalid",
+        },
+    };
+    (signed_by, status)
 }
 
 fn verify(
@@ -1095,7 +1202,9 @@ mod tests {
 
     #[test]
     fn the_usage_names_every_command() {
-        for command in ["list", "search", "install", "remove", "verify", "pack"] {
+        for command in [
+            "list", "search", "install", "remove", "rollback", "verify", "pack",
+        ] {
             assert!(
                 USAGE.contains(&format!("  {command}")),
                 "usage lacks {command}"
@@ -1223,6 +1332,166 @@ mod tests {
     }
 
     #[test]
+    fn list_json_and_rollback_carry_origin_signature_and_previous_version() {
+        use h_agent_market::{
+            install_bytes, pack_dir, record_source, replace_with, SignaturePolicy,
+        };
+
+        let root = scratch("rollback-cli");
+        let market_root = root.join("market");
+        let store = Store::new(&market_root);
+        let pack = |name: &str, version: &str, body: &str| {
+            let dir = plugin_dir(&root, name);
+            std::fs::write(dir.join("index.js"), body).expect("write entry");
+            std::fs::write(
+                dir.join("plugin.json"),
+                format!(
+                    "{{\"name\":\"{name}\",\"version\":\"{version}\",\"description\":\"a test plugin\",\"runtime\":\"node\",\"entry\":\"index.js\"}}"
+                ),
+            )
+            .expect("write manifest");
+            let packed = pack_dir(&dir).expect("pack");
+            let bundle = Bundle {
+                name: name.to_string(),
+                version: version.to_string(),
+                description: "a test plugin".to_string(),
+                author: Some("acme".to_string()),
+                keywords: None,
+                homepage: Some("https://example.invalid/hello".to_string()),
+                tarball: format!("https://example.invalid/{name}-{version}.tar.gz"),
+                sha256: packed.sha256.clone(),
+                size: packed.size,
+                engines: None,
+                os: None,
+                arch: None,
+                signature: None,
+                kind: Some("plugin".to_string()),
+            };
+            (bundle, packed.tarball)
+        };
+
+        let (first, first_tar) = pack("hello", "1.0.0", "// v1\n");
+        install_bytes(&store, &first, &first_tar).expect("install 1.0.0");
+        let (second, second_tar) = pack("hello", "2.0.0", "// v2\n");
+        replace_with(
+            &store,
+            &second,
+            &{
+                let path = root.join("second.tar.gz");
+                std::fs::write(&path, &second_tar).expect("write tarball");
+                path
+            },
+            &SignaturePolicy::default(),
+        )
+        .expect("replace with 2.0.0");
+        record_source(&store, "hello", "https://example.invalid/index.json").expect("source");
+
+        let market_arg = market_root.display().to_string();
+        let (code, stdout, stderr) = run_market(&["list", "--root", &market_arg, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let listed: serde_json::Value = serde_json::from_str(&stdout).expect("list json");
+        let row = &listed["bundles"][0];
+        assert_eq!(row["name"], "hello");
+        assert_eq!(row["version"], "2.0.0");
+        assert_eq!(row["author"], "acme");
+        assert_eq!(row["homepage"], "https://example.invalid/hello");
+        assert_eq!(row["kind"], "plugin");
+        assert_eq!(row["source"], "https://example.invalid/index.json");
+        assert_eq!(row["signatureStatus"], "unsigned");
+        assert_eq!(row["signedBy"], "");
+        assert_eq!(
+            row["previousVersion"], "1.0.0",
+            "a successful replacement keeps the displaced version as a rollback snapshot"
+        );
+        assert_eq!(row["sha256"], second.sha256);
+
+        let (code, stdout, stderr) =
+            run_market(&["rollback", "hello", "--root", &market_arg, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let rolled: serde_json::Value = serde_json::from_str(&stdout).expect("rollback json");
+        assert_eq!(rolled["name"], "hello");
+        assert_eq!(rolled["version"], "1.0.0");
+        assert_eq!(rolled["displacedVersion"], "2.0.0");
+        assert_eq!(
+            std::fs::read_to_string(store.bundle_dir("hello").join("index.js")).expect("read"),
+            "// v1\n"
+        );
+
+        let (code, stdout, stderr) = run_market(&["list", "--root", &market_arg, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let listed: serde_json::Value = serde_json::from_str(&stdout).expect("list json");
+        assert_eq!(listed["bundles"][0]["version"], "1.0.0");
+        assert_eq!(listed["bundles"][0]["previousVersion"], "");
+
+        // A second rollback has nothing to restore and says so, not a panic.
+        let (code, _stdout, stderr) =
+            run_market(&["rollback", "hello", "--root", &market_arg, "--json"]);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("no previous version"), "{stderr}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_search_signature_status_names_what_the_keyring_could_prove() {
+        let keys_with = |id: &str| h_agent_market::TrustedKeys {
+            version: 2,
+            keys: vec![h_agent_market::TrustedKey {
+                id: id.to_string(),
+                ed25519: h_agent_core::codec::base64_encode_padded(&[0u8; 32]),
+                ml_dsa65: h_agent_core::codec::base64_encode_padded(&[0u8; 1952]),
+            }],
+        };
+        let signed = |key_id: &str| Bundle {
+            name: "alpha".to_string(),
+            version: "1.0.0".to_string(),
+            description: "d".to_string(),
+            author: None,
+            keywords: None,
+            homepage: None,
+            tarball: "https://example.invalid/a.tar.gz".to_string(),
+            sha256: h_agent_market::sha256_hex(b"x"),
+            size: 1,
+            engines: None,
+            os: None,
+            arch: None,
+            signature: Some(h_agent_market::Signature {
+                key_id: key_id.to_string(),
+                ed25519: h_agent_core::codec::base64_encode_padded(&[1u8; 64]),
+                ml_dsa65: h_agent_core::codec::base64_encode_padded(&[2u8; 3309]),
+            }),
+            kind: None,
+        };
+        let mut unsigned = signed("acme");
+        unsigned.signature = None;
+
+        let ok_none: std::result::Result<Option<h_agent_market::TrustedKeys>, h_agent_core::Error> =
+            Ok(None);
+        assert_eq!(signature_view(&unsigned, &ok_none), (None, "unsigned"));
+        assert_eq!(
+            signature_view(&signed("acme"), &ok_none),
+            (Some("acme".to_string()), "no-keyring")
+        );
+        let broken: std::result::Result<Option<h_agent_market::TrustedKeys>, h_agent_core::Error> =
+            Err(h_agent_core::Error::new(
+                h_agent_core::ErrorKind::Invalid,
+                "bad keyring",
+            ));
+        assert_eq!(
+            signature_view(&signed("acme"), &broken),
+            (Some("acme".to_string()), "unusable-keyring")
+        );
+        let keys = keys_with("acme");
+        assert_eq!(
+            signature_view(&signed("other"), &Ok(Some(keys.clone()))),
+            (Some("other".to_string()), "unknown-key")
+        );
+        assert_eq!(
+            signature_view(&signed("acme"), &Ok(Some(keys))),
+            (Some("acme".to_string()), "invalid")
+        );
+    }
+
+    #[test]
     fn an_unknown_command_is_a_usage_error() {
         let (code, stdout, stderr) = run_market(&["nope"]);
         assert_eq!(code, 2);
@@ -1259,7 +1528,7 @@ mod tests {
 
     #[test]
     fn install_and_remove_need_a_name() {
-        for command in ["install", "remove"] {
+        for command in ["install", "remove", "rollback"] {
             let (code, _stdout, stderr) = run_market(&[command]);
             assert_eq!(code, 2, "{command}");
             assert!(

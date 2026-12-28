@@ -879,6 +879,28 @@ pub struct MarketBundle {
     pub path: String,
     #[serde(default)]
     pub sha256: String,
+    /// Origin metadata: what the index said, or what the install record kept.
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub homepage: String,
+    #[serde(default)]
+    pub kind: String,
+    /// The index URL an installed bundle came from; empty when unknown.
+    #[serde(default)]
+    pub source: String,
+    /// The key id claimed for the bundle; empty when unsigned.
+    #[serde(default)]
+    pub signed_by: String,
+    /// `verified`, `unsigned`, `unknown-key`, `no-keyring`, `unusable-keyring`
+    /// or `invalid`; an installed row is `verified` only when the record names
+    /// the key that verified at install time.
+    #[serde(default)]
+    pub signature_status: String,
+    /// On an installed row, the version a rollback would restore; empty when
+    /// no replacement snapshot is kept.
+    #[serde(default)]
+    pub previous_version: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1307,6 +1329,14 @@ pub trait Admin: Send + Sync {
 
     /// Remove one bundle, refusing if any installed file was edited.
     fn market_remove(&self, _name: &str) -> Result<MarketMutationReply, Problem> {
+        Err(Problem::Io(
+            "the local market is not available in this process".to_string(),
+        ))
+    }
+
+    /// Put back the previous version kept by the last replacement. Refuses if
+    /// the current install or the kept snapshot was edited.
+    fn market_rollback(&self, _name: &str) -> Result<MarketMutationReply, Problem> {
         Err(Problem::Io(
             "the local market is not available in this process".to_string(),
         ))

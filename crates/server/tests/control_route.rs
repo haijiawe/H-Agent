@@ -10,11 +10,11 @@ use h_agent_protocol::{PluginCatalog, PluginInfo};
 use h_agent_server::api::Options;
 use h_agent_server::control_route::{
     Admin, CiCheck, CiRerunReply, CiRerunRequest, CiRun, CiStatusReply, CiStatusRequest,
-    GithubCredentialStatus, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
-    McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
-    PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
-    SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    GithubCredentialStatus, MarketMutationReply, McpEntry, McpInstallRequest, McpOAuthStatus,
+    McpProbeReply, McpReport, McpServerFields, McpTool, McpUpdateRequest, MutationReply,
+    PluginImportReply, PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest,
+    Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest,
+    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
     SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
     TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
@@ -73,6 +73,7 @@ struct FakeAdmin {
     plugin_updates: Mutex<Vec<String>>,
     enqueues: Mutex<Vec<(String, TeamEnqueueRequest)>>,
     retry_tasks: Mutex<Vec<(String, String)>>,
+    market_rollbacks: Mutex<Vec<String>>,
 }
 
 impl FakeAdmin {
@@ -743,6 +744,23 @@ impl Admin for FakeAdmin {
             run_id: request.run_id,
             failed_only: request.failed_only,
             accepted: true,
+        })
+    }
+
+    fn market_rollback(&self, name: &str) -> Result<MarketMutationReply, Problem> {
+        self.market_rollbacks
+            .lock()
+            .expect("market rollbacks")
+            .push(name.to_string());
+        if name == "missing" {
+            return Err(Problem::NotFound(
+                "market: no previous version is kept for that bundle",
+            ));
+        }
+        Ok(MarketMutationReply {
+            name: name.to_string(),
+            version: "1.0.0".into(),
+            message: format!("{name} 1.0.0 restored (rolled back from 2.0.0)"),
         })
     }
 }
@@ -2040,6 +2058,63 @@ fn mcp_entries_can_be_added_switched_and_removed_through_the_cli_seam() {
         Some(&json!({"name": "filesystem", "command": [], "url": ""})),
     );
     assert_eq!(status, 422, "an entry needs a command or a url");
+}
+
+#[test]
+fn market_rollback_reaches_the_admin_and_keeps_refusals_typed() {
+    let fixture = Fixture::start("market-rollback", true);
+
+    let (status, body) = fixture.api_body(
+        "POST",
+        "/api/market/rollback",
+        Some(&json!({"name": "hello"})),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let reply: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(reply["name"], "hello");
+    assert_eq!(reply["version"], "1.0.0");
+    assert_eq!(
+        reply["message"],
+        "hello 1.0.0 restored (rolled back from 2.0.0)"
+    );
+    assert_eq!(
+        fixture.admin.market_rollbacks.lock().expect("rollbacks")[0],
+        "hello"
+    );
+
+    // No snapshot is a 404, not a 500: the bundle exists, the rollback target
+    // does not.
+    let (status, body) = fixture.api_body(
+        "POST",
+        "/api/market/rollback",
+        Some(&json!({"name": "missing"})),
+    );
+    assert_eq!(status, 404, "{}", String::from_utf8_lossy(&body));
+
+    // An empty name is refused before the CLI is spawned.
+    let before = fixture
+        .admin
+        .market_rollbacks
+        .lock()
+        .expect("rollbacks")
+        .len();
+    let (status, _) = fixture.api_body("POST", "/api/market/rollback", Some(&json!({"name": " "})));
+    assert_eq!(status, 422);
+    let (status, _) = fixture.api_body("POST", "/api/market/rollback", None);
+    assert_eq!(status, 422, "a rollback without a JSON body is refused");
+    assert_eq!(
+        fixture
+            .admin
+            .market_rollbacks
+            .lock()
+            .expect("rollbacks")
+            .len(),
+        before,
+        "refused bodies never reach the admin"
+    );
+
+    let (status, _) = fixture.api("GET", "/api/market/rollback");
+    assert_eq!(status, 405, "rollback is POST only");
 }
 
 #[test]

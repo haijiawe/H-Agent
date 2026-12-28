@@ -27,6 +27,13 @@ function bundle(name: string, version: string, extra: Partial<MarketBundle> = {}
     files: 0,
     path: '',
     sha256: '',
+    author: '',
+    homepage: '',
+    kind: '',
+    source: '',
+    signedBy: '',
+    signatureStatus: '',
+    previousVersion: '',
     ...extra,
   };
 }
@@ -55,6 +62,11 @@ function stub(overrides: Partial<MarketClient> = {}): MarketClient {
       name,
       version: '1.0.0',
       message: `${name} 1.0.0 removed`,
+    })),
+    rollbackMarket: vi.fn(async (name) => ({
+      name,
+      version: '0.9.0',
+      message: `${name} 0.9.0 restored (rolled back from 1.0.0)`,
     })),
     ...overrides,
   };
@@ -154,6 +166,139 @@ describe('MarketSection', () => {
     interact(() => button(live!.container, '确认卸载').click());
     await waitFor(() => remove.mock.calls.length === 1);
     expect(remove).toHaveBeenCalledWith('alpha');
+  });
+
+  it('shows where a bundle came from and how its signature verified', async () => {
+    const client = stub({
+      market: vi.fn(async () => ({
+        root: 'D:\\data\\market',
+        bundles: [
+          bundle('alpha', '1.1.0', {
+            author: 'Acme',
+            homepage: 'https://example.com/alpha',
+            kind: 'plugin',
+            source: 'https://example.com/index.json',
+            signedBy: 'acme-key',
+            signatureStatus: 'verified',
+            previousVersion: '1.0.0',
+            sha256: 'abcdef1234567890abcdef',
+          }),
+        ],
+      })),
+      searchMarket: vi.fn(async () => ({
+        query: 'beta',
+        host: 'windows/amd64',
+        bundles: [
+          bundle('beta', '1.1.0', {
+            author: 'Beta Labs',
+            kind: 'skill',
+            signedBy: 'rogue-key',
+            signatureStatus: 'unknown-key',
+            sha256: '1234567890abcdef',
+          }),
+        ],
+      })),
+    });
+    live = mount(<MarketSection client={client} />);
+    await waitFor(() => live!.container.textContent?.includes('签名已验证') === true);
+    const text = live!.container.textContent ?? '';
+    expect(text).toContain('插件');
+    expect(text).toContain('作者 Acme');
+    expect(text).toContain('主页 https://example.com/alpha');
+    expect(text).toContain('来源 https://example.com/index.json');
+    expect(text).toContain('SHA-256 abcdef123456');
+    expect(text).toContain('可回滚到 1.0.0');
+
+    const inputs = Array.from(live!.container.querySelectorAll('input'));
+    typeInto(inputs[0]!, 'https://example.com/index.json');
+    typeInto(inputs[1]!, 'beta');
+    await waitFor(() => !button(live!.container, '搜索').disabled);
+    interact(() => button(live!.container, '搜索').click());
+    await waitFor(() => live!.container.textContent?.includes('未知签名密钥') === true);
+    const withResults = live!.container.textContent ?? '';
+    expect(withResults).toContain('技能');
+    expect(withResults).toContain('作者 Beta Labs');
+    expect(withResults).toContain('SHA-256 1234567890ab');
+  });
+
+  it('rolls back to the previous version only after the second confirming click', async () => {
+    const rollback = vi.fn(async (name: string) => ({
+      name,
+      version: '0.9.0',
+      message: `${name} 0.9.0 restored (rolled back from 1.0.0)`,
+    }));
+    const load = vi.fn(async () => ({
+      root: 'D:\\data\\market',
+      bundles: [bundle('alpha', '1.0.0', { previousVersion: '0.9.0' })],
+    }));
+    const client: MarketClient = { ...stub(), market: load, rollbackMarket: rollback };
+    live = mount(<MarketSection client={client} />);
+    await waitFor(() => live!.container.textContent?.includes('回滚到上一版本') === true);
+
+    interact(() => button(live!.container, '回滚到上一版本').click());
+    expect(rollback).not.toHaveBeenCalled();
+    expect(button(live!.container, '确认回滚')).toBeTruthy();
+    expect(live!.container.textContent).toContain('再点一次“确认回滚”');
+
+    interact(() => button(live!.container, '确认回滚').click());
+    await waitFor(() => rollback.mock.calls.length === 1);
+    expect(rollback).toHaveBeenCalledWith('alpha');
+    await waitFor(() => live!.container.textContent?.includes('0.9.0 restored') === true);
+    expect(load.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('forces an upgrade only after confirmation and resyncs when it fails', async () => {
+    const load = vi.fn(async () => ({
+      root: 'D:\\data\\market',
+      bundles: [bundle('alpha', '1.0.0')],
+    }));
+    const install = vi
+      .fn(async (_request: { index: string; name: string; force?: boolean }) => ({
+        name: 'alpha',
+        version: '1.1.0',
+        message: 'alpha 1.1.0 installed',
+      }))
+      .mockRejectedValueOnce(new Error('checksum mismatch (previous version 1.0.0 kept unchanged)'));
+    const searchMarket = vi.fn(async () => ({
+      query: 'alpha',
+      host: 'windows/amd64',
+      bundles: [bundle('alpha', '1.1.0', { description: 'Newer alpha', size: 2048 })],
+    }));
+    const client: MarketClient = {
+      ...stub(),
+      market: load,
+      searchMarket,
+      installMarket: install,
+    };
+    live = mount(<MarketSection client={client} />);
+    await waitFor(() => live!.container.querySelector('.settings-market-row') !== null);
+
+    const inputs = Array.from(live!.container.querySelectorAll('input'));
+    typeInto(inputs[0]!, 'https://example.com/index.json');
+    typeInto(inputs[1]!, 'alpha');
+    await waitFor(() => !button(live!.container, '搜索').disabled);
+    interact(() => button(live!.container, '搜索').click());
+    await waitFor(() => {
+      const upgrade = Array.from(live!.container.querySelectorAll('button')).find(
+        (node) => (node.textContent || '').trim() === '升级并替换',
+      );
+      return upgrade !== undefined && !upgrade.disabled;
+    });
+
+    interact(() => button(live!.container, '升级并替换').click());
+    expect(install).not.toHaveBeenCalled();
+    expect(live!.container.textContent).toContain('确认升级');
+    interact(() => button(live!.container, '确认升级').click());
+    await waitFor(() => install.mock.calls.length === 1);
+    expect(install).toHaveBeenCalledWith({
+      index: 'https://example.com/index.json',
+      name: 'alpha@1.1.0',
+      force: true,
+    });
+    await waitFor(() => live!.container.textContent?.includes('previous version 1.0.0 kept unchanged') === true);
+    const loadsAfterFailure = load.mock.calls.length;
+    expect(loadsAfterFailure).toBeGreaterThanOrEqual(2);
+    expect(live!.container.textContent).toContain('1.0.0');
   });
 
   it('shows the plugin scaffold and jumps to the skills panel', async () => {

@@ -387,6 +387,7 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
     searchMarket: vi.fn(async () => ({ query: '', host: '', bundles: [] })),
     installMarket: vi.fn(async (request: { name: string }) => ({ name: request.name, version: '', message: '' })),
     removeMarket: vi.fn(async (name: string) => ({ name, version: '', message: '' })),
+    rollbackMarket: vi.fn(async (name: string) => ({ name, version: '', message: '' })),
     worktrees: vi.fn(async () => ({ worktrees: [], root: '', diagnostics: [] })),
     worktreeAction: vi.fn(async () => ({ worktrees: [], root: '', diagnostics: [] })),
     checkpoints: vi.fn(async () => ({ checkpoints: [], path: '', diagnostics: [] })),

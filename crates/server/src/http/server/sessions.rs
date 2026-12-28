@@ -668,6 +668,7 @@ impl Server {
             (2, "POST") if segments[1] == "search" => self.handle_market_search(request),
             (2, "POST") if segments[1] == "install" => self.handle_market_install(request),
             (2, "POST") if segments[1] == "remove" => self.handle_market_remove(request),
+            (2, "POST") if segments[1] == "rollback" => self.handle_market_rollback(request),
             (1, _) => Err(method_not_allowed("GET")),
             (2, _) => Err(method_not_allowed("POST")),
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),

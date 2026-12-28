@@ -220,7 +220,8 @@ fn map_workbench_error(error: h_agent_workbench::Error) -> Problem {
 /// missing bundle is 404 and an edited file is a conflict, not a generic 500.
 fn map_market_error(message: String) -> Problem {
     let lower = message.to_ascii_lowercase();
-    if lower.contains("no such") || lower.contains("not installed") {
+    if lower.contains("no such") || lower.contains("not installed") || lower.contains("no previous")
+    {
         NOT_FOUND
     } else if lower.contains("refus")
         || lower.contains("edited")
@@ -232,6 +233,20 @@ fn map_market_error(message: String) -> Problem {
         Problem::Invalid(message)
     } else {
         Problem::Io(message)
+    }
+}
+
+/// Keep a failure's status but add a sentence, e.g. that a failed replacement
+/// left the previously installed version untouched.
+fn problem_with_note(problem: Problem, note: &str) -> Problem {
+    match problem {
+        Problem::Unavailable(message) => Problem::Unavailable(format!("{message}{note}")),
+        // NotFound carries a static sentence by design, so a note cannot be
+        // appended without changing the shared vocabulary; keep it verbatim.
+        Problem::NotFound(message) => Problem::NotFound(message),
+        Problem::Conflict(message) => Problem::Conflict(format!("{message}{note}")),
+        Problem::Invalid(message) => Problem::Invalid(format!("{message}{note}")),
+        Problem::Io(message) => Problem::Io(format!("{message}{note}")),
     }
 }
 
@@ -1643,7 +1658,33 @@ impl Admin for Control {
         if request.force {
             args.push("--force".to_string());
         }
-        let value = self.market_json(&args)?;
+        // On a failed forced replacement the old version is the one thing the
+        // operator most needs confirmed; it is true for every failure path
+        // because nothing on disk changes unless the replacement succeeds.
+        let bundle_name = request.name.split('@').next().unwrap_or(&request.name);
+        let previous_version = if request.force {
+            self.market().ok().and_then(|report| {
+                report
+                    .bundles
+                    .into_iter()
+                    .find(|bundle| bundle.name == bundle_name)
+                    .map(|bundle| bundle.version)
+            })
+        } else {
+            None
+        };
+        let value = match self.market_json(&args) {
+            Ok(value) => value,
+            Err(problem) => {
+                return Err(match previous_version {
+                    Some(version) => problem_with_note(
+                        problem,
+                        &format!(" (previous version {version} kept unchanged)"),
+                    ),
+                    None => problem,
+                });
+            }
+        };
         // Installing a bundle lands files under market/bundles; a fresh
         // capability epoch makes the very next turn see the plugin without a
         // process restart.
@@ -1688,6 +1729,35 @@ impl Admin for Control {
         Ok(MarketMutationReply {
             message: format!("{removed} {version} removed"),
             name: removed,
+            version,
+        })
+    }
+
+    fn market_rollback(&self, name: &str) -> Result<MarketMutationReply, Problem> {
+        if name.trim().is_empty() {
+            return Err(Problem::Invalid("rollback needs a bundle name".to_string()));
+        }
+        let value = self.market_json(&["rollback".to_string(), name.to_string()])?;
+        // The restored files replace the installed bundle; a new epoch makes
+        // the next turn load the previous version instead of the displaced one.
+        let _ = self.reload_plugins();
+        let restored = value
+            .get("name")
+            .and_then(|value| value.as_str())
+            .unwrap_or(name)
+            .to_string();
+        let version = value
+            .get("version")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
+        let displaced = value
+            .get("displacedVersion")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        Ok(MarketMutationReply {
+            message: format!("{restored} {version} restored (rolled back from {displaced})"),
+            name: restored,
             version,
         })
     }

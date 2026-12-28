@@ -113,7 +113,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent skill <command>` | — | a skill table, one skill body, or JSON on stdout | `0`, `1` or `2` |
 | `h-agent subagent <command>` | — | children of a session, the tree below one, name resolution, timing, resume, interrupt, backends, or the worker | `0`, `1` or `2` |
 | `h-agent team <command>` | — | team listings, a worker report, or a board description on stdout | `0`, `1` or `2` |
-| `h-agent market <command>` | — | installed bundles, search hits, an install result or drift on stdout | `0`, `1` or `2` |
+| `h-agent market <command>` | — | installed bundles, search hits, an install or rollback result, or drift on stdout | `0`, `1` or `2` |
 | `h-agent office <command>` | — | a document summary, a write report, or JSON on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent connector <command>` | — | installed connectors, a check result, or the connector's own output on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent share <command>` | — | a share link (view or chat), the share list, or a revoke result on stdout; diagnostics on stderr | `0`, `1` or `2` |
@@ -3449,8 +3449,9 @@ plugin, the only kind that existed before the field did.
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
-  install <name>       install a bundle (accepts name or name@version; --force replaces the same name)
+  install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
+  rollback <name>      restore the previous version kept by the last replacement
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -3460,7 +3461,8 @@ flags:
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
-                       keeps the old version if the replacement fails
+                       keeps the old version if the replacement fails, and on success
+                       keeps it as a one-step rollback snapshot for `rollback`
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -3474,7 +3476,14 @@ flags:
 
 The index is `{"version":1,"bundles":[...]}`. Each bundle carries `name`,
 `version`, `description`, `tarball` (absolute http(s) URL), `sha256`, `size` and
-an optional `kind` (`plugin`, `skill` or `workbench`; absent means `plugin`).
+an optional `kind` (`plugin`, `skill` or `workbench`; absent means `plugin`), plus
+optional `author`, `homepage` and `signature`. `list --json` reports the record
+metadata (`description`, `author`, `homepage`, `kind`, `source`, `signedBy`,
+`signatureStatus`, `previousVersion`); absent strings are empty rather than
+`null`. `search --json` adds `author`, `homepage`, `kind`, `sha256`, `signedBy`
+and `signatureStatus`, where the status is `verified`, `unsigned`,
+`unknown-key`, `no-keyring`, `unusable-keyring` or `invalid`; a broken keyring
+only degrades that label and never fails the search.
 The install proves the digest against the bytes actually received and refuses a
 mismatch, a short body, or a body larger than declared; an unknown `kind` is
 refused with `market: bundle kind is not one this build knows`, and a bundle
@@ -3488,14 +3497,26 @@ With `--force`, replacing an installed name is transactional: an edited file or
 an extra file in the current bundle is refused, the new tarball is verified and
 fully extracted before the old directory is moved aside under `<root>/.staging`,
 and a failure while moving or recording the new version restores the old
-directory and leaves `installed.json` unchanged. Because older versions stay in
-the index, `install <name>@<older-version> --force` is the rollback path.
-`--json` reports the displaced version as `replaced` (`null` for a fresh
-install).
+directory and leaves `installed.json` unchanged. A failed forced replacement
+keeps the previous version in place and appends `(previous version <v> kept
+unchanged)` to the error. On success the displaced directory and its record are
+kept under `<root>/.previous/<name>/` (`bundle/` plus `record.json`) as a
+one-step rollback snapshot, and `list --json` reports its version as
+`previousVersion`. `rollback <name>` verifies the current install and the
+snapshot, swaps the snapshot back, rewrites the old record, and consumes the
+snapshot; an edited current file or edited snapshot is refused, and a missing
+snapshot is `404`-style not-found (`no previous`). `--json` reports the displaced
+version on install as `replaced` (`null` for a fresh install), and rollback
+reports `name`, `version`, `displacedVersion`, `path`, `signedBy` and `files`.
+Because older versions also stay in the index, `install <name>@<older-version>
+--force` remains a way to move versions when the index still lists the old one.
 
-The index URL is operator-supplied. There is no account, hosted store or
-signature layer; installation writes files only and never executes bundle code.
-The plugin host starts a plugin only when `plugin start`, `call` or `dev` asks for it.
+The index URL is operator-supplied. There is no account or hosted store;
+signature checking is opt-in through `--require-signature` and
+`--trusted-keys` (default `<market root>/trusted-keys.json`; its absence makes
+signed bundles untrusted and unsigned bundles installable). Installation writes
+files only and never executes bundle code. The plugin host starts a plugin only
+when `plugin start`, `call` or `dev` asks for it.
 
 ### `pack`
 
@@ -3549,8 +3570,8 @@ packed hello 1.0.0 (3 file(s))
 
 | Code | Name | When |
 | --- | --- | --- |
-| `0` | success | `list`, `verify`, `search`, `install` and `remove` all completed. `verify` on an empty root exits `0`: nothing installed is nothing wrong. |
-| `1` | failure | The work failed and the tool refused to go on: `verify` found a recorded file whose digest changed, `remove` refused to delete such a file, `install`'s download did not match the index digest, a bundle declares a `kind` this build does not know or lacks its marker file, or the named bundle is not installed. |
+| `0` | success | `list`, `verify`, `search`, `install`, `remove` and `rollback` all completed. `verify` on an empty root exits `0`: nothing installed is nothing wrong. |
+| `1` | failure | The work failed and the tool refused to go on: `verify` found a recorded file whose digest changed, `remove` refused to delete such a file, `install`'s download did not match the index digest, a bundle declares a `kind` this build does not know or lacks its marker file, `rollback` has no snapshot or found an edited current install or snapshot, or the named bundle is not installed. |
 | `2` | usage error | Unknown command; a command that needs an index run without `--index` (there is no default index — one this tool invented would be an index nobody published); a bad flag. |
 
 ### Platform-specific bundles

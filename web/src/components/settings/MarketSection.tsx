@@ -23,6 +23,7 @@ export interface MarketClient {
   searchMarket(request: { index: string; query: string }): Promise<MarketSearchReply>;
   installMarket(request: { index: string; name: string; force?: boolean }): Promise<MarketMutationReply>;
   removeMarket(name: string): Promise<MarketMutationReply>;
+  rollbackMarket(name: string): Promise<MarketMutationReply>;
 }
 
 function messageOf(value: unknown): string {
@@ -38,6 +39,87 @@ function sizeLabel(bytes: number): string {
 
 function bundleKey(bundle: MarketBundle): string {
   return `${bundle.name}@${bundle.version}`;
+}
+
+function kindLabel(kind: string): string {
+  if (kind === 'plugin') return ui('market.kind.plugin');
+  if (kind === 'skill') return ui('market.kind.skill');
+  if (kind === 'workbench') return ui('market.kind.workbench');
+  return kind;
+}
+
+function signatureLabel(status: string): string {
+  switch (status) {
+    case 'verified':
+      return ui('market.signature.verified');
+    case 'unsigned':
+      return ui('market.signature.unsigned');
+    case 'unknown-key':
+      return ui('market.signature.unknown-key');
+    case 'no-keyring':
+      return ui('market.signature.no-keyring');
+    case 'unusable-keyring':
+      return ui('market.signature.unusable-keyring');
+    case 'invalid':
+      return ui('market.signature.invalid');
+    default:
+      return status;
+  }
+}
+
+function signatureWarn(status: string): boolean {
+  return status !== '' && status !== 'verified' && status !== 'unsigned';
+}
+
+/** Where a row came from: author, homepage, index source and a short digest. */
+function BundleOrigin({ bundle }: { bundle: MarketBundle }) {
+  const bits: string[] = [];
+  if (bundle.author !== '') bits.push(ui('market.author', { v1: bundle.author }));
+  if (bundle.homepage !== '') bits.push(ui('market.homepage', { v1: bundle.homepage }));
+  if (bundle.source !== '') bits.push(ui('market.source', { v1: bundle.source }));
+  if (bundle.sha256 !== '') {
+    bits.push(ui('market.digest', { v1: bundle.sha256.slice(0, 12) }));
+  }
+  if (bits.length === 0) return null;
+  return (
+    <div className="settings-market-origin">
+      {bits.map((bit, position) => (
+        <span
+          key={`${position}:${bit}`}
+          className="settings-market-meta"
+          title={bit.includes(bundle.sha256.slice(0, 12)) ? bundle.sha256 : undefined}
+        >
+          {bit}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Kind and signature status tags shared by index rows and installed rows. */
+function BundleTags({ bundle }: { bundle: MarketBundle }) {
+  const kind = kindLabel(bundle.kind);
+  return (
+    <>
+      {kind === '' ? null : <span className="settings-market-tag">{kind}</span>}
+      {bundle.signatureStatus === '' ? null : (
+        <span
+          className={
+            signatureWarn(bundle.signatureStatus)
+              ? 'settings-market-tag is-warn'
+              : 'settings-market-tag'
+          }
+          title={
+            bundle.signedBy === ''
+              ? undefined
+              : ui('market.signedBy', { v1: bundle.signedBy })
+          }
+        >
+          {signatureLabel(bundle.signatureStatus)}
+        </span>
+      )}
+    </>
+  );
 }
 
 export function MarketSection({
@@ -63,9 +145,16 @@ export function MarketSection({
   const [index, setIndex] = useState('');
   const [query, setQuery] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
+  const [rollingBack, setRollingBack] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const busyRef = useRef<string | null>(null);
   const live = useRef(true);
+  const installedVersions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const bundle of report?.bundles ?? []) map.set(bundle.name, bundle.version);
+    return map;
+  }, [report]);
 
   useEffect(() => {
     live.current = true;
@@ -152,26 +241,81 @@ export function MarketSection({
     }
   };
 
-  const install = async (bundle: MarketBundle): Promise<void> => {
+  const install = async (bundle: MarketBundle, force = false): Promise<void> => {
     const indexUrl = index.trim();
     if (indexUrl === '') {
       setError(ui('market.indexRequired'));
       return;
     }
     const key = `install:${bundleKey(bundle)}`;
+    if (force && upgrading !== key) {
+      // Replacing an installed bundle is destructive; the first click only
+      // arms the confirmation and names what a failure would leave behind.
+      setUpgrading(key);
+      setRemoving(null);
+      setRollingBack(null);
+      setNotice(
+        ui('market.upgradeConfirm', {
+          v1: installedVersions.get(bundle.name) ?? '',
+          v2: bundle.version,
+        }),
+      );
+      return;
+    }
+    setUpgrading(null);
     if (!start(key)) return;
     try {
-      const reply = await client.installMarket({
-        index: indexUrl,
-        name: bundleKey(bundle),
-      });
+      const request = force
+        ? { index: indexUrl, name: bundleKey(bundle), force: true }
+        : { index: indexUrl, name: bundleKey(bundle) };
+      const reply = await client.installMarket(request);
       if (!live.current) return;
       setNotice(reply.message);
       setRemoving(null);
+      setRollingBack(null);
       await load();
       onChanged?.();
     } catch (problem: unknown) {
-      if (live.current) setError(messageOf(problem));
+      if (!live.current) return;
+      const message = messageOf(problem);
+      // A failed replacement keeps the old version on disk; re-read so the
+      // installed list shows what is actually there, not what was attempted.
+      // `load` clears any old error first, so the failure is set again after.
+      await load();
+      if (live.current) setError(message);
+    } finally {
+      if (live.current) finish();
+      else busyRef.current = null;
+    }
+  };
+
+  const rollback = async (bundle: MarketBundle): Promise<void> => {
+    if (rollingBack !== bundle.name) {
+      setRollingBack(bundle.name);
+      setRemoving(null);
+      setUpgrading(null);
+      setNotice(
+        ui('market.rollbackConfirm', {
+          v1: bundle.previousVersion,
+          v2: bundle.version,
+        }),
+      );
+      return;
+    }
+    setRollingBack(null);
+    const key = `rollback:${bundle.name}`;
+    if (!start(key)) return;
+    try {
+      const reply = await client.rollbackMarket(bundle.name);
+      if (!live.current) return;
+      setNotice(reply.message);
+      await load();
+      onChanged?.();
+    } catch (problem: unknown) {
+      if (!live.current) return;
+      const message = messageOf(problem);
+      await load();
+      if (live.current) setError(message);
     } finally {
       if (live.current) finish();
       else busyRef.current = null;
@@ -181,6 +325,8 @@ export function MarketSection({
   const remove = async (bundle: MarketBundle): Promise<void> => {
     if (removing !== bundle.name) {
       setRemoving(bundle.name);
+      setRollingBack(null);
+      setUpgrading(null);
       setNotice(ui('market.removeConfirm', { v1: bundle.name }));
       return;
     }
@@ -201,10 +347,6 @@ export function MarketSection({
     }
   };
 
-  const installed = useMemo(
-    () => new Set((report?.bundles ?? []).map((bundle) => bundle.name)),
-    [report],
-  );
   const installedRows = report?.bundles ?? [];
   const resultRows = results?.bundles ?? [];
 
@@ -325,12 +467,16 @@ export function MarketSection({
             <ul className="settings-market-list">
               {resultRows.map((bundle) => {
                 const key = bundleKey(bundle);
-                const already = installed.has(bundle.name);
+                const installedVersion = installedVersions.get(bundle.name);
+                const already = installedVersion === bundle.version;
+                const canUpgrade = installedVersion !== undefined && !already;
+                const installBusy = busy === `install:${key}`;
                 return (
                   <li key={key} className="settings-market-row">
                     <div className="settings-market-row-main">
                       <strong>{bundle.name}</strong>
                       <span className="settings-market-version mo-mono">{bundle.version}</span>
+                      <BundleTags bundle={bundle} />
                       {bundle.platform === '' ? null : (
                         <span className="settings-market-tag">{bundle.platform}</span>
                       )}
@@ -341,21 +487,30 @@ export function MarketSection({
                     {bundle.description === '' ? null : (
                       <p className="settings-market-copy">{bundle.description}</p>
                     )}
+                    <BundleOrigin bundle={bundle} />
                     <div className="settings-market-row-actions">
                       {sizeLabel(bundle.size) === '' ? null : (
                         <span className="settings-market-meta">{sizeLabel(bundle.size)}</span>
                       )}
                       <button
                         type="button"
-                        className="button settings-market-install"
+                        className={
+                          canUpgrade && upgrading === `install:${key}`
+                            ? 'button settings-market-install is-confirming'
+                            : 'button settings-market-install'
+                        }
                         disabled={busy !== null || already || !bundle.fitsThisHost}
-                        onClick={() => void install(bundle)}
+                        onClick={() => void install(bundle, canUpgrade)}
                       >
                         {already
                           ? ui('market.installed')
-                          : busy === `install:${key}`
+                          : installBusy
                             ? ui('cap.loading')
-                            : ui('market.install')}
+                            : canUpgrade
+                              ? upgrading === `install:${key}`
+                                ? ui('market.upgradeConfirmButton')
+                                : ui('market.upgrade')
+                              : ui('market.install')}
                       </button>
                     </div>
                   </li>
@@ -387,17 +542,42 @@ export function MarketSection({
                 <div className="settings-market-row-main">
                   <strong>{bundle.name}</strong>
                   <span className="settings-market-version mo-mono">{bundle.version}</span>
+                  <BundleTags bundle={bundle} />
                   {bundle.installedAt === '' ? null : (
                     <span className="settings-market-meta">{bundle.installedAt}</span>
                   )}
                 </div>
                 <code className="settings-market-path">{bundle.path}</code>
+                <BundleOrigin bundle={bundle} />
+                {bundle.previousVersion === '' ? null : (
+                  <p className="settings-market-meta">
+                    {ui('market.previous', { v1: bundle.previousVersion })}
+                  </p>
+                )}
                 <div className="settings-market-row-actions">
                   {bundle.files > 0 ? (
                     <span className="settings-market-meta">
                       {ui('market.files', { v1: bundle.files })}
                     </span>
                   ) : null}
+                  {bundle.previousVersion === '' ? null : (
+                    <button
+                      type="button"
+                      className={
+                        rollingBack === bundle.name
+                          ? 'button settings-market-rollback is-confirming'
+                          : 'button settings-market-rollback'
+                      }
+                      disabled={busy !== null}
+                      onClick={() => void rollback(bundle)}
+                    >
+                      {busy === `rollback:${bundle.name}`
+                        ? ui('cap.loading')
+                        : rollingBack === bundle.name
+                          ? ui('market.rollbackConfirmButton')
+                          : ui('market.rollback')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={

@@ -36,13 +36,17 @@ use h_agent_core::Result;
 
 use crate::error::{
     conflict_with, invalid_with, not_found_with, refuse_with, ERR_BUNDLE_KIND, ERR_EMPTY_BUNDLE,
-    ERR_EXTRA_FILES, ERR_FILE_MODIFIED, ERR_NOT_INSTALLED, ERR_UNSAFE_PATH,
+    ERR_EXTRA_FILES, ERR_FILE_MODIFIED, ERR_NOT_INSTALLED, ERR_NO_PREVIOUS, ERR_RECORD_CORRUPT,
+    ERR_UNSAFE_PATH,
 };
 use crate::gzip::{gunzip, is_gzip};
 use crate::hash::sha256_hex;
 use crate::index::{is_safe_name, is_safe_version, Bundle, KNOWN_KINDS};
 use crate::signature::SignaturePolicy;
-use crate::store::{digest_of_file, now_rfc3339, InstalledFile, InstalledRecord, Store};
+use crate::store::{
+    digest_of_file, now_rfc3339, InstalledFile, InstalledRecord, InstalledSet, Store,
+    RECORD_VERSION,
+};
 use crate::tar::parse_tar;
 use crate::unpack::{unpack, Unpacked};
 
@@ -67,6 +71,35 @@ pub struct Replaced {
     /// The version that was installed for the same name before this call, or
     /// `None` when the bundle was not installed yet.
     pub replaced_version: Option<String>,
+}
+
+/// The snapshot kept from the last replacement of a bundle.
+///
+/// Written only after a replacement succeeds: the old directory and its record
+/// move under `<root>/.previous/<name>/` so a later [`rollback`] can put the
+/// previous version back without asking the network for its tarball again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousInstall {
+    /// The record the displaced version was installed with.
+    pub record: InstalledRecord,
+    /// When the replacement that kept this snapshot succeeded, RFC 3339 in UTC.
+    pub replaced_at: String,
+    /// The version that displaced it.
+    pub replaced_by: String,
+}
+
+/// What [`rollback`] restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RolledBack {
+    pub name: String,
+    /// The version now installed again (the previous one).
+    pub version: String,
+    /// The version that was installed before the rollback.
+    pub displaced_version: String,
+    pub path: PathBuf,
+    pub signed_by: Option<String>,
+    pub files: Vec<String>,
 }
 
 /// What an uninstall removed.
@@ -225,10 +258,27 @@ pub fn replace_with(
         restore_backup(backup.as_deref(), &target);
         return Err(err);
     }
-    if let Some(backup) = backup {
-        // Best effort: a backup left behind is under `.staging` and can no
-        // longer be reached by any loader or record.
-        let _ = fs::remove_dir_all(&backup);
+    if let Some(previous) = &existing {
+        match backup {
+            // Keep the displaced version and its record as the rollback
+            // snapshot. A failure here must not fail the replacement that
+            // already succeeded: the snapshot is an extra, not the install.
+            Some(backup) => {
+                let _ = keep_previous(store, &bundle.name, &backup, previous, &bundle.version);
+            }
+            // A record existed but its directory did not: there is nothing to
+            // roll back to, so drop a stale snapshot rather than offer it.
+            None => {
+                let _ = fs::remove_dir_all(store.previous_dir(&bundle.name));
+            }
+        }
+    } else {
+        // A fresh install replaces nothing; a snapshot left from an earlier
+        // install of the same name would not belong to this one.
+        if let Some(backup) = backup {
+            let _ = fs::remove_dir_all(&backup);
+        }
+        let _ = fs::remove_dir_all(store.previous_dir(&bundle.name));
     }
 
     Ok(Replaced {
@@ -245,6 +295,189 @@ pub fn replace_with(
         },
         replaced_version: existing.map(|record| record.version),
     })
+}
+
+/// Keep `backup` and `previous` under `<root>/.previous/<name>/`.
+///
+/// On any failure the partial snapshot is removed and the backup directory is
+/// left for the caller to drop: a half-written snapshot must never be offered
+/// to [`rollback`].
+fn keep_previous(
+    store: &Store,
+    name: &str,
+    backup: &Path,
+    previous: &InstalledRecord,
+    replaced_by: &str,
+) -> Result<()> {
+    let root = store.previous_dir(name);
+    if root.exists() {
+        fs::remove_dir_all(&root)?;
+    }
+    fs::create_dir_all(&root)?;
+    let snapshot = PreviousInstall {
+        record: previous.clone(),
+        replaced_at: now_rfc3339(),
+        replaced_by: replaced_by.to_string(),
+    };
+    let bundle = root.join("bundle");
+    move_into_place(backup, &bundle).map_err(|err| {
+        let _ = fs::remove_dir_all(&root);
+        invalid_with(
+            ERR_UNSAFE_PATH,
+            format!("cannot keep the previous version of {name}: {err}"),
+        )
+    })?;
+    let encoded = serde_json::to_vec_pretty(&snapshot).map_err(|err| {
+        let _ = fs::remove_dir_all(&root);
+        invalid_with(
+            ERR_RECORD_CORRUPT,
+            format!("cannot encode the previous record for {name}: {err}"),
+        )
+    })?;
+    let record_path = root.join("record.json");
+    if let Err(err) = fs::write(&record_path, encoded) {
+        let _ = fs::remove_dir_all(&root);
+        return Err(invalid_with(
+            ERR_RECORD_CORRUPT,
+            format!("cannot write {}: {err}", record_path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Read the snapshot kept for `name`, if any.
+pub fn previous_of(store: &Store, name: &str) -> Result<Option<PreviousInstall>> {
+    let path = store.previous_dir(name).join("record.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let snapshot: PreviousInstall = serde_json::from_slice(&bytes).map_err(|err| {
+        invalid_with(
+            ERR_RECORD_CORRUPT,
+            format!("{} is not a previous-version record: {err}", path.display()),
+        )
+    })?;
+    let mut set = InstalledSet {
+        version: RECORD_VERSION,
+        bundles: vec![snapshot.record.clone()],
+    };
+    set.validate()?;
+    if snapshot.record.name != name {
+        return Err(invalid_with(
+            ERR_RECORD_CORRUPT,
+            format!(
+                "{} records {:?}, not {name:?}",
+                path.display(),
+                snapshot.record.name
+            ),
+        ));
+    }
+    Ok(Some(snapshot))
+}
+
+/// Put the previous version of `name` back, once.
+///
+/// The current install is verified untouched first (same refusal as uninstall),
+/// and so is the snapshot: a rollback never restores files that do not match
+/// the record they were kept with. On any failure the current version is left
+/// in place and the snapshot stays where it was.
+pub fn rollback(store: &Store, name: &str) -> Result<RolledBack> {
+    if !is_safe_name(name) {
+        return Err(refuse_with(
+            crate::error::ERR_BUNDLE_NAME,
+            format!("{name:?} is not a directory name"),
+        ));
+    }
+    let mut set = store.load()?;
+    let current = set
+        .find(name)
+        .cloned()
+        .ok_or_else(|| not_found_with(ERR_NOT_INSTALLED, format!("{name:?} is not installed")))?;
+    let previous = previous_of(store, name)?.ok_or_else(|| {
+        not_found_with(
+            ERR_NO_PREVIOUS,
+            format!("{name:?} has no previous version to roll back to"),
+        )
+    })?;
+    let prev_root = store.previous_dir(name);
+    let prev_bundle = prev_root.join("bundle");
+    verify_installed(&prev_bundle, &previous.record, name)?;
+    let target = store.bundle_dir(name);
+    if target.exists() {
+        verify_installed(&target, &current, name)?;
+    }
+
+    // Move the current directory aside, put the snapshot in its place, and put
+    // the previous record back. Every failure restores both directories.
+    let aside = if target.exists() {
+        let slot = fresh_staging_slot(store, &format!("{name}-rollback"))?;
+        if let Err(err) = move_into_place(&target, &slot) {
+            return Err(invalid_with(
+                ERR_UNSAFE_PATH,
+                format!(
+                    "cannot move the installed bundle at {} aside: {err}",
+                    target.display()
+                ),
+            ));
+        }
+        Some(slot)
+    } else {
+        None
+    };
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if let Err(err) = move_into_place(&prev_bundle, &target) {
+        restore_backup(aside.as_deref(), &target);
+        return Err(invalid_with(
+            ERR_UNSAFE_PATH,
+            format!(
+                "cannot move the previous version back to {}: {err}",
+                target.display()
+            ),
+        ));
+    }
+    let restored = previous.record;
+    set.put(restored.clone());
+    if let Err(err) = store.save(&set) {
+        let _ = move_into_place(&target, &prev_bundle);
+        restore_backup(aside.as_deref(), &target);
+        return Err(err);
+    }
+    let _ = fs::remove_dir_all(&prev_root);
+    if let Some(slot) = aside {
+        let _ = fs::remove_dir_all(&slot);
+    }
+    Ok(RolledBack {
+        name: restored.name.clone(),
+        version: restored.version.clone(),
+        displaced_version: current.version,
+        path: target,
+        signed_by: restored.signed_by.clone(),
+        files: restored.paths().into_iter().map(str::to_string).collect(),
+    })
+}
+
+/// Remember which index URL an installed bundle came from.
+///
+/// Source is informational metadata: the record is already on disk and stays
+/// valid without it, so an empty URL is a no-op and the caller may treat a
+/// failure as a note rather than an install failure.
+pub fn record_source(store: &Store, name: &str, source: &str) -> Result<()> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Ok(());
+    }
+    let mut set = store.load()?;
+    let record = set
+        .bundles
+        .iter_mut()
+        .find(|record| record.name == name)
+        .ok_or_else(|| not_found_with(ERR_NOT_INSTALLED, format!("{name:?} is not installed")))?;
+    record.source = Some(source.to_string());
+    store.save(&set)
 }
 
 fn validate_bundle(bundle: &Bundle) -> Result<()> {
@@ -352,12 +585,24 @@ fn record_for(
     signed_by: Option<String>,
     unpacked: &[Unpacked],
 ) -> InstalledRecord {
+    let non_empty = |text: &str| {
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text.to_string())
+        }
+    };
     InstalledRecord {
         name: bundle.name.clone(),
         version: bundle.version.clone(),
         sha256: bundle.sha256.clone(),
         installed_at: now_rfc3339(),
         signed_by,
+        description: non_empty(&bundle.description),
+        author: bundle.author.clone(),
+        homepage: bundle.homepage.clone(),
+        kind: Some(bundle.kind.clone().unwrap_or_else(|| "plugin".to_string())),
+        source: None,
         files: unpacked
             .iter()
             .map(|file| InstalledFile {
@@ -494,6 +739,7 @@ pub fn uninstall(store: &Store, name: &str) -> Result<Removed> {
         // make `list` claim a bundle that does not exist, forever.
         set.remove(name);
         store.save(&set)?;
+        let _ = fs::remove_dir_all(store.previous_dir(name));
         return Ok(Removed {
             name: record.name,
             version: record.version,
@@ -524,6 +770,7 @@ pub fn uninstall(store: &Store, name: &str) -> Result<Removed> {
 
     set.remove(name);
     store.save(&set)?;
+    let _ = fs::remove_dir_all(store.previous_dir(name));
     Ok(Removed {
         name: record.name,
         version: record.version,
@@ -1285,5 +1532,167 @@ mod tests {
         .expect_err("not found is not transient");
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         assert_eq!(attempts, 1);
+    }
+
+    // --- previous-version snapshot and rollback ---------------------------
+
+    fn replace_alpha(store: &Store, root: &Path, version: &str, body: &[u8]) -> PathBuf {
+        let bytes = tarball(&[("a.txt", body)]);
+        let path = root.join(format!("alpha-{version}.tar"));
+        fs::write(&path, &bytes).expect("write tarball");
+        replace_with(
+            store,
+            &bundle_for("alpha", version, &bytes),
+            &path,
+            &SignaturePolicy::default(),
+        )
+        .expect("replace");
+        path
+    }
+
+    #[test]
+    fn a_replacement_keeps_the_previous_version_and_rollback_restores_it() {
+        let root = scratch("rollback-ok");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+        assert!(
+            previous_of(&store, "alpha").expect("read").is_none(),
+            "a fresh install has nothing to roll back to"
+        );
+        replace_alpha(&store, &root, "2.0.0", b"new a");
+
+        let kept = previous_of(&store, "alpha")
+            .expect("read")
+            .expect("a snapshot is kept");
+        assert_eq!(kept.record.version, "1.0.0");
+        assert_eq!(kept.replaced_by, "2.0.0");
+        assert!(store.previous_dir("alpha").join("bundle").is_dir());
+
+        let rolled = rollback(&store, "alpha").expect("rollback");
+        assert_eq!(rolled.version, "1.0.0");
+        assert_eq!(rolled.displaced_version, "2.0.0");
+        assert_eq!(rolled.files, vec!["a.txt"]);
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"old a".to_vec()
+        );
+        let records = list(&store).expect("list");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].version, "1.0.0");
+        assert_eq!(records[0].sha256, bundle_for("alpha", "1.0.0", &old).sha256);
+        assert!(
+            !store.previous_dir("alpha").exists(),
+            "rollback consumes the one-step snapshot"
+        );
+        // Second rollback has nothing left to restore.
+        let err = rollback(&store, "alpha").unwrap_err();
+        assert!(err.to_string().starts_with(ERR_NO_PREVIOUS), "{err}");
+        assert_eq!(err.kind(), h_agent_core::ErrorKind::NotFound);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rollback_without_a_snapshot_is_not_found_and_changes_nothing() {
+        let root = scratch("rollback-none");
+        let store = Store::new(&root);
+        let bytes = tarball(&[("a.txt", b"only")]);
+        let path = write_tarball(&root, &bytes);
+        install(&store, &bundle_for("alpha", "1.0.0", &bytes), &path).expect("install");
+        let before = snapshot(&root);
+        let err = rollback(&store, "alpha").unwrap_err();
+        assert!(err.to_string().starts_with(ERR_NO_PREVIOUS), "{err}");
+        assert_eq!(snapshot(&root), before);
+
+        let missing = rollback(&store, "absent").unwrap_err();
+        assert!(
+            missing.to_string().starts_with(ERR_NOT_INSTALLED),
+            "{missing}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rollback_refuses_an_edited_current_bundle_and_keeps_both_versions() {
+        let root = scratch("rollback-edited-current");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+        replace_alpha(&store, &root, "2.0.0", b"new a");
+        fs::write(store.bundle_dir("alpha").join("a.txt"), b"user edit").expect("edit");
+
+        let err = rollback(&store, "alpha").unwrap_err();
+        assert!(err.to_string().starts_with(ERR_FILE_MODIFIED), "{err}");
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"user edit".to_vec()
+        );
+        assert_eq!(list(&store).expect("list")[0].version, "2.0.0");
+        assert!(
+            previous_of(&store, "alpha").expect("read").is_some(),
+            "the snapshot survives a refused rollback"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rollback_refuses_a_tampered_snapshot_before_moving_anything() {
+        let root = scratch("rollback-tampered");
+        let store = Store::new(&root);
+        let old = tarball(&[("a.txt", b"old a")]);
+        let old_path = write_tarball(&root, &old);
+        install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
+        replace_alpha(&store, &root, "2.0.0", b"new a");
+        fs::write(
+            store.previous_dir("alpha").join("bundle").join("a.txt"),
+            b"snapshot edited",
+        )
+        .expect("edit snapshot");
+
+        let err = rollback(&store, "alpha").unwrap_err();
+        assert!(err.to_string().starts_with(ERR_FILE_MODIFIED), "{err}");
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"new a".to_vec()
+        );
+        assert_eq!(list(&store).expect("list")[0].version, "2.0.0");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_install_records_its_origin_and_an_uninstall_drops_the_snapshot() {
+        let root = scratch("record-origin");
+        let store = Store::new(&root);
+        let bytes = tarball(&[("a.txt", b"a")]);
+        let path = write_tarball(&root, &bytes);
+        let mut bundle = bundle_for("alpha", "1.0.0", &bytes);
+        bundle.description = "an origin test".to_string();
+        bundle.author = Some("acme".to_string());
+        bundle.homepage = Some("https://example.invalid/alpha".to_string());
+        install(&store, &bundle, &path).expect("install");
+        record_source(&store, "alpha", "https://example.invalid/index.json").expect("source");
+        let record = store.get("alpha").expect("read").expect("present");
+        assert_eq!(record.description.as_deref(), Some("an origin test"));
+        assert_eq!(record.author.as_deref(), Some("acme"));
+        assert_eq!(
+            record.homepage.as_deref(),
+            Some("https://example.invalid/alpha")
+        );
+        assert_eq!(record.kind.as_deref(), Some("plugin"));
+        assert_eq!(
+            record.source.as_deref(),
+            Some("https://example.invalid/index.json")
+        );
+
+        replace_alpha(&store, &root, "2.0.0", b"new a");
+        assert!(previous_of(&store, "alpha").expect("read").is_some());
+        uninstall(&store, "alpha").expect("uninstall");
+        assert!(
+            !store.previous_dir("alpha").exists(),
+            "uninstall drops the previous-version snapshot too"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

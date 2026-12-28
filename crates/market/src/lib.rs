@@ -41,6 +41,7 @@
 //! <root>/installed.json     the record: name, version, digest, files+digests
 //! <root>/bundles/<name>/    one directory per installed bundle
 //! <root>/.staging/          where an install is assembled before it moves
+//! <root>/.previous/<name>/  the version the last replacement displaced
 //! ```
 
 #![forbid(unsafe_code)]
@@ -84,8 +85,9 @@ pub use index::{
 };
 pub use inflate::inflate;
 pub use install::{
-    extract_to, install, install_bytes, install_with, list, modified_files, replace_with,
-    uninstall, Installed, Removed, Replaced,
+    extract_to, install, install_bytes, install_with, list, modified_files, previous_of,
+    record_source, replace_with, rollback, uninstall, Installed, PreviousInstall, Removed,
+    Replaced, RolledBack,
 };
 pub use pack::{pack_dir, Packed};
 pub use signature::{
@@ -93,7 +95,8 @@ pub use signature::{
     TrustedKey, TrustedKeys, SIGNED_PREFIX, TRUSTED_KEYS_NAME, TRUSTED_KEYS_VERSION,
 };
 pub use store::{
-    InstalledFile, InstalledRecord, InstalledSet, Store, BUNDLES_DIR, RECORD_NAME, RECORD_VERSION,
+    InstalledFile, InstalledRecord, InstalledSet, Store, BUNDLES_DIR, PREVIOUS_DIR, RECORD_NAME,
+    RECORD_VERSION,
 };
 pub use tar::{parse_tar, Archive, Entry, MAX_ENTRIES};
 pub use unpack::{unpack, Unpacked};

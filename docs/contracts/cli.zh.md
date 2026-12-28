@@ -106,7 +106,7 @@ agent <command> [flags]
 | `h-agent skill <command>` | — | stdout 上的技能表格、一份技能正文或 JSON | `0`、`1` 或 `2` |
 | `h-agent subagent <command>` | — | 一个会话的子会话、某个会话之下的树、名字解析、耗时、恢复、中断、后端，或者 worker | `0`、`1` 或 `2` |
 | `h-agent team <command>` | — | stdout 上的团队列举、worker 报告或工作板描述 | `0`、`1` 或 `2` |
-| `h-agent market <command>` | — | stdout 上已安装的 bundle、搜索命中、安装结果或漂移 | `0`、`1` 或 `2` |
+| `h-agent market <command>` | — | stdout 上已安装的 bundle、搜索命中、安装或回滚结果或漂移 | `0`、`1` 或 `2` |
 | `h-agent office <command>` | — | stdout 上的文档摘要、写入报告或 JSON；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent connector <command>` | — | stdout 上已安装连接器、检查结果或连接器自身输出；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent share <command>` | — | stdout 上的分享链接（view 或 chat）、分享列表或撤销结果；诊断输出到 stderr | `0`、`1` 或 `2` |
@@ -2805,8 +2805,9 @@ plugin, the only kind that existed before the field did.
 commands:
   list                 show the installed bundles and their versions
   search <text>        list index entries whose name or description matches
-  install <name>       install a bundle (accepts name or name@version; --force replaces the same name)
+  install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
+  rollback <name>      restore the previous version kept by the last replacement
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -2816,7 +2817,8 @@ flags:
   --root <dir>         market root (default: <dataDir>/market)
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
-                       keeps the old version if the replacement fails
+                       keeps the old version if the replacement fails, and on success
+                       keeps it as a one-step rollback snapshot for `rollback`
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -2830,7 +2832,13 @@ flags:
 
 索引是 `{"version":1,"bundles":[...]}`。每个 bundle 带着 `name`、`version`、`description`、
 `tarball`（绝对的 http(s) URL）、`sha256`、`size` 以及可选的 `kind`（`plugin`、`skill` 或
-`workbench`；缺席等于 `plugin`）。安装时对着实际收到的字节验证摘要，遇到
+`workbench`；缺席等于 `plugin`），还可带 `author`、`homepage` 与 `signature`。
+`list --json` 报告记录的元数据（`description`、`author`、`homepage`、`kind`、`source`、
+`signedBy`、`signatureStatus`、`previousVersion`）；缺席的字符串输出空串而不是 `null`。
+`search --json` 额外给出 `author`、`homepage`、`kind`、`sha256`、`signedBy` 与
+`signatureStatus`，状态为 `verified`、`unsigned`、`unknown-key`、`no-keyring`、
+`unusable-keyring` 或 `invalid`；keyring 损坏只降级这个标签，不会让搜索失败。
+安装时对着实际收到的字节验证摘要，遇到
 不一致、短了的主体、或者比所声明更大的主体都拒绝；未知的 `kind` 以
 `market: bundle kind is not one this build knows` 拒绝，声明为 `skill` 或 `workbench`
 但 tarball 根缺少 `SKILL.md` 或 `WORKBENCH.md` 的 bundle 同样被拒绝。版本要求是一个确切
@@ -2839,11 +2847,18 @@ flags:
 
 带 `--force` 替换已安装名字是事务性的：当前 bundle 里被编辑过的文件或多出来的文件会被拒绝；
 新 tarball 先通过校验并完整解包，旧目录随后才被移到 `<root>/.staging` 下；如果移动或写入
-新记录失败，旧目录会恢复，`installed.json` 保持不变。由于旧版本保留在索引里，
-`install <name>@<older-version> --force` 就是回滚路径。`--json` 把被替换的版本报告为
-`replaced`（全新安装为 `null`）。
+新记录失败，旧目录会恢复，`installed.json` 保持不变。强制替换失败时旧版本留在原位，并在错误
+末尾追加 `(previous version <v> kept unchanged)`。成功后换下的目录及其记录保存在
+`<root>/.previous/<name>/`（`bundle/` 加 `record.json`）作为一步回滚快照，`list --json`
+把它的版本报告为 `previousVersion`。`rollback <name>` 先校验当前安装与快照，再换回快照、
+写回旧记录并消费掉快照；当前文件或快照被编辑过会拒绝，没有快照按未找到处理（`no previous`）。
+`--json` 在安装时把被替换版本报告为 `replaced`（全新安装为 `null`），回滚则报告 `name`、
+`version`、`displacedVersion`、`path`、`signedBy` 与 `files`。由于旧版本也可能保留在索引里，
+`install <name>@<older-version> --force` 在索引仍列出旧版本时仍是移动版本的路径。
 
-索引 URL 由操作者提供。没有账号、没有托管商店、也没有签名层；安装只写文件，从不执行 bundle
+索引 URL 由操作者提供。没有账号或托管商店；签名校验通过 `--require-signature` 与
+`--trusted-keys` 显式开启（默认 `<market root>/trusted-keys.json`；该文件缺席时带签名的
+bundle 不受信任，未签名的 bundle 可以安装）。安装只写文件，从不执行 bundle
 里的代码。插件宿主只在 `plugin start`、`call` 或 `dev` 要求时才启动插件。
 
 ### `pack`
@@ -2888,8 +2903,8 @@ packed hello 1.0.0 (3 file(s))
 
 | 代码 | 名称 | 何时 |
 | --- | --- | --- |
-| `0` | 成功 | `list`、`verify`、`search`、`install`、`remove` 都跑完了。空的根目录上 `verify` 退 `0`：什么都没装，就是什么都没错。 |
-| `1` | 失败 | 事情没做成，工具拒绝继续：`verify` 查出某个已记录文件的摘要变了；`remove` 拒绝删这种文件；`install` 下到的字节与索引里的摘要不符；bundle 的 `kind` 是本构建不认识的或缺少标记文件；或者点名的 bundle 根本没装。 |
+| `0` | 成功 | `list`、`verify`、`search`、`install`、`remove`、`rollback` 都跑完了。空的根目录上 `verify` 退 `0`：什么都没装，就是什么都没错。 |
+| `1` | 失败 | 事情没做成，工具拒绝继续：`verify` 查出某个已记录文件的摘要变了；`remove` 拒绝删这种文件；`install` 下到的字节与索引里的摘要不符；bundle 的 `kind` 是本构建不认识的或缺少标记文件；`rollback` 没有快照，或发现当前安装/快照被编辑过；或者点名的 bundle 根本没装。 |
 | `2` | 用法错误 | 未知命令；需要索引的命令没带 `--index`（没有默认索引——这个工具自己造一个，就等于发布了一个没人发布过的索引）；flag 写错。 |
 
 ### 平台特定 bundle

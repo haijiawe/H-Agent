@@ -55,6 +55,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "卸载 bundle；安装后被编辑过的文件会让卸载失败，不静默删除",
     },
     Route {
+        method: "POST",
+        path: "/api/market/rollback",
+        purpose: "回滚到上次替换保留的上一版本；当前安装或快照被编辑过时拒绝并保持现状",
+    },
+    Route {
         method: "GET",
         path: "/api/doctor",
         purpose: "与 `h-agent doctor` 相同的只读环境检查；无法运行的检查报 SKIP，不报 OK",

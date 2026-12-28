@@ -90,6 +90,8 @@ pub const ERR_RECORD_VERSION: &str = "market: installed.json version is not 1";
 pub const ERR_RECORD_CORRUPT: &str = "market: installed.json does not match the record shape";
 pub const ERR_ALREADY_INSTALLED: &str = "market: that bundle is already installed";
 pub const ERR_NOT_INSTALLED: &str = "market: that bundle is not installed";
+/// A rollback was asked for a bundle whose last replacement kept no snapshot.
+pub const ERR_NO_PREVIOUS: &str = "market: no previous version is kept for that bundle";
 pub const ERR_FILE_MODIFIED: &str = "market: a recorded file changed since it was installed";
 pub const ERR_EXTRA_FILES: &str =
     "market: the bundle directory holds files the record does not list";

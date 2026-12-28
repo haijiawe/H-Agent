@@ -1,4 +1,4 @@
-// `GET /api/market` and the three write routes behind the settings market.
+// `GET /api/market` and the four write routes behind the settings market.
 //
 // The server owns the files; this module only types the wire shape and refuses
 // to invent a row it did not receive. Installed rows and index rows are the
@@ -16,6 +16,23 @@ export interface MarketBundle {
   files: number;
   path: string;
   sha256: string;
+  /** Origin metadata: what the index said, or what the install record kept. */
+  author: string;
+  homepage: string;
+  /** `plugin`, `skill` or `workbench`; empty on a record written before it existed. */
+  kind: string;
+  /** The index URL an installed bundle came from; empty when unknown. */
+  source: string;
+  /** The key id claimed for the bundle; empty when unsigned. */
+  signedBy: string;
+  /**
+   * `verified`, `unsigned`, `unknown-key`, `no-keyring`, `unusable-keyring`
+   * or `invalid`. An installed row is `verified` only when the record names
+   * the key that verified at install time.
+   */
+  signatureStatus: string;
+  /** On an installed row, the version a rollback would restore; empty when none. */
+  previousVersion: string;
 }
 
 export interface MarketReport {
@@ -71,6 +88,13 @@ function bundle(value: unknown): MarketBundle | null {
     files: count(row.files),
     path: text(row.path),
     sha256: text(row.sha256),
+    author: text(row.author),
+    homepage: text(row.homepage),
+    kind: text(row.kind),
+    source: text(row.source),
+    signedBy: text(row.signedBy),
+    signatureStatus: text(row.signatureStatus),
+    previousVersion: text(row.previousVersion),
   };
 }
 

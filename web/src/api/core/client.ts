@@ -839,6 +839,8 @@ export interface AgentApi {
   installMarket(request: MarketInstallRequest): Promise<MarketMutationReply>;
   /** Remove one bundle; edited files make this fail instead of being deleted. */
   removeMarket(name: string): Promise<MarketMutationReply>;
+  /** Put back the previous version kept by the last replacement. */
+  rollbackMarket(name: string): Promise<MarketMutationReply>;
   /**
    * Append one turn to a continuable child. Answers once the CLI process is
    * started, not when the model finishes; refresh the tree for progress.
@@ -1882,6 +1884,19 @@ export class AgentClient implements AgentApi {
       const reply = parseMarketMutation(value);
       if (reply === null) {
         throw new ApiError('bad_market_remove', '服务端没有确认插件已卸载', 200);
+      }
+      return reply;
+    });
+  }
+
+  rollbackMarket(name: string): Promise<MarketMutationReply> {
+    return this.request<unknown>('/api/market/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }).then((value) => {
+      const reply = parseMarketMutation(value);
+      if (reply === null) {
+        throw new ApiError('bad_market_rollback', '服务端没有确认插件已回滚', 200);
       }
       return reply;
     });

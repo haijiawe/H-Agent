@@ -29,7 +29,7 @@ use crate::error::{
     conflict_with, invalid_with, unsupported_with, ERR_RECORD_CORRUPT, ERR_RECORD_VERSION,
 };
 use crate::hash::{is_sha256_hex, sha256_hex};
-use crate::index::{is_safe_name, is_safe_version};
+use crate::index::{is_safe_name, is_safe_version, KNOWN_KINDS};
 
 /// The only record generation this build reads.
 pub const RECORD_VERSION: u32 = 1;
@@ -39,6 +39,8 @@ pub const RECORD_NAME: &str = "installed.json";
 pub const BUNDLES_DIR: &str = "bundles";
 /// Where an install is assembled before it is moved into place.
 pub const STAGING_DIR: &str = ".staging";
+/// Where the last displaced version of a bundle is kept for one-step rollback.
+pub const PREVIOUS_DIR: &str = ".previous";
 
 /// One file a bundle installed, with the digest it had at install time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +67,22 @@ pub struct InstalledRecord {
     /// `installed.json` can tell a signed bundle from an unsigned one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<String>,
+    /// What the index said about the bundle, so `market list` can show where
+    /// an installed bundle came from without fetching the index again. Absent
+    /// on records written before these fields existed: an old record is not
+    /// guessed at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
+    /// `plugin`, `skill` or `workbench`; absent on an old record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The index URL this bundle was installed from, when the CLI knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub files: Vec<InstalledFile>,
 }
 
@@ -179,6 +197,17 @@ impl InstalledSet {
                     format!("bundles[{position}] records no files"),
                 ));
             }
+            if let Some(kind) = &record.kind {
+                if !KNOWN_KINDS.contains(&kind.as_str()) {
+                    return Err(invalid_with(
+                        ERR_RECORD_CORRUPT,
+                        format!(
+                            "bundles[{position}].kind {kind:?} is not one of {}",
+                            KNOWN_KINDS.join(", ")
+                        ),
+                    ));
+                }
+            }
             if seen.contains(&record.name.as_str()) {
                 return Err(invalid_with(
                     ERR_RECORD_CORRUPT,
@@ -268,6 +297,11 @@ impl Store {
     /// `<root>/bundles/<name>`.
     pub fn bundle_dir(&self, name: &str) -> PathBuf {
         self.bundles_dir().join(name)
+    }
+
+    /// `<root>/.previous/<name>`: the snapshot a rollback restores.
+    pub fn previous_dir(&self, name: &str) -> PathBuf {
+        self.root.join(PREVIOUS_DIR).join(name)
     }
 
     /// Read the record. A root with no record is an empty set, not an error: a
@@ -442,6 +476,11 @@ mod tests {
             sha256: sha256_hex(b"tarball"),
             installed_at: "2026-11-17T00:00:00Z".to_string(),
             signed_by: None,
+            description: None,
+            author: None,
+            homepage: None,
+            kind: None,
+            source: None,
             files: files
                 .iter()
                 .map(|(path, bytes)| InstalledFile {

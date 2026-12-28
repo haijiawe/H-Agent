@@ -236,7 +236,7 @@ h-agent daemon stop
 `--unsandboxed`（或宿主本身没接执行沙箱、或真实启动探测失败）才退回只做环境隔离并在 notes 中说明。`spawn` 仍是声明：没有可用后端口时，宿主无法在不封死
 解释器的前提下阻止子进程；后端不能拒绝子进程而清单未声明 `spawn` 时会产生告警。模式级
 `workbenches/<slug>/plugins.json` 可以把权限收窄为清单子集；设置页当前只显示声明/收窄后的权限，
-不显示 `enforcement`。远程市场与签名不在这个仓库里。
+不显示 `enforcement`。托管在线商店不在这个仓库里；市场签名校验使用操作者提供的本地可信密钥环（`--trusted-keys` / `--require-signature`）。
 
 ## 6. 加一条事件类型
 

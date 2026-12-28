@@ -321,7 +321,7 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 | 专家 / 团队 | Markdown 写的名册，描述一个 persona 或一组 persona | `h-agent expert list|show` |
 | MCP | 外部工具服务器，stdio 与 Streamable HTTP 两种传输 | 配置 `mcp.servers` |
 | 插件 | 目录 + `plugin.json`（`name`/`version`/`runtime`/`entry`），讲 stdio JSON-RPC | `h-agent plugin new|dev|list|start|stop|call|doctor`；协议见 `crates/plugin/PROTOCOL.md` |
-| 市场 | 带摘要校验的安装、能发现篡改的卸载；插件/技能/工作台三类 bundle | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
+| 市场 | 带摘要校验的安装、能发现篡改的卸载、来源/签名展示与一步回滚；插件/技能/工作台三类 bundle | `h-agent market ...`；版本要求写**精确版本或 `*`**，区间被故意拒绝 |
 
 `skill` 工具用一份 schema 暴露所有已装技能：描述里列出最多 24 个技能的名字与一句话简介
 （`{"list": true}` 可随时列出完整名册）；`{"name": ...}` 加载正文，并在末尾附上
@@ -333,26 +333,27 @@ workspace 相对路径，用同一棵远端文件面直接打开。`web` 保存�
 
 #### 市场：本地插件包
 
-`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。索引条目的 `kind` 声明它是插件（`plugin.json`）、技能（`SKILL.md`）还是工作台（`WORKBENCH.md`），缺省是插件；安装后对应的加载器会从 `<dataDir>/market/bundles` 发现它。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。`market install <name>@<version> --force` 用事务性替换完成升级或回滚：先验证并解包新版本，再移开旧目录；当前版本被用户改过会拒绝，失败会恢复旧目录和记录。版本要求只接受精确版本或 `*`（仅当索引里该名字只有一个版本时可用），不猜“最新版”。
+`market` 是本地 bundle 分发，不接任何账号或在线商店。索引 URL 由操作者提供，安装只写 `<dataDir>/market`。bundle 是 gzip tar；索引发布 SHA-256 与 size，摘要不符、被截断或超过声明大小的包不会进入 `bundles/`。索引条目的 `kind` 声明它是插件（`plugin.json`）、技能（`SKILL.md`）还是工作台（`WORKBENCH.md`），缺省是插件；安装后对应的加载器会从 `<dataDir>/market/bundles` 发现它。安装不执行包里的脚本；插件只有在 `plugin start` / `plugin call` 时才会作为独立进程启动。安装记录会保存索引里的 `description`、`author`、`homepage`、`kind` 与 `source`，`list --json` / `search --json` 还会报告 `signedBy` 与 `signatureStatus`（`verified`、`unsigned`、`unknown-key`、`no-keyring`、`unusable-keyring`、`invalid`；搜索遇到坏 keyring 只降级状态，不报错）；`--require-signature` 与 `--trusted-keys` 控制是否强制校验签名。`market install <name>@<version> --force` 用事务性替换完成升级：先验证并解包新版本，再交换旧目录；当前版本被用户改过会拒绝，失败时旧版本保持不动并在错误里说明。替换成功后旧版本目录与记录保存在 `<market>/.previous/<name>/` 作为一步回滚快照，`market rollback <name>` 校验当前安装与快照后换回旧版本并消费掉快照；当前文件或快照被编辑过会拒绝，没有快照按未找到处理，成功会推进能力纪元让下一回合加载恢复后的文件，但不重置 `config.json` 里的插件配置。版本要求只接受精确版本或 `*`（仅当索引里该名字只有一个版本时可用），不猜“最新版”。
 
-设置页把能力与扩展拆成独立面板，左侧按「偏好 / 配置 / 扩展 / 系统」分组：「配置」放模型、智能体、技能、MCP；「扩展」放插件、插件市场、接入与扩展、开发示例；「系统」放能力总览与诊断维护。其中「插件」只显示插件列表（内置/外部可折叠），「插件市场」只负责本地 bundle 的搜索、安装与卸载，「技能」「MCP」各自管理自己的配置，「接入与扩展」放连接器、Webhook、IM 桥、分享、Forge、桌面策略与语音，「能力总览」是只读快照，不再和插件列表挤在同一页。每个面板都带示例：技能给出代码审查、自我进化复盘、文档交付三个可编辑模板，MCP 给出文件系统、记忆、顺序思考和一个自写服务器的配置起点，插件市场给出 `plugin new` 脚手架命令。开发示例把工具、插件、页面三个最小样例和可点击的状态控件放在同一页，方便照着扩展。示例只填表单或展示本地代码，不安装、不连接、不写盘，点保存前仍可逐字段修改。
+设置页把能力与扩展拆成独立面板，左侧按「偏好 / 配置 / 扩展 / 系统」分组：「配置」放模型、智能体、技能、MCP；「扩展」放插件、插件市场、接入与扩展、开发示例；「系统」放能力总览与诊断维护。其中「插件」只显示插件列表（内置/外部可折叠），「插件市场」只负责本地 bundle 的搜索、安装、回滚与卸载，「技能」「MCP」各自管理自己的配置，「接入与扩展」放连接器、Webhook、IM 桥、分享、Forge、桌面策略与语音，「能力总览」是只读快照，不再和插件列表挤在同一页。每个面板都带示例：技能给出代码审查、自我进化复盘、文档交付三个可编辑模板，MCP 给出文件系统、记忆、顺序思考和一个自写服务器的配置起点，插件市场给出 `plugin new` 脚手架命令。开发示例把工具、插件、页面三个最小样例和可点击的状态控件放在同一页，方便照着扩展。示例只填表单或展示本地代码，不安装、不连接、不写盘，点保存前仍可逐字段修改。
 
 - **技能面板**：启停、新建、删除、从本地目录安装、编辑扫描根和单个技能；每张卡可以直接在系统里打开 `SKILL.md` 或技能目录。新建会选一个扫描根、写 `SKILL.md` 并立刻重扫。编辑器读取正文，保存 `name`、`description`、正文和可折叠的高级 frontmatter（`argument-hint`、`user-invocable`、`disable-model-invocation`、`context`、`paths`、`allowed-tools`、`license`、`compatibility`）；未知字段、注释、BOM 和换行风格保持原样。改技能名会**同时移动技能目录并更新 frontmatter**，和 VS Code / Claude Code 的 Agent Skills 身份规则一致；目标目录已存在就拒绝。删除只允许根内的真实子目录，前端做二次确认。扫描根只接受绝对路径或 `~` 开头的路径，留空回到默认的 `<dataDir>/skills`。停用技能写回 `SKILL.md.disabled`，写完会重新扫描，扫描器不接受就恢复原文件和目录。名册旁的「扫描诊断」会显示根的告警和被跳过的条目，不会把坏目录藏起来。现有的 `self-improvement` 与 `self-habit-review` 就是自我进化示例，模板里的 `session-retro` 则演示如何把一次复盘固化成新技能。
 - **MCP 面板**：启停、添加、编辑和删除；编辑覆盖 `transport`、`command`、`url`、`env`、`headers`、`timeoutMs`，也可以修改服务器 ID——条目会在冲突检查后迁移键，`disabled` 与 `oauth` 原样保留。每张卡有「测试连接」，真的执行 `initialize` 与 `tools/list`，显示服务器名、版本、耗时、工具清单和错误原文；配置完整不等于连得上，两者分开显示。有 `oauth` 段的服务器会显示令牌状态，并可「登录 / 退出 / 刷新授权」；登录在后台启动浏览器，完成后刷新状态。
 
-技能或 MCP 配置保存成功后，本进程的 Web 宿主会在**下一回合**重建工具表；正在执行的回合保留旧工具。市场面板读自 `<dataDir>/market`，搜索与安装使用同一份由操作者填写的索引 URL，卸载同样拒绝被编辑过的文件。界面走 `/api/skills`、`/api/mcp`、`/api/market` 路由，不另建商店，也不保存账号。
+技能或 MCP 配置保存成功后，本进程的 Web 宿主会在**下一回合**重建工具表；正在执行的回合保留旧工具。市场面板读自 `<dataDir>/market`，搜索与安装使用同一份由操作者填写的索引 URL，已安装与搜索结果都会展示作者、主页、来源、短 SHA-256、bundle 类型和签名状态（异常状态带警示样式）；卸载与回滚同样拒绝被编辑过的文件。替换失败时面板会重新读取安装列表并把错误显示出来，确认旧版本仍在；索引里同名但版本不同的结果会提供「升级并替换」，需要二次确认。界面走 `/api/skills`、`/api/mcp`、`/api/market` 路由（含 `POST /api/market/rollback`），不另建商店，也不保存账号。
 
 ```text
 h-agent market list
 h-agent market search hello --index https://example.com/index.json
 h-agent market install hello --index https://example.com/index.json
 h-agent market install hello@1.2.0 --force --index https://example.com/index.json
+h-agent market rollback hello
 h-agent market verify hello
 h-agent market remove hello
 h-agent market pack examples/plugins/hello --out dist
 ```
 
-版本要求是精确版本或 `*`；区间被拒绝，`*` 只在索引里该名字恰好一个版本时成立。`remove` 只删安装记录里的文件，任何文件被改过就拒绝；`verify` 报告摘要不再匹配的文件。信任边界是操作者选的索引 URL，不是任何第三方账号，也没有签名层。
+版本要求是精确版本或 `*`；区间被拒绝，`*` 只在索引里该名字恰好一个版本时成立。`remove` 只删安装记录里的文件，任何文件被改过就拒绝（成功卸载也会清掉该名字的回滚快照）；`verify` 报告摘要不再匹配的文件；`rollback` 只恢复上一次 `--force` 替换保留的一步快照，成功后快照即被消费。信任边界是操作者选的索引 URL 加上可选的 `--trusted-keys` 公钥环，不是任何第三方账号。
 
 技能与插件都是**数据不是代码**：技能不许 import 任何 crate；插件不启动就不跑它的代码。
 
@@ -483,7 +484,7 @@ git 工作树，在工作树里跑一个 `h-agent chat` 修复回合，写出 `r
 指纹并重建常驻宿主；插件 `ui/` 静态资源以 `no-store` 提供，目录里的 `ui.revision` 随文件变化，设置页在面板打开期间轮询目录并让 iframe 原地重载（`h-agent plugin dev` 修改代码/面板也会触发同样的刷新）。原生 `contributes.client` 也会写入 `client.revision`：Web 运行时在同一入口内容变化时先撤销上一代模块/样式，再用带 `?v=<revision>` 的模块、CSS 与相对 import 地址加载新代；管理端调用缓存同样按安装目录修订换代，旧 v1 清单（没有 `revision`）仍可运行。插件热更新由创造模式自己
 完成（改安装目录并同步源码副本、验证），不需要用户重启或重编宿主；但如果插件面板依赖新的宿主协议或
 API 路由，仍需更新或重启宿主二进制。设置页的「插件」面板只保留插件列表，顶部可一键重新扫描；
-「插件市场」是独立面板，可搜索、一键安装/卸载（安装或卸载
+「插件市场」是独立面板，可搜索、一键安装/卸载、看来源与签名状态，升级按二次确认替换、失败后保留旧版本并可通过「回滚到上一版本」恢复一步快照（安装或卸载
 会推进能力纪元）。设置页的“智能体定义”里可点“查看配置”看角色提示词、插件清单、来源（内置/进程/市集/
 界面/缺失）、版本、权限与界面面板。改 Rust 源码或内嵌前端走两槽闭环：`h-agent source stage --source <repo>`
 把副本放到 `<dataDir>/source/next`，在副本里修改并 `h-agent source verify --source <repo> -- <验证命令>`

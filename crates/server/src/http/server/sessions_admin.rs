@@ -713,6 +713,30 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
+    /// `POST /api/market/rollback`: put back the previous version kept by the
+    /// last replacement. The CLI verifies both the current install and the
+    /// snapshot before moving either, so a refusal there leaves both untouched.
+    pub(in crate::server) fn handle_market_rollback(
+        &self,
+        request: &Request,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        let body: crate::control_route::MarketInstallRequest =
+            self.parse_json(request)?.ok_or_else(|| {
+                ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
+            })?;
+        if body.name.trim().is_empty() {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                "a rollback needs a bundle name",
+            ));
+        }
+        let admin = self.capability_admin()?;
+        let reply = admin.market_rollback(&body.name).map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     /// `GET /api/teams/roster`: the CLI-owned roster, used to populate the
     /// dispatch form. The route is read-only, but a server without a CLI still
     /// answers 501 rather than exposing an empty roster that would look like

@@ -55,12 +55,13 @@ DSH / Cordis bundle 额外支持一个进程外运行时子集：解析 `dsh.bun
 ```bash
 h-agent market search <keyword>
 h-agent market install <name>
-h-agent market install <name>@<version> --force   # 升级或回滚到指定版本
+h-agent market install <name>@<version> --force   # 升级并保留一步回滚快照
+h-agent market rollback <name>                    # 换回上一版本并消费快照
 h-agent market verify <name>
 h-agent market remove <name>
 ```
 
-`install` 解包到 `<dataDir>/market`，并把包里的插件目录接到插件根。它不运行安装脚本，也不改用户的 `PATH`。一个包能做什么，在 `pack` 的清单里已经写死；装完之后能调用什么，由插件协议决定。`--force` 是事务性替换：先校验新 tarball 并完整解包，再移开旧目录；旧版本若被用户改过则拒绝替换，任何一步失败都会恢复旧目录和安装记录。索引保留历史版本，所以显式安装旧版本就是回滚；`name` 不带版本只在索引里只有一个版本时成立（不支持区间，也不会替你猜“最新版”）。索引里的 `engines` 字段目前只是发布者声明，不参与解析或安装时的版本约束；插件与宿主的运行时兼容由插件握手里的 `protocolVersion` 强制把关。
+`install` 解包到 `<dataDir>/market`，并把包里的插件目录接到插件根。它不运行安装脚本，也不改用户的 `PATH`。一个包能做什么，在 `pack` 的清单里已经写死；装完之后能调用什么，由插件协议决定。`--force` 是事务性替换：先校验新 tarball 并完整解包，再移开旧目录；旧版本若被用户改过则拒绝替换，任何一步失败都会恢复旧目录和安装记录并提示旧版本未变。替换成功后旧版本保存在 `<market>/.previous/<name>/` 作为一步快照，`rollback` 校验当前安装与快照后换回它并消费掉快照；被编辑过的当前文件或快照会让回滚拒绝。索引保留历史版本，所以显式安装旧版本仍是另一条回滚路径；`name` 不带版本只在索引里只有一个版本时成立（不支持区间，也不会替你猜“最新版”）。索引里的 `engines` 字段目前只是发布者声明，不参与解析或安装时的版本约束；插件与宿主的运行时兼容由插件握手里的 `protocolVersion` 强制把关。`list --json` 与 `search --json` 会带 `author`、`homepage`、`kind`、`source`、`signedBy`、`signatureStatus`（搜索还带 `sha256`），`list --json` 另带 `previousVersion`。
 
 ### 技能与工作台
 
