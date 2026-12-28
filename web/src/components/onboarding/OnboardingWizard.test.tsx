@@ -167,6 +167,14 @@ describe('OnboardingWizard', () => {
     expect(view.container.querySelector('[data-testid="wizard"]')).toBeNull();
   });
 
+  it('hides itself when a provider is already configured before the first run', async () => {
+    const client = makeClient({ state: configuredState() });
+    const view = render(client);
+    await waitFor(() => spy(client.wizardState).mock.calls.length === 1);
+    await flush();
+    expect(view.container.querySelector('[data-testid="wizard"]')).toBeNull();
+  });
+
   it('shows the provider step for an empty install with the next action disabled', async () => {
     const client = makeClient({ state: emptyState() });
     const view = render(client);
@@ -177,9 +185,18 @@ describe('OnboardingWizard', () => {
   });
 
   it('walks provider, workspace and smoke to the result when checks pass', async () => {
-    const client = makeClient({ state: configuredState() });
+    const client = makeClient({ state: emptyState() });
+    let calls = 0;
+    spy(client.wizardState).mockImplementation(async () => {
+      calls += 1;
+      return calls === 1 ? emptyState() : configuredState();
+    });
     const view = render(client);
-    await waitFor(() => view.container.querySelector('[data-testid="wizard-next"]') !== null);
+    await waitFor(() => view.container.querySelector('[data-testid="wizard-key-input"]') !== null);
+    const key = view.container.querySelector<HTMLInputElement>('[data-testid="wizard-key-input"]');
+    typeInto(key as HTMLInputElement, 'sk-test');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-save-key"]')?.click());
+    await waitFor(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-next"]')?.disabled === false);
 
     interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-next"]')?.click());
     await waitFor(() => view.container.querySelector('[data-testid="wizard-step-workspace"]') !== null);
@@ -207,9 +224,18 @@ describe('OnboardingWizard', () => {
       message: 'model not found',
       advice: { code: 'model_not_found', message: 'model not found' },
     });
-    const client = makeClient({ state: configuredState(), smoke: failing });
+    const client = makeClient({ state: emptyState(), smoke: failing });
+    let calls = 0;
+    spy(client.wizardState).mockImplementation(async () => {
+      calls += 1;
+      return calls === 1 ? emptyState() : configuredState();
+    });
     const view = render(client);
-    await waitFor(() => view.container.querySelector('[data-testid="wizard-next"]') !== null);
+    await waitFor(() => view.container.querySelector('[data-testid="wizard-key-input"]') !== null);
+    const key = view.container.querySelector<HTMLInputElement>('[data-testid="wizard-key-input"]');
+    typeInto(key as HTMLInputElement, 'sk-test');
+    interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-save-key"]')?.click());
+    await waitFor(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-next"]')?.disabled === false);
 
     interact(() => view.container.querySelector<HTMLButtonElement>('[data-testid="wizard-next"]')?.click());
     await waitFor(() => view.container.querySelector('[data-testid="wizard-step-workspace"]') !== null);

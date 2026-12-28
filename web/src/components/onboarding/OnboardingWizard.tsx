@@ -94,7 +94,11 @@ export function OnboardingWizard({ client }: Props) {
         setState(wizardState);
         setReport(providerReport);
         setWorkspacePath(wizardState.workspace);
-        if (wizardState.ready) {
+        // A process that already has a usable provider line is not a first
+        // run: the wizard stays out of the way instead of covering a working
+        // console. Saving a key inside the wizard refreshes the snapshot too,
+        // but that path never re-runs this startup branch.
+        if (wizardState.ready || wizardState.providerReady) {
           markWizardDismissed();
           setDismissed(true);
         }
