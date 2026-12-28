@@ -26,12 +26,24 @@ export interface TeamTask {
   id: string;
   /** Empty when the row had no subject; the server adds a diagnostic then. */
   subject: string;
-  /** Passed through exactly: `pending`, `in_progress`, `completed`, or `''`. */
+  /** Passed through exactly: `pending`, `in_progress`, `completed`, `failed`, or `''`. */
   status: string;
   /** `null` for an unassigned task, which is what the server sends. */
   owner: string | null;
   /** Task ids this row waits on, as `blockedBy` stores them. */
   blockedBy: string[];
+  /** Blockers that are still present but have not completed. */
+  waitingOn: string[];
+  /** Blockers that name a task which is not on the board at all. */
+  missing: string[];
+  /** Claims spent on this task so far. */
+  attempts: number;
+  /** Why the last attempt failed, if it did; `null` otherwise. */
+  lastError: string | null;
+  /** Claim budget, when the task has one; `null` means unlimited. */
+  maxAttempts: number | null;
+  /** Whether every blocker is completed and present and the task may be claimed. */
+  ready: boolean;
 }
 
 /** One `workers/<name>.jsonl` transcript, reduced to its end line. */
@@ -80,7 +92,7 @@ export interface TaskStatusCount {
 }
 
 /** Statuses the task crate writes, in the order a board reads best. */
-const STATUS_ORDER: readonly string[] = ['pending', 'in_progress', 'completed'];
+const STATUS_ORDER: readonly string[] = ['pending', 'in_progress', 'completed', 'failed'];
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -115,6 +127,11 @@ function strings(value: unknown): string[] {
   return out;
 }
 
+/** A non-negative count, or `null` when absent or not a number. */
+function optionalCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function task(raw: unknown): TeamTask | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const row = raw as {
@@ -123,17 +140,30 @@ function task(raw: unknown): TeamTask | null {
     status?: unknown;
     owner?: unknown;
     blockedBy?: unknown;
+    waitingOn?: unknown;
+    missing?: unknown;
+    attempts?: unknown;
+    lastError?: unknown;
+    maxAttempts?: unknown;
+    ready?: unknown;
   };
   // `owner: ''` and `owner: null` mean the same thing on a board — nobody holds
   // the task — so an empty string is normalised to `null` rather than rendered
   // as an empty owner cell.
   const owner = text(row.owner);
+  const lastError = text(row.lastError);
   return {
     id: text(row.id),
     subject: text(row.subject),
     status: text(row.status),
     owner: owner === '' ? null : owner,
     blockedBy: strings(row.blockedBy),
+    waitingOn: strings(row.waitingOn),
+    missing: strings(row.missing),
+    attempts: optionalCount(row.attempts) ?? 0,
+    lastError: lastError === '' ? null : lastError,
+    maxAttempts: optionalCount(row.maxAttempts),
+    ready: row.ready === true,
   };
 }
 

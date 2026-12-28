@@ -715,7 +715,11 @@ impl Server {
             2 => match request.method.as_str() {
                 "GET" if segments[1] == "roster" => self.handle_team_roster(),
                 "GET" => self.handle_team_board(segments[1]),
-                _ => Err(method_not_allowed("GET")),
+                _ => Err(method_not_allowed("GET, POST")),
+            },
+            3 if segments[2] == "tasks" => match request.method.as_str() {
+                "POST" => self.handle_team_enqueue(request, segments[1]),
+                _ => Err(method_not_allowed("POST")),
             },
             3 if segments[2] == "retry" => match request.method.as_str() {
                 "POST" => self.handle_team_retry(request, segments[1]),
@@ -729,6 +733,12 @@ impl Server {
                 "GET" => self.handle_team_log(segments[1]),
                 _ => Err(method_not_allowed("GET")),
             },
+            5 if segments[2] == "tasks" && segments[4] == "retry" => {
+                match request.method.as_str() {
+                    "POST" => self.handle_team_task_retry(request, segments[1], segments[3]),
+                    _ => Err(method_not_allowed("POST")),
+                }
+            }
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }

@@ -30,7 +30,7 @@ use std::fmt;
 
 use h_agent_core::{Error, ErrorKind};
 
-use crate::board::{Board, Task};
+use crate::board::{Board, Status, Task};
 use crate::run::Plan;
 
 /// The kind of graph defect, without the task ids.
@@ -201,6 +201,37 @@ pub fn validate_tasks(tasks: &[Task]) -> Result<(), TeamTaskGraphError> {
 /// Validate the tasks currently on `board`.
 pub fn validate_board(board: &Board) -> Result<(), TeamTaskGraphError> {
     validate_tasks(&board.tasks())
+}
+
+/// Pre-flight the edge a brand-new task would add to the existing board.
+///
+/// `existing` is the board's current tasks; `dependent` is the new task's id
+/// and `blockers` its declared dependencies. The check covers the same three
+/// defects as [`validate_tasks`] — unknown blocker, repeated blocker, cycle
+/// (including a self-dependency) — so a caller enqueuing a task can refuse the
+/// write before the board file changes. A blocker that exists on the board is
+/// accepted in any status: a cycle cannot exist among already-completed tasks.
+pub fn validate_new_edge(
+    existing: &[Task],
+    dependent: &str,
+    blockers: &[String],
+) -> Result<(), TeamTaskGraphError> {
+    let mut combined: Vec<Task> = existing.to_vec();
+    combined.push(Task {
+        id: dependent.to_string(),
+        subject: String::new(),
+        description: String::new(),
+        status: Status::Pending,
+        owner: None,
+        revision: 0,
+        blocked_by: blockers.to_vec(),
+        write_scopes: Vec::new(),
+        lease_until: None,
+        attempts: 0,
+        last_error: None,
+        max_attempts: None,
+    });
+    validate_tasks(&combined)
 }
 
 /// Validate the tasks on the board a [`Plan`] is rooted at.

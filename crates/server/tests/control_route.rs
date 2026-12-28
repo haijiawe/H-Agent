@@ -14,8 +14,8 @@ use h_agent_server::control_route::{
     PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
     SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
     SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
-    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamRoster, TeamRosterEntry,
-    TeamStopReply,
+    SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
+    TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
 use h_agent_server::Server;
 use h_agent_subagent::{CatalogEntry, Mode};
@@ -68,6 +68,8 @@ struct FakeAdmin {
     plugin_removals: Mutex<Vec<String>>,
     plugin_imports: Mutex<Vec<PluginImportRequest>>,
     plugin_updates: Mutex<Vec<String>>,
+    enqueues: Mutex<Vec<(String, TeamEnqueueRequest)>>,
+    retry_tasks: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeAdmin {
@@ -586,6 +588,61 @@ impl Admin for FakeAdmin {
             board: board.to_string(),
             stopped: true,
             requested: true,
+        })
+    }
+
+    fn enqueue_team_task(
+        &self,
+        board: &str,
+        request: &TeamEnqueueRequest,
+    ) -> Result<TeamTaskReply, Problem> {
+        if board == "missing-20261203-120000" {
+            return Err(NOT_FOUND);
+        }
+        self.enqueues
+            .lock()
+            .expect("enqueues")
+            .push((board.to_string(), request.clone()));
+        Ok(TeamTaskReply {
+            board: board.to_string(),
+            id: "t-new".into(),
+            subject: request.subject.clone(),
+            status: "pending".into(),
+            owner: None,
+            blocked_by: request.blocked_by.clone(),
+            waiting_on: Vec::new(),
+            missing: Vec::new(),
+            attempts: 0,
+            last_error: None,
+            max_attempts: request.max_attempts,
+            ready: true,
+        })
+    }
+
+    fn retry_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem> {
+        if board == "missing-20261203-120000" {
+            return Err(NOT_FOUND);
+        }
+        if id == "stuck" {
+            return Err(Problem::Conflict("task is not failed".into()));
+        }
+        self.retry_tasks
+            .lock()
+            .expect("retry tasks")
+            .push((board.to_string(), id.to_string()));
+        Ok(TeamTaskReply {
+            board: board.to_string(),
+            id: id.to_string(),
+            subject: "work".into(),
+            status: "pending".into(),
+            owner: None,
+            blocked_by: Vec::new(),
+            waiting_on: Vec::new(),
+            missing: Vec::new(),
+            attempts: 1,
+            last_error: Some("broke".into()),
+            max_attempts: Some(2),
+            ready: true,
         })
     }
 
@@ -1226,6 +1283,59 @@ fn a_retry_reuses_the_board_and_an_old_run_gets_a_requested_stop() {
 }
 
 #[test]
+fn a_new_task_can_be_enqueued_on_a_board_and_a_failed_task_retried() {
+    let fixture = Fixture::start("enqueue", true);
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        "/api/teams/reviewers-20261203-120000/tasks",
+        Some(&json!({"subject": "write the notes", "blockedBy": ["t1"], "maxAttempts": 3})),
+    );
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["subject"], "write the notes");
+    assert_eq!(value["blockedBy"], json!(["t1"]));
+    assert_eq!(value["maxAttempts"], json!(3));
+    let enqueues = fixture.admin.enqueues.lock().expect("enqueues").clone();
+    assert_eq!(enqueues.len(), 1);
+    assert_eq!(enqueues[0].0, "reviewers-20261203-120000");
+    assert_eq!(enqueues[0].1.blocked_by, vec!["t1".to_string()]);
+
+    // A board this process cannot see is 404; a non-failed task is a 409.
+    let (status, _) = fixture.api_body(
+        "POST",
+        "/api/teams/missing-20261203-120000/tasks",
+        Some(&json!({"subject": "x"})),
+    );
+    assert_eq!(status, 404);
+    let (status, _) = fixture.api_body(
+        "POST",
+        "/api/teams/reviewers-20261203-120000/tasks/stuck/retry",
+        None,
+    );
+    assert_eq!(status, 409);
+
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        "/api/teams/reviewers-20261203-120000/tasks/t1/retry",
+        None,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["id"], "t1");
+    assert_eq!(value["status"], "pending");
+    assert_eq!(value["attempts"], json!(1));
+    assert_eq!(
+        fixture
+            .admin
+            .retry_tasks
+            .lock()
+            .expect("retry tasks")
+            .clone(),
+        vec![("reviewers-20261203-120000".to_string(), "t1".to_string())]
+    );
+}
+
+#[test]
 fn a_publish_starts_the_pr_writer_and_keeps_the_token_out_of_the_echo() {
     let fixture = Fixture::start("publish", true);
     let session = fixture.create_session();
@@ -1354,6 +1464,11 @@ fn every_control_post_checks_origin_before_it_starts_anything() {
             Some(json!({"team": "reviewers"})),
         ),
         ("/api/teams/reviewers-20261203-120000/stop", None),
+        (
+            "/api/teams/reviewers-20261203-120000/tasks",
+            Some(json!({"subject": "x"})),
+        ),
+        ("/api/teams/reviewers-20261203-120000/tasks/t1/retry", None),
         ("/api/skills/gate-skill/enable", None),
         ("/api/skills/gate-skill/disable", None),
         (

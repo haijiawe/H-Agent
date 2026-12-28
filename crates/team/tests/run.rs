@@ -1147,3 +1147,64 @@ fn a_timed_out_worker_flips_only_its_own_token_and_records_the_failure() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_task_enqueued_mid_run_is_consumed_by_a_pull_worker() {
+    let (dir, board) = board("mid-run-enqueue");
+    board
+        .add_task(NewTask::new("first").id("t1"))
+        .expect("add t1");
+
+    // A second writer adds t2 while the dispatch is running: the board file is
+    // the seam, and a pull worker re-reads it through claim_next.
+    let entered = Arc::new(Barrier::new(2));
+    let released = Arc::new(Barrier::new(2));
+    let feeder_dir = dir.clone();
+    let feeder_entered = Arc::clone(&entered);
+    let feeder_released = Arc::clone(&released);
+    let feeder = std::thread::spawn(move || {
+        feeder_entered.wait();
+        let later = Board::open(&feeder_dir).expect("open board for feeder");
+        later
+            .add_task(NewTask::new("second").id("t2"))
+            .expect("add t2");
+        feeder_released.wait();
+    });
+
+    let runner = RecordingRunner::from_fn({
+        let entered = Arc::clone(&entered);
+        let released = Arc::clone(&released);
+        move |call: &Call<'_>| {
+            let tasks = call.tasks.expect("dispatcher supplies the live board");
+            entered.wait();
+            let first = tasks.claim_next()?.expect("t1 is ready");
+            assert_eq!(first.id, "t1");
+            tasks.complete(&first)?;
+            released.wait();
+            // Drain whatever the feeder added after the first claim.
+            while let Some(next) = tasks.claim_next()? {
+                tasks.complete(&next)?;
+            }
+            Ok(WorkerResult::ok("drained the queue"))
+        }
+    });
+
+    let plan = Plan::new(&dir).worker(WorkerSpec::new("scout", "work").pull(true));
+    let report = run(&plan, &board, &runner);
+    feeder.join().expect("feeder joined");
+
+    assert!(report.ok(), "report: {report:?}");
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 2,
+            completed: 2,
+            failed: 0
+        }
+    );
+    assert_eq!(
+        board.task("t2").expect("t2").status,
+        h_agent_team::Status::Completed,
+        "the task enqueued mid-run must be consumed"
+    );
+}

@@ -60,6 +60,46 @@ pub struct TeamDispatchReply {
     pub log: String,
 }
 
+/// `POST /api/teams/{board}/tasks`: enqueue one task on an existing board.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamEnqueueRequest {
+    pub subject: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
+    #[serde(default)]
+    pub max_attempts: Option<u32>,
+}
+
+/// One board task, as the enqueue and per-task retry replies return it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamTaskReply {
+    pub board: String,
+    pub id: String,
+    pub subject: String,
+    pub status: String,
+    pub owner: Option<String>,
+    #[serde(rename = "blockedBy")]
+    pub blocked_by: Vec<String>,
+    #[serde(default, rename = "waitingOn")]
+    pub waiting_on: Vec<String>,
+    #[serde(default)]
+    pub missing: Vec<String>,
+    pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "lastError")]
+    pub last_error: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "maxAttempts"
+    )]
+    pub max_attempts: Option<u32>,
+    pub ready: bool,
+}
+
 /// The answer to `POST /api/teams/{board}/stop`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -807,6 +847,20 @@ pub trait Admin: Send + Sync {
     /// grace window, killed. A run owned by another process gets a cancellation
     /// file instead of a guessed pid; `stopped:false,requested:true` says so.
     fn stop_team(&self, board: &str) -> Result<TeamStopReply, Problem>;
+
+    /// Enqueue one task on an existing board. Unknown blockers and dependency
+    /// cycles are refused before the write; a board this process cannot see is
+    /// `NotFound`.
+    fn enqueue_team_task(
+        &self,
+        board: &str,
+        request: &TeamEnqueueRequest,
+    ) -> Result<TeamTaskReply, Problem>;
+
+    /// Retry one failed task on an existing board. A task that is not `failed`,
+    /// an exhausted attempt budget, or a missing id is a typed conflict or
+    /// not-found rather than a generic failure.
+    fn retry_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem>;
 
     /// Start `h-agent pr --publish` for one session. An empty request token uses
     /// the saved system credential; either token is passed on the child's stdin,

@@ -43,6 +43,30 @@ export interface TeamLog {
   truncated: boolean;
 }
 
+/** Body for `POST /api/teams/{board}/tasks`. Blockers are optional. */
+export interface TeamEnqueueRequest {
+  subject: string;
+  description?: string;
+  blockedBy?: string[];
+  maxAttempts?: number;
+}
+
+/** One board task, as the enqueue and per-task retry replies return it. */
+export interface TeamTaskReply {
+  board: string;
+  id: string;
+  subject: string;
+  status: string;
+  owner: string | null;
+  blockedBy: string[];
+  waitingOn: string[];
+  missing: string[];
+  attempts: number;
+  lastError: string | null;
+  maxAttempts: number | null;
+  ready: boolean;
+}
+
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
@@ -129,5 +153,48 @@ export function parseTeamLog(board: string, value: unknown): TeamLog {
     board: text(record['board']) ?? board,
     log: typeof record['log'] === 'string' ? record['log'] : '',
     truncated: record['truncated'] === true,
+  };
+}
+
+/** Decode one task from the enqueue / per-task retry reply. */
+export function parseTeamTaskReply(board: string, value: unknown): TeamTaskReply {
+  const empty: TeamTaskReply = {
+    board,
+    id: '',
+    subject: '',
+    status: '',
+    owner: null,
+    blockedBy: [],
+    waitingOn: [],
+    missing: [],
+    attempts: 0,
+    lastError: null,
+    maxAttempts: null,
+    ready: false,
+  };
+  if (typeof value !== 'object' || value === null) return empty;
+  const record = value as Record<string, unknown>;
+  const attempts =
+    typeof record['attempts'] === 'number' && Number.isFinite(record['attempts']) && record['attempts'] >= 0
+      ? record['attempts']
+      : 0;
+  const maxAttempts =
+    typeof record['maxAttempts'] === 'number' && Number.isFinite(record['maxAttempts'])
+      ? record['maxAttempts']
+      : null;
+  const owner = text(record['owner']);
+  return {
+    board: text(record['board']) ?? board,
+    id: text(record['id']) ?? '',
+    subject: text(record['subject']) ?? '',
+    status: text(record['status']) ?? '',
+    owner: owner === undefined ? null : owner,
+    blockedBy: strings(record['blockedBy']),
+    waitingOn: strings(record['waitingOn']),
+    missing: strings(record['missing']),
+    attempts,
+    lastError: text(record['lastError']) ?? null,
+    maxAttempts,
+    ready: record['ready'] === true,
   };
 }
