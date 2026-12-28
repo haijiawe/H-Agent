@@ -440,10 +440,13 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 
 `read_media` 的 `allow` 只覆盖容器元数据。调用里带 `frames` 或 `transcript` 时，
 两种受限模式都会把它变成 **ask**：这两个动作会启动操作者提供的 ffmpeg 或 ASR 命令，
-那是进程而不是文件读。`full-access` 与其他命令一样保持 allow。`attach` 把整个文件
-（最多 8 MiB）作为 Audio/Video part 返回；它仍是读，所以沿用同一行。Gemini 原生收
-音频和视频，OpenAI Chat/Responses 原生收 WAV/MP3 音频；Anthropic 与 OpenAI 的视频
-路径会在提示词里写一条明确的 omission 注记。
+那是进程而不是文件读。`read_image` 同样分两种：普通读图是 **allow**，带 `ocr: true` 时
+两种受限模式都变成 **ask**，因为它启动操作者提供的 OCR 命令（默认 Tesseract）；非法
+`lang` 在启动任何进程前以 `bad_args` 拒绝。缺少 OCR 命令或可执行文件返回
+`ocr_unavailable`；退出码非零、输出超限或不是 TSV 返回 `ocr_failed`。`full-access` 与
+其他命令一样保持 allow。`attach` 把整个文件（最多 8 MiB）作为 Audio/Video part 返回；
+它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
+WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
 
 `workspace-write` 要么装上真的文件系统约束，要么拒绝启动；`shell` 之所以 allow，是因为
 边界由执行器守住，不是由审批弹窗守住。`job` 同理，且没有执行器时根本不注册；它的子进程

@@ -61,7 +61,7 @@ fn describe_tool(name: &str) -> &'static str {
         "fs_apply_patch" => "按 Codex 风格补丁协调地改多个文件；先试应用，全部通过才写盘",
         "fs_glob" => "按通配符找文件",
         "fs_grep" => "按正则搜索文件内容",
-        "read_image" => "把一张图片读进对话（只在沙箱允许读它的路径范围内）",
+        "read_image" => "把一张图片读进对话（只在沙箱允许读它的路径范围内）；ocr:true 改走本机 OCR 命令并返回逐行文本、坐标框与置信度",
         "read_pdf" => "提取 PDF 的文本层（可按页读取；加密拒绝，扫描件会说明没有文本）",
         "read_media" => "读取音频/视频的容器、时长、编码与分辨率；抽帧需 ffmpeg，转写需操作者配置 ASR 命令，attach 可把整文件交给支持的模型",
         "data_inspect" => "描述一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：行列数、列类型、空值、数值列 IQR 异常值摘要与有界样本（只读）",

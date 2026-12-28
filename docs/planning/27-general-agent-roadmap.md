@@ -75,7 +75,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。市场有已安装列表、索引搜索、安装与卸载。 | 缺浏览器插件安装、来源/签名校验、权限声明与失败回滚；MCP 缺持久连接日志与单工具授权 |
 | PR/CI | CLI 能 verify、生成/发布 PR；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`，会话页有只读面板 | 浏览器没有 PR 状态、CI 结果、review 队列；发布仍由 CLI 执行 |
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
-| 多模态 | 能读图、PDF 文本、媒体元数据/抽帧/ASR 接线 | 没有 OCR、内置 ASR、图像生成、视频理解的一等工具 |
+| 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线 | 没有内置 ASR（仍走 `H_AGENT_ASR_CMD` 接线）、图像生成/编辑、视频理解一等工具；OCR 需本机 Tesseract 或操作者命令 |
 | 评测/观测 | `h-agent eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
 | 安装/更新 | `doctor`、单二进制 | 缺首次运行向导、自动更新、跨平台安装包 |
 
@@ -583,6 +583,18 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
    - 不在第一版内置 OAuth 客户端；复用 Provider/MCP 的 token 存储与回调。
 5. **多模态**
    - OCR：接本地或外部命令，输出文本 + 坐标 + 置信度；缺引擎时明确不可用。
+     - 已落地（2026-12-28）：`read_image` 新增 `ocr:true` 与 `lang`（默认 `eng`）参数。
+       默认命令为 `tesseract {input} stdout -l {lang} tsv`，可用 `H_AGENT_OCR_CMD` 覆盖
+       （必须含 `{input}`，`{lang}` 可选）；`ocr:true` 时不附图片 part，而是解析 Tesseract
+       TSV 的 level-5 词行，按页/块/段/行聚合为逐行文本（CJK 词间不插空格）、像素并集框与
+       平均置信度（忽略 `-1`），文本上限 40000 字符并标 `ocrTruncated`；`meta` 记录
+       `ocrLanguage`/`ocrLines`/`ocrWords`/`ocrTextChars`/`ocrTruncated`/`ocrMeanConfidence`。
+       缺命令或无法启动返回 `ocr_unavailable`，命令非零退出/超 4 MiB 输出/非 TSV 返回
+       `ocr_failed`；非图片在启动引擎前仍以 `binary` 拒绝；受限模式 `ocr:true` 为 `ask`、
+       `full-access` 为 `allow`。`lang` 仅接受 Tesseract 语言码字符（字母数字与 `+`、`_`、`-`、`.`，≤64）。
+       测试（`builtin::media::image::tests` 新增 9 个）：TSV 行聚合/坐标/置信度与 CJK 拼接、
+       非 TSV 拒绝与仅表头空结果、40000 字符截断、模板替换与 `{input}` 校验、`lang` 校验、
+       缺引擎/非 TSV 错误码、非图片先拒绝、成功结果无 image part 与元数据。
    - ASR：把 `H_AGENT_ASR_CMD` 升级为一等 `transcribe` 工具；长音频分段、带时间戳。
    - 图像生成/编辑：先做可选 provider 适配器，不把生成模型塞进核心二进制。
 

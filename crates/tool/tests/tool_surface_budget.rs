@@ -75,6 +75,11 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   the same reader as `read_pdf`), which adds one sentence to its
 ///   description (34 tools, 10808 estimated). The capability is the PDF
 ///   source kind, not prose; the ceiling moves to 10900.
+/// - 2026-12-28: `read_image` gains `ocr`/`lang` to extract per-line text, pixel
+///   boxes and confidence through a local OCR command (`tesseract` TSV or
+///   `H_AGENT_OCR_CMD`), a new general-document capability rather than prose
+///   (34 tools, 11053 estimated). The ceiling moves to 11100 and is not a
+///   reserve for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -82,7 +87,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 10_900;
+const SURFACE_TOKEN_CEILING: usize = 11_100;
 
 /// Ceiling for one tool's name + description + schema.
 ///

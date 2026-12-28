@@ -507,7 +507,12 @@ and `subagent` bridges.
 `read_media` is `allow` for container metadata only. When the call asks for
 `frames` or `transcript`, both confined modes turn it into **ask**: those
 actions start an operator-supplied ffmpeg or ASR command, which is a process,
-not a file read. `full-access` leaves them allowed like every other command.
+not a file read. `read_image` follows the same split: a plain read is `allow`,
+but `ocr: true` turns both confined modes into **ask** because it starts the
+operator-supplied OCR command (default Tesseract); a malformed `lang` is rejected
+with `bad_args` before any process starts. Missing OCR command or executable
+returns `ocr_unavailable`; a non-zero exit, oversized output or non-TSV output
+returns `ocr_failed`. `full-access` leaves them allowed like every other command.
 `attach` returns the whole file (at most 8 MiB) as an Audio/Video part; it is
 still a read, so it follows the same row. Gemini accepts audio and video
 inline; OpenAI Chat and Responses accept WAV/MP3 audio; Anthropic and the

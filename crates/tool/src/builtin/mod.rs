@@ -133,7 +133,9 @@ pub use environment::{
 pub use final_answer::FinalAnswerTool;
 pub use fs::{FsEdit, FsGlob, FsGrep, FsRead, FsWrite, CODE_AMBIGUOUS, CODE_BINARY};
 pub use goal::{GoalEndTool, GOAL_META_KEY};
-pub use image::{ReadImageTool, ALLOWED_MEDIA_TYPES, MAX_IMAGE_BYTES};
+pub use image::{
+    ReadImageTool, ALLOWED_MEDIA_TYPES, CODE_OCR_FAILED, CODE_OCR_UNAVAILABLE, MAX_IMAGE_BYTES,
+};
 pub use job::{
     job_daemon_status, prune_jobs, serve_daemon as serve_job_daemon,
     stop_daemon as stop_job_daemon, JobDaemonPolicy, JobDaemonStatus, JobTool, PruneReport,

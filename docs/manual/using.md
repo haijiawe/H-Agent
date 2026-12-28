@@ -17,7 +17,7 @@
 | `fs_apply_patch` | 用 Codex 风格补丁协调地改多个文件；先试应用，全部通过才写盘；路径必须留在工作区；写盘前自动快照 |
 | `fs_glob` | 按通配符找文件；可对一次工作区外搜索请求审批 |
 | `fs_grep` | 按正则搜索文件内容；可对一次工作区外搜索请求审批 |
-| `read_image` | 把一张图片读进对话；可对一次工作区外读取请求审批 |
+| `read_image` | 把一张图片读进对话；`ocr:true` 时不附图片，改走本机 OCR 命令（默认 `tesseract {input} stdout -l {lang} tsv`，可用 `H_AGENT_OCR_CMD` 覆盖，命令必须含 `{input}`；`lang` 默认 `eng`，如 `eng+chi_sim`），返回逐行文本、像素坐标框与置信度（文本上限 40000 字符并标 `truncated`）；缺引擎报 `ocr_unavailable`、命令失败或非 TSV 报 `ocr_failed`，受限模式下 OCR 会 ask；可对一次工作区外读取请求审批 |
 | `read_pdf` | 提取 PDF 的文本层，可用 `pages` 选页、`max_chars` 限预算；加密文件拒绝，扫描件明确说没有文本；不做 OCR、解密或页面渲染 |
 | `data_inspect` | 描述一张表而不是查询：读 ≤32 MiB 的 CSV/TSV/JSON/JSONL/Markdown 表（更大的 CSV/TSV/JSONL/NDJSON 逐行流式读前 50000 行并标前缀），或用只读连接读 SQLite 表/视图（`table` 可选，默认第一张用户表，最多 50000 行并标明前缀）；返回行列数、列名、推断类型、空值计数、数值列 IQR 异常值摘要（`meta.outliers`）与有界样本（`rows` 默认 8、上限 50）；只在本地注册 |
 | `data_query` | 查询同一批 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图（超过 32 MiB 的 CSV/TSV/JSONL/NDJSON 流式读前 50000 行前缀）：`where` 过滤（`= != < <= > >= contains in empty not_empty`）、`groupBy` + `aggregates`（`count`/`count_distinct`/`sum`/`avg`/`min`/`max`/`median`）、`select`、`sort`、`limit`/`offset`；SQLite 也可用 `sql` 传单条只读 `SELECT`/`WITH`（5 秒超时、最多 50000 行并标 `truncated`、`meta.sql` 回显）；默认输出对齐文本表，`format` 可选 `json`/`csv`/`markdown`，每次最多返回 500 行；只读、不写文件，只在本地注册 |

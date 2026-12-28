@@ -24,6 +24,8 @@ gate: cargo run -q -p archcheck --offline
 
 `office_read`、`office_write`、`office_edit` 是本地原生 OOXML 工具，和 `h-agent office` 命令共用 `src/builtin/office/fmt.rs`：不依赖 Office、Python 或 LibreOffice，只处理 DOCX/XLSX/PPTX。`office_read` 返回文档段落/表格/页眉页脚文本/批注、工作表单元格（公式保留字符串，不重算）或幻灯片文字/备注；`office_write` 按 JSON 规格创建文件（DOCX 文本块/表格/图片/页眉页脚/批注/模板占位符、XLSX 列宽/表头加粗/冻结首行/数字格式、PPTX 标题/要点/图片/表格/演讲者备注），默认拒绝覆盖已有文件；`office_edit` 只在现有文本元素内替换并逐字节保留其余包内部件。三者的路径都经共享工作区解析器（支持已批准的一次工作区外操作），`--ssh-fs` 下不注册，子代理只读白名单不包含它们。策略：`office_read` 为 `Read`（`workspace-write` 下只读放行），`office_write`/`office_edit` 为 `Write`（`workspace-write` 放行、`read-only` 拒绝）。同一库还给 CLI 提供 DOCX `merge`/`split`（`fmt/ops.rs`）；合并/拆分只走 `h-agent office`，不新增模型工具。
 
+`read_image` 默认把图片作为 image part 交给模型；`ocr:true` 时不附图片，改走本机 OCR 命令（默认 `tesseract {input} stdout -l {lang} tsv`，可用 `H_AGENT_OCR_CMD` 覆盖，模板必须含 `{input}`，`lang` 默认 `eng`、支持 `eng+chi_sim` 这类 Tesseract 语言码），把 Tesseract TSV 解析为逐行文本、像素坐标框与置信度（文本上限 40000 字符并标 `ocrTruncated`，`meta` 给出行数/词数/平均置信度/字符数）；缺命令或无法启动返回 `ocr_unavailable`，命令失败或输出不是 TSV 返回 `ocr_failed`，非图片在启动引擎前仍以 `binary` 拒绝；`--ssh-fs` 远端实现没有 OCR，OCR 只在本地注册。受限模式下 `ocr:true` 和 `read_media` 的抽帧/转写一样需要操作者审批（`ask`）。
+
 `read_pdf` 是本地工具：手写解析对象、对象流、页树与内容流，解 Flate/ASCIIHex/ASCII85/RunLength/LZW，按 `/ToUnicode` 还原文本；`pages` 是 1-based 选择，`max_chars` 默认 40000、上限 200000，文件上限 64 MiB。它拒绝加密 PDF，扫描件返回“没有可提取文本”并标 `likelyScanned`，不提供 OCR、解密或渲染；DCT/JPX/CCITT 图片滤镜只记 note。`--ssh-fs` 不注册它，远端 PDF 仍要另想办法。
 
 `read_media` 是本地工具：读文件头与尾各最多 8 MiB，解析 WAV、MP3、FLAC、OGG、MP4/MOV/M4A 的

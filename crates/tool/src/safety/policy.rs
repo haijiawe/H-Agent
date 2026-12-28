@@ -621,12 +621,16 @@ impl CallPath {
 }
 
 fn media_engine_action(call: &Call) -> Option<&'static str> {
-    if call.name != "read_media" {
-        return None;
-    }
     let Value::Object(args) = &call.args else {
         return None;
     };
+    if call.name == "read_image" {
+        let ocr = matches!(args.get("ocr"), Some(Value::Bool(true)));
+        return ocr.then_some("OCR");
+    }
+    if call.name != "read_media" {
+        return None;
+    }
     let frames =
         matches!(args.get("frames"), Some(Value::Number(n)) if n.as_u64().is_some_and(|n| n > 0));
     let transcript = matches!(args.get("transcript"), Some(Value::Bool(true)));
@@ -1245,12 +1249,29 @@ mod tests {
             serde_json::json!({"path": "talk.wav", "transcript": true}),
             "/ws",
         );
+        let ocr = Call::new(
+            "c",
+            "read_image",
+            serde_json::json!({"path": "scan.png", "ocr": true}),
+            "/ws",
+        );
+        let image = Call::new(
+            "c",
+            "read_image",
+            serde_json::json!({"path": "shot.png"}),
+            "/ws",
+        );
         for mode in ["read-only", "workspace-write"] {
             let rules = default_rules(mode);
             assert_eq!(
                 rules.decide(&metadata).0,
                 Decision::Allow,
                 "{mode}: container metadata is a plain read"
+            );
+            assert_eq!(
+                rules.decide(&image).0,
+                Decision::Allow,
+                "{mode}: showing an image is a plain read"
             );
             assert_eq!(
                 rules.decide(&frames).0,
@@ -1262,10 +1283,16 @@ mod tests {
                 Decision::Ask,
                 "{mode}: ASR is an external process"
             );
+            assert_eq!(
+                rules.decide(&ocr).0,
+                Decision::Ask,
+                "{mode}: OCR is an external process"
+            );
         }
         let full = default_rules("full-access");
         assert_eq!(full.decide(&frames).0, Decision::Allow);
         assert_eq!(full.decide(&transcript).0, Decision::Allow);
+        assert_eq!(full.decide(&ocr).0, Decision::Allow);
     }
 
     #[test]
