@@ -2363,8 +2363,11 @@ Supported today:
   headers, footers, footnotes, endnotes and comments; XLSX shared strings and
   worksheet inline strings (`t`); PPTX slide and notes text (`a:t`). Every
   other package part (styles, images, themes, unrelated notes) is copied byte
-  for byte. Matching is per text element, so a phrase another editor split
-  across runs is not stitched back together; `replace` may be empty.
+  for byte. Within one paragraph or rich-text group (DOCX `w:p`, XLSX `si`/`is`,
+  PPTX `a:p`), the text of several runs is stitched together before matching,
+  so a phrase another editor split across runs is still found; the replacement
+  lands in the first covered run and residual wording and run formatting
+  survive. `replace` may be empty.
 
 Not supported natively in this slice: styles
 beyond the built-in DOCX heading 1–6 and table styles, PPTX themes, and
