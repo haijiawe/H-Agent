@@ -209,7 +209,7 @@ jobs:
           toolchain: "1.100.1"
 
       - name: cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -254,7 +254,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -303,7 +303,7 @@ jobs:
           components: rustfmt
 
       - name: cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -344,7 +344,7 @@ jobs:
           toolchain: "1.100.1"
 
       - name: cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -370,7 +370,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
