@@ -1962,8 +1962,9 @@ h-agent office convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --int
 - **原地文本编辑**（`edit`）：在包的现有文本元素里把纯文本 `find` 替换成 `replace`——
   DOCX 的正文、页眉、页脚、脚注、尾注、批注里的 `w:t`；XLSX 的 sharedStrings 与工作表
   inlineStr（`t`）；PPTX 的幻灯片与备注文本（`a:t`）。其它部件（样式、图片、主题、
-  无关备注）逐字节原样保留。匹配按单个文本元素进行，所以被第三方编辑器拆到多个 run 的
-  短语不会被重新拼起来；`replace` 可以为空。
+  无关备注）逐字节原样保留。在同一个段落或富文本组（DOCX `w:p`、XLSX `si`/`is`、
+  PPTX `a:p`）内，先把多个 run 的文本拼起来再匹配，所以被第三方编辑器拆到多个 run 的
+  短语仍能命中；替换文本写入首个被覆盖的 run，残余文字与 run 格式保留。`replace` 可以为空。
 
 这一片原生不支持的：内置 DOCX
 标题 1–6 与表格样式之外的样式、PPTX 主题，以及不依赖 LibreOffice 的转换。`convert` 通过

@@ -1313,17 +1313,159 @@ fn edit_replace_changes_text_in_place_and_keeps_other_parts() {
     }
 }
 
+/// Build a one-paragraph DOCX package from a crafted `word/document.xml`, so
+/// tests can split wording across runs the way a real third-party editor does.
+fn docx_package(document_xml: &str) -> PathBuf {
+    let path = temp_path("docx");
+    let files = vec![
+        (
+            "[Content_Types].xml".into(),
+            content_types_docx(false, false, false, false, false),
+        ),
+        ("_rels/.rels".into(), root_rels_docx().to_string()),
+        ("word/document.xml".into(), document_xml.to_string()),
+        ("word/styles.xml".into(), docx_styles().to_string()),
+    ];
+    write_zip(&path, files).unwrap();
+    path
+}
+
 #[test]
-fn replace_in_text_elements_respects_tag_boundaries() {
+fn edit_replace_stitches_cross_run_wording_and_keeps_residual_text() {
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">pre</w:t></w:r><w:r><w:t xml:space="preserve">fix</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:t xml:space="preserve"> mid</w:t></w:r><w:proofErr w:type="spellEnd"/><w:r><w:t xml:space="preserve">dle</w:t></w:r><w:r><w:t xml:space="preserve"> suffix</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Other paragraph</w:t></w:r></w:p></w:body></w:document>"#;
+    let docx = docx_package(document);
+    let edited = edit_replace(&docx, "middle", "M").unwrap();
+    assert_eq!(edited.replacements, 1);
+    assert_eq!(edited.parts_changed, 1);
+    let read_back = read(&docx).unwrap();
+    assert_eq!(
+        read_back.paragraphs,
+        vec!["prefix M suffix", "Other paragraph"]
+    );
+    let xml = zip_text(&docx, "word/document.xml");
+    assert!(
+        xml.contains("<w:t xml:space=\"preserve\">pre</w:t>"),
+        "first run keeps its prefix: {xml}"
+    );
+    assert!(
+        xml.contains("<w:t xml:space=\"preserve\"> suffix</w:t>"),
+        "last run keeps its suffix: {xml}"
+    );
+    assert!(
+        xml.contains("<w:proofErr"),
+        "proof-err markup is preserved: {xml}"
+    );
+    let _ = fs::remove_file(docx);
+}
+
+#[test]
+fn edit_replace_cross_run_deletes_and_repeats_within_one_paragraph() {
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">foo </w:t></w:r><w:r><w:t xml:space="preserve">bar foo</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">cross-run world</w:t></w:r></w:p></w:body></w:document>"#;
+    let docx = docx_package(document);
+
+    // An empty replacement deletes every cross-run match.
+    let deleted = edit_replace(&docx, "cross-run world", "").unwrap();
+    assert_eq!(deleted.replacements, 1);
+    let read_back = read(&docx).unwrap();
+    assert_eq!(read_back.paragraphs, vec!["foo bar foo"]);
+
+    // Two non-overlapping hits in the same paragraph both count and are kept.
+    let repeated = edit_replace(&docx, "foo", "X").unwrap();
+    assert_eq!(repeated.replacements, 2);
+    let read_back = read(&docx).unwrap();
+    assert_eq!(read_back.paragraphs, vec!["X bar X"]);
+    let _ = fs::remove_file(docx);
+}
+
+#[test]
+fn edit_replace_cross_run_keeps_file_bytes_when_nothing_matches() {
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">split </w:t></w:r><w:r><w:t xml:space="preserve">wording</w:t></w:r></w:p></w:body></w:document>"#;
+    let docx = docx_package(document);
+    let before = fs::read(&docx).unwrap();
+    let unchanged = edit_replace(&docx, "absent phrase", "x").unwrap();
+    assert_eq!(unchanged.replacements, 0);
+    assert_eq!(unchanged.parts_changed, 0);
+    assert_eq!(
+        fs::read(&docx).unwrap(),
+        before,
+        "a no-op cross-run edit rewrites nothing"
+    );
+    let _ = fs::remove_file(docx);
+}
+
+#[test]
+fn edit_replace_handles_escaped_and_non_ascii_text_across_runs() {
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t xml:space="preserve">A &amp; </w:t></w:r><w:r><w:t xml:space="preserve">café split</w:t></w:r></w:p></w:body></w:document>"#;
+    let docx = docx_package(document);
+    let edited = edit_replace(&docx, "A & café split", "done").unwrap();
+    assert_eq!(edited.replacements, 1);
+    let read_back = read(&docx).unwrap();
+    assert_eq!(read_back.paragraphs, vec!["done"]);
+    let _ = fs::remove_file(docx);
+}
+
+#[test]
+fn edit_replace_stitches_xlsx_shared_strings_and_inline_strings() {
+    let path = temp_path("xlsx");
+    let files = vec![
+        (
+            "xl/workbook.xml".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.into(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/sharedStrings.xml".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><r><rPr><b/></rPr><t>Hel</t></r><r><t>lo</t></r></si><si><t>Other</t></si></sst>"#.into(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><r><t>Wel</t></r><r><t>come</t></r></is></c></row></sheetData></worksheet>"#.into(),
+        ),
+    ];
+    write_zip(&path, files).unwrap();
+    let edited = edit_replace(&path, "Hello", "Hi").unwrap();
+    assert_eq!(edited.replacements, 1);
+    let edited_inline = edit_replace(&path, "Welcome", "Hi").unwrap();
+    assert_eq!(edited_inline.replacements, 1);
+    let read_back = read(&path).unwrap();
+    assert_eq!(
+        read_back.sheets[0].rows,
+        vec![vec!["Hi".to_string()], vec!["Hi".to_string()]]
+    );
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn edit_replace_stitches_pptx_runs_in_one_paragraph() {
+    let path = temp_path("pptx");
+    let files = vec![
+        (
+            "ppt/slides/slide1.xml".into(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Good </a:t></a:r><a:r><a:t>morning</a:t></a:r></a:p><a:p><a:r><a:t>Standalone</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#.into(),
+        ),
+    ];
+    write_zip(&path, files).unwrap();
+    let edited = edit_replace(&path, "Good morning", "Hi").unwrap();
+    assert_eq!(edited.replacements, 1);
+    let read_back = read(&path).unwrap();
+    assert_eq!(read_back.slides[0].text, vec!["Hi", "Standalone"]);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn replace_in_grouped_elements_respects_tag_boundaries() {
     let xml = r#"<w:tbl><w:t>Hello</w:t><w:t xml:space="preserve">Hello</w:t><w:t/></w:tbl>"#;
-    let (out, hits) = replace_in_text_elements(xml, "w:t", "Hello", "Hi");
+    let (out, hits) = replace_in_grouped_elements(xml, "w:tbl", "w:t", "Hello", "Hi");
     assert_eq!(hits, 2);
     assert_eq!(
         out,
         r#"<w:tbl><w:t>Hi</w:t><w:t xml:space="preserve">Hi</w:t><w:t/></w:tbl>"#
     );
     let xlsx = r#"<c r="A1" t="inlineStr"><is><tableParts><t>42</t></tableParts></is></c>"#;
-    let (out, hits) = replace_in_text_elements(xlsx, "t", "42", "43");
+    let (out, hits) = replace_in_grouped_elements(xlsx, "is", "t", "42", "43");
     assert_eq!(hits, 1);
     assert!(out.contains("<t>43</t>"), "{out}");
     assert!(

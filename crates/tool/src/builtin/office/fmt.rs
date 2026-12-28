@@ -39,6 +39,10 @@ pub const CODE_OFFICE_EXISTS: &str = "office_exists";
 mod ops;
 pub use ops::{merge_docx, split_docx, MergeSummary, SplitMode, SplitPart, SplitSummary};
 
+#[path = "fmt/replace.rs"]
+mod replace;
+pub(crate) use replace::replace_in_grouped_elements;
+
 /// A single OOXML part larger than this is rejected instead of inflated into
 /// memory. Real document parts are far smaller; the cap turns a zip bomb into
 /// `office_malformed` rather than an OOM.
@@ -2389,9 +2393,13 @@ fn write_zip_bytes(path: &Path, files: Vec<(String, Vec<u8>)>) -> OfficeResult<(
 /// of a DOCX, XLSX or PPTX, in place. Every other zip part is copied byte for
 /// byte, so styles, images, notes and unknown parts survive untouched.
 ///
-/// Only the content of one text element at a time is matched (`w:t`, `t` in
-/// shared strings/worksheets, `a:t` in slides and notes); a phrase that a
-/// third-party editor split across several runs is not stitched back together.
+/// Within one logical text group — a DOCX paragraph (`w:p`), an XLSX shared
+/// string or inline-string rich-text run group (`si`/`is`), a PPTX paragraph
+/// (`a:p`) — the text of every run (`w:t`, `t`, `a:t`) is stitched into one
+/// logical string before matching, so a phrase another editor split across
+/// several runs (with proof-err, bookmark or run-property markup in between)
+/// is still found. The replacement is written into the first covered run;
+/// covered runs keep their own run properties and any residual text.
 pub fn edit_replace(path: &Path, find: &str, replace: &str) -> OfficeResult<EditSummary> {
     let format = format_from_path(path)?;
     if find.is_empty() {
@@ -2461,15 +2469,16 @@ pub fn edit_replace(path: &Path, find: &str, replace: &str) -> OfficeResult<Edit
                 format!("package part {name} is larger than {MAX_PART_BYTES} bytes"),
             ));
         }
-        let Some(tag) = editable_text_tag(&format, &name) else {
+        let Some((group_tag, text_tag)) = editable_part(&format, &name) else {
             files.push((name, bytes));
             continue;
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
+        let Ok(xml) = std::str::from_utf8(&bytes) else {
             files.push((name, bytes));
             continue;
         };
-        let (updated, hits) = replace_in_text_elements(text, tag, &needle, &replacement);
+        let (updated, hits) =
+            replace_in_grouped_elements(xml, group_tag, text_tag, &needle, &replacement);
         if hits > 0 {
             replacements += hits;
             parts_changed += 1;
@@ -2496,9 +2505,9 @@ pub fn edit_replace(path: &Path, find: &str, replace: &str) -> OfficeResult<Edit
     })
 }
 
-/// Which parts may be edited for a format, and the text element tag whose
-/// content is replaced.
-fn editable_text_tag(format: &str, part: &str) -> Option<&'static str> {
+/// Which parts may be edited for a format, paired with the grouping element
+/// that bounds a logical text group and the text element tag inside it.
+fn editable_part(format: &str, part: &str) -> Option<(&'static str, &'static str)> {
     match format {
         "docx" => {
             let word_xml = part.starts_with("word/")
@@ -2510,13 +2519,13 @@ fn editable_text_tag(format: &str, part: &str) -> Option<&'static str> {
                     || part == "word/footnotes.xml"
                     || part == "word/endnotes.xml"
                     || part == "word/comments.xml");
-            word_xml.then_some("w:t")
+            word_xml.then_some(("w:p", "w:t"))
         }
         "xlsx" => {
-            if part == "xl/sharedStrings.xml"
-                || (part.starts_with("xl/worksheets/") && part.ends_with(".xml"))
-            {
-                Some("t")
+            if part == "xl/sharedStrings.xml" {
+                Some(("si", "t"))
+            } else if part.starts_with("xl/worksheets/") && part.ends_with(".xml") {
+                Some(("is", "t"))
             } else {
                 None
             }
@@ -2524,68 +2533,10 @@ fn editable_text_tag(format: &str, part: &str) -> Option<&'static str> {
         "pptx" => {
             let slide = part.starts_with("ppt/slides/slide") && part.ends_with(".xml");
             let notes = part.starts_with("ppt/notesSlides/notesSlide") && part.ends_with(".xml");
-            (slide || notes).then_some("a:t")
+            (slide || notes).then_some(("a:p", "a:t"))
         }
         _ => None,
     }
-}
-
-/// Replace occurrences of `needle` with `replacement` inside every
-/// `<tag ...>content</tag>` element of `xml`. Returns the new XML and the
-/// number of occurrences replaced. Content is already XML-escaped by callers.
-fn replace_in_text_elements(
-    xml: &str,
-    tag: &str,
-    needle: &str,
-    replacement: &str,
-) -> (String, usize) {
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    let mut out = String::with_capacity(xml.len());
-    // `emitted` is what has already been copied to `out`; `scan` only skips
-    // ahead over candidate tags that turned out not to be this element.
-    let mut emitted = 0usize;
-    let mut scan = 0usize;
-    let mut hits = 0usize;
-    while let Some(offset) = xml[scan..].find(&open) {
-        let start = scan + offset;
-        let after = xml.as_bytes().get(start + open.len()).copied();
-        let boundary_ok = matches!(
-            after,
-            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') | Some(b'/')
-        );
-        if !boundary_ok {
-            scan = start + open.len();
-            continue;
-        }
-        let Some(gt_offset) = xml[start..].find('>') else {
-            break;
-        };
-        let content_start = start + gt_offset + 1;
-        if xml.as_bytes().get(content_start - 2) == Some(&b'/') {
-            // `<tag .../>` is an empty element.
-            scan = content_start;
-            continue;
-        }
-        let Some(end_offset) = xml[content_start..].find(&close) else {
-            break;
-        };
-        let content_end = content_start + end_offset;
-        out.push_str(&xml[emitted..content_start]);
-        let content = &xml[content_start..content_end];
-        let count = content.matches(needle).count();
-        if count > 0 {
-            hits += count;
-            out.push_str(&content.replace(needle, replacement));
-        } else {
-            out.push_str(content);
-        }
-        out.push_str(&close);
-        emitted = content_end + close.len();
-        scan = emitted;
-    }
-    out.push_str(&xml[emitted..]);
-    (out, hits)
 }
 
 fn content_types_docx(
