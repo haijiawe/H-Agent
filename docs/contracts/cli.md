@@ -3412,9 +3412,13 @@ conflict for the operator. If cleanup fails after a commit, the import still
 succeeds but reports a warning and keeps the `Committed` journal for retry.
 
 With `--json`, stdout is one object:
-`{source, name, version, description, pluginDir, dryRun, partial, nativeUi, skills,
-mcpServers, hooks, context, skipped, warnings}`. `nativeUi` is true when the
-package contributes a native host-page UI module.
+`{source, name, version, description, pluginDir, dryRun, partial, nativeUi, permissions,
+files, filesTruncated, prompts, promptsTruncated, skills, experts, mcpServers, hooks, context,
+skipped, warnings}`. `nativeUi` is true when the package contributes a native host-page UI
+module. `files` lists the sorted package files copied into the plugin directory (`.git`
+excluded, capped at 500 with `filesTruncated`); `prompts` previews the context prompt,
+skill `SKILL.md` bodies, command bodies and imported experts (`{kind,name,source,text,truncated}`,
+at most 12 entries and 4000 characters each, with `promptsTruncated` when clipped or omitted).
 
 ### stdout / stderr
 

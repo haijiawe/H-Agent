@@ -117,6 +117,18 @@ describe('PluginCatalogSection 停用清理', () => {
       partial: false,
       nativeUi: true,
       permissions: ['read_prompt', 'network'],
+      files: ['skills/demo-skill/SKILL.md'],
+      filesTruncated: false,
+      prompts: [
+        {
+          kind: 'skill',
+          name: 'demo-skill',
+          source: 'skills/demo-skill/SKILL.md',
+          text: 'Follow the checklist.',
+          truncated: false,
+        },
+      ],
+      promptsTruncated: false,
       skills: ['demo-skill'],
       experts: [],
       mcpServers: [],
@@ -145,6 +157,11 @@ describe('PluginCatalogSection 停用清理', () => {
     });
     expect(view.container.querySelector('[data-testid="settings-plugin-install-permissions"]')?.textContent)
       .toContain('read_prompt, network');
+    expect(view.container.querySelector('[data-testid="settings-plugin-install-files"]')?.textContent)
+      .toContain('skills/demo-skill/SKILL.md');
+    const previewPrompt = view.container.querySelector('[data-testid="settings-plugin-install-prompt"]');
+    expect(previewPrompt?.textContent).toContain('技能提示词 · demo-skill');
+    expect(previewPrompt?.querySelector('pre')?.textContent).toBe('Follow the checklist.');
 
     const submit = () => view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-install-submit"]');
     expect(submit()?.disabled).toBe(true);

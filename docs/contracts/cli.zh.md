@@ -2766,9 +2766,13 @@ store 的 `shallowEqual`/`notifySubscribers` 辅助函数、运行时设置作�
 已提交但清理残留失败时导入仍算成功，但会在 `warnings` 中报告并保留 `Committed` 日志供下次重试。
 
 带 `--json` 时 stdout 是一个对象：
-`{source, name, version, description, pluginDir, dryRun, partial, nativeUi, skills,
-mcpServers, hooks, context, skipped, warnings}`。包贡献原生宿主页面 UI 模块时
-`nativeUi` 为 `true`。
+`{source, name, version, description, pluginDir, dryRun, partial, nativeUi, permissions,
+files, filesTruncated, prompts, promptsTruncated, skills, experts, mcpServers, hooks, context,
+skipped, warnings}`。包贡献原生宿主页面 UI 模块时 `nativeUi` 为 `true`。`files` 列出将复制进
+插件目录的包内文件（已排序，不含 `.git`，最多 500 项，超限时 `filesTruncated` 为 `true`）；
+`prompts` 预览上下文提示词、技能 `SKILL.md` 正文、命令正文与导入专家
+（`{kind,name,source,text,truncated}`，最多 12 项、每项最多 4000 字符，被截断或省略时
+`promptsTruncated` 为 `true`）。
 
 ### stdout / stderr
 

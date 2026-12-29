@@ -300,6 +300,21 @@ export function PluginCatalogSection({
     }
   };
 
+  const promptKindLabel = (kind: string): string => {
+    switch (kind) {
+      case 'context':
+        return t('上下文提示词');
+      case 'skill':
+        return t('技能提示词');
+      case 'command':
+        return t('命令提示词');
+      case 'expert':
+        return t('专家提示词');
+      default:
+        return kind;
+    }
+  };
+
   const confirmNativeEnable = async (): Promise<void> => {
     const plugin = confirmNativePlugin;
     if (plugin === null) return;
@@ -563,6 +578,45 @@ export function PluginCatalogSection({
                   ))}
                 </ul>
               )}
+              <div data-testid="settings-plugin-install-files">
+                <p>
+                  {installPreview.filesTruncated
+                    ? t('文件清单（仅显示前 {v1} 项）', { v1: installPreview.files.length })
+                    : t('文件清单（{v1} 项）', { v1: installPreview.files.length })}
+                </p>
+                {installPreview.files.length === 0 ? (
+                  <p>{t('暂无包内文件')}</p>
+                ) : (
+                  <ul>
+                    {installPreview.files.map((file) => (
+                      <li key={file}>
+                        <code>{file}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div data-testid="settings-plugin-install-prompts">
+                <p>{t('提示词预览（{v1} 项）', { v1: installPreview.prompts.length })}</p>
+                {installPreview.prompts.length === 0 ? (
+                  <p>{t('暂无提示词')}</p>
+                ) : (
+                  installPreview.prompts.map((prompt, index) => (
+                    <details
+                      key={`${prompt.kind}:${prompt.name}:${index}`}
+                      data-testid="settings-plugin-install-prompt"
+                    >
+                      <summary>
+                        {promptKindLabel(prompt.kind)} · {prompt.name}
+                        {prompt.truncated ? ` (${t('已截断')})` : ''}
+                      </summary>
+                      <p>{t('来源：{v1}', { v1: prompt.source })}</p>
+                      <pre>{prompt.text}</pre>
+                    </details>
+                  ))
+                )}
+                {installPreview.promptsTruncated && <p>{t('提示词预览已截断')}</p>}
+              </div>
             </div>
           )}
         </form>

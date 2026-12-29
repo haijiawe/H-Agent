@@ -302,6 +302,14 @@ export interface PluginImportCompatibility {
   partial: boolean;
 }
 
+export interface PluginPromptPreview {
+  kind: string;
+  name: string;
+  source: string;
+  text: string;
+  truncated: boolean;
+}
+
 export interface PluginImportReply {
   name: string;
   version: string;
@@ -311,6 +319,10 @@ export interface PluginImportReply {
   partial: boolean;
   nativeUi: boolean;
   permissions: string[];
+  files: string[];
+  filesTruncated: boolean;
+  prompts: PluginPromptPreview[];
+  promptsTruncated: boolean;
   skills: string[];
   experts: string[];
   mcpServers: string[];
@@ -322,6 +334,19 @@ export interface PluginImportReply {
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string');
+}
+
+function parsePromptPreview(value: unknown): PluginPromptPreview | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.kind !== 'string' || typeof record.name !== 'string') return null;
+  return {
+    kind: record.kind,
+    name: record.name,
+    source: typeof record.source === 'string' ? record.source : '',
+    text: typeof record.text === 'string' ? record.text : '',
+    truncated: record.truncated === true,
+  };
 }
 
 function parsePluginImportReply(value: unknown): PluginImportReply {
@@ -354,6 +379,14 @@ function parsePluginImportReply(value: unknown): PluginImportReply {
     partial: record.partial === true,
     nativeUi: record.nativeUi === true,
     permissions: stringList(record.permissions),
+    files: stringList(record.files),
+    filesTruncated: record.filesTruncated === true,
+    prompts: Array.isArray(record.prompts)
+      ? record.prompts
+          .map(parsePromptPreview)
+          .filter((prompt): prompt is PluginPromptPreview => prompt !== null)
+      : [],
+    promptsTruncated: record.promptsTruncated === true,
     skills: stringList(record.skills),
     experts: stringList(record.experts),
     mcpServers: stringList(record.mcpServers),

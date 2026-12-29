@@ -24,11 +24,12 @@ use h_agent_server::control_route::{
     MarketMutationReply, MarketReport, MarketSearchReply, MarketSearchRequest, McpImportReply,
     McpImportRequest, McpImportScan, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
     McpUpdateRequest, MutationReply, PluginCallReply, PluginCallRequest, PluginCompatibility,
-    PluginImportReply, PluginImportRequest, PluginRouteReply, PluginRouteRequest,
-    PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply, SkillCreateRequest,
-    SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest,
-    SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest,
-    TeamEnqueueRequest, TeamRoster, TeamRosterEntry, TeamStopReply, TeamTaskReply,
+    PluginImportReply, PluginImportRequest, PluginPromptPreview, PluginRouteReply,
+    PluginRouteRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
+    SkillCreateRequest, SkillDetail, SkillInstallRequest, SkillOpenReply, SkillRootsUpdateRequest,
+    SkillUpdateRequest, SkillsReport, SubagentSpawnReply, SubagentSpawnRequest, TeamDispatchReply,
+    TeamDispatchRequest, TeamEnqueueRequest, TeamRoster, TeamRosterEntry, TeamStopReply,
+    TeamTaskReply,
 };
 
 const NOT_FOUND: Problem = Problem::NotFound("no such child or board");
@@ -1320,6 +1321,20 @@ impl Admin for Control {
             partial: report.partial,
             native_ui: report.native_ui,
             permissions: report.permissions,
+            files: report.files,
+            files_truncated: report.files_truncated,
+            prompts: report
+                .prompts
+                .into_iter()
+                .map(|prompt| PluginPromptPreview {
+                    kind: prompt.kind,
+                    name: prompt.name,
+                    source: prompt.source,
+                    text: prompt.text,
+                    truncated: prompt.truncated,
+                })
+                .collect(),
+            prompts_truncated: report.prompts_truncated,
             skills: report.skills,
             experts: report.experts,
             mcp_servers: report.mcp_servers,

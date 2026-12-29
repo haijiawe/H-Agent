@@ -1688,10 +1688,16 @@ same namespace.
   `h-agent plugin import` (the path may be a plugin directory, a local
   `.tar` / `.tar.gz` / `.tgz` archive, or a remote npm/git/tarball URL spec;
   remote specs are fetched and verified during import) and answers `PluginImportReply`
-  (`{name,version,description,pluginDir,dryRun,partial,nativeUi,permissions,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  (`{name,version,description,pluginDir,dryRun,partial,nativeUi,permissions,files,filesTruncated,prompts,promptsTruncated,skills,experts,mcpServers,warnings,skipped,compatibility}`).
   `permissions` lists the normalized permission declarations generated into the
-  staged plugin manifest (for example `read_prompt`, `filesystem`, `network`),
-  so a client can show them before a real import.
+  staged plugin manifest (for example `read_prompt`, `filesystem`, `network`), so
+  a client can show them before a real import. `files` is the sorted list of
+  package files that will be copied into the plugin directory (`.git` excluded,
+  capped at 500; `filesTruncated` is true when the cap was hit). `prompts` holds
+  bounded previews of prompt-bearing assets (`{kind,name,source,text,truncated}`
+  with `kind` one of `context`, `skill`, `command`, `expert`, `source` either a
+  relative package path or `generated`, at most 12 entries and 4000 characters
+  each); `promptsTruncated` is true when any preview was clipped or omitted.
   `nativeUi` reports whether the package contributes a native same-origin UI
   module (`contributes.client`, including the generated adapter for DSH client
   bundles). Such modules run inside the host page with built-in UI privileges,

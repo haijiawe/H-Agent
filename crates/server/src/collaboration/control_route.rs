@@ -203,6 +203,17 @@ pub struct PluginCompatibility {
     pub partial: bool,
 }
 
+/// One bounded prompt preview returned with a plugin import inspection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPromptPreview {
+    pub kind: String,
+    pub name: String,
+    pub source: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
 /// What `POST /api/plugins/import` planned or installed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -218,6 +229,14 @@ pub struct PluginImportReply {
     pub native_ui: bool,
     #[serde(default)]
     pub permissions: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub files_truncated: bool,
+    #[serde(default)]
+    pub prompts: Vec<PluginPromptPreview>,
+    #[serde(default)]
+    pub prompts_truncated: bool,
     #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]

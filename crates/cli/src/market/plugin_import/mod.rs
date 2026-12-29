@@ -189,6 +189,21 @@ pub struct CompatibilityReport {
     pub partial: bool,
 }
 
+/// One prompt-bearing asset shown during pre-install inspection: the context
+/// prompt, a skill's `SKILL.md`, a command template, or an imported expert.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptPreview {
+    /// `context`, `skill`, `command` or `expert`.
+    pub kind: String,
+    pub name: String,
+    /// Relative source path inside the package, or `generated`.
+    pub source: String,
+    pub text: String,
+    /// True when `text` was clipped to the preview budget.
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
@@ -205,6 +220,13 @@ pub struct ImportReport {
     pub native_ui: bool,
     /// Permissions the staged plugin manifest declares, in manifest order.
     pub permissions: Vec<String>,
+    /// Package files that will be copied into the plugin directory (`.git`
+    /// excluded), sorted and bounded for preview.
+    pub files: Vec<String>,
+    pub files_truncated: bool,
+    /// Bounded previews of prompt-bearing assets the import will carry.
+    pub prompts: Vec<PromptPreview>,
+    pub prompts_truncated: bool,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
     pub mcp_servers: Vec<String>,

@@ -69,6 +69,8 @@ pub(super) fn import_plugin_from(
         .map(|record| stale_owned(&record.skills, &planned_skill_names))
         .unwrap_or_default();
 
+    let (files, files_truncated) = preview_files(source);
+    let (prompts, prompts_truncated) = preview_prompts(&plan, source);
     let mut report = ImportReport {
         compatibility: plan.compatibility(),
         source: plan.kind.id().to_string(),
@@ -83,6 +85,10 @@ pub(super) fn import_plugin_from(
             .into_iter()
             .map(str::to_string)
             .collect(),
+        files,
+        files_truncated,
+        prompts,
+        prompts_truncated,
         skills: report_skills.clone(),
         experts: report_experts.clone(),
         mcp_servers: report_mcp.clone(),
@@ -545,6 +551,195 @@ pub(super) fn stale_owned(owned: &[String], planned: &BTreeSet<String>) -> Vec<S
         .filter(|name| !planned.contains(*name) && is_simple_component(name))
         .cloned()
         .collect()
+}
+
+const MAX_PREVIEW_FILES: usize = 500;
+const MAX_PREVIEW_PROMPTS: usize = 12;
+const MAX_PREVIEW_PROMPT_CHARS: usize = 4000;
+
+pub(super) fn preview_files(source: &Path) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut truncated = false;
+    collect_preview_files(source, source, &mut out, &mut truncated);
+    out.sort();
+    (out, truncated)
+}
+
+fn collect_preview_files(root: &Path, dir: &Path, out: &mut Vec<String>, truncated: &mut bool) {
+    if out.len() >= MAX_PREVIEW_FILES {
+        *truncated = true;
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.file_name().map(|name| name != ".git").unwrap_or(false))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_preview_files(root, &path, out, truncated);
+            if *truncated {
+                return;
+            }
+        } else if meta.is_file() {
+            if out.len() >= MAX_PREVIEW_FILES {
+                *truncated = true;
+                return;
+            }
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            let rendered = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if !rendered.is_empty() {
+                out.push(rendered);
+            }
+        }
+    }
+}
+
+fn safe_preview_path(source: &Path, relative: &str) -> Option<PathBuf> {
+    let path = Path::new(relative);
+    if path.is_absolute() {
+        return None;
+    }
+    if path.components().any(|part| {
+        matches!(
+            part,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return None;
+    }
+    Some(source.join(path))
+}
+
+pub(super) fn preview_prompts(plan: &Plan, source: &Path) -> (Vec<PromptPreview>, bool) {
+    let mut out = Vec::new();
+    let mut truncated = false;
+    if let Some(context) = &plan.context {
+        let (origin, text) = match &plan.generated_context {
+            Some(generated) => ("generated".to_string(), generated.clone()),
+            None => match safe_preview_path(source, context) {
+                Some(path) => {
+                    let text = fs::read_to_string(&path).unwrap_or_default();
+                    (context.clone(), text)
+                }
+                None => (context.clone(), String::new()),
+            },
+        };
+        if !text.trim().is_empty() {
+            push_prompt(
+                &mut out,
+                &mut truncated,
+                "context",
+                context.clone(),
+                origin,
+                &text,
+            );
+        }
+    } else if let Some(generated) = &plan.generated_context {
+        if !generated.trim().is_empty() {
+            push_prompt(
+                &mut out,
+                &mut truncated,
+                "context",
+                "h-agent-context.md".to_string(),
+                "generated".to_string(),
+                generated,
+            );
+        }
+    }
+    for skill in &plan.skills {
+        let (origin, text) = match &skill.payload {
+            SkillPayload::CopyDir(dir) => {
+                let path = dir.join("SKILL.md");
+                if path.strip_prefix(source).is_err() {
+                    ("".to_string(), String::new())
+                } else {
+                    let relative = path
+                        .strip_prefix(source)
+                        .ok()
+                        .map(|rel| {
+                            rel.components()
+                                .map(|part| part.as_os_str().to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_else(|| format!("skills/{}/SKILL.md", skill.install_name));
+                    (relative, fs::read_to_string(&path).unwrap_or_default())
+                }
+            }
+            SkillPayload::Generated { body, .. } => ("generated".to_string(), body.clone()),
+        };
+        push_prompt(
+            &mut out,
+            &mut truncated,
+            "skill",
+            skill.install_name.clone(),
+            origin,
+            &text,
+        );
+    }
+    for command in &plan.commands {
+        push_prompt(
+            &mut out,
+            &mut truncated,
+            "command",
+            command.name.clone(),
+            "generated".to_string(),
+            &command.body,
+        );
+    }
+    for expert in &plan.experts {
+        push_prompt(
+            &mut out,
+            &mut truncated,
+            "expert",
+            expert.install_name.clone(),
+            "generated".to_string(),
+            &expert.markdown,
+        );
+    }
+    (out, truncated)
+}
+
+fn push_prompt(
+    out: &mut Vec<PromptPreview>,
+    truncated: &mut bool,
+    kind: &str,
+    name: String,
+    source: String,
+    text: &str,
+) {
+    if out.len() >= MAX_PREVIEW_PROMPTS {
+        *truncated = true;
+        return;
+    }
+    let mut chars = text.chars();
+    let preview: String = chars.by_ref().take(MAX_PREVIEW_PROMPT_CHARS).collect();
+    let clipped = chars.next().is_some();
+    if clipped {
+        *truncated = true;
+    }
+    out.push(PromptPreview {
+        kind: kind.to_string(),
+        name,
+        source,
+        text: preview,
+        truncated: clipped,
+    });
 }
 
 pub(super) fn stage_plugin(source: &Path, staging: &Path, plan: &Plan) -> Result<(), String> {

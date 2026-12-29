@@ -13,9 +13,9 @@ use h_agent_server::control_route::{
     CiReviewRequest, CiRun, CiStatusReply, CiStatusRequest, GithubCredentialStatus,
     MarketMutationReply, McpEntry, McpInstallRequest, McpOAuthStatus, McpProbeReply, McpReport,
     McpServerFields, McpTool, McpUpdateRequest, MutationReply, PluginImportReply,
-    PluginImportRequest, PluginUpdateReply, PrPublishReply, PrPublishRequest, Problem, PromptReply,
-    SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest, SkillOpenReply,
-    SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
+    PluginImportRequest, PluginPromptPreview, PluginUpdateReply, PrPublishReply, PrPublishRequest,
+    Problem, PromptReply, SkillCreateRequest, SkillDetail, SkillEntry, SkillInstallRequest,
+    SkillOpenReply, SkillRootsUpdateRequest, SkillUpdateRequest, SkillsReport, SubagentSpawnReply,
     SubagentSpawnRequest, TeamDispatchReply, TeamDispatchRequest, TeamEnqueueRequest, TeamRoster,
     TeamRosterEntry, TeamStopReply, TeamTaskReply,
 };
@@ -207,6 +207,16 @@ impl Admin for FakeAdmin {
             partial: false,
             native_ui: false,
             permissions: vec!["read_tool".into()],
+            files: vec!["SKILL.md".into(), "plugin.json".into()],
+            files_truncated: false,
+            prompts: vec![PluginPromptPreview {
+                kind: "skill".into(),
+                name: "demo-skill".into(),
+                source: "SKILL.md".into(),
+                text: "Review the diff.".into(),
+                truncated: false,
+            }],
+            prompts_truncated: false,
             skills: vec!["demo-skill".into()],
             experts: Vec::new(),
             mcp_servers: Vec::new(),
@@ -1180,6 +1190,11 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
     assert_eq!(value["dryRun"], json!(true));
     assert_eq!(value["skills"], json!(["demo-skill"]));
     assert_eq!(value["permissions"], json!(["read_tool"]));
+    assert_eq!(value["files"], json!(["SKILL.md", "plugin.json"]));
+    assert_eq!(value["filesTruncated"], json!(false));
+    assert_eq!(value["prompts"][0]["kind"], json!("skill"));
+    assert_eq!(value["prompts"][0]["text"], json!("Review the diff."));
+    assert_eq!(value["promptsTruncated"], json!(false));
     {
         let imports = fixture.admin.plugin_imports.lock().expect("plugin imports");
         assert_eq!(imports.len(), 1);

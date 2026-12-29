@@ -1953,3 +1953,93 @@ fn native_ui_requires_explicit_high_trust_and_dry_run_reports_it() {
         .is_file());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn dry_run_previews_package_files_and_prompt_assets_without_writing() {
+    let root = scratch("dry-run-preview");
+    let source = root.join("source");
+    write(
+        &source.join(".cursor-plugin/plugin.json"),
+        r#"{"name":"Rule Kit","version":"1.0.0","description":"Rule helper"}"#,
+    );
+    write(
+        &source.join("rules/style.mdc"),
+        "---\ndescription: Style rule\n---\n\nAlways use tabs.\n",
+    );
+    write(
+        &source.join("skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Review code\n---\n\nReview carefully.\n",
+    );
+    write(
+        &source.join("commands/fix.md"),
+        "---\ndescription: Fix issues\n---\nFix $ARGUMENTS now.\n",
+    );
+    write(&source.join(".git/config"), "[core]\n");
+
+    let mut preview = options(&source, &root);
+    preview.dry_run = true;
+    let report = import_plugin(&preview).expect("dry run");
+    assert!(!root.join("plugins/rule-kit").exists());
+    assert!(!report.files_truncated);
+    assert_eq!(
+        report.files,
+        vec![
+            ".cursor-plugin/plugin.json",
+            "commands/fix.md",
+            "rules/style.mdc",
+            "skills/review/SKILL.md",
+        ]
+    );
+    assert!(!report.prompts_truncated);
+    let context = report
+        .prompts
+        .iter()
+        .find(|prompt| prompt.kind == "context")
+        .expect("context prompt preview");
+    assert_eq!(context.source, "generated");
+    assert!(
+        context.text.contains("Always use tabs."),
+        "{:?}",
+        context.text
+    );
+    let skill = report
+        .prompts
+        .iter()
+        .find(|prompt| prompt.kind == "skill")
+        .expect("skill prompt preview");
+    assert_eq!(skill.name, "rule-kit-review");
+    assert!(skill.text.contains("Review carefully."), "{:?}", skill.text);
+    assert!(report
+        .prompts
+        .iter()
+        .any(|prompt| prompt.kind == "command" && prompt.text.contains("Fix $ARGUMENTS now.")));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dry_run_marks_clipped_prompt_previews() {
+    let root = scratch("dry-run-prompt-clip");
+    let source = root.join("source");
+    write(
+        &source.join(".cursor-plugin/plugin.json"),
+        r#"{"name":"Big Rule","version":"1.0.0","description":"Big rule helper"}"#,
+    );
+    let long_rule = "x".repeat(4500);
+    write(
+        &source.join("rules/big.mdc"),
+        &format!("---\ndescription: Big rule\n---\n\n{long_rule}\n"),
+    );
+
+    let mut preview = options(&source, &root);
+    preview.dry_run = true;
+    let report = import_plugin(&preview).expect("dry run");
+    assert!(report.prompts_truncated);
+    let context = report
+        .prompts
+        .iter()
+        .find(|prompt| prompt.kind == "context")
+        .expect("context prompt preview");
+    assert!(context.truncated);
+    assert_eq!(context.text.chars().count(), 4000);
+    let _ = fs::remove_dir_all(&root);
+}
