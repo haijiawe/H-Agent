@@ -40,6 +40,10 @@ pub const ENV_PUBKEY: &str = "H_AGENT_UPDATE_PUBKEY";
 /// keys. Used during key rotation, when a release may be signed by any listed
 /// key; `--pubkey` and `H_AGENT_UPDATE_PUBKEY` take precedence.
 pub const ENV_PUBKEYS: &str = "H_AGENT_UPDATE_PUBKEYS";
+
+/// Comma/semicolon/whitespace-separated trusted keys withdrawn by the
+/// operator. Revoked keys are removed from whichever key set was selected.
+pub const ENV_REVOKED_KEYS: &str = "H_AGENT_UPDATE_REVOKED_KEYS";
 /// Optional path to a detached signature file; `--signature` takes precedence.
 pub const ENV_SIGNATURE: &str = "H_AGENT_UPDATE_SIGNATURE";
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -74,7 +78,9 @@ Flags:
                        H_AGENT_UPDATE_SHA256)
   --pubkey <hex>       require a detached Ed25519 signature from this 64-hex
                        public key (environment H_AGENT_UPDATE_PUBKEY, or a
-                       rotation list in H_AGENT_UPDATE_PUBKEYS)
+                       rotation list in H_AGENT_UPDATE_PUBKEYS; builds may embed
+                       a default list with H_AGENT_EMBEDDED_UPDATE_PUBKEYS and
+                       withdraw keys via H_AGENT_UPDATE_REVOKED_KEYS)
   --signature <path>   detached signature file, hex/base64/raw 64 bytes
                        (default: H_AGENT_UPDATE_SIGNATURE, then <asset>.sig)
   --target <path>      binary path to replace (default: the running h-agent;
@@ -867,35 +873,81 @@ fn parse_public_keys(raw: &str) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
+fn parse_revoked_keys(raw: &str) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    for token in raw.split(|ch: char| matches!(ch, ',' | ';') || ch.is_whitespace()) {
+        if token.is_empty() {
+            continue;
+        }
+        let key = normalize_hex_key(token).ok_or_else(|| {
+            format!("{ENV_REVOKED_KEYS} contains {token:?}; each key must be 64 hex characters")
+        })?;
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
+fn resolve_public_keys_with_policy(
+    flag: Option<&str>,
+    single: Option<&str>,
+    multiple: Option<&str>,
+    embedded: Option<&str>,
+    revoked: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut keys = if let Some(value) = flag {
+        normalize_hex_key(value)
+            .map(|key| vec![key])
+            .ok_or_else(|| "--pubkey must be 64 hex characters".to_string())?
+    } else if let Some(value) = single.filter(|value| !value.trim().is_empty()) {
+        normalize_hex_key(value)
+            .map(|key| vec![key])
+            .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters"))?
+    } else if let Some(value) = multiple.filter(|value| !value.trim().is_empty()) {
+        parse_public_keys(value)?
+    } else if let Some(value) = embedded.filter(|value| !value.trim().is_empty()) {
+        parse_public_keys(value)
+            .map_err(|err| format!("embedded update public key list is invalid: {err}"))?
+    } else {
+        Vec::new()
+    };
+    if keys.is_empty() {
+        return Ok(keys);
+    }
+    let revoked = match revoked.filter(|value| !value.trim().is_empty()) {
+        Some(raw) => parse_revoked_keys(raw)?,
+        None => Vec::new(),
+    };
+    if !revoked.is_empty() {
+        keys.retain(|key| !revoked.contains(key));
+        if keys.is_empty() {
+            return Err("all trusted update public keys are revoked".to_string());
+        }
+    }
+    Ok(keys)
+}
+
+#[cfg(test)]
 fn resolve_public_keys(
     flag: Option<&str>,
     single: Option<&str>,
     multiple: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    if let Some(value) = flag {
-        return normalize_hex_key(value)
-            .map(|key| vec![key])
-            .ok_or_else(|| "--pubkey must be 64 hex characters".to_string());
-    }
-    if let Some(value) = single {
-        if !value.trim().is_empty() {
-            return normalize_hex_key(value)
-                .map(|key| vec![key])
-                .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters"));
-        }
-    }
-    if let Some(value) = multiple {
-        if !value.trim().is_empty() {
-            return parse_public_keys(value);
-        }
-    }
-    Ok(Vec::new())
+    resolve_public_keys_with_policy(flag, single, multiple, None, None)
 }
 
 fn resolve_public_key(flag: Option<&str>) -> Result<Vec<String>, String> {
     let single = std::env::var(ENV_PUBKEY).ok();
     let multiple = std::env::var(ENV_PUBKEYS).ok();
-    resolve_public_keys(flag, single.as_deref(), multiple.as_deref())
+    let revoked = std::env::var(ENV_REVOKED_KEYS).ok();
+    resolve_public_keys_with_policy(
+        flag,
+        single.as_deref(),
+        multiple.as_deref(),
+        option_env!("H_AGENT_EMBEDDED_UPDATE_PUBKEYS"),
+        revoked.as_deref(),
+    )
 }
 
 fn read_signature_file(path: &str) -> Result<(Vec<u8>, String), String> {
@@ -2148,6 +2200,44 @@ mod tests {
             resolve_public_keys(None, Some("  "), None).expect("empty single"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn embedded_update_keys_and_revocation_are_applied() {
+        let (first, _) = ed25519_key_and_signature(b"one");
+        let (second, _) = ed25519_key_and_signature(b"two");
+        let embedded = format!("{first}, {second}");
+        assert_eq!(
+            resolve_public_keys_with_policy(None, None, None, Some(&embedded), None)
+                .expect("embedded list"),
+            vec![first.clone(), second.clone()]
+        );
+        assert_eq!(
+            resolve_public_keys_with_policy(None, None, None, Some(&embedded), Some(&first))
+                .expect("first key revoked"),
+            vec![second.clone()]
+        );
+        let err = resolve_public_keys_with_policy(
+            None,
+            None,
+            None,
+            Some(&embedded),
+            Some(&format!("{first},{second}")),
+        )
+        .expect_err("all keys revoked");
+        assert!(err.contains("revoked"), "{err}");
+        assert!(
+            resolve_public_keys_with_policy(None, None, None, Some(&embedded), Some("bad"))
+                .is_err()
+        );
+        assert!(resolve_public_keys_with_policy(
+            Some(&second),
+            None,
+            None,
+            Some("not-a-key"),
+            None
+        )
+        .is_ok());
     }
 
     #[test]

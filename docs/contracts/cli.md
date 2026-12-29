@@ -2952,7 +2952,9 @@ roll back a release binary.
   temporary old path. With `--pubkey <64 hex>`, `H_AGENT_UPDATE_PUBKEY` or a
   rotation list in `H_AGENT_UPDATE_PUBKEYS` (64-hex keys separated by commas,
   semicolons or whitespace; duplicates are dropped; the flag wins over either
-  environment variable), it also requires a detached Ed25519 signature over the
+  environment variable; builds may embed a default key list through the
+  compile-time `H_AGENT_EMBEDDED_UPDATE_PUBKEYS` variable, and keys named in
+  `H_AGENT_UPDATE_REVOKED_KEYS` are dropped from the selected set), it also requires a detached Ed25519 signature over the
   asset bytes, read from `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE` (a
   file path) > a `<asset>.sig` or `<asset>.ed25519` release asset (up to 4 KiB;
   hex, base64 or raw 64 bytes), and refuses to install on a missing or invalid
@@ -2970,8 +2972,11 @@ roll back a release binary.
 - **Boundary**: release tags must be semantic versions (`v1.2.3` or
   `1.2.3-rc.1`); GitHub API error `message` is surfaced clipped and no token is
   sent. Signature verification only runs when the operator supplies a public
-  key; there is no embedded release key, revocations, key-expiry policy or
-  minisign format (rotation is operator-managed via `H_AGENT_UPDATE_PUBKEYS`).
+  key by default; a release build may embed one with
+  `H_AGENT_EMBEDDED_UPDATE_PUBKEYS`, and operators can revoke keys with
+  `H_AGENT_UPDATE_REVOKED_KEYS`, but there is no embedded distribution key,
+  automatic key-expiry policy or minisign format (rotation is operator-managed
+  via `H_AGENT_UPDATE_PUBKEYS`).
   Checksums remain integrity checks, not publisher authentication. There is no
   delta update, MSI/DMG/installer-script packaging or automatic background
   updater; archive assets must contain a plain host binary, not nested packages
