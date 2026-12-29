@@ -287,13 +287,13 @@ impl Tool for ReadMediaTool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MediaKind {
+pub(crate) enum MediaKind {
     Audio,
     Video,
 }
 
 impl MediaKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Audio => "audio",
             Self::Video => "video",
@@ -302,28 +302,28 @@ impl MediaKind {
 }
 
 #[derive(Debug, Clone)]
-struct VideoTrack {
-    codec: String,
-    width: u32,
-    height: u32,
+pub(crate) struct VideoTrack {
+    pub(crate) codec: String,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 #[derive(Debug, Clone)]
-struct AudioTrack {
-    codec: String,
-    sample_rate: u32,
-    channels: u16,
+pub(crate) struct AudioTrack {
+    pub(crate) codec: String,
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
 }
 
 #[derive(Debug, Clone)]
-struct MediaInfo {
-    kind: MediaKind,
-    container: Option<String>,
-    duration_seconds: Option<f64>,
+pub(crate) struct MediaInfo {
+    pub(crate) kind: MediaKind,
+    pub(crate) container: Option<String>,
+    pub(crate) duration_seconds: Option<f64>,
     /// CBR byte estimate rather than a container timestamp (MP3).
-    duration_estimated: bool,
-    video: Option<VideoTrack>,
-    audio: Option<AudioTrack>,
+    pub(crate) duration_estimated: bool,
+    pub(crate) video: Option<VideoTrack>,
+    pub(crate) audio: Option<AudioTrack>,
 }
 
 impl MediaInfo {
@@ -354,13 +354,13 @@ impl MediaInfo {
 }
 
 #[derive(Debug)]
-enum MediaError {
+pub(crate) enum MediaError {
     Unsupported(String),
     Malformed(String),
 }
 
 impl MediaError {
-    fn into_result(self, path: &str) -> Result {
+    pub(crate) fn into_result(self, path: &str) -> Result {
         match self {
             Self::Unsupported(message) => Result::error(
                 CODE_MEDIA_UNSUPPORTED,
@@ -387,7 +387,11 @@ fn path_error(path: &str, error: std::io::Error) -> Result {
     }
 }
 
-fn inspect(path: &Path, size: u64, display: &str) -> std::result::Result<MediaInfo, MediaError> {
+pub(crate) fn inspect(
+    path: &Path,
+    size: u64,
+    display: &str,
+) -> std::result::Result<MediaInfo, MediaError> {
     let (head, tail) = read_edges(path, size)
         .map_err(|error| MediaError::Malformed(format!("read {display:?}: {error}")))?;
     inspect_bytes(&head, &tail, size, display)
@@ -1327,6 +1331,33 @@ fn be_u64(data: &[u8]) -> u64 {
 thread_local! {
     static TEST_FFMPEG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static TEST_ASR_CMD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static TEST_FRAME_PNG: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_ffmpeg<T>(program: Option<&str>, f: impl FnOnce() -> T) -> T {
+    let saved = TEST_FFMPEG.with(|slot| slot.replace(program.map(str::to_string)));
+    let out = f();
+    TEST_FFMPEG.with(|slot| *slot.borrow_mut() = saved);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_frames<T>(png: Option<&[u8]>, f: impl FnOnce() -> T) -> T {
+    let saved = TEST_FRAME_PNG.with(|slot| slot.replace(png.map(|bytes| bytes.to_vec())));
+    let out = f();
+    TEST_FRAME_PNG.with(|slot| *slot.borrow_mut() = saved);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn test_mp4_bytes() -> Vec<u8> {
+    tests::mp4_bytes()
+}
+
+#[cfg(test)]
+pub(crate) fn test_wav_bytes() -> Vec<u8> {
+    tests::wav_bytes(1, 8_000, 16, 8_000)
 }
 
 fn ffmpeg_program() -> String {
@@ -1351,27 +1382,58 @@ fn asr_template() -> std::result::Result<String, Result> {
     })
 }
 
+/// Timestamped image parts plus non-fatal extraction notes.
+type ExtractedFrames = (Vec<(f64, h_agent_llm::ContentPart)>, Vec<String>);
+
 fn extract_frames(
     path: &Path,
     duration: f64,
     count: usize,
 ) -> std::result::Result<(Vec<h_agent_llm::ContentPart>, Vec<String>), Result> {
     let program = ffmpeg_program();
-    extract_frames_with(&program, path, duration, count)
+    let (frames, notes) = extract_frames_with("read_media", &program, path, duration, count)?;
+    Ok((frames.into_iter().map(|(_, part)| part).collect(), notes))
+}
+
+/// Extract evenly spaced frames and keep each frame's timestamp so a caller can
+/// cite what moment an image came from.
+pub(crate) fn extract_frames_at(
+    tool: &str,
+    path: &Path,
+    duration: f64,
+    count: usize,
+) -> std::result::Result<ExtractedFrames, Result> {
+    let program = ffmpeg_program();
+    extract_frames_with(tool, &program, path, duration, count)
 }
 
 fn extract_frames_with(
+    tool: &str,
     program: &str,
     path: &Path,
     duration: f64,
     count: usize,
-) -> std::result::Result<(Vec<h_agent_llm::ContentPart>, Vec<String>), Result> {
+) -> std::result::Result<ExtractedFrames, Result> {
     let mut parts = Vec::new();
     let mut notes = Vec::new();
     let mut total = 0usize;
     for index in 0..count {
         let fraction = (index as f64 + 0.5) / count as f64;
         let at = (duration * fraction).max(0.0);
+        #[cfg(test)]
+        if let Some(png) = TEST_FRAME_PNG.with(|slot| slot.borrow().clone()) {
+            total += png.len();
+            if total > MAX_FRAMES_TOTAL_BYTES {
+                return Err(Result::error(
+                    ERR_BAD_ARGS,
+                    format!(
+                        "{tool}: extracted frames exceed {MAX_FRAMES_TOTAL_BYTES} bytes; request fewer frames"
+                    ),
+                ));
+            }
+            parts.push((at, h_agent_llm::ContentPart::image("image/png", png)));
+            continue;
+        }
         let command = h_agent_exec::Command::new(program.to_string())
             .args(vec![
                 "-v".into(),
@@ -1396,7 +1458,7 @@ fn extract_frames_with(
                 return Err(Result::error(
                     CODE_MEDIA_DECODER,
                     format!(
-                    "read_media: cannot run ffmpeg ({program}): {}; install ffmpeg or set H_AGENT_FFMPEG",
+                    "{tool}: cannot run ffmpeg ({program}): {}; install ffmpeg or set H_AGENT_FFMPEG",
                     error.message()
                 ),
                 ))
@@ -1406,7 +1468,7 @@ fn extract_frames_with(
             return Err(Result::error(
                 CODE_MEDIA_DECODER,
                 format!(
-                    "read_media: ffmpeg could not extract a frame at {at:.2}s: {}",
+                    "{tool}: ffmpeg could not extract a frame at {at:.2}s: {}",
                     String::from_utf8_lossy(&result.stderr).trim()
                 ),
             ));
@@ -1415,7 +1477,7 @@ fn extract_frames_with(
             return Err(Result::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "read_media: frame {index} at {at:.2}s exceeded {MAX_FRAME_BYTES} bytes; request fewer frames or a smaller clip"
+                    "{tool}: frame {index} at {at:.2}s exceeded {MAX_FRAME_BYTES} bytes; request fewer frames or a smaller clip"
                 ),
             ));
         }
@@ -1428,16 +1490,19 @@ fn extract_frames_with(
             return Err(Result::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "read_media: extracted frames exceed {MAX_FRAMES_TOTAL_BYTES} bytes; request fewer frames"
+                    "{tool}: extracted frames exceed {MAX_FRAMES_TOTAL_BYTES} bytes; request fewer frames"
                 ),
             ));
         }
-        parts.push(h_agent_llm::ContentPart::image("image/png", result.stdout));
+        parts.push((
+            at,
+            h_agent_llm::ContentPart::image("image/png", result.stdout),
+        ));
     }
     if parts.is_empty() {
         return Err(Result::error(
             CODE_MEDIA_DECODER,
-            "read_media: ffmpeg returned no frames; the file may use a codec this build cannot decode",
+            format!("{tool}: ffmpeg returned no frames; the file may use a codec this build cannot decode"),
         ));
     }
     Ok((parts, notes))
@@ -1884,7 +1949,7 @@ mod tests {
         );
     }
 
-    fn wav_bytes(channels: u16, sample_rate: u32, bits: u16, frames: u32) -> Vec<u8> {
+    pub(super) fn wav_bytes(channels: u16, sample_rate: u32, bits: u16, frames: u32) -> Vec<u8> {
         let data_size = frames * u32::from(channels) * u32::from(bits / 8);
         let byte_rate = sample_rate * u32::from(channels) * u32::from(bits / 8);
         let mut out = Vec::new();
@@ -1921,7 +1986,7 @@ mod tests {
         out
     }
 
-    fn mp4_bytes() -> Vec<u8> {
+    pub(super) fn mp4_bytes() -> Vec<u8> {
         // Minimal ftyp + moov/mvhd/trak(video)/trak(audio). The sizes and
         // offsets are deliberately hand-built so this test does not share a
         // bug with a generic box writer.

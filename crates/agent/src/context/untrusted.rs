@@ -30,6 +30,7 @@ pub const EXACT: &[&str] = &[
     "fs_grep",
     "read_image",
     "read_media",
+    "video_understand",
     "read_pdf",
     "office_read",
     "job",
@@ -133,6 +134,7 @@ mod tests {
             "fs_grep",
             "read_image",
             "read_media",
+            "video_understand",
             "read_pdf",
             "office_read",
         ] {

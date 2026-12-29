@@ -288,7 +288,7 @@ stdout/stderr 的分工是契约：
 | `--ssh-workspace <dir>` | string | — | SSH 主机上运行每条命令的绝对 POSIX 目录（`cd <dir> && /bin/sh -lc <command>`）。必须与 `--ssh` 同时给出；没有 `--ssh-fs` 时，远端树必须通过共享挂载或操作者管理的双向同步与本地工作区是同一棵活的可写树。一次性克隆或单向同步不够。 |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | 非默认 OpenSSH 端口，`1..65535`；需要 `--ssh` 与 `--ssh-workspace`。OpenSSH 收到 `-p <n>`。 |
 | `--ssh-identity <path>` | string | `~/.ssh/config` | OpenSSH 的身份文件（`-i <path>`）；需要 `--ssh` 与 `--ssh-workspace`。该路径由 OpenSSH 读取，H-Agent 不读。 |
-| `--ssh-fs` | bool | `false` | 把 `fs_read`、`fs_write`、`fs_edit`、`fs_glob` 和 `fs_grep` 移到 `--ssh-workspace` 主机，而不是本地工作区。`chat` 下这是整套 `fs_*`；`web` 下还会把浏览器文件树、打开/保存/还原、diff、搜索、终端与交付面板的“打开”动作移到同一棵远端树。远端集合还包括 `read_image`（8 MiB、返回 image part、下一轮经 SSH 重读）、`read_media`（同一套容器解析读远端文件头尾；`attach` 可带 ≤8 MiB 整文件；不跑 `frames`/`transcript`）、`environment`（读远端 `.h-agent/environment.json`）、`verify`（读同一份远端清单并在同一主机执行声明命令）、`present`（校验远端常规文件后把 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest）、`worktree`（远端 `git worktree add/list/remove`；checkout 要用 `shell` 进入，因为 `fs_*` 仍固定在远端工作区），以及远端主机有 Node 22 + Chromium 时的 `browser_check`：helper、请求与截图都留在远端，报告带 `remoteTarget`/`screenshotRemotePath`；否则该工具缺席，启动说明会写明原因。`read_pdf` 只在本地注册，此模式下没有远端 PDF 读取器；远端 `read_media` 不跑 ffmpeg/ASR。需要 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`。此模式下 `chat` 的本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册（远端 `read_media` 替代本地实现）；`shell` 是远端兜底。启动探测只检查远端工作区可写（`check_remote_workspace`），不要求本地共享树。远端工作区缺失或不可写时退出 `1`，错误以 `remote workspace ... is not writable` 说明。 |
+| `--ssh-fs` | bool | `false` | 把 `fs_read`、`fs_write`、`fs_edit`、`fs_glob` 和 `fs_grep` 移到 `--ssh-workspace` 主机，而不是本地工作区。`chat` 下这是整套 `fs_*`；`web` 下还会把浏览器文件树、打开/保存/还原、diff、搜索、终端与交付面板的“打开”动作移到同一棵远端树。远端集合还包括 `read_image`（8 MiB、返回 image part、下一轮经 SSH 重读）、`read_media`（同一套容器解析读远端文件头尾；`attach` 可带 ≤8 MiB 整文件；不跑 `frames`/`transcript`）、`environment`（读远端 `.h-agent/environment.json`）、`verify`（读同一份远端清单并在同一主机执行声明命令）、`present`（校验远端常规文件后把 `host:/workspace/...` 与 `remote {target, workspace}` 记进本地 manifest）、`worktree`（远端 `git worktree add/list/remove`；checkout 要用 `shell` 进入，因为 `fs_*` 仍固定在远端工作区），以及远端主机有 Node 22 + Chromium 时的 `browser_check`：helper、请求与截图都留在远端，报告带 `remoteTarget`/`screenshotRemotePath`；否则该工具缺席，启动说明会写明原因。`read_pdf` 与 `video_understand` 只在本地注册，此模式下没有远端 PDF 读取器或远端视频抽帧/转写读取器；远端 `read_media` 不跑 ffmpeg/ASR。需要 `--ssh`、`--ssh-workspace` 与 `--sandbox full-access`。此模式下 `chat` 的本地 `fs_*`、`read_image`、`read_media`、`read_pdf`、`environment`、`present` 不注册（远端 `read_media` 替代本地实现）；`shell` 是远端兜底。启动探测只检查远端工作区可写（`check_remote_workspace`），不要求本地共享树。远端工作区缺失或不可写时退出 `1`，错误以 `remote workspace ... is not writable` 说明。 |
 | `--ssh-sandbox` | bool | `false` | 要求一个真正的远端命令沙箱，与 `--sandbox` 分开（后者仍必须是 `full-access`，因为它管的是本地工具）。探测 SSH 主机上的 `bubblewrap`，把每条 `shell` 命令放进 `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`，`HOME=<workspace>/.h-agent/sandbox-home`、`TMPDIR=/tmp`。命令的 deadline 变成远端 `/usr/bin/timeout -k 2 <seconds>`；本地 SSH 的 deadline 晚三秒，只作为客户端断线的兜底。工具 meta 记 `remoteSandbox:"bubblewrap"` 与 `remoteSandboxFilesystem`/`remoteSandboxProcessTree`。探测失败时 `shell` 返回 `remote_sandbox_unavailable`，不启动命令；绝不静默退回无约束的远端账户。需要 `--ssh` 与 `--ssh-workspace`。它不隔离网络，也不约束浏览器终端或 `fs_*` 的路径检查。 |
 | `--no-compact` | bool | `false` | 跳过这一轮开始前跑的那一趟压缩（§2.3“压缩”）。 |
 
@@ -367,15 +367,15 @@ stdout/stderr 的分工是契约：
 退出 `1`，而不是回退到一个空路径。同一个值被传给 agent（记录在 `session/start` 里）和工具
 执行器。
 
-本地无论什么配置都注册二十六个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
-`read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`office_merge`、`office_split`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
+本地无论什么配置都注册二十七个工具：六个文件/进程工具（`fs_read`、`fs_write`、`fs_edit`、`fs_apply_patch`、`fs_glob`、`fs_grep`）、
+`read_image`、`read_pdf`、`read_media`、`video_understand`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`office_merge`、`office_split`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
 加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`H_AGENT_IMAGE_CMD` 非空时 `image_gen` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
-`pty`、本地 `read_media` 与 `read_pdf` 不加入该集合；`data_inspect`、`data_query`、`chart` 与五个 `office_*` 工具只在本地，所以同样缺席；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
+`pty`、本地 `read_media`、`read_pdf` 与 `video_understand` 不加入该集合；`data_inspect`、`data_query`、`chart` 与五个 `office_*` 工具只在本地，所以同样缺席；`job` 也缺席，因为本地没有可供它使用的执行器。远端 `worktree` 的
 checkout 在远端 `.h-agent/worktrees/<name>`，但 `fs_*` 的活动根不变，模型要用 `shell` 进入它。
 远端 `present` 仍把记录追加到本地 data directory 的 manifest，记录路径是 `host:/workspace/...`，
 并带 `remote {target, workspace}`，交付面板据此通过同一条远端文件面打开它。流水线随后再加上
@@ -413,13 +413,13 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 能做什么。一个坏的 `caFile` 会让 `web_fetch` 和 `web_search` 缺席，并往 stderr 写一条警告。
 
 `--json` 的 `tools` 是所宣告的一切的排序名字列表，桥接包含在内。一个配置坏了的 MCP 服务器或
-技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那二十六个无条件
+技能根从来不是致命的：那个桥接不贡献任何东西，并往 stderr 写一条警告。下面的表是那二十七个无条件
 工具、受执行器门控的 `job`、搭在会话日志上的那四个工具、条件式平台工具，以及 `skill` 与
 `subagent` 两个桥接的策略。
 
 | 工具 | 沙箱策略 `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`data_query`、`read_image`、`read_pdf`、`read_media`、`office_read`、`repo_map` | allow | allow | allow |
+| `fs_read`、`fs_glob`、`fs_grep`、`data_inspect`、`data_query`、`read_image`、`read_pdf`、`read_media`、`video_understand`、`office_read`、`repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`、`fs_edit`、`fs_apply_patch` | deny | allow，但仅限工作区内部 | allow |
 | `chart`、`office_write`、`office_edit`、`office_merge`、`office_split` | deny | allow，但仅限工作区内部 | allow |
@@ -456,6 +456,14 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 只有嗅探为 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO 且不超过 64 MiB 才采用；非零退出、超时、输出超限或
 非图片字节返回 `image_failed`，目标已存在且未传 `overwrite: true` 返回 `image_exists`；缺命令或模板
 不合法返回 `image_unavailable`。`H_AGENT_IMAGE_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。
+`video_understand` 是一等视频证据读取工具：用与 `read_media` 相同的解析器检查本地 MP4/MOV 容器，
+经操作者提供的 ffmpeg 按时间点抽最多 12 帧静帧（默认 4 帧，`frames: 0` 跳过抽帧）作为 image part 返回，
+并在音频轨与 `H_AGENT_ASR_CMD` 可用时经同一 `transcribe` 引擎附上转写。`transcript` 在视频有音轨且
+ASR 已配置时默认开启；显式 `transcript: true` 但无音轨返回 `bad_args`，缺引擎返回 `asr_unavailable`；
+缺 ffmpeg 返回 `media_decoder_unavailable`，纯音频文件或参数越界返回 `bad_args`，损坏容器返回
+`media_malformed`。仅元数据（`frames: 0`、`transcript: false`）时基础决策为 `allow`；抽帧或转写会让
+两种受限模式变成 **ask**，`full-access` 保持 `allow`。与其他路径读取工具一样接受 `escalate: true`
+读取一个工作区外路径；不内置视频模型、不调用云端，`--ssh-fs` 下不注册。
 `attach` 把整个文件（最多 8 MiB）作为 Audio/Video part 返回；
 它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
 WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
@@ -572,7 +580,7 @@ receipt 在打开 store 时清理，不是每次调用都扫。超过 30 天的 
 删不掉不会让工具失败。
 
 九个带路径的文件工具（`fs_read`、`fs_write`、`fs_edit`、`fs_glob`、
-`fs_grep`、`read_image`、`read_media`、`read_pdf`、`transcribe`）也接受 `escalate: true`，但只针对一个确切的工作区外路径。在
+`fs_grep`、`read_image`、`read_media`、`read_pdf`、`video_understand`、`transcribe`）也接受 `escalate: true`，但只针对一个确切的工作区外路径。在
 `workspace-write` 下，这个路径会把正常判定变成恰好一次 `ask`；工作区内路径
 带这个 flag 不会询问，`read-only` 保持拒绝。操作者规则里显式的 deny 仍然
 优先于升级。肯定回答后，执行器设置同一个 `Call.approved_escalation` 证明，

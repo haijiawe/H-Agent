@@ -368,6 +368,7 @@ const DECLARED: &[(&str, Class, &str)] = &[
     ("read_image", Class::Read, ""),
     ("read_pdf", Class::Read, ""),
     ("read_media", Class::Read, ""),
+    ("video_understand", Class::Read, ""),
     ("transcribe", Class::Read, ""),
     // Reads a table in the workspace and reports its shape. It was wired for
     // months without a row here, which meant every confined mode denied it by
@@ -639,6 +640,22 @@ fn media_engine_action(call: &Call) -> Option<&'static str> {
         // The whole tool is an engine call: it always launches the configured
         // local image command, so confined modes must ask before running it.
         return Some("image generation/editing");
+    }
+    if call.name == "video_understand" {
+        // Frame extraction and transcription both launch local engines. A
+        // metadata-only call (frames:0, transcript:false) remains a plain read.
+        let frames = match args.get("frames") {
+            Some(Value::Number(n)) => n.as_u64().is_some_and(|n| n > 0),
+            Some(_) => true,
+            None => true,
+        };
+        let transcript = !matches!(args.get("transcript"), Some(Value::Bool(false)));
+        return match (frames, transcript) {
+            (true, true) => Some("video frame extraction and transcription"),
+            (true, false) => Some("video frame extraction"),
+            (false, true) => Some("video transcription"),
+            (false, false) => None,
+        };
     }
     if call.name == "read_image" {
         let ocr = matches!(args.get("ocr"), Some(Value::Bool(true)));
@@ -1283,6 +1300,18 @@ mod tests {
             serde_json::json!({"prompt": "fox", "path": "art/fox.png"}),
             "/ws",
         );
+        let video = Call::new(
+            "c",
+            "video_understand",
+            serde_json::json!({"path": "clip.mp4"}),
+            "/ws",
+        );
+        let video_meta_only = Call::new(
+            "c",
+            "video_understand",
+            serde_json::json!({"path": "clip.mp4", "frames": 0, "transcript": false}),
+            "/ws",
+        );
         let image = Call::new(
             "c",
             "read_image",
@@ -1300,6 +1329,16 @@ mod tests {
                 rules.decide(&image).0,
                 Decision::Allow,
                 "{mode}: showing an image is a plain read"
+            );
+            assert_eq!(
+                rules.decide(&video_meta_only).0,
+                Decision::Allow,
+                "{mode}: video metadata only is a plain read"
+            );
+            assert_eq!(
+                rules.decide(&video).0,
+                Decision::Ask,
+                "{mode}: video understanding launches ffmpeg or ASR"
             );
             assert_eq!(
                 rules.decide(&frames).0,
@@ -1338,6 +1377,7 @@ mod tests {
         assert_eq!(full.decide(&ocr).0, Decision::Allow);
         assert_eq!(full.decide(&transcribe).0, Decision::Allow);
         assert_eq!(full.decide(&image_gen).0, Decision::Allow);
+        assert_eq!(full.decide(&video).0, Decision::Allow);
     }
 
     #[test]

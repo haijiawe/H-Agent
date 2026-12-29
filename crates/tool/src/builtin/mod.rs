@@ -77,6 +77,8 @@ pub mod image_gen;
 pub mod media;
 #[path = "media/pdf.rs"]
 pub mod pdf;
+#[path = "media/video.rs"]
+pub mod video;
 
 #[path = "data/mod.rs"]
 pub mod data;
@@ -183,6 +185,7 @@ pub use shell::{
 };
 pub use todo::TodoWriteTool;
 pub use verify::{VerifyTool, VERIFY_FAILED, VERIFY_INCOMPLETE, VERIFY_UNAVAILABLE};
+pub use video::VideoUnderstandTool;
 pub use web::{SearchConfig, SearchKind, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT};
 pub use worktree::{RemoteWorktreeTool, WorktreeTool};
 
@@ -415,6 +418,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(ReadImageTool),
             Arc::new(ReadPdfTool),
             Arc::new(ReadMediaTool),
+            Arc::new(VideoUnderstandTool),
             Arc::new(DataInspectTool),
             Arc::new(DataQueryTool),
             Arc::new(ChartTool),

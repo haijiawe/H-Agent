@@ -308,7 +308,7 @@ completion tokens, `total` is their sum (cache tokens are not included).
 | `--ssh-workspace <dir>` | string | — | Absolute POSIX directory on the SSH host where each command runs (`cd <dir> && /bin/sh -lc <command>`). Must be given together with `--ssh`; without `--ssh-fs`, the remote tree must be the same live, writable tree as the local workspace by a shared mount or an operator-managed bidirectional sync. A one-time clone or a one-way sync is not enough. |
 | `--ssh-port <n>` | integer | `~/.ssh/config` | Non-default OpenSSH port, `1..65535`; requires `--ssh` and `--ssh-workspace`. OpenSSH receives `-p <n>`. |
 | `--ssh-identity <path>` | string | `~/.ssh/config` | Identity file for OpenSSH (`-i <path>`); requires `--ssh` and `--ssh-workspace`. The path is read by OpenSSH, not by H-Agent. |
-| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.h-agent/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` is local-only and is not registered in this mode, so there is no remote PDF reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
+| `--ssh-fs` | bool | `false` | Move `fs_read`, `fs_write`, `fs_edit`, `fs_glob` and `fs_grep` onto the `--ssh-workspace` host instead of the local workspace. For `chat`, this is the whole `fs_*` set; for `web`, it additionally moves the browser file tree, open/save/revert, diff, search, terminal and the delivered-files panel's open action onto the same remote tree. The remote set also includes `read_image` (8 MiB, image parts, history re-read over SSH), `read_media` (same container parser over remote edges; `attach` up to 8 MiB; no `frames`/`transcript`), `environment` (reads the remote `.h-agent/environment.json`), `verify` (reads that manifest and runs the declared commands on the same host), `present` (checks a remote regular file and records `host:/workspace/...` plus `remote {target, workspace}` in the local manifest), `worktree` (remote `git worktree add/list/remove`; the checkout is entered with `shell`, because `fs_*` stay rooted at the remote workspace), and `browser_check` when the host has Node 22 plus Chromium: the helper, request and screenshot stay on the remote host and the report carries `remoteTarget`/`screenshotRemotePath`; otherwise the tool is absent and the startup notes say why. `read_pdf` and `video_understand` are local-only and are not registered in this mode, so there is no remote PDF reader or remote video frame/transcript reader; the remote `read_media` reads the file edges and can `attach` a whole file up to 8 MiB, but does not run `frames` or `transcript`, so there is no remote ffmpeg/ASR. Requires `--ssh`, `--ssh-workspace` and `--sandbox full-access`. In this mode the local `fs_*`, `read_image`, `read_media`, `read_pdf`, `environment` and `present` are not registered for `chat` (the remote `read_media` replaces the local one); `shell` is the remote escape hatch. The startup probe checks only that the remote workspace is writable (`check_remote_workspace`), not that a local tree is shared. A missing or unwritable remote workspace exits `1` with `remote workspace ... is not writable`. |
 | `--ssh-sandbox` | bool | `false` | Ask for a real remote command sandbox, separate from `--sandbox` (which must still be `full-access` because it governs local tools). Probes the SSH host for `bubblewrap` and runs each `shell` command under `bwrap --ro-bind / / --bind <workspace> <workspace> --tmpfs /tmp --dev /dev --proc /proc --unshare-pid --die-with-parent --new-session`, with `HOME=<workspace>/.h-agent/sandbox-home` and `TMPDIR=/tmp`. A command deadline becomes a remote `/usr/bin/timeout -k 2 <seconds>`; the local SSH deadline is three seconds later only as a disconnected-client backstop. `remoteSandbox:"bubblewrap"` and `remoteSandboxFilesystem`/`remoteSandboxProcessTree` are recorded in tool meta. If the probe fails, `shell` returns `remote_sandbox_unavailable` and does not start the command; it never silently falls back to the unconfined remote account. Requires `--ssh` and `--ssh-workspace`. It does not isolate the network and does not constrain the browser terminal or the `fs_*` path checks. |
 | `--no-compact` | bool | `false` | Skip the compaction pass that runs before the turn (§2.3 "Compaction"). |
 
@@ -409,9 +409,9 @@ the session log is opened; if that fails the command exits `1` with
 The same value is passed to the agent (recorded in `session/start`) and to the
 tool executor.
 
-Twenty-six tools are registered locally no matter what: the six file/process tools
+Twenty-seven tools are registered locally no matter what: the six file/process tools
 (`fs_read`, `fs_write`, `fs_edit`, `fs_apply_patch`, `fs_glob`, `fs_grep`),
-`read_image`, `read_pdf`, `read_media`, `data_inspect`, `data_query`, `chart`,
+`read_image`, `read_pdf`, `read_media`, `video_understand`, `data_inspect`, `data_query`, `chart`,
 `office_read`, `office_write`, `office_edit`, `office_merge`, `office_split`, `shell`, `todo_write`, `progress`,
 `environment`, `verify`, `present`, `worktree`, `checkpoint`, `repo_map`. `job` joins when an enforcer is supplied, because a
 background command must not become a second way to run unconfined; `session_trace`
@@ -426,7 +426,7 @@ membership: the five remote `fs_*` tools, remote `read_image`, remote `read_medi
 remote manifest and runs the declared commands on the same host; `browser_check` joins only when
 the SSH host probes positive for Node 22 and `/usr/bin/google-chrome`, and the
 startup notes say why when it does not. `checkpoint`, `repo_map`, `lsp`,
-`browser_session`, `pty`, and local `read_media`/`read_pdf` do not join that set;
+`browser_session`, `pty`, and local `read_media`/`read_pdf`/`video_understand` do not join that set;
 `data_inspect`, `data_query`, `chart` and the five `office_*` tools are local
 only, so they are absent as well; `job` is absent too, because there is no local enforcer for it. The remote `worktree` creates a checkout under
 the remote `.h-agent/worktrees/<name>`; `fs_*` stay rooted at the remote workspace,
@@ -481,13 +481,13 @@ model reads the tool list and knows what this turn can do. A bad `caFile` costs
 `--json` `tools` is the sorted name list of everything advertised, bridges
 included. A misconfigured MCP server or skill root is never fatal: that bridge
 contributes nothing and writes one warning to stderr. The table below is the
-policy for the twenty-six unconditional tools, the sandbox-gated `job`, the four
+policy for the twenty-seven unconditional tools, the sandbox-gated `job`, the four
 that ride on a session log, the conditional platform tools, and the `skill`
 and `subagent` bridges.
 
 | Tool | Sandbox policy `read-only` | `workspace-write` | `full-access` |
 | --- | --- | --- | --- |
-| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `data_query`, `read_image`, `read_pdf`, `read_media`, `office_read`, `repo_map` | allow | allow | allow |
+| `fs_read`, `fs_glob`, `fs_grep`, `data_inspect`, `data_query`, `read_image`, `read_pdf`, `read_media`, `video_understand`, `office_read`, `repo_map` | allow | allow | allow |
 | `environment` | allow | allow | allow |
 | `fs_write`, `fs_edit`, `fs_apply_patch` | deny | allow inside the workspace | allow |
 | `chart`, `office_write`, `office_edit`, `office_merge`, `office_split` | deny | allow inside the workspace | allow |
@@ -545,6 +545,20 @@ exits, timeouts, oversized output and invalid bytes return `image_failed`, and
 an existing target without `overwrite: true` returns `image_exists`. Missing
 or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
+`video_understand` is the first-class video-evidence reader: it inspects a local MP4/MOV
+container through the same parser as `read_media`, extracts up to 12 timestamped still
+frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them
+as image parts, and optionally attaches the audio transcript through the same
+`transcribe` engine. `transcript` defaults to on when the video has an audio track and
+`H_AGENT_ASR_CMD` is configured; an explicit `transcript: true` with no audio track
+returns `bad_args`, and a missing engine returns `asr_unavailable`; missing ffmpeg
+returns `media_decoder_unavailable`, an audio-only file or bad bounds returns
+`bad_args`, and a malformed container returns `media_malformed`. The base decision is
+`allow` for metadata only (`frames: 0`, `transcript: false`); frame extraction or
+transcription turns both confined modes into **ask**, while `full-access` stays
+`allow`. It accepts `escalate: true` for one outside path like the other path readers,
+does not bundle a video model or call the cloud, and is not registered under
+`--ssh-fs`.
 `attach` returns the whole file (at most 8 MiB) as an Audio/Video part; it is
 still a read, so it follows the same row. Gemini accepts audio and video
 inline; OpenAI Chat and Responses accept WAV/MP3 audio; Anthropic and the
@@ -703,7 +717,7 @@ version are never deleted. Pruning is best effort: a deletion failure does not
 fail the tool.
 
 The nine path-taking file tools (`fs_read`, `fs_write`, `fs_edit`, `fs_glob`,
-`fs_grep`, `read_image`, `read_media`, `read_pdf`, `transcribe`) also accept `escalate: true`, but only for one exact
+`fs_grep`, `read_image`, `read_media`, `read_pdf`, `video_understand`, `transcribe`) also accept `escalate: true`, but only for one exact
 path outside the workspace. This is the local set: the `--ssh-fs` remote
 `read_image` and `read_media` have no `escalate`, because a local approval prompt has no authority
 on the remote host; `read_pdf` is not registered remotely at all. Under `workspace-write` that path turns the normal

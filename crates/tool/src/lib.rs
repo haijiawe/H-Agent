@@ -58,8 +58,8 @@ pub use builtin::{
     LspTool, OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool,
     Options, PresentTool, PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
     RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, ResearchTool, SearchConfig, SearchKind,
-    SessionTrace, ShellTool, TodoWriteTool, TranscribeTool, WebFetchTool, WebSearchTool,
-    WorktreeTool, ALLOWED_MEDIA_TYPES, ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID,
+    SessionTrace, ShellTool, TodoWriteTool, TranscribeTool, VideoUnderstandTool, WebFetchTool,
+    WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES, ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID,
     CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT, CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED,
     CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE, CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE,
     CODE_AMBIGUOUS, CODE_ASR_FAILED, CODE_ASR_UNAVAILABLE, CODE_BAD_ENVIRONMENT, CODE_BINARY,
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_gets_the_same_twenty_six_tools_and_goals_add_one_more() {
+    fn every_turn_gets_the_same_twenty_seven_tools_and_goals_add_one_more() {
         // "A turn" means no goal, no network, no process runner. The list is
         // sorted so a reviewer can diff it against the document.
         let registry = Registry::new(all(&Options::new(DefaultLimits)));
@@ -276,6 +276,7 @@ mod tests {
                 "shell",
                 "todo_write",
                 "verify",
+                "video_understand",
                 "worktree"
             ]
         );
@@ -311,6 +312,7 @@ mod tests {
                 "shell",
                 "todo_write",
                 "verify",
+                "video_understand",
                 "worktree"
             ]
         );
@@ -341,7 +343,7 @@ mod tests {
         });
         let configured = names(&options);
         assert!(configured.contains(&"lsp".to_string()), "{configured:?}");
-        assert_eq!(configured.len(), 27);
+        assert_eq!(configured.len(), 28);
     }
 
     #[test]
@@ -352,7 +354,7 @@ mod tests {
         let with_browser = names(&options);
         assert!(with_browser.contains(&"browser_check".to_string()));
         assert!(with_browser.contains(&"browser_session".to_string()));
-        assert_eq!(with_browser.len(), 28);
+        assert_eq!(with_browser.len(), 29);
     }
 
     #[test]
@@ -362,7 +364,7 @@ mod tests {
         options.pty = true;
         let with_pty = names(&options);
         assert!(with_pty.contains(&"pty".to_string()));
-        assert_eq!(with_pty.len(), 27);
+        assert_eq!(with_pty.len(), 28);
     }
 
     #[test]
@@ -372,7 +374,7 @@ mod tests {
         options.asr = true;
         let with_asr = names(&options);
         assert!(with_asr.contains(&"transcribe".to_string()));
-        assert_eq!(with_asr.len(), 27);
+        assert_eq!(with_asr.len(), 28);
     }
 
     #[test]
@@ -382,7 +384,7 @@ mod tests {
         options.image_gen = true;
         let with_image = names(&options);
         assert!(with_image.contains(&"image_gen".to_string()));
-        assert_eq!(with_image.len(), 27);
+        assert_eq!(with_image.len(), 28);
     }
 
     #[test]
@@ -391,7 +393,7 @@ mod tests {
         assert!(!names(&options).contains(&"session_trace".to_string()));
         assert!(!names(&options).contains(&"session_summary".to_string()));
         assert!(!names(&options).contains(&"session_find".to_string()));
-        assert_eq!(names(&options).len(), 26);
+        assert_eq!(names(&options).len(), 27);
 
         let mut options = Options::new(DefaultLimits);
         options.session_log = Some(std::path::PathBuf::from("s.jsonl"));
@@ -406,7 +408,7 @@ mod tests {
             with_log.contains(&"session_summary".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 29, "{with_log:?}");
+        assert_eq!(with_log.len(), 30, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

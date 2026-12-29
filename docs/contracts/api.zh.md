@@ -471,7 +471,7 @@ runner 已经消失却仍在运行的轮次。已经发出的 `202` 响应不会
 `{kind:"file"|"image"|"audio"|"video"|"diff", path?, data?, mediaType?, name?}`。
 
 `plan` 可选，缺省为 `false`。为 `true` 时这一轮只看不改：只向代理提供读取类工具
-（`fs_read`、`fs_glob`、`fs_grep`、`read_image`、`read_media`、`read_pdf`、`office_read`、
+（`fs_read`、`fs_glob`、`fs_grep`、`read_image`、`read_media`、`video_understand`、`read_pdf`、`office_read`、
 `web_fetch`、`web_search`），其余
 调用一律以 `plan_read_only` 拒绝，而不是被执行。这个标记属于消息而不属于会话：
 下一条消息自己重新决定，省略它的客户端得到的是这个字段出现之前一模一样的行为。

@@ -41,6 +41,7 @@ const READ_ONLY: &[(&str, &str)] = &[
     ("structured_output", ACTION_ALLOW),
     ("transcribe", ACTION_ALLOW),
     ("verify", ACTION_ASK),
+    ("video_understand", ACTION_ALLOW),
     ("web_fetch", ACTION_ASK),
     ("web_search", ACTION_ASK),
 ];
@@ -88,6 +89,7 @@ const WORKSPACE_WRITE: &[(&str, &str)] = &[
     ("todo_write", ACTION_ALLOW),
     ("transcribe", ACTION_ALLOW),
     ("verify", ACTION_ALLOW),
+    ("video_understand", ACTION_ALLOW),
     ("web_fetch", ACTION_ASK),
     ("web_search", ACTION_ASK),
     ("worktree", ACTION_ASK),

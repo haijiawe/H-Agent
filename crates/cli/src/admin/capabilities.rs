@@ -64,6 +64,7 @@ fn describe_tool(name: &str) -> &'static str {
         "read_image" => "把一张图片读进对话（只在沙箱允许读它的路径范围内）；ocr:true 改走本机 OCR 命令并返回逐行文本、坐标框与置信度",
         "read_pdf" => "提取 PDF 的文本层（可按页读取；加密拒绝，扫描件会说明没有文本）",
         "read_media" => "读取音频/视频的容器、时长、编码与分辨率；抽帧需 ffmpeg，转写需操作者配置 ASR 命令，attach 可把整文件交给支持的模型",
+        "video_understand" => "理解本地视频：读容器信息，按时间点抽帧为图片部分交给模型，并在音频轨与 ASR 命令可用时附上转写（只读证据，不编造描述）",
         "transcribe" => "用本机 ASR 命令转写本地音频；长音频分段并回填起止时间，合并为全文；未配置 H_AGENT_ASR_CMD 时工具缺席",
         "image_gen" => "用本机图像命令生成或编辑图片（经 H_AGENT_IMAGE_CMD，支持 input 编辑与输出图片校验）；未配置 H_AGENT_IMAGE_CMD 时工具缺席",
         "data_inspect" => "描述一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：行列数、列类型、空值、数值列 IQR 异常值摘要与有界样本（只读）",

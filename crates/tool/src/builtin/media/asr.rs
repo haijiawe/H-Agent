@@ -500,6 +500,19 @@ fn build_command(
     Ok((program.to_string(), args))
 }
 
+/// Whether an ASR command is configured right now. Callers use this to offer
+/// an automatic transcript when speech recognition is actually available,
+/// without turning a missing optional engine into a hard failure.
+pub(crate) fn configured() -> bool {
+    #[cfg(test)]
+    if let Some(template) = TEST_ASR_CMD.with(|slot| slot.borrow().clone()) {
+        return !template.trim().is_empty();
+    }
+    std::env::var("H_AGENT_ASR_CMD")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
 fn asr_template() -> std::result::Result<String, Result> {
     #[cfg(test)]
     if let Some(template) = TEST_ASR_CMD.with(|slot| slot.borrow().clone()) {
@@ -529,6 +542,7 @@ fn sniff_audio(bytes: &[u8]) -> Option<&'static str> {
         [b'f', b'L', b'a', b'C', ..] => "audio/flac",
         [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
         [b'I', b'D', b'3', ..] => "audio/mpeg",
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => "audio/mp4",
         [_, b'f', b't', b'y', b'p', ..] => "audio/mp4",
         [0xFF, byte, ..] if (0xE0..=0xFF).contains(byte) => "audio/mpeg",
         _ => return None,
@@ -624,6 +638,20 @@ fn record_invocation(input: &Path, segment: &Segment) {
             end: segment.end,
         });
     });
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_asr<T>(
+    template: Option<&str>,
+    stdout: Option<&str>,
+    f: impl FnOnce() -> T,
+) -> T {
+    let old_template = TEST_ASR_CMD.with(|slot| slot.replace(template.map(str::to_string)));
+    let old_stdout = TEST_ASR_STDOUT.with(|slot| slot.replace(stdout.map(str::to_string)));
+    let out = f();
+    TEST_ASR_CMD.with(|slot| *slot.borrow_mut() = old_template);
+    TEST_ASR_STDOUT.with(|slot| *slot.borrow_mut() = old_stdout);
+    out
 }
 
 #[cfg(test)]

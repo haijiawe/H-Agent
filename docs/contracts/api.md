@@ -521,7 +521,7 @@ entries, each `{kind:"file"|"image"|"audio"|"video"|"diff", path?, data?, mediaT
 
 `plan` is optional and defaults to `false`. When it is `true` this turn may observe
 but not modify: the agent is offered only the reading tools (`fs_read`, `fs_glob`,
-`fs_grep`, `read_image`, `read_media`, `read_pdf`, `office_read`, `web_fetch`,
+`fs_grep`, `read_image`, `read_media`, `video_understand`, `read_pdf`, `office_read`, `web_fetch`,
 `web_search`), and any other call is refused
 with code `plan_read_only` instead of being executed. The flag belongs to the
 message, not to the session: the next message decides again, and a client that
