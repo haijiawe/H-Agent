@@ -634,6 +634,9 @@ struct TsState {
     video_pid: Option<u16>,
     audio_pid: Option<u16>,
     video_codec: Option<String>,
+    video_width: u32,
+    video_height: u32,
+    video_bytes: Vec<u8>,
     audio_codec: Option<String>,
     audio_sample_rate: u32,
     audio_channels: u16,
@@ -641,6 +644,204 @@ struct TsState {
     max_pcr: Option<u64>,
     pat_done: bool,
     pmt_done: bool,
+}
+
+/// A bounded MSB-first reader for H.264 RBSP fields.
+struct BitReader<'a> {
+    data: &'a [u8],
+    bit: usize,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, bit: 0 }
+    }
+
+    fn bit(&mut self) -> Option<u32> {
+        let byte = *self.data.get(self.bit / 8)?;
+        let value = u32::from((byte >> (7 - (self.bit % 8))) & 1);
+        self.bit += 1;
+        Some(value)
+    }
+
+    fn bits(&mut self, count: u32) -> Option<u32> {
+        let mut value = 0u32;
+        for _ in 0..count {
+            value = (value << 1) | self.bit()?;
+        }
+        Some(value)
+    }
+
+    fn ue(&mut self) -> Option<u32> {
+        let mut zeros = 0u32;
+        while self.bit()? == 0 {
+            zeros += 1;
+            if zeros > 31 {
+                return None;
+            }
+        }
+        let rest = self.bits(zeros)?;
+        Some(((1u64 << zeros) - 1 + u64::from(rest)) as u32)
+    }
+
+    fn se(&mut self) -> Option<i32> {
+        let value = self.ue()?;
+        if value % 2 == 1 {
+            i32::try_from(value / 2 + 1).ok()
+        } else {
+            i32::try_from(value / 2).ok().map(|v| -v)
+        }
+    }
+}
+
+fn remove_emulation_prevention(nal: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(nal.len());
+    let mut zeros = 0usize;
+    for &byte in nal {
+        if zeros >= 2 && byte == 0x03 {
+            continue;
+        }
+        out.push(byte);
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+    }
+    out
+}
+
+/// Parse an H.264 SPS NAL (starting at the NAL header byte) for cropped
+/// display dimensions. Returns `None` when the RBSP is truncated or uses an
+/// unsupported profile/colour layout.
+fn parse_h264_sps(nal: &[u8]) -> Option<(u32, u32)> {
+    if nal.first().is_none_or(|header| header & 0x1F != 7) {
+        return None;
+    }
+    let rbsp = remove_emulation_prevention(&nal[1..]);
+    let mut r = BitReader::new(&rbsp);
+    let profile_idc = r.bits(8)?;
+    let _constraints = r.bits(8)?;
+    let _level = r.bits(8)?;
+    let _sps_id = r.ue()?;
+    let mut chroma_format_idc = 1u32;
+    let mut separate_colour_plane = false;
+    if matches!(
+        profile_idc,
+        100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+    ) {
+        chroma_format_idc = r.ue()?;
+        if chroma_format_idc > 3 {
+            return None;
+        }
+        if chroma_format_idc == 3 {
+            separate_colour_plane = r.bit()? == 1;
+        }
+        let _bit_depth_luma = r.ue()?;
+        let _bit_depth_chroma = r.ue()?;
+        let _qpprime = r.bit()?;
+        if r.bit()? == 1 {
+            let lists = if chroma_format_idc != 3 { 8 } else { 12 };
+            for index in 0..lists {
+                if r.bit()? == 1 {
+                    let size = if index < 6 { 16 } else { 64 };
+                    let mut last_scale = 8i32;
+                    let mut next_scale = 8i32;
+                    for _ in 0..size {
+                        if next_scale != 0 {
+                            let delta = r.se()?;
+                            next_scale = (last_scale + delta + 256) % 256;
+                        }
+                        if next_scale != 0 {
+                            last_scale = next_scale;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _log2_max_frame_num = r.ue()?;
+    let poc_type = r.ue()?;
+    match poc_type {
+        0 => {
+            let _log2_max_poc = r.ue()?;
+        }
+        1 => {
+            let _delta_zero = r.bit()?;
+            let _offset_non_ref = r.se()?;
+            let _offset_top_bottom = r.se()?;
+            let cycle = r.ue()?;
+            if cycle > 255 {
+                return None;
+            }
+            for _ in 0..cycle {
+                let _offset = r.se()?;
+            }
+        }
+        2 => {}
+        _ => return None,
+    }
+    let _max_num_ref_frames = r.ue()?;
+    let _gaps = r.bit()?;
+    let width_mbs = u64::from(r.ue()?) + 1;
+    let height_map_units = u64::from(r.ue()?) + 1;
+    let frame_mbs_only = r.bit()? as u64;
+    if frame_mbs_only == 0 {
+        let _mb_adaptive = r.bit()?;
+    }
+    let _direct_8x8 = r.bit()?;
+    let (mut crop_left, mut crop_right, mut crop_top, mut crop_bottom) = (0u64, 0, 0, 0);
+    if r.bit()? == 1 {
+        crop_left = u64::from(r.ue()?);
+        crop_right = u64::from(r.ue()?);
+        crop_top = u64::from(r.ue()?);
+        crop_bottom = u64::from(r.ue()?);
+    }
+    let (sub_width, sub_height) = match (chroma_format_idc, separate_colour_plane) {
+        (_, true) | (0, false) => (1u64, 1u64),
+        (1, false) => (2, 2),
+        (2, false) => (2, 1),
+        _ => (1, 1),
+    };
+    let crop_unit_x = sub_width;
+    let crop_unit_y = sub_height * (2 - frame_mbs_only);
+    let width = width_mbs
+        .saturating_mul(16)
+        .saturating_sub((crop_left + crop_right).saturating_mul(crop_unit_x));
+    let height = (2 - frame_mbs_only)
+        .saturating_mul(height_map_units)
+        .saturating_mul(16)
+        .saturating_sub((crop_top + crop_bottom).saturating_mul(crop_unit_y));
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some((width as u32, height as u32))
+}
+
+/// Scan an Annex-B byte stream for the first H.264 SPS and return its size.
+fn scan_h264_sps(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 0usize;
+    while i + 4 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            let nal_start = i + 3;
+            let nal_type = data[nal_start] & 0x1F;
+            let mut end = nal_start + 1;
+            while end + 2 < data.len() {
+                if data[end] == 0
+                    && data[end + 1] == 0
+                    && (data[end + 2] == 1 || (data[end + 2] == 0 && data.get(end + 3) == Some(&1)))
+                {
+                    break;
+                }
+                end += 1;
+            }
+            if nal_type == 7 {
+                if let Some(size) = parse_h264_sps(&data[nal_start..end]) {
+                    return Some(size);
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    None
 }
 
 fn ts_packet_payload(packet: &[u8], pusi: bool) -> (&[u8], bool) {
@@ -751,6 +952,15 @@ fn walk_ts(data: &[u8], state: &mut TsState) {
             parse_pat_section(payload, state);
         } else if state.pmt_pid == Some(pid) && has_start && !state.pmt_done {
             parse_pmt_section(payload, state);
+        } else if state.video_pid == Some(pid) {
+            if state.video_width == 0 && state.video_bytes.len() < 256 * 1024 {
+                let elementary = if has_start {
+                    ts_elementary(payload).unwrap_or(payload)
+                } else {
+                    payload
+                };
+                state.video_bytes.extend_from_slice(elementary);
+            }
         } else if state.audio_pid == Some(pid) {
             if state.audio_sample_rate == 0 {
                 let elementary = if has_start {
@@ -773,6 +983,12 @@ fn walk_ts(data: &[u8], state: &mut TsState) {
         }
         pos += TS_PACKET;
     }
+    if state.video_width == 0 && !state.video_bytes.is_empty() {
+        if let Some((width, height)) = scan_h264_sps(&state.video_bytes) {
+            state.video_width = width;
+            state.video_height = height;
+        }
+    }
 }
 
 pub(super) fn parse_mpegts(head: &[u8], tail: &[u8]) -> Result<MediaInfo, MediaError> {
@@ -788,6 +1004,10 @@ pub(super) fn parse_mpegts(head: &[u8], tail: &[u8]) -> Result<MediaInfo, MediaE
         walk_ts(tail, &mut end_state);
         if state.video_codec.is_none() {
             state.video_codec = end_state.video_codec;
+        }
+        if state.video_width == 0 {
+            state.video_width = end_state.video_width;
+            state.video_height = end_state.video_height;
         }
         if state.audio_codec.is_none() {
             state.audio_codec = end_state.audio_codec;
@@ -814,8 +1034,8 @@ pub(super) fn parse_mpegts(head: &[u8], tail: &[u8]) -> Result<MediaInfo, MediaE
     };
     let video = state.video_codec.map(|codec| VideoTrack {
         codec,
-        width: 0,
-        height: 0,
+        width: state.video_width,
+        height: state.video_height,
     });
     let audio = state.audio_codec.map(|codec| AudioTrack {
         codec,
@@ -1002,11 +1222,18 @@ mod tests {
             0x02, 0x1F, 0xFC, 0x00,
         ];
         audio.extend_from_slice(&[0u8; 16]);
+        let mut video = vec![
+            0x00, 0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x01, 0x09,
+            0xF0, 0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1F, 0xF4, 0x05, 0x01, 0x7F, 0xCB,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
+        ];
+        video.extend_from_slice(&[0u8; 8]);
         let mut out = Vec::new();
         out.extend_from_slice(&ts_packet(0, true, &pat));
         out.extend_from_slice(&ts_packet(0x100, true, &pmt));
         out.extend_from_slice(&pcr_packet(0x101, 0));
         out.extend_from_slice(&ts_packet(0x102, true, &audio));
+        out.extend_from_slice(&ts_packet(0x101, true, &video));
         out.extend_from_slice(&pcr_packet(0x101, 4 * 27_000_000));
         out
     }
@@ -1029,6 +1256,14 @@ mod tests {
         );
         assert!(parse_flv(b"FLV\x01\x05\x00\x00\x00\x09").is_err());
         assert!(parse_flv(b"FLV\x01\x05\x00\x00\x00\x09\x00\x00\x00\x00").is_err());
+    }
+
+    #[test]
+    fn h264_sps_reports_cropped_dimensions_and_rejects_bad_nals() {
+        let sps = [0x67, 0x42, 0x00, 0x1F, 0xF4, 0x05, 0x01, 0x7F, 0xCB];
+        assert_eq!(parse_h264_sps(&sps), Some((640, 360)));
+        assert_eq!(parse_h264_sps(&[0x65, 0x42, 0x00, 0x1F, 0xF4]), None);
+        assert_eq!(parse_h264_sps(&[0x67, 0x42]), None);
     }
 
     #[test]
@@ -1058,7 +1293,9 @@ mod tests {
         assert_eq!(info.kind, MediaKind::Video);
         assert_eq!(info.container.as_deref(), Some("mpegts"));
         assert!((info.duration_seconds.expect("duration") - 4.0).abs() < 1e-3);
-        assert_eq!(info.video.expect("video").codec, "h264");
+        let video = info.video.expect("video");
+        assert_eq!(video.codec, "h264");
+        assert_eq!((video.width, video.height), (640, 360));
         let audio = info.audio.expect("audio");
         assert_eq!(
             (audio.codec.as_str(), audio.sample_rate, audio.channels),

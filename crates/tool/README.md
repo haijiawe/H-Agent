@@ -28,7 +28,7 @@ gate: cargo run -q -p archcheck --offline
 
 `read_pdf` 是本地工具：手写解析对象、对象流、页树与内容流，解 Flate/ASCIIHex/ASCII85/RunLength/LZW，按 `/ToUnicode` 还原文本；`pages` 是 1-based 选择，`max_chars` 默认 40000、上限 200000，文件上限 64 MiB。它拒绝加密 PDF，扫描件返回“没有可提取文本”并标 `likelyScanned`，不提供 OCR、解密或渲染；DCT/JPX/CCITT 图片滤镜只记 note。`--ssh-fs` 不注册它，远端 PDF 仍要另想办法。
 
-`read_media` 是本地工具：读文件头与尾各最多 8 MiB，解析 WAV、MP3、FLAC、OGG、MP4/MOV/M4A、MKV/WebM、AVI、FLV、ASF/WMV、MPEG-TS 的
+`read_media` 是本地工具：读文件头与尾各最多 8 MiB，解析 WAV、MP3、FLAC、OGG、MP4/MOV/M4A、MKV/WebM、AVI、FLV、ASF/WMV、MPEG-TS（含 H.264 SPS 裁剪后分辨率）的
 容器、时长、视频编码/分辨率、音频编码/采样率/声道；不把整个视频读进内存。`frames` 用 `H_AGENT_FFMPEG`（或 PATH 里的 `ffmpeg`）按时间抽 1–12 张 PNG，单帧上限 8 MiB、合计上限 16 MiB，作为 image parts 返回；`transcript` 用 `H_AGENT_ASR_CMD`（命令里必须有 `{input}`）读音频并返回 stdout。没有引擎时分别返回 `media_decoder_unavailable` / `media_asr_unavailable`；它不内置解码器或 ASR。`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 返回，交给支持 inline media 的 provider；`--ssh-fs` 不注册它。
 
 `transcribe` 是一等音频转写工具：输入本地音频路径，命令来自 `H_AGENT_ASR_CMD`（模板必须含 `{input}`，可选 `{start}`/`{end}` 占位符接收分段起止秒数）。长音频按字节上限与时长（默认 600 秒，可用 `chunk_seconds` 覆盖，10–3600）分段，逐段调用引擎并按字节占比回填起止秒数，合并为带每段 `start`/`end`/`text` 与全文的结果；分段临时文件写在系统 TEMP 下，调用结束即清理，不留在仓库。非音频容器（WAV/MP3/FLAC/OGG/MP4/MOV/M4A/AVI/MKV/WebM 魔数之外）在启动引擎前以 `binary` 拒绝；缺命令/无法启动返回 `asr_unavailable`，命令非零退出、超时、输出超限或无可用文本返回 `asr_failed`；全文 40000 字符封顶并标 `transcribedTruncated`，`meta` 记段数、时长、引擎、字符数与截断标记。未配置 `H_AGENT_ASR_CMD` 时工具不注册；`--ssh-fs` 远端模式不注册。受限模式下它和 OCR/抽帧一样需要操作者审批（`ask`）。
