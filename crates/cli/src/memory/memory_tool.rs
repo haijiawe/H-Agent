@@ -57,7 +57,7 @@ impl MemoryTool {
 
     /// Build the tool from the operator's configuration.
     pub fn from_config(data_dir: PathBuf, cfg: &Config) -> Self {
-        let (retriever, note) = crate::memory_retriever::from_config(cfg);
+        let (retriever, note) = crate::memory_retriever::from_config_with_dir(cfg, Some(&data_dir));
         Self::with_parts(data_dir, retriever, note)
     }
 

@@ -15,7 +15,7 @@
 //! an authority. Deleting them loses speed, not memory.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +53,17 @@ impl Retriever for LexicalRetriever {
 /// error: the notebook remains usable, and the note travels in the recall
 /// result's `meta` so an operator can see why the query stayed lexical.
 pub fn from_config(cfg: &Config) -> (Arc<dyn Retriever>, Option<String>) {
+    from_config_with_dir(cfg, None)
+}
+
+/// Like [`from_config`], but also keeps a bounded derived vector cache under
+/// `<data_dir>/memory/embeddings.json`. The file is only a cache: a missing,
+/// corrupt or unwritable file degrades to re-embedding, never to a failed
+/// recall or a second source of truth for memory text.
+pub fn from_config_with_dir(
+    cfg: &Config,
+    data_dir: Option<&Path>,
+) -> (Arc<dyn Retriever>, Option<String>) {
     let embedding = &cfg.memory.embedding;
     let endpoint_set = !embedding.endpoint.trim().is_empty();
     let model_set = !embedding.model.trim().is_empty();
@@ -65,7 +76,8 @@ pub fn from_config(cfg: &Config) -> (Arc<dyn Retriever>, Option<String>) {
     if !endpoint_set {
         return (Arc::new(LexicalRetriever), None);
     }
-    match EmbeddingRetriever::new(cfg) {
+    let disk = data_dir.map(|dir| dir.join("memory").join("embeddings.json"));
+    match EmbeddingRetriever::new(cfg, disk) {
         Ok(embedding) => (Arc::new(HybridRetriever { embedding }), None),
         Err(error) => (
             Arc::new(LexicalRetriever),
@@ -186,15 +198,20 @@ pub struct EmbeddingRetriever {
     /// enough to justify a second data structure, and a cleared cache is still
     /// correct.
     cache: Mutex<HashMap<String, Vec<f32>>>,
+    /// Optional derived on-disk copy of `cache` (hashed model+text -> vector).
+    disk: Option<PathBuf>,
 }
 
 const DEFAULT_MAX_ENTRIES: usize = 64;
 const MAX_ENTRIES: usize = 512;
 const DEFAULT_TIMEOUT_SECS: u64 = 20;
 const CACHE_LIMIT: usize = 4096;
+/// Cap for the derived disk cache so a long-lived notebook cannot grow it
+/// without bound; an over-cap write is skipped, not treated as an error.
+const DISK_CACHE_MAX_BYTES: usize = 16 << 20;
 
 impl EmbeddingRetriever {
-    fn new(cfg: &Config) -> Result<Self, String> {
+    fn new(cfg: &Config, disk: Option<PathBuf>) -> Result<Self, String> {
         let embedding = &cfg.memory.embedding;
         let endpoint = embedding.endpoint.trim().to_string();
         let model = embedding.model.trim().to_string();
@@ -229,13 +246,15 @@ impl EmbeddingRetriever {
         } else {
             embedding.max_entries.min(MAX_ENTRIES)
         };
+        let cache = disk.as_deref().map(load_disk_cache).unwrap_or_default();
         Ok(Self {
             client: Arc::new(client),
             endpoint,
             model,
             api_key,
             max_entries,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new(cache),
+            disk,
         })
     }
 
@@ -278,6 +297,9 @@ impl EmbeddingRetriever {
             for (slot, vector) in missing_at.into_iter().zip(vectors) {
                 cache.insert(cache_key(&self.model, &texts[slot]), vector.clone());
                 slots[slot] = Some(vector);
+            }
+            if let Some(path) = self.disk.as_deref() {
+                save_disk_cache(path, &cache);
             }
         }
         slots
@@ -362,7 +384,99 @@ impl Retriever for EmbeddingRetriever {
 }
 
 fn cache_key(model: &str, text: &str) -> String {
-    format!("{model}\u{0}{text}")
+    // FNV-1a over model + NUL + text: stable across processes and releases,
+    // fixed-size on disk, and never stores the memory text in the cache file.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in model.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= 0;
+    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn load_disk_cache(path: &Path) -> HashMap<String, Vec<f32>> {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return HashMap::new();
+    };
+    if metadata.len() > DISK_CACHE_MAX_BYTES as u64 {
+        return HashMap::new();
+    }
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut cache = HashMap::new();
+    for line in contents.lines().take(CACHE_LIMIT) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(key) = value.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        if key.len() != 16 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Some(values) = value.get("vector").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut vector = Vec::with_capacity(values.len());
+        let mut valid = true;
+        for item in values {
+            let Some(number) = item.as_f64() else {
+                valid = false;
+                break;
+            };
+            vector.push(number as f32);
+        }
+        if valid && !vector.is_empty() {
+            cache.insert(key.to_string(), vector);
+        }
+    }
+    cache
+}
+
+fn save_disk_cache(path: &Path, cache: &HashMap<String, Vec<f32>>) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let mut body = String::new();
+    for (key, vector) in cache {
+        let Ok(line) = serde_json::to_string(&serde_json::json!({
+            "key": key,
+            "vector": vector,
+        })) else {
+            continue;
+        };
+        if body.len().saturating_add(line.len() + 1) > DISK_CACHE_MAX_BYTES {
+            return;
+        }
+        body.push_str(&line);
+        body.push('\n');
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let temp = path.with_extension(format!("json.tmp-{}-{stamp}", std::process::id()));
+    if std::fs::write(&temp, body).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    if std::fs::rename(&temp, path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
 }
 
 fn parse_embeddings(value: &Value, expected: usize) -> Result<Vec<Vec<f32>>, String> {
@@ -718,7 +832,7 @@ mod tests {
         cfg.memory.embedding.endpoint = format!("http://{address}/v1/embeddings");
         cfg.memory.embedding.model = "test-embedding".to_string();
         cfg.memory.embedding.api_key_env.clear();
-        let retriever = EmbeddingRetriever::new(&cfg).expect("retriever");
+        let retriever = EmbeddingRetriever::new(&cfg, None).expect("retriever");
         let mut entries = vec![
             entry("lexical-winner", 1, "the build uses MSVC"),
             entry("semantic-winner", 2, "deploy on Fridays is forbidden"),
@@ -728,5 +842,158 @@ mod tests {
             .expect("embedding rank");
         assert_eq!(entries[0].id, "semantic-winner");
         server.join().expect("server");
+    }
+
+    #[test]
+    fn embedding_cache_persists_and_reuses_vectors_across_queries_and_retrievers() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+        let address = listener.local_addr().expect("address");
+        let seen = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let seen_requests = Arc::clone(&seen);
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 1024];
+                let body_start = loop {
+                    let read = stream.read(&mut chunk).expect("read");
+                    assert!(read > 0, "client closed before sending a request");
+                    buffer.extend_from_slice(&chunk[..read]);
+                    if let Some(position) =
+                        buffer.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        break position + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buffer[..body_start]).to_string();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .expect("content-length");
+                while buffer.len() < body_start + length {
+                    let read = stream.read(&mut chunk).expect("read body");
+                    assert!(read > 0, "client closed before sending the body");
+                    buffer.extend_from_slice(&chunk[..read]);
+                }
+                let request: Value =
+                    serde_json::from_slice(&buffer[body_start..body_start + length])
+                        .expect("request json");
+                let inputs: Vec<String> = request["input"]
+                    .as_array()
+                    .expect("input array")
+                    .iter()
+                    .map(|value| value.as_str().expect("string input").to_string())
+                    .collect();
+                seen_requests.lock().expect("seen").push(inputs.clone());
+                let data: Vec<Value> = inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, text)| {
+                        let vector = if text.contains("alpha") || text.starts_with('q') {
+                            vec![1.0, 0.0]
+                        } else {
+                            vec![0.0, 1.0]
+                        };
+                        serde_json::json!({"index": index, "embedding": vector})
+                    })
+                    .collect();
+                let response_body =
+                    serde_json::to_string(&serde_json::json!({"data": data})).expect("response");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response_body.len(),
+                    response_body
+                );
+                stream.write_all(response.as_bytes()).expect("write");
+            }
+        });
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-embedding-cache-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+
+        let mut cfg = Config::defaults();
+        cfg.memory.embedding.endpoint = format!("http://{address}/v1/embeddings");
+        cfg.memory.embedding.model = "test-embedding".to_string();
+        cfg.memory.embedding.api_key_env.clear();
+        let (retriever, note) = from_config_with_dir(&cfg, Some(&dir));
+        assert_eq!(retriever.label(), "hybrid-rrf");
+        assert!(note.is_none(), "{note:?}");
+
+        let mut first = vec![entry("a", 1, "alpha fact"), entry("b", 2, "beta fact")];
+        retriever.rank(&mut first, "q1").expect("first recall");
+        let mut second = vec![
+            entry("a", 1, "alpha fact"),
+            entry("b", 2, "beta fact"),
+            entry("c", 3, "gamma fact"),
+        ];
+        retriever.rank(&mut second, "q2").expect("second recall");
+
+        let cache_path = dir.join("memory").join("embeddings.json");
+        assert!(cache_path.is_file(), "cache file written");
+        let cache_text = std::fs::read_to_string(&cache_path).expect("cache text");
+        assert!(
+            !cache_text.contains("alpha fact"),
+            "the derived cache must not store memory text"
+        );
+
+        let (reloaded, _) = from_config_with_dir(&cfg, Some(&dir));
+        let mut third = vec![entry("a", 1, "alpha fact"), entry("b", 2, "beta fact")];
+        reloaded.rank(&mut third, "q3").expect("third recall");
+        server.join().expect("server");
+
+        let requests = seen.lock().expect("seen");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            requests[0].len(),
+            3,
+            "first recall embeds query + 2 entries"
+        );
+        assert_eq!(
+            requests[1].len(),
+            2,
+            "second recall embeds only the new query + new entry"
+        );
+        assert_eq!(requests[2], vec!["q3".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_disk_vector_cache_is_ignored() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-embedding-corrupt-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("embeddings.json");
+        std::fs::write(
+            &path,
+            "not json\n{\"key\":\"zz\",\"vector\":[1.0]}\n{\"key\":\"0123456789abcdef\",\"vector\":[0.5,1.0]}\n",
+        )
+        .expect("write");
+        let loaded = load_disk_cache(&path);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded.get("0123456789abcdef"), Some(&vec![0.5, 1.0]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

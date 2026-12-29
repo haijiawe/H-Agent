@@ -198,8 +198,11 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   加权（按条目 `seq`），结果 `meta.retrieval` 写 `hybrid-rrf`。两路都靠前的事实比只有
   一路排第一的事实更靠前：只靠 embedding 会丢掉精确关键词，只靠词法不会跨措辞。
   `endpoint` 与 `model` 要么都写、要么都不写，只写一半会在加载时报错；`apiKeyEnv` 为空则不发送 `Authorization`；
-  `maxEntries` 只给最新的条目打分，默认 64、上限 512。向量只缓存在进程内，不写第二条
-  存储；请求失败、超时或返回维度不一致时，本次召回回退到词法排序，并在结果的
+  `maxEntries` 只给最新的条目打分，默认 64、上限 512。向量不写第二条记忆存储，但会在
+  `<dataDir>/memory/embeddings.json` 保存有上限的派生缓存（模型 + 文本的 FNV 键 → 向量，
+  上限 4096 项 / 16 MiB，不保存记忆原文）；同一进程跨查询、以及重启后的新检索器都只嵌入
+  新增条目与当前查询，缓存损坏、缺失或不可写时静默重算。请求失败、超时或返回维度不一致时，
+  本次召回回退到词法排序，并在结果的
   `meta.retrieval` 写 `lexical-fallback`、`meta.retrievalError` 写原因。系统提示里的
   自动记忆注入仍然只走词法，避免每一轮都发网络请求。配置了但环境变量缺失时，
   `memory` 工具仍能用，`meta.retrievalNote` 会说明 embedding 为什么没参与。
