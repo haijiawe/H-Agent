@@ -71,7 +71,7 @@ impl Tool for VideoUnderstandTool {
                 defaults to 4 (0 skips extraction, max 12). Omit `transcript` to include it when \
                 an audio track and ASR command exist; `transcript:true` requires ASR \
                 (asr_unavailable when unset) and `transcript:false` skips it. Missing ffmpeg \
-                fails with media_decoder_unavailable. Recognized containers: MP4/MOV, MKV/WebM, AVI. Paths are \
+                fails with media_decoder_unavailable. Recognized containers: MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV, MPEG-TS. Paths are \
                 workspace-relative; a path outside the workspace needs \"escalate\":true. \
                 Example: {\"path\":\"clips/demo.mp4\",\"question\":\"what changed on screen?\"}"
                 .into(),

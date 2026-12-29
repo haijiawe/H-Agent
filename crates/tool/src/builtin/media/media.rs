@@ -16,6 +16,9 @@
 //! * MP4/MOV/M4A: ISO BMFF `moov` / `mvhd` / track boxes.
 //! * MKV/WebM: EBML `Info` duration and `Tracks` codec/resolution/channels.
 //! * AVI: RIFF `hdrl` / `avih` / `strl` (`strh` + `strf`) headers.
+//! * FLV: header, AMF0 `onMetaData` and audio/video tag codecs.
+//! * ASF/WMV: header objects for duration, video and audio stream properties.
+//! * MPEG-TS: PAT/PMT stream types, PCR duration and ADTS/MPEG audio headers.
 //!
 //! A file outside these subsets is refused with `media_unsupported`, naming the
 //! containers that are understood, rather than being treated as text.
@@ -33,6 +36,9 @@ use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, ERR_BAD_ARGS,
 };
 use crate::Tool;
+
+#[path = "containers.rs"]
+mod containers;
 
 /// Only the head and tail are read. A multi-gigabyte video must not be loaded
 /// into the harness just to learn its duration.
@@ -440,12 +446,21 @@ fn inspect_bytes(
     if head.starts_with(b"RIFF") && &head[8..12] == b"AVI " {
         return parse_avi(head);
     }
+    if head.starts_with(b"FLV") {
+        return containers::parse_flv(head);
+    }
+    if head.starts_with(&containers::ASF_HEADER_GUID) {
+        return containers::parse_asf(head);
+    }
+    if containers::looks_like_mpegts(head) {
+        return containers::parse_mpegts(head, tail);
+    }
     if head.starts_with(b"ID3") || looks_like_mp3(head) {
         return parse_mp3(head, size);
     }
     Err(MediaError::Unsupported(
         "not a recognized audio/video container (understood: WAV, MP3, FLAC, OGG, MP4/MOV/M4A, \
-         MKV/WebM, AVI); read_media does not decode raw streams"
+         MKV/WebM, AVI, FLV, ASF/WMV, MPEG-TS); read_media does not decode raw streams"
             .to_string(),
     ))
 }
@@ -510,6 +525,10 @@ fn attach_media_type(name: &str, media: &MediaInfo, kind: MediaKind) -> Option<&
         (Some("mkv"), MediaKind::Video) => Some("video/x-matroska"),
         (Some("webm"), MediaKind::Video) => Some("video/webm"),
         (Some("avi"), MediaKind::Video) => Some("video/x-msvideo"),
+        (Some("flv"), MediaKind::Video) => Some("video/x-flv"),
+        (Some("asf"), MediaKind::Video) if extension == "wmv" => Some("video/x-ms-wmv"),
+        (Some("asf"), MediaKind::Video) => Some("video/x-ms-asf"),
+        (Some("mpegts"), MediaKind::Video) => Some("video/mp2t"),
         _ => None,
     }
 }

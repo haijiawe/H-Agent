@@ -456,7 +456,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 只有嗅探为 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO 且不超过 64 MiB 才采用；非零退出、超时、输出超限或
 非图片字节返回 `image_failed`，目标已存在且未传 `overwrite: true` 返回 `image_exists`；缺命令或模板
 不合法返回 `image_unavailable`。`H_AGENT_IMAGE_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。
-`video_understand` 是一等视频证据读取工具：用与 `read_media` 相同的解析器检查本地 MP4/MOV、MKV/WebM、AVI 容器，
+`video_understand` 是一等视频证据读取工具：用与 `read_media` 相同的解析器检查本地 MP4/MOV、MKV/WebM、AVI、FLV、ASF/WMV、MPEG-TS 容器，
 经操作者提供的 ffmpeg 按时间点抽最多 12 帧静帧（默认 4 帧，`frames: 0` 跳过抽帧）作为 image part 返回，
 并在音频轨与 `H_AGENT_ASR_CMD` 可用时经同一 `transcribe` 引擎附上转写。`transcript` 在视频有音轨且
 ASR 已配置时默认开启；显式 `transcript: true` 但无音轨返回 `bad_args`，缺引擎返回 `asr_unavailable`；

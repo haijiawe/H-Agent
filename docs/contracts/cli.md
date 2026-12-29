@@ -545,7 +545,7 @@ an existing target without `overwrite: true` returns `image_exists`. Missing
 or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
 `video_understand` is the first-class video-evidence reader: it inspects a local
-MP4/MOV, MKV/WebM or AVI container through the same parser as `read_media`, extracts up to 12 timestamped still
+MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV or MPEG-TS container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them
 as image parts, and optionally attaches the audio transcript through the same
 `transcribe` engine. `transcript` defaults to on when the video has an audio track and
