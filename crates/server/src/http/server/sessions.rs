@@ -805,6 +805,12 @@ impl Server {
                     _ => Err(method_not_allowed("POST")),
                 }
             }
+            5 if segments[2] == "tasks" && segments[4] == "reopen" => {
+                match request.method.as_str() {
+                    "POST" => self.handle_team_task_reopen(request, segments[1], segments[3]),
+                    _ => Err(method_not_allowed("POST")),
+                }
+            }
             _ => Err(ApiFailure::new(404, code::NOT_FOUND, "no such endpoint")),
         }
     }

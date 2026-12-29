@@ -77,6 +77,7 @@ struct FakeAdmin {
     plugin_updates: Mutex<Vec<String>>,
     enqueues: Mutex<Vec<(String, TeamEnqueueRequest)>>,
     retry_tasks: Mutex<Vec<(String, String)>>,
+    reopen_tasks: Mutex<Vec<(String, String)>>,
     market_rollbacks: Mutex<Vec<String>>,
     market_rollback_snapshots: Mutex<Vec<Option<String>>>,
 }
@@ -671,6 +672,33 @@ impl Admin for FakeAdmin {
             missing: Vec::new(),
             attempts: 1,
             last_error: Some("broke".into()),
+            max_attempts: Some(2),
+            ready: true,
+        })
+    }
+
+    fn reopen_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem> {
+        if board == "missing-20261203-120000" {
+            return Err(NOT_FOUND);
+        }
+        if id == "stuck" {
+            return Err(Problem::Conflict("task is not in_progress".into()));
+        }
+        self.reopen_tasks
+            .lock()
+            .expect("reopen tasks")
+            .push((board.to_string(), id.to_string()));
+        Ok(TeamTaskReply {
+            board: board.to_string(),
+            id: id.to_string(),
+            subject: "work".into(),
+            status: "pending".into(),
+            owner: None,
+            blocked_by: Vec::new(),
+            waiting_on: Vec::new(),
+            missing: Vec::new(),
+            attempts: 1,
+            last_error: None,
             max_attempts: Some(2),
             ready: true,
         })
@@ -1567,6 +1595,39 @@ fn a_new_task_can_be_enqueued_on_a_board_and_a_failed_task_retried() {
             .clone(),
         vec![("reviewers-20261203-120000".to_string(), "t1".to_string())]
     );
+
+    // Reopen only accepts an in_progress task; another state is a 409.
+    let (status, _) = fixture.api_body(
+        "POST",
+        "/api/teams/missing-20261203-120000/tasks/t1/reopen",
+        None,
+    );
+    assert_eq!(status, 404);
+    let (status, _) = fixture.api_body(
+        "POST",
+        "/api/teams/reviewers-20261203-120000/tasks/stuck/reopen",
+        None,
+    );
+    assert_eq!(status, 409);
+    let (status, bytes) = fixture.api_body(
+        "POST",
+        "/api/teams/reviewers-20261203-120000/tasks/t1/reopen",
+        None,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(value["id"], "t1");
+    assert_eq!(value["status"], "pending");
+    assert_eq!(value["owner"], Value::Null);
+    assert_eq!(
+        fixture
+            .admin
+            .reopen_tasks
+            .lock()
+            .expect("reopen tasks")
+            .clone(),
+        vec![("reviewers-20261203-120000".to_string(), "t1".to_string())]
+    );
 }
 
 #[test]
@@ -1958,6 +2019,7 @@ fn every_control_post_checks_origin_before_it_starts_anything() {
             Some(json!({"subject": "x"})),
         ),
         ("/api/teams/reviewers-20261203-120000/tasks/t1/retry", None),
+        ("/api/teams/reviewers-20261203-120000/tasks/t1/reopen", None),
         ("/api/skills/gate-skill/enable", None),
         ("/api/skills/gate-skill/disable", None),
         (

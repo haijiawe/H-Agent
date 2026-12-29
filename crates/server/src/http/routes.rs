@@ -345,6 +345,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "把一个失败任务退回待办，保留尝试次数与上次失败原因；预算上限仍由认领闸门拦截",
     },
     Route {
+        method: "POST",
+        path: "/api/teams/{board}/tasks/{id}/reopen",
+        purpose: "把重启或崩溃后卡在 in_progress 的任务清空认领并退回待办，供操作者接管旧板",
+    },
+    Route {
         method: "GET",
         path: "/api/presents",
         purpose: "列出被交给操作者的文件（present 工具的清单）",

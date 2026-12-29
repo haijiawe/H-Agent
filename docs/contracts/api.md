@@ -284,6 +284,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | Post a conversation comment on a pull request after explicit `confirm: true` | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | Merge a pull request with `merge`, `squash` or `rebase` after explicit `confirm: true` | `200` |
 | 133 | `POST` | `/api/sessions/{id}/subagents/{child}/retry` | Start a fresh child with a settled child's original prompt, label, mode and tools | `202` |
+| 134 | `POST` | `/api/teams/{board}/tasks/{id}/reopen` | Clear an `in_progress` task's claim and return it to `pending` so an old board can be taken over after a restart | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3996,6 +3997,17 @@ sibling name and catalog row. `202` answers the same shape as
 "log"}`. `404` means the parent or child relation is unknown; `409` means the
 child is still active or has no user prompt to replay; `422` means the recorded
 tools are no longer available; `501` means the server has no process runner.
+
+### 4.114 `POST /api/teams/{board}/tasks/{id}/reopen`
+
+Clear an `in_progress` task's owner and lease and put it back to `pending` so an
+old board left behind by a restarted or crashed worker can be resumed with
+`POST /api/teams/{board}/retry`. The attempt count is kept; the next claim still
+obeys `maxAttempts`. `200` returns the same task shape as the enqueue and retry
+replies (`{"board","id","subject","status","owner","blockedBy","waitingOn",
+"missing","attempts","lastError","maxAttempts","ready"}`). `404` means the board
+or task is unknown; `409` means the task is not `in_progress` (failed tasks use
+the retry route); `501` means the server has no process runner.
 
 ## 5. Error envelope
 

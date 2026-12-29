@@ -1169,6 +1169,35 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
+    /// `POST /api/teams/{board}/tasks/{id}/reopen`: put an `in_progress` task
+    /// back to pending and clear its owner for an old board whose worker died.
+    /// Tasks in any other state are a typed conflict.
+    pub(in crate::server) fn handle_team_task_reopen(
+        &self,
+        request: &Request,
+        board: &str,
+        task_id: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !plain_name(board) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such board"));
+        }
+        if !plain_name(task_id) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such task"));
+        }
+        let admin = self.shared.options.control_admin.as_ref().ok_or_else(|| {
+            ApiFailure::new(
+                501,
+                code::NOT_IMPLEMENTED,
+                "this server has no process runner, so it cannot reopen a task",
+            )
+        })?;
+        let reply = admin
+            .reopen_team_task(board, task_id)
+            .map_err(control_failure)?;
+        Ok(Response::json(200, &reply))
+    }
+
     pub(in crate::server) fn handle_team_board(&self, name: &str) -> ApiResult<Response> {
         // The name is a single path segment or it is nothing. `teams::one`
         // refuses `..`, `.` and every separator before it builds a path, the

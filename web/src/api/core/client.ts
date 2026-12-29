@@ -878,6 +878,8 @@ export interface AgentApi {
   enqueueTask(board: string, request: TeamEnqueueRequest): Promise<TeamTaskReply>;
   /** Retry one failed task on an existing board; a non-failed task is a 409. */
   retryTeamTask(board: string, id: string): Promise<TeamTaskReply>;
+  /** Reopen one in-progress task on an old board; another state is a 409. */
+  reopenTeamTask(board: string, id: string): Promise<TeamTaskReply>;
   /** Read the CLI-owned roster for the dispatch form; never writes it. */
   teamRoster(): Promise<TeamRoster>;
   /** Read one dispatch's background log, bounded by the server. */
@@ -2178,6 +2180,13 @@ export class AgentClient implements AgentApi {
   retryTeamTask(board: string, id: string): Promise<TeamTaskReply> {
     return this.request<unknown>(
       `/api/teams/${encodeURIComponent(board)}/tasks/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    ).then((value) => parseTeamTaskReply(board, value));
+  }
+
+  reopenTeamTask(board: string, id: string): Promise<TeamTaskReply> {
+    return this.request<unknown>(
+      `/api/teams/${encodeURIComponent(board)}/tasks/${encodeURIComponent(id)}/reopen`,
       { method: 'POST' },
     ).then((value) => parseTeamTaskReply(board, value));
   }

@@ -70,6 +70,8 @@ export interface TeamBoardsProps {
   enqueue?: (board: string, request: TeamEnqueueRequest) => Promise<TeamTaskReply>;
   /** Retry one failed task; omitted means no per-task retry button. */
   retryTask?: (board: string, id: string) => Promise<TeamTaskReply>;
+  /** Reopen one in-progress task after a restart; omitted means no button. */
+  reopenTask?: (board: string, id: string) => Promise<TeamTaskReply>;
 }
 
 /** The three states, with the evidence each one stands on. */
@@ -151,9 +153,11 @@ function StateCounts({ workers }: { workers: readonly TeamWorker[] }) {
 function TaskTable({
   tasks,
   onRetryTask,
+  onReopenTask,
 }: {
   tasks: readonly TeamTask[];
   onRetryTask?: (id: string) => void;
+  onReopenTask?: (id: string) => void;
 }) {
   if (tasks.length === 0) {
     return <p className="muted team-board-note">{ui('ui.4ae2a51314')}</p>;
@@ -167,7 +171,7 @@ function TaskTable({
           <th scope="col">{ui('ui.62e951a692')}</th>
           <th scope="col">{ui('ui.974d383f36')}</th>
           <th scope="col">{ui('依赖')}</th>
-          <th scope="col">{ui('重试')}</th>
+          <th scope="col">{ui('操作')}</th>
         </tr>
       </thead>
       <tbody>
@@ -225,6 +229,15 @@ function TaskTable({
                   onClick={() => onRetryTask(task.id)}
                 >
                   {ui('重试该任务')}
+                </button>
+              ) : task.status === 'in_progress' && onReopenTask !== undefined ? (
+                <button
+                  type="button"
+                  className="button team-task-reopen-button"
+                  title={ui('清空认领并回到待办；仅在确认旧进程已退出时使用')}
+                  onClick={() => onReopenTask(task.id)}
+                >
+                  {ui('重新打开')}
                 </button>
               ) : (
                 <span className="muted">—</span>
@@ -301,6 +314,7 @@ function BoardItem({
   onRetry,
   onEnqueue,
   onRetryTask,
+  onReopenTask,
 }: {
   board: TeamBoard;
   open: boolean;
@@ -310,6 +324,7 @@ function BoardItem({
   onRetry?: (board: string, team: string) => Promise<TeamDispatchReply>;
   onEnqueue?: (board: string, request: TeamEnqueueRequest) => Promise<TeamTaskReply>;
   onRetryTask?: (board: string, id: string) => Promise<TeamTaskReply>;
+  onReopenTask?: (board: string, id: string) => Promise<TeamTaskReply>;
 }) {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -318,6 +333,7 @@ function BoardItem({
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [taskRetryError, setTaskRetryError] = useState<string | null>(null);
+  const [taskReopenError, setTaskReopenError] = useState<string | null>(null);
   const [enqueueSubject, setEnqueueSubject] = useState('');
   const [enqueueBlocked, setEnqueueBlocked] = useState('');
   const [enqueueMax, setEnqueueMax] = useState('');
@@ -344,6 +360,14 @@ function BoardItem({
     setTaskRetryError(null);
     onRetryTask(board.board, id).catch((cause: unknown) => {
       setTaskRetryError(describeError(cause));
+    });
+  };
+
+  const reopenOneTask = (id: string): void => {
+    if (onReopenTask === undefined) return;
+    setTaskReopenError(null);
+    onReopenTask(board.board, id).catch((cause: unknown) => {
+      setTaskReopenError(describeError(cause));
     });
   };
 
@@ -552,7 +576,16 @@ function BoardItem({
               {ui('重试失败：{v1}', { v1: taskRetryError })}
             </p>
           )}
-          <TaskTable tasks={board.tasks} onRetryTask={onRetryTask === undefined ? undefined : retryOneTask} />
+          {taskReopenError === null ? null : (
+            <p className="banner banner-error team-task-reopen-error" role="alert">
+              {ui('重新打开失败：{v1}', { v1: taskReopenError })}
+            </p>
+          )}
+          <TaskTable
+            tasks={board.tasks}
+            onRetryTask={onRetryTask === undefined ? undefined : retryOneTask}
+            onReopenTask={onReopenTask === undefined ? undefined : reopenOneTask}
+          />
           {onEnqueue !== undefined && (
             <form className="teams-enqueue" onSubmit={submitEnqueue}>
               <label className="teams-enqueue-label">
@@ -611,7 +644,17 @@ function BoardItem({
   );
 }
 
-export function TeamBoards({ load, dispatch, roster, log, stop, retry, enqueue, retryTask }: TeamBoardsProps) {
+export function TeamBoards({
+  load,
+  dispatch,
+  roster,
+  log,
+  stop,
+  retry,
+  enqueue,
+  retryTask,
+  reopenTask,
+}: TeamBoardsProps) {
   const [report, setReport] = useState<TeamBoardReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
@@ -766,6 +809,16 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry, enqueue, 
     });
   };
 
+  const reopenTaskOnBoard = (board: string, id: string): Promise<TeamTaskReply> => {
+    if (reopenTask === undefined) {
+      return Promise.reject(new Error(ui('这个挂载没有重新打开入口')));
+    }
+    return reopenTask(board, id).then((reply) => {
+      setAttempt((previous) => previous + 1);
+      return reply;
+    });
+  };
+
   return (
     <section className="teams" aria-label={ui('ui.3d9e5b1255')}>
       <div className="teams-head">
@@ -864,6 +917,7 @@ export function TeamBoards({ load, dispatch, roster, log, stop, retry, enqueue, 
               onRetry={retry === undefined ? undefined : retryBoard}
               onEnqueue={enqueue === undefined ? undefined : enqueueTaskOnBoard}
               onRetryTask={retryTask === undefined ? undefined : retryTaskOnBoard}
+              onReopenTask={reopenTask === undefined ? undefined : reopenTaskOnBoard}
             />
           ))}
         </ul>

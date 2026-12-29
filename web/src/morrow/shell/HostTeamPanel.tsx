@@ -274,6 +274,7 @@ export function HostTeamPanel({
         retry={(board, team) => api.retryTeam(board, team)}
         enqueue={(board, request) => api.enqueueTask(board, request)}
         retryTask={(board, id) => api.retryTeamTask(board, id)}
+        reopenTask={(board, id) => api.reopenTeamTask(board, id)}
       />
     ),
   };

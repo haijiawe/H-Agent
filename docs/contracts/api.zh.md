@@ -263,6 +263,7 @@ the Rust signatures live in the crates' README.md files.
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | 在显式 `confirm: true` 后在 pull request 上发表一条会话评论 | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | 在显式 `confirm: true` 后以 `merge`、`squash` 或 `rebase` 合并 pull request | `200` |
 | 133 | `POST` | `/api/sessions/{id}/subagents/{child}/retry` | 用已结束子代理的原指令、标签、模式和工具新建一个子代理重跑 | `202` |
+| 134 | `POST` | `/api/teams/{board}/tasks/{id}/reopen` | 清空 `in_progress` 任务的认领并退回 `pending`，供重启后接管旧板 | `200` |
 
 ### 4.1 `GET /healthz`
 
@@ -3299,6 +3300,15 @@ bundle 是 `404`；没有 CLI 控制句柄是 `501`。回滚不会重置 `config
 `{"session","child","name","accepted","log"}`。`404` 表示父会话或子代理关系未知；`409` 表示
 子代理仍在运行或日志里没有可重放的指令；`422` 表示原来记录的工具已不可用；`501` 表示服务端
 没有进程启动器。
+
+### 4.114 `POST /api/teams/{board}/tasks/{id}/reopen`
+
+清空一个 `in_progress` 任务的认领者与租约并退回 `pending`，好让服务重启或崩溃后留下的旧板
+可以通过 `POST /api/teams/{board}/retry` 重新接管。尝试次数保留，下次认领仍受 `maxAttempts`
+约束。`200` 返回与入队、重试相同的任务形状（`{"board","id","subject","status","owner",
+"blockedBy","waitingOn","missing","attempts","lastError","maxAttempts","ready"}`）。`404`
+表示看板或任务未知；`409` 表示任务状态不是 `in_progress`（失败任务走重试路由）；`501` 表示
+服务端没有进程启动器。
 
 ## 5. 错误信封
 

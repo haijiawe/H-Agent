@@ -924,6 +924,28 @@ impl Admin for Control {
         Ok(task_reply(board, &retried, &root))
     }
 
+    fn reopen_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem> {
+        let root = crate::bridges::team_root(&self.data_dir).join(board);
+        if !root.is_dir() {
+            return Err(NOT_FOUND);
+        }
+        let handle = h_agent_team::Board::open(&root)
+            .map_err(|error| Problem::Io(format!("open board: {error}")))?;
+        let task = handle.task(id).ok_or(NOT_FOUND)?;
+        if task.status != h_agent_team::Status::InProgress {
+            return Err(Problem::Conflict(format!(
+                "task {id:?} is {}; only an in_progress task can be reopened",
+                task.status.as_str()
+            )));
+        }
+        let revision = task.revision;
+        let reopened = handle.reopen(id, revision).map_err(map_team_error)?;
+        if let Ok(journal) = h_agent_team::Journal::open(&root) {
+            let _ = journal.record("operator", "reopen", &reopened.subject);
+        }
+        Ok(task_reply(board, &reopened, &root))
+    }
+
     fn workbenches(&self) -> Result<Vec<WorkbenchInfo>, Problem> {
         let packs = self.packs.as_ref().ok_or_else(|| {
             Problem::Io("agent definitions are not available in this process".to_string())

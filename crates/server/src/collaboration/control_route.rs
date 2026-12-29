@@ -1100,6 +1100,11 @@ pub trait Admin: Send + Sync {
     /// not-found rather than a generic failure.
     fn retry_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem>;
 
+    /// Put one `in_progress` task back to `pending` and clear its owner, for
+    /// operators taking over an old board whose worker died. Only `in_progress`
+    /// is accepted; failed tasks use [`Self::retry_team_task`].
+    fn reopen_team_task(&self, board: &str, id: &str) -> Result<TeamTaskReply, Problem>;
+
     /// Start `h-agent pr --publish` for one session. An empty request token uses
     /// the saved system credential; either token is passed on the child's stdin,
     /// and the implementation must not put it in argv or the log.

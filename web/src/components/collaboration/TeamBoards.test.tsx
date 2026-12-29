@@ -489,6 +489,60 @@ describe('TeamBoards', () => {
     view.unmount();
   });
 
+  it('offers an in-progress task a reopen button for old boards', async () => {
+    const reopenTask = vi.fn(async (board: string, id: string) => ({
+      board,
+      id,
+      subject: 'stuck task',
+      status: 'pending',
+      owner: null,
+      blockedBy: [],
+      waitingOn: [],
+      missing: [],
+      attempts: 1,
+      lastError: null,
+      maxAttempts: 2,
+      ready: true,
+    }));
+    const view = mount(
+      <TeamBoards
+        load={() =>
+          Promise.resolve({
+            boards: [
+              baseBoard({
+                tasks: [
+                  {
+                    id: 't1',
+                    subject: 'stuck task',
+                    status: 'in_progress',
+                    owner: 'alice',
+                    blockedBy: [],
+                    waitingOn: [],
+                    missing: [],
+                    attempts: 1,
+                    lastError: null,
+                    maxAttempts: 2,
+                    ready: false,
+                  },
+                ],
+              }),
+            ],
+          })
+        }
+        reopenTask={reopenTask}
+      />,
+    );
+    await waitFor(() => view.container.querySelector('.team-board-toggle') !== null);
+    interact(() => toggle(view).click());
+    const button = view.container.querySelector<HTMLButtonElement>('.team-task-reopen-button');
+    if (button === null) throw new Error('no per-task reopen button');
+    expect(button.textContent).toContain('重新打开');
+    interact(() => button.click());
+    await waitFor(() => reopenTask.mock.calls.length > 0);
+    expect(reopenTask).toHaveBeenCalledWith(BOARD, 't1');
+    view.unmount();
+  });
+
   it('enqueues a new task on a board through the form', async () => {
     const enqueue = vi.fn(async (board: string, request: TeamEnqueueRequest) => ({
       board,
