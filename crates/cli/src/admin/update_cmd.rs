@@ -8,11 +8,14 @@
 //! that backup. Neither path runs an installer or a shell. With `--pubkey` or
 //! `H_AGENT_UPDATE_PUBKEY`, `--install` also requires a detached Ed25519
 //! signature over the downloaded asset bytes before touching the target.
+//! Release archives (`.zip`, `.tar.gz`, `.tgz`) are accepted as assets: the
+//! checksum and signature cover the archive bytes, then a single `h-agent`
+//! (or `h-agent.exe`) member is extracted and installed.
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,6 +43,8 @@ const MAX_BODY_BYTES: usize = 512 << 10;
 const MAX_ASSET_BYTES: usize = 256 << 20;
 const MAX_CHECKSUM_BYTES: usize = 1 << 20;
 const MAX_SIGNATURE_BYTES: usize = 4096;
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+const MAX_TAR_STREAM_BYTES: u64 = 512 << 20;
 const ERROR_CHARS: usize = 240;
 const TAG_CHARS: usize = 120;
 const NAME_CHARS: usize = 200;
@@ -599,14 +604,16 @@ fn has_any_token(lower: &str, tokens: &[&str]) -> bool {
     tokens.iter().any(|token| lower.contains(token))
 }
 
+fn is_archive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".zip")
+}
+
 fn matches_host_asset(name: &str, os: &str, arch: &str) -> bool {
     if is_checksum_sidecar(name) {
         return false;
     }
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".zip") {
-        return false;
-    }
     let named = lower.contains("h-agent") || lower.contains("h_agent");
     if !named {
         return false;
@@ -619,7 +626,7 @@ fn matches_host_asset(name: &str, os: &str, arch: &str) -> bool {
     if !os_ok {
         return false;
     }
-    if os == "windows" && !lower.ends_with(".exe") {
+    if os == "windows" && !lower.ends_with(".exe") && !lower.ends_with(".zip") {
         return false;
     }
     match arch {
@@ -641,12 +648,15 @@ fn select_asset<'a>(
             .find(|asset| asset.name == name && !asset.browser_download_url.trim().is_empty())
             .ok_or_else(|| format!("release has no downloadable asset named {name:?}"));
     }
+    let matching = |candidate: &&ReleaseAsset| {
+        !candidate.browser_download_url.trim().is_empty()
+            && matches_host_asset(&candidate.name, os, arch)
+    };
     assets
         .iter()
-        .find(|asset| {
-            !asset.browser_download_url.trim().is_empty()
-                && matches_host_asset(&asset.name, os, arch)
-        })
+        .filter(matching)
+        .find(|asset| !is_archive_name(&asset.name))
+        .or_else(|| assets.iter().find(matching))
         .ok_or_else(|| {
             let names: Vec<&str> = assets
                 .iter()
@@ -915,6 +925,218 @@ fn verify_ed25519(
         })
 }
 
+fn archive_binary_member(name: &str) -> bool {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if cfg!(windows) {
+        base.eq_ignore_ascii_case("h-agent.exe")
+    } else {
+        base.eq_ignore_ascii_case("h-agent")
+    }
+}
+
+fn extract_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|err| format!("archive zip: {err}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "archive zip has {} entries; limit is {MAX_ARCHIVE_ENTRIES}",
+            archive.len()
+        ));
+    }
+    let mut found: Option<Vec<u8>> = None;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|err| format!("archive zip entry {index}: {err}"))?;
+        let name = entry
+            .name()
+            .map_err(|err| format!("archive zip entry {index}: {err}"))?
+            .into_owned();
+        if entry.is_dir() || !archive_binary_member(&name) {
+            continue;
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(format!("archive zip member {name:?} is a symlink"));
+        }
+        if found.is_some() {
+            return Err(format!(
+                "archive zip contains more than one host h-agent binary (previous and {name})"
+            ));
+        }
+        if entry.size() as usize > MAX_ASSET_BYTES {
+            return Err(format!(
+                "archive zip member {name:?} is {} bytes; limit is {MAX_ASSET_BYTES}",
+                entry.size()
+            ));
+        }
+        let mut data = Vec::with_capacity(entry.size() as usize);
+        entry
+            .read_to_end(&mut data)
+            .map_err(|err| format!("archive zip member {name:?}: {err}"))?;
+        if data.is_empty() || data.len() > MAX_ASSET_BYTES {
+            return Err(format!(
+                "archive zip member {name:?} is {} bytes; limit is 1-{MAX_ASSET_BYTES}",
+                data.len()
+            ));
+        }
+        found = Some(data);
+    }
+    found.ok_or_else(|| {
+        "archive zip contains no host h-agent binary (expected h-agent or h-agent.exe)".to_string()
+    })
+}
+
+fn parse_tar_octal(field: &[u8], what: &str) -> Result<u64, String> {
+    let text =
+        std::str::from_utf8(field).map_err(|_| format!("archive tar: {what} is not ASCII"))?;
+    let text = text.trim_matches(|ch: char| ch == '\0' || ch == ' ');
+    if text.is_empty() {
+        return Ok(0);
+    }
+    u64::from_str_radix(text, 8).map_err(|_| format!("archive tar: invalid {what} {text:?}"))
+}
+
+fn read_tar_exact<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<(), String> {
+    reader
+        .read_exact(buf)
+        .map_err(|err| format!("archive tar: truncated stream: {err}"))
+}
+
+fn skip_tar_bytes<R: Read>(reader: &mut R, mut count: u64) -> Result<(), String> {
+    let mut buf = [0u8; 8192];
+    while count > 0 {
+        let take = count.min(buf.len() as u64) as usize;
+        read_tar_exact(reader, &mut buf[..take])?;
+        count -= take as u64;
+    }
+    Ok(())
+}
+
+fn tar_name(header: &[u8]) -> String {
+    let field = |range: std::ops::Range<usize>| {
+        let bytes = &header[range];
+        let end = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    };
+    let name = field(0..100);
+    let prefix = field(345..500);
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{prefix}/{name}")
+    }
+}
+
+fn verify_tar_checksum(header: &[u8]) -> Result<(), String> {
+    let stored = parse_tar_octal(&header[148..156], "checksum")?;
+    let mut sum: u64 = 0;
+    for (index, byte) in header.iter().enumerate() {
+        sum += if (148..156).contains(&index) {
+            u64::from(b' ')
+        } else {
+            u64::from(*byte)
+        };
+    }
+    if sum != stored {
+        return Err(format!(
+            "archive tar: header checksum mismatch (stored {stored}, computed {sum})"
+        ));
+    }
+    Ok(())
+}
+
+fn extract_from_tar_gz(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let decoder = flate2::read::GzDecoder::new(bytes);
+    let mut reader = BufReader::new(decoder);
+    let mut found: Option<Vec<u8>> = None;
+    let mut entries = 0usize;
+    let mut consumed: u64 = 0;
+    let mut long_name: Option<String> = None;
+    loop {
+        let mut header = [0u8; 512];
+        read_tar_exact(&mut reader, &mut header).map_err(|err| format!("archive tar.gz: {err}"))?;
+        consumed = consumed.saturating_add(512);
+        if consumed > MAX_TAR_STREAM_BYTES {
+            return Err(format!(
+                "archive tar.gz exceeds the {MAX_TAR_STREAM_BYTES} byte expanded limit"
+            ));
+        }
+        if header.iter().all(|byte| *byte == 0) {
+            break;
+        }
+        verify_tar_checksum(&header)?;
+        entries += 1;
+        if entries > MAX_ARCHIVE_ENTRIES {
+            return Err(format!(
+                "archive tar.gz has more than {MAX_ARCHIVE_ENTRIES} entries"
+            ));
+        }
+        let size = parse_tar_octal(&header[124..136], "size")?;
+        let padding = (512 - (size % 512)) % 512;
+        let typeflag = header[156];
+        if typeflag == b'L' {
+            if size > 4096 {
+                return Err("archive tar.gz long-name record is too large".to_string());
+            }
+            let mut data = vec![0u8; size as usize];
+            read_tar_exact(&mut reader, &mut data)?;
+            skip_tar_bytes(&mut reader, padding)?;
+            consumed = consumed.saturating_add(size + padding);
+            let name = data
+                .split(|byte| *byte == 0)
+                .next()
+                .unwrap_or_default()
+                .to_vec();
+            long_name = Some(String::from_utf8_lossy(&name).into_owned());
+            continue;
+        }
+        let name = long_name.take().unwrap_or_else(|| tar_name(&header));
+        let is_regular = typeflag == b'0' || typeflag == 0;
+        if is_regular && archive_binary_member(&name) {
+            if found.is_some() {
+                return Err(format!(
+                    "archive tar.gz contains more than one host h-agent binary (previous and {name})"
+                ));
+            }
+            if size == 0 || size > MAX_ASSET_BYTES as u64 {
+                return Err(format!(
+                    "archive tar.gz member {name:?} is {size} bytes; limit is 1-{MAX_ASSET_BYTES}"
+                ));
+            }
+            let mut data = vec![0u8; size as usize];
+            read_tar_exact(&mut reader, &mut data)?;
+            skip_tar_bytes(&mut reader, padding)?;
+            consumed = consumed.saturating_add(size + padding);
+            found = Some(data);
+        } else {
+            skip_tar_bytes(&mut reader, size)?;
+            skip_tar_bytes(&mut reader, padding)?;
+            consumed = consumed.saturating_add(size + padding);
+        }
+    }
+    found.ok_or_else(|| {
+        "archive tar.gz contains no host h-agent binary (expected h-agent or h-agent.exe)"
+            .to_string()
+    })
+}
+
+fn extract_archive_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let lower = asset_name.to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        extract_from_zip(bytes)
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        extract_from_tar_gz(bytes)
+    } else {
+        Ok(bytes.to_vec())
+    }
+}
+
 fn resolve_target(explicit: Option<&str>) -> Result<PathBuf, String> {
     let target = match explicit {
         Some(path) => PathBuf::from(path),
@@ -960,6 +1182,7 @@ fn mark_executable(path: &Path) {
     let _ = path;
 }
 
+#[cfg(test)]
 fn install_binary_at(
     target: &Path,
     backup: &Path,
@@ -974,6 +1197,13 @@ fn install_binary_at(
         return Err(format!(
             "checksum mismatch: expected {expected_sha256}, got {actual}"
         ));
+    }
+    install_bytes_at(target, backup, bytes)
+}
+
+fn install_bytes_at(target: &Path, backup: &Path, bytes: &[u8]) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("downloaded binary is empty".to_string());
     }
     let parent = target
         .parent()
@@ -1091,9 +1321,16 @@ fn install_release(
         }
         None => None,
     };
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        return Err(format!(
+            "checksum mismatch: expected {expected}, got {actual}"
+        ));
+    }
+    let binary = extract_archive_binary(&asset.name, &bytes)?;
     let target = resolve_target(options.target.as_deref())?;
     let backup = sibling_with_suffix(&target, ".bak");
-    install_binary_at(&target, &backup, &bytes, &expected)?;
+    install_bytes_at(&target, &backup, &binary)?;
     Ok(InstallReport {
         installed: true,
         asset: clip(&asset.name, NAME_CHARS),
@@ -1352,6 +1589,62 @@ mod tests {
         (public_key, signature)
     }
 
+    fn host_member() -> &'static str {
+        if cfg!(windows) {
+            "h-agent.exe"
+        } else {
+            "h-agent"
+        }
+    }
+
+    fn zip_with_member(path: &str, data: &[u8]) -> Vec<u8> {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            if path != "release/README.md" {
+                writer
+                    .start_file("release/README.md", options)
+                    .expect("start readme");
+                writer.write_all(b"docs").expect("write readme");
+            }
+            writer.start_file(path, options).expect("start binary");
+            writer.write_all(data).expect("write binary");
+            writer.finish().expect("finish zip");
+        }
+        cursor.into_inner()
+    }
+
+    fn tar_gz_with_members(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = Vec::new();
+        for (name, data) in entries {
+            let mut header = [0u8; 512];
+            header[..name.len()].copy_from_slice(name.as_bytes());
+            header[100..108].copy_from_slice(b"0000644\0");
+            header[108..116].copy_from_slice(b"0000000\0");
+            header[116..124].copy_from_slice(b"0000000\0");
+            let size = format!("{:011o}\0", data.len());
+            header[124..136].copy_from_slice(size.as_bytes());
+            header[136..148].copy_from_slice(b"00000000000\0");
+            header[156] = b'0';
+            header[257..263].copy_from_slice(b"ustar\0");
+            header[263..265].copy_from_slice(b"00");
+            header[148..156].copy_from_slice(b"        ");
+            let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+            let checksum = format!("{sum:06o}\0 ");
+            header[148..156].copy_from_slice(checksum.as_bytes());
+            tar.extend_from_slice(&header);
+            tar.extend_from_slice(data);
+            let padding = (512 - (data.len() % 512)) % 512;
+            tar.extend(std::iter::repeat_n(0u8, padding));
+        }
+        tar.extend(std::iter::repeat_n(0u8, 1024));
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&tar).expect("gzip tar");
+        encoder.finish().expect("finish gzip")
+    }
+
     #[test]
     fn parses_release_versions_and_rejects_garbage() {
         assert_eq!(
@@ -1600,6 +1893,23 @@ mod tests {
         );
         assert!(select_asset(&assets, Some("missing"), "linux", "x86_64").is_err());
         assert!(select_asset(&assets, None, "macos", "aarch64").is_err());
+
+        let archives = vec![
+            asset("h-agent-x86_64-unknown-linux-gnu.tar.gz"),
+            asset("h-agent-x86_64-pc-windows-msvc.zip"),
+        ];
+        assert_eq!(
+            select_asset(&archives, None, "linux", "x86_64")
+                .expect("linux archive")
+                .name,
+            "h-agent-x86_64-unknown-linux-gnu.tar.gz"
+        );
+        assert_eq!(
+            select_asset(&archives, None, "windows", "x86_64")
+                .expect("windows archive")
+                .name,
+            "h-agent-x86_64-pc-windows-msvc.zip"
+        );
 
         let hash = "a".repeat(64);
         let text = format!(
@@ -1932,6 +2242,120 @@ mod tests {
             run(&strings(&["--signature", "sig"]), &mut out, &mut err),
             EXIT_USAGE
         );
+    }
+
+    #[test]
+    fn extracts_host_binary_from_zip_and_tar_gz_and_refuses_malformed_archives() {
+        let member = format!("release/{}", host_member());
+        let data = b"archive binary bytes";
+        let zip = zip_with_member(&member, data);
+        assert_eq!(
+            extract_archive_binary("h-agent-test.zip", &zip).expect("zip"),
+            data
+        );
+        let tar_gz =
+            tar_gz_with_members(&[("release/README.md", b"docs"), (member.as_str(), data)]);
+        assert_eq!(
+            extract_archive_binary("h-agent-test.tar.gz", &tar_gz).expect("tar.gz"),
+            data
+        );
+        assert_eq!(
+            extract_archive_binary("h-agent-test.tgz", &tar_gz).expect("tgz"),
+            data
+        );
+
+        let no_binary = zip_with_member("release/README.md", b"only docs");
+        assert!(extract_archive_binary("h-agent-test.zip", &no_binary).is_err());
+        let no_binary_tar = tar_gz_with_members(&[("release/README.md", b"only docs")]);
+        assert!(extract_archive_binary("h-agent-test.tar.gz", &no_binary_tar).is_err());
+        assert!(extract_archive_binary("h-agent-test.zip", b"not a zip").is_err());
+        assert!(extract_archive_binary("h-agent-test.tar.gz", b"not gzip").is_err());
+        assert!(
+            extract_archive_binary("h-agent-test.tar.gz", &tar_gz[..tar_gz.len() / 2]).is_err()
+        );
+    }
+
+    #[test]
+    fn install_cli_extracts_verified_archive_and_leaves_target_on_bad_archive() {
+        let target = scratch_target("archive");
+        fs::write(&target, b"old binary").expect("write old");
+        let binary = b"extracted h-agent binary";
+        let member = format!("release/{}", host_member());
+        let archive = zip_with_member(&member, binary);
+        let sha = sha256_hex(&archive);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test.zip","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}}]}}"#,
+            archive.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes(), archive]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--json",
+                "--install",
+                "--asset",
+                "h-agent-test.zip",
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join();
+        assert_eq!(code, EXIT_OK, "stderr: {}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["install"]["asset"], "h-agent-test.zip");
+        assert_eq!(json["install"]["sha256"], sha);
+        assert_eq!(fs::read(&target).expect("target"), binary);
+        assert_eq!(
+            fs::read(sibling_with_suffix(&target, ".bak")).expect("backup"),
+            b"old binary"
+        );
+
+        let bad = b"not a zip archive";
+        let bad_sha = sha256_hex(bad);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test.zip","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{bad_sha}"}}]}}"#,
+            bad.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes(), bad.to_vec()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--install",
+                "--asset",
+                "h-agent-test.zip",
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join();
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(
+            String::from_utf8_lossy(&err).contains("archive zip"),
+            "stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        assert_eq!(fs::read(&target).expect("target"), binary);
     }
 
     #[test]

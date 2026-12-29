@@ -2941,7 +2941,12 @@ roll back a release binary.
   `source`. `--rollback --json` prints `rolledBack`, `target`, `backup` and
   `restoredSha256`.
 - **Install**: `--install` downloads the matching host asset (or the exact
-  `--asset` name) over HTTPS, requires a SHA-256 from `--sha256` >
+  `--asset` name) over HTTPS. The asset may be a standalone binary or an
+  archive (`.zip`, `.tar.gz`, `.tgz`): the checksum and signature cover the
+  archive bytes, then a single host `h-agent` (Windows `h-agent.exe`) regular
+  member is extracted (up to 256 MiB; archives are capped at 4096 entries and
+  512 MiB expanded; symlinks and multiple host binaries are refused). Requires
+  a SHA-256 from `--sha256` >
   `H_AGENT_UPDATE_SHA256` > asset `digest` > a `sha256` checksum asset, rejects
   empty/oversized files and size mismatches, writes a sibling temporary file,
   copies the current target to `<target>.bak`, swaps the binary and removes the
@@ -2964,8 +2969,10 @@ roll back a release binary.
   sent. Signature verification only runs when the operator supplies a public
   key; there is no embedded release key, key rotation or minisign format.
   Checksums remain integrity checks, not publisher authentication. There is no
-  delta update or automatic background updater, and a running Windows binary is
-  replaced by rename and may leave a `.old-<pid>` file until the next restart.
+  delta update, MSI/DMG/installer-script packaging or automatic background
+  updater; archive assets must contain a plain host binary, not nested packages
+  or installer scripts, and a running Windows binary is replaced by rename and
+  may leave a `.old-<pid>` file until the next restart.
 
 ---
 

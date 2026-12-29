@@ -2413,7 +2413,10 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   `; installed …`。`signature` 含 `verified`、`algorithm`（`ed25519`）、`publicKey`
   与 `source`。`--rollback --json` 输出 `rolledBack`、`target`、`backup` 与
   `restoredSha256`。
-- **安装**：`--install` 经 HTTPS 下载匹配当前平台的资产（或 `--asset` 指定的精确名称），
+- **安装**：`--install` 经 HTTPS 下载匹配当前平台的资产（或 `--asset` 指定的精确名称）。
+  资产可以是独立二进制或归档（`.zip`、`.tar.gz`、`.tgz`）：校验和与签名覆盖归档字节，
+  随后提取其中唯一的当前平台 `h-agent`（Windows 为 `h-agent.exe`）普通文件成员（上限
+  256 MiB；归档最多 4096 个条目、解压上限 512 MiB；拒绝符号链接和多个宿主二进制）。
   校验 SHA-256 的来源优先级为 `--sha256` > `H_AGENT_UPDATE_SHA256` > 资产 `digest` >
   含 sha256 的校验和资产；拒绝空文件、超限文件与大小不符，先写同目录临时文件，再把当前目标
   备份为 `<target>.bak`，原子换入新二进制并清理旧临时路径。带 `--pubkey <64 位十六进制>`
@@ -2430,7 +2433,8 @@ stdout 只输出协议帧，诊断信息写到 stderr。
 - **边界**：发布标签必须是语义化版本（`v1.2.3` 或 `1.2.3-rc.1`）；GitHub API 的
   错误 `message` 会裁剪后展示，且不发送令牌。只有操作者提供公钥时才做签名校验；
   不内置发布公钥，不支持密钥轮换或 minisign 格式；校验和只保证完整性，不代表发布者认证。
-  没有增量更新或后台自动更新器；Windows 上运行中的二进制通过重命名替换，可能留下
+  没有增量更新、MSI/DMG/安装脚本打包或后台自动更新器；归档资产必须包含纯宿主二进制，
+  不接受嵌套安装包或安装脚本；Windows 上运行中的二进制通过重命名替换，可能留下
   `.old-<pid>` 文件直到下次重启。
 
 ---

@@ -288,6 +288,7 @@ name = "h-agent-cli"
 version = "1.0.1"
 dependencies = [
  "ctrlc",
+ "flate2",
  "getrandom 0.4.4",
  "h-agent-agent",
  "h-agent-config",

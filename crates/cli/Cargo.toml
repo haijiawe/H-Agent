@@ -38,6 +38,7 @@ h-agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ring.workspace = true
 ctrlc = "3.5"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 serde.workspace = true
 serde_json.workspace = true
