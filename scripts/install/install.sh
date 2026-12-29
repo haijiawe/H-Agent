@@ -5,38 +5,56 @@
 #   sh scripts/install/install.sh                          # copy target/release/h-agent
 #   sh scripts/install/install.sh --source dist/h-agent
 #   sh scripts/install/install.sh --url https://example/h-agent-linux-amd64 --sha256 <hex>
-#   sh scripts/install/install.sh --add-to-path            # append to ~/.profile once
+#   sh scripts/install/install.sh --version latest          # resolve tag + SHA256SUMS from GitHub
+#   sh scripts/install/install.sh --version v1.2.3
+#   sh scripts/install/install.sh --add-to-path             # append to ~/.profile once
 #
 # --url requires --sha256 (64 hex characters) and verifies the download with
-# curl or wget before touching the install prefix. --source and --url are
+# curl or wget before touching the install prefix. --version resolves the tag
+# (or "latest" via the releases API), picks the Linux amd64 / macOS arm64
+# asset, fetches SHA256SUMS and verifies it. --source, --url and --version are
 # mutually exclusive. Exits 0 when the installed copy answers --version, 1 otherwise.
 
 set -eu
 
 source_path=""
 url=""
+version=""
 sha256=""
 prefix=""
 add_to_path=0
 force=0
 temp_file=""
+temp_dir=""
 
 cleanup() {
-    if [ -n "$temp_file" ] && [ -f "$temp_file" ]; then
-        rm -f "$temp_file"
+    if [ -n "$temp_dir" ] && [ -d "$temp_dir" ]; then
+        rm -rf "$temp_dir"
     fi
 }
 trap cleanup EXIT HUP INT TERM
+
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -A h-agent-install "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        echo "install: downloading needs curl or wget" >&2
+        return 1
+    fi
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --source) source_path="${2:?--source needs a path}"; shift 2 ;;
         --url) url="${2:?--url needs a URL}"; shift 2 ;;
+        --version) version="${2:?--version needs a tag or latest}"; shift 2 ;;
         --sha256) sha256="${2:?--sha256 needs 64 hex characters}"; shift 2 ;;
         --prefix) prefix="${2:?--prefix needs a path}"; shift 2 ;;
         --add-to-path) add_to_path=1; shift ;;
         --force) force=1; shift ;;
-        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -44,6 +62,58 @@ done
 if [ -n "$source_path" ] && [ -n "$url" ]; then
     echo "install: pass either --source or --url, not both" >&2
     exit 2
+fi
+
+if [ -n "$version" ] && { [ -n "$source_path" ] || [ -n "$url" ]; }; then
+    echo "install: pass either --source, --url or --version, not more than one" >&2
+    exit 2
+fi
+
+if [ -n "$version" ]; then
+    case "$(uname -s)" in
+        Linux) os=linux ;;
+        Darwin) os=darwin ;;
+        *) echo "install: --version does not support $(uname -s); pass --url or --source" >&2; exit 2 ;;
+    esac
+    case "$(uname -m)" in
+        x86_64|amd64) arch=amd64 ;;
+        arm64|aarch64) arch=arm64 ;;
+        *) echo "install: --version does not support $(uname -m); pass --url or --source" >&2; exit 2 ;;
+    esac
+    case "$os/$arch" in
+        linux/amd64) asset=h-agent-linux-amd64 ;;
+        darwin/arm64) asset=h-agent-darwin-arm64 ;;
+        *) echo "install: no release asset for $os/$arch; pass --url or --source" >&2; exit 2 ;;
+    esac
+    api_base="${H_AGENT_INSTALL_API_BASE:-https://api.github.com/repos/haijiawe/H-Agent}"
+    release_base="${H_AGENT_INSTALL_RELEASE_BASE:-https://github.com/haijiawe/H-Agent/releases}"
+    api_base=$(printf '%s' "$api_base" | sed 's:/*$::')
+    release_base=$(printf '%s' "$release_base" | sed 's:/*$::')
+    temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/h-agent-install.XXXXXX")
+    if [ "$version" = "latest" ]; then
+        latest_url="$api_base/releases/latest"
+        if ! fetch "$latest_url" "$temp_dir/latest.json"; then
+            echo "install: could not resolve latest release from $latest_url" >&2
+            exit 1
+        fi
+        version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$temp_dir/latest.json" | head -n 1)
+    fi
+    case "$version" in
+        ""|*[!A-Za-z0-9._-]*) echo "install: release tag '$version' is not a valid tag name" >&2; exit 2 ;;
+    esac
+    checksum_url="$release_base/download/$version/SHA256SUMS"
+    if ! fetch "$checksum_url" "$temp_dir/SHA256SUMS"; then
+        echo "install: could not fetch $checksum_url" >&2
+        exit 1
+    fi
+    checksum=$(awk -v asset="$asset" '$2 == asset || $2 == ("*" asset) { print $1; exit }' "$temp_dir/SHA256SUMS")
+    if [ -z "$checksum" ]; then
+        echo "install: no SHA-256 entry for $asset in $checksum_url" >&2
+        exit 1
+    fi
+    echo "release:   $version"
+    url="$release_base/download/$version/$asset"
+    sha256="$checksum"
 fi
 
 if [ -n "$url" ]; then
@@ -63,15 +133,11 @@ if [ -n "$url" ]; then
         echo "install: --sha256 must be 64 hex characters" >&2
         exit 2
     fi
-    temp_file=$(mktemp "${TMPDIR:-/tmp}/h-agent-install.XXXXXX")
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$temp_file" || { echo "install: download failed: $url" >&2; exit 1; }
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$temp_file" "$url" || { echo "install: download failed: $url" >&2; exit 1; }
-    else
-        echo "install: --url needs curl or wget" >&2
-        exit 1
+    if [ -z "$temp_dir" ]; then
+        temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/h-agent-install.XXXXXX")
     fi
+    temp_file="$temp_dir/h-agent"
+    fetch "$url" "$temp_file" || { echo "install: download failed: $url" >&2; exit 1; }
     if command -v sha256sum >/dev/null 2>&1; then
         actual=$(sha256sum "$temp_file" | awk '{print $1}')
     elif command -v shasum >/dev/null 2>&1; then

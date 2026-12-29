@@ -5,10 +5,14 @@
 #   pwsh scripts/install/install.ps1                      # copy target/release/h-agent.exe
 #   pwsh scripts/install/install.ps1 -Source bin\h-agent.exe
 #   pwsh scripts/install/install.ps1 -Url https://example/h-agent-windows-amd64.exe -Sha256 <hex>
+#   pwsh scripts/install/install.ps1 -Version latest      # resolve tag + SHA256SUMS from GitHub
+#   pwsh scripts/install/install.ps1 -Version v1.2.3
 #   pwsh scripts/install/install.ps1 -AddToPath           # also edit the user PATH
 #
 # -Url requires -Sha256 (64 hex characters) and verifies the download before
-# touching the install prefix. -Source and -Url are mutually exclusive.
+# touching the install prefix. -Version resolves the tag (or "latest" via the
+# releases API), fetches SHA256SUMS for the Windows asset and verifies it.
+# -Source, -Url and -Version are mutually exclusive.
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
 # is idempotent: running it twice replaces the binary and touches PATH once.
@@ -17,6 +21,7 @@
 param(
     [string]$Source = "",
     [string]$Url = "",
+    [string]$Version = "",
     [string]$Sha256 = "",
     [string]$Prefix = "",
     [switch]$AddToPath,
@@ -27,6 +32,50 @@ $ErrorActionPreference = "Stop"
 
 if ($Source -and $Url) {
     throw "pass either -Source or -Url, not both"
+}
+if ($Version -and ($Source -or $Url)) {
+    throw "pass either -Source, -Url or -Version, not more than one"
+}
+if ($Version) {
+    $versionArg = $Version.Trim()
+    $apiBase = if ($env:H_AGENT_INSTALL_API_BASE) { $env:H_AGENT_INSTALL_API_BASE.TrimEnd("/") } else { "https://api.github.com/repos/haijiawe/H-Agent" }
+    $releaseBase = if ($env:H_AGENT_INSTALL_RELEASE_BASE) { $env:H_AGENT_INSTALL_RELEASE_BASE.TrimEnd("/") } else { "https://github.com/haijiawe/H-Agent/releases" }
+    $headers = @{ "User-Agent" = "h-agent-install" }
+    if ($versionArg -eq "latest") {
+        $latestUrl = "$apiBase/releases/latest"
+        try {
+            $latest = Invoke-RestMethod -Uri $latestUrl -Headers $headers -UseBasicParsing
+        } catch {
+            throw "could not resolve latest release from ${latestUrl}: $($_.Exception.Message)"
+        }
+        $versionArg = [string]$latest.tag_name
+    }
+    if ($versionArg -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+        throw "release tag '$versionArg' is not a valid tag name"
+    }
+    $asset = "h-agent-windows-amd64.exe"
+    $checksumUrl = "$releaseBase/download/$versionArg/SHA256SUMS"
+    try {
+        $checksumText = (Invoke-WebRequest -Uri $checksumUrl -Headers $headers -UseBasicParsing).Content
+        if ($checksumText -is [byte[]]) {
+            $checksumText = [System.Text.Encoding]::UTF8.GetString($checksumText)
+        }
+    } catch {
+        throw "could not fetch ${checksumUrl}: $($_.Exception.Message)"
+    }
+    $resolvedHash = ""
+    foreach ($row in ($checksumText -split "`r?`n")) {
+        if ($row.Trim() -match '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset) {
+            $resolvedHash = $Matches[1].ToLowerInvariant()
+            break
+        }
+    }
+    if (-not $resolvedHash) {
+        throw "no SHA-256 entry for $asset in $checksumUrl"
+    }
+    $Url = "$releaseBase/download/$versionArg/$asset"
+    $Sha256 = $resolvedHash
+    Write-Host "release: $versionArg"
 }
 $downloadPath = ""
 $downloaded = $false
