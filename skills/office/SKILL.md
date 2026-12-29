@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 CLI 侧 DOCX 合并/按标题或块数拆分，XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -9,8 +9,10 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 不需要 Python，不需要 Office 安装，也不需要联网。
 
 在 `h-agent chat` / `h-agent web` 里优先用模型工具 `office_read({path, sheet?})`、
-`office_write({path, spec, overwrite?})` 与 `office_edit({path, find, replace})`：参数和结果与
-下面的 CLI 同构，`spec` 直接传 JSON 对象。`office_write` 默认拒绝覆盖已有文件（确认要覆盖时
+`office_write({path, spec, overwrite?})`、`office_edit({path, find, replace})`、
+`office_merge({output, inputs, overwrite?})` 与
+`office_split({path, into, by?, level?, blocks?, overwrite?})`：参数和结果与下面的 CLI 同构，
+`spec` 直接传 JSON 对象。`office_write`/`office_merge`/`office_split` 默认拒绝覆盖已有输出（确认要覆盖时
 传 `overwrite: true`），`office_write` 里的图片、幻灯片图片与模板路径按工作区解析，工作区外的路径会被拒绝；
 `office_edit` 在既有文件上原地替换文本。工具不可用（例如只启用了 shell 的宿主或独立脚本）
 时，再用下面的 `h-agent office` 命令。
@@ -19,8 +21,8 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 
 - **DOCX**：写段落、标题、表格、PNG/JPEG 内嵌图片、可选页眉页脚（`header`/`footer`）
   和批注（`comments`）；或把一个已有 `.docx` 当模板，用 `values` 替换 `{{key}}` 占位符
-  （模板只读）；读段落、表格、页眉页脚文本和批注；CLI 侧支持 DOCX 合并（`merge`）与按标题
-  级别或固定块数拆分（`split`），模型工具不提供合并/拆分。
+  （模板只读）；读段落、表格、页眉页脚文本和批注；支持 DOCX 合并（`merge` / `office_merge`）与按标题
+  级别或固定块数拆分（`split` / `office_split`）。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
@@ -200,13 +202,15 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `replacements: 0`，文件字节不变；读回确认后再决定是否要换写法重试。
 - 与所有编辑一样，先确认要改的是既有文件，不要用它去“创造”新文件（用 `office_write`）。
 
-## 7. 合并与拆分（DOCX，仅 CLI）
+## 7. 合并与拆分（DOCX，CLI 与模型工具）
 
     h-agent office merge out.docx base.docx extra.docx [--overwrite] [--json]
     h-agent office split report.docx --into parts/ [--by heading] [--level 1] [--json]
     h-agent office split report.docx --into parts/ --by blocks --blocks 20 [--overwrite] [--json]
 
-合并与拆分只有 CLI，没有对应的模型工具。规则：
+模型工具：`office_merge({output, inputs:[...], overwrite?})` 与
+`office_split({path, into, by?, level?, blocks?, overwrite?})`，返回与 CLI `--json` 同构的摘要。
+合并与拆分的规则：
 
 - `merge` 至少需要两个 `.docx` 输入，把后续文档的顶层 `w:p`/`w:tbl` 块按顺序追加到第一个
   （基础）文档最终 `<w:sectPr>` 之前；基础文档的完整 OOXML 包（页眉页脚、批注、图片、主题等）
@@ -222,9 +226,9 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   200 个，否则 `office_spec` 且不写文件。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…，
   每个输出复制输入完整包部件（样式/页眉页脚/图片/批注/关系）并只把 `word/document.xml`
   改写为对应块加基础文档最终 `<w:sectPr>`。
-- 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 才覆盖。
-  `--by heading` 不能带 `--blocks`，`--by blocks` 必须带 `--blocks N` 且不能带 `--level`，
-  非法组合退出 `2`。
+- 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 或工具
+  `overwrite: true` 才覆盖。`--by heading` / `by:"heading"` 不能带 `--blocks`/`blocks`，
+  `--by blocks` 必须带 `--blocks N` 且不能带 `--level`；CLI 非法组合退出 `2`，工具返回 `bad_args`。
 - `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`；
   拆分为 `path`、`format`、`by`（`heading`/`blocks`）、`parts[]`（每项 `path`、`bytes`、
   `paragraphs`、`tables`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。

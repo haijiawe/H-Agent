@@ -151,8 +151,9 @@ pub use media::{
     CODE_MEDIA_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_MEDIA_BYTES,
 };
 pub use office::{
-    OfficeEditTool, OfficeReadTool, OfficeWriteTool, EDIT_NAME as OFFICE_EDIT_NAME,
-    READ_NAME as OFFICE_READ_NAME, WRITE_NAME as OFFICE_WRITE_NAME,
+    OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool,
+    EDIT_NAME as OFFICE_EDIT_NAME, MERGE_NAME as OFFICE_MERGE_NAME, READ_NAME as OFFICE_READ_NAME,
+    SPLIT_NAME as OFFICE_SPLIT_NAME, WRITE_NAME as OFFICE_WRITE_NAME,
 };
 pub use patch::FsApplyPatch;
 pub use pdf::{
@@ -413,6 +414,8 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(OfficeReadTool),
             Arc::new(OfficeWriteTool),
             Arc::new(OfficeEditTool),
+            Arc::new(OfficeMergeTool),
+            Arc::new(OfficeSplitTool),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(EnvironmentTool),

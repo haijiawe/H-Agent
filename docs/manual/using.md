@@ -7,7 +7,7 @@
 
 ### 5.1 内置工具
 
-本构建在本地无条件注册的固定二十四个（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect`、`data_query`、`chart` 与 `office_read`/`office_write`/`office_edit` 只在本地，远端集合里没有它们）：
+本构建在本地无条件注册的固定二十六个（`GET /api/control/capabilities.ts` 返回这份无条件清单）；`--ssh-fs` 把文件工具换成远端实现，成员另算（`data_inspect`、`data_query`、`chart` 与五个 `office_*` 工具只在本地，远端集合里没有它们）：
 
 | 工具 | 做什么 |
 | --- | --- |
@@ -25,6 +25,8 @@
 | `office_read` | 用原生 OOXML 读取 DOCX/XLSX/PPTX 并返回 JSON 摘要：段落/表格/页眉页脚/批注、工作表单元格（公式保留字符串，不重算，可用 `sheet` 选表）、幻灯片文字与备注；只读、不转换 PDF/ODT、不渲染页面；只在本地注册 |
 | `office_write` | 用原生 OOXML 按 JSON 规格创建 DOCX/XLSX/PPTX：DOCX 文本块/表格/图片/页眉页脚/批注或模板占位符填充、XLSX 工作表（列宽/表头加粗/冻结首行）、PPTX 标题/要点/演讲者备注；默认拒绝覆盖已有文件（需 `overwrite:true`）；只在本地注册 |
 | `office_edit` | 原地替换现有 DOCX/XLSX/PPTX 文本元素里的 `find` 为 `replace`，其余包内部件逐字节保留；同一段落/富文本组内多个文本节点拼起来匹配（跨 run），不跨段落；返回替换数与改动部件数；只在本地注册 |
+| `office_merge` | 用原生 OOXML 把两个以上纯段落/表格 DOCX 按顺序合并成一个新 DOCX：保留首个输入的完整包，把后续文档的段落与表格追加到末尾；追加文档带图片/页眉页脚/批注或样式不一致时返回 `office_unsupported`；默认拒绝覆盖已有输出（需 `overwrite:true`）；只在本地注册 |
+| `office_split` | 把一个 DOCX 拆成 `stem-01.docx`、`stem-02.docx`…：默认按标题级别（`level` 1–6，默认 1），或 `by:"blocks"` 配 `blocks:N` 按固定顶层块数切分；每卷保留原包全部样式、页眉页脚、媒体与批注；默认拒绝覆盖已有分卷（需 `overwrite:true`）；只在本地注册 |
 | `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |

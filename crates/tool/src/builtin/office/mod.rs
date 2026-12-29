@@ -1,9 +1,10 @@
 //! Native OOXML DOCX/XLSX/PPTX support and the model-facing Office tools.
 //!
 //! `fmt` is the pure-Rust package layer (zip + direct XML, no Office engine,
-//! no Python, no network); `tools` wraps it as `office_read`, `office_write`
-//! and `office_edit`. The CLI's `h-agent office` command reuses the same `fmt`
-//! module, so the command and the built-in tools cannot drift apart.
+//! no Python, no network); `tools` wraps it as `office_read`, `office_write`,
+//! `office_edit`, `office_merge` and `office_split`. The CLI's `h-agent office`
+//! command reuses the same `fmt` module, so the command and the built-in tools
+//! cannot drift apart.
 
 #[path = "fmt.rs"]
 pub mod fmt;
@@ -15,5 +16,6 @@ pub use fmt::{
     SplitMode, SplitPart, SplitSummary, WriteSpec,
 };
 pub use tools::{
-    OfficeEditTool, OfficeReadTool, OfficeWriteTool, EDIT_NAME, READ_NAME, WRITE_NAME,
+    OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool, EDIT_NAME,
+    MERGE_NAME, READ_NAME, SPLIT_NAME, WRITE_NAME,
 };

@@ -1222,10 +1222,11 @@ fn ptc_root_mode_prompt_is_a_compact_sdk_not_the_native_catalog() {
     assert!(prompt.ends_with("BASE"), "{prompt}");
     // `data_query`/`chart` joined the root-mode signature list first, then the
     // shared `office_read`/`office_write`/`office_edit` moved into the builtin
-    // surface (10,789 characters). 11,000 keeps the same "compact SDK" intent
-    // with room for the three capabilities instead of hiding them.
+    // surface (10,789 characters), and `office_merge`/`office_split` joined the
+    // same list (11,336 characters). 11,600 keeps the same "compact SDK" intent
+    // with room for the two CLI-parity capabilities instead of hiding them.
     assert!(
-        prompt.chars().count() < 11_000,
+        prompt.chars().count() < 11_600,
         "root prompt should stay compact (was {} characters)",
         prompt.chars().count()
     );

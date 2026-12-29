@@ -55,21 +55,21 @@ pub use builtin::{
     AskUserTool, BrowserSessionTool, ChartTool, CheckpointTool, Dangerous, DataInspectTool,
     DataQueryTool, EnvironmentLoad, EnvironmentManifest, EnvironmentTool, FsApplyPatch, FsEdit,
     FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobDaemonPolicy, JobDaemonStatus, JobTool,
-    LspTool, OfficeEditTool, OfficeReadTool, OfficeWriteTool, Options, PresentTool, PruneReport,
-    PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RemoteBrowserCheck, RemoteReadMediaTool,
-    RepoMapTool, ResearchTool, SearchConfig, SearchKind, SessionTrace, ShellTool, TodoWriteTool,
-    TranscribeTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
-    ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT,
-    CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
-    CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE, CODE_AMBIGUOUS, CODE_ASR_FAILED,
-    CODE_ASR_UNAVAILABLE, CODE_BAD_ENVIRONMENT, CODE_BINARY, CODE_CHART_EXISTS, CODE_OCR_FAILED,
-    CODE_OCR_UNAVAILABLE, CODE_PDF_ENCRYPTED, CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE,
-    CODE_UNSUPPORTED_ENVIRONMENT, DEFAULT_PDF_CHARS, ENVIRONMENT_PATH, GOAL_META_KEY,
-    LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED,
-    MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES, MAX_PDF_BYTES, MAX_PDF_CHARS,
-    SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING, SESSION_CODE_RUNTIME,
-    SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND, SHELL_CODE_EXEC_FAILED, SHELL_CODE_SANDBOX,
-    SHELL_CODE_SANDBOX_DENIED, SHELL_CODE_SANDBOX_FAILED, WEB_CODE_BAD_CONTENT,
+    LspTool, OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool,
+    Options, PresentTool, PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
+    RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, ResearchTool, SearchConfig, SearchKind,
+    SessionTrace, ShellTool, TodoWriteTool, TranscribeTool, WebFetchTool, WebSearchTool,
+    WorktreeTool, ALLOWED_MEDIA_TYPES, ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID,
+    CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT, CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED,
+    CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE, CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE,
+    CODE_AMBIGUOUS, CODE_ASR_FAILED, CODE_ASR_UNAVAILABLE, CODE_BAD_ENVIRONMENT, CODE_BINARY,
+    CODE_CHART_EXISTS, CODE_OCR_FAILED, CODE_OCR_UNAVAILABLE, CODE_PDF_ENCRYPTED,
+    CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE, CODE_UNSUPPORTED_ENVIRONMENT, DEFAULT_PDF_CHARS,
+    ENVIRONMENT_PATH, GOAL_META_KEY, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER,
+    LSP_CODE_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES, MAX_PDF_BYTES,
+    MAX_PDF_CHARS, SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING,
+    SESSION_CODE_RUNTIME, SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND, SHELL_CODE_EXEC_FAILED,
+    SHELL_CODE_SANDBOX, SHELL_CODE_SANDBOX_DENIED, SHELL_CODE_SANDBOX_FAILED, WEB_CODE_BAD_CONTENT,
 };
 pub use contract::{
     decode_args, is_edit_tool, Call, Meta, Result, Tool, CODE_CANCELLED, CODE_DENIED,
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_gets_the_same_twenty_four_tools_and_goals_add_one_more() {
+    fn every_turn_gets_the_same_twenty_six_tools_and_goals_add_one_more() {
         // "A turn" means no goal, no network, no process runner. The list is
         // sorted so a reviewer can diff it against the document.
         let registry = Registry::new(all(&Options::new(DefaultLimits)));
@@ -263,7 +263,9 @@ mod tests {
                 "fs_read",
                 "fs_write",
                 "office_edit",
+                "office_merge",
                 "office_read",
+                "office_split",
                 "office_write",
                 "present",
                 "progress",
@@ -296,7 +298,9 @@ mod tests {
                 "fs_write",
                 "goal_end",
                 "office_edit",
+                "office_merge",
                 "office_read",
+                "office_split",
                 "office_write",
                 "present",
                 "progress",
@@ -337,7 +341,7 @@ mod tests {
         });
         let configured = names(&options);
         assert!(configured.contains(&"lsp".to_string()), "{configured:?}");
-        assert_eq!(configured.len(), 25);
+        assert_eq!(configured.len(), 27);
     }
 
     #[test]
@@ -348,7 +352,7 @@ mod tests {
         let with_browser = names(&options);
         assert!(with_browser.contains(&"browser_check".to_string()));
         assert!(with_browser.contains(&"browser_session".to_string()));
-        assert_eq!(with_browser.len(), 26);
+        assert_eq!(with_browser.len(), 28);
     }
 
     #[test]
@@ -358,7 +362,7 @@ mod tests {
         options.pty = true;
         let with_pty = names(&options);
         assert!(with_pty.contains(&"pty".to_string()));
-        assert_eq!(with_pty.len(), 25);
+        assert_eq!(with_pty.len(), 27);
     }
 
     #[test]
@@ -368,7 +372,7 @@ mod tests {
         options.asr = true;
         let with_asr = names(&options);
         assert!(with_asr.contains(&"transcribe".to_string()));
-        assert_eq!(with_asr.len(), 25);
+        assert_eq!(with_asr.len(), 27);
     }
 
     #[test]
@@ -377,7 +381,7 @@ mod tests {
         assert!(!names(&options).contains(&"session_trace".to_string()));
         assert!(!names(&options).contains(&"session_summary".to_string()));
         assert!(!names(&options).contains(&"session_find".to_string()));
-        assert_eq!(names(&options).len(), 24);
+        assert_eq!(names(&options).len(), 26);
 
         let mut options = Options::new(DefaultLimits);
         options.session_log = Some(std::path::PathBuf::from("s.jsonl"));
@@ -392,7 +396,7 @@ mod tests {
             with_log.contains(&"session_summary".to_string()),
             "{with_log:?}"
         );
-        assert_eq!(with_log.len(), 27, "{with_log:?}");
+        assert_eq!(with_log.len(), 29, "{with_log:?}");
     }
 
     /// `goal_end` is the model's half of a conversation with the turn loop. With

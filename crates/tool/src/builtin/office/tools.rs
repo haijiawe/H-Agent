@@ -1,5 +1,5 @@
-//! Built-in `office_read` / `office_write` / `office_edit` tools over the
-//! native OOXML layer.
+//! Built-in `office_read` / `office_write` / `office_edit` / `office_merge` /
+//! `office_split` tools over the native OOXML layer.
 //!
 //! These are the model-facing counterparts of `h-agent office read|write`: the
 //! same `officefmt` parser and writer, exposed as first-class tools so the
@@ -9,7 +9,8 @@
 //! PNG/JPEG images, add DOCX running headers/footers and comments and fill a
 //! DOCX `{{key}}` template, bold/freeze/width XLSX header rows and write PPTX
 //! speaker notes; `office_edit` replaces text in place while keeping every
-//! other package part byte for byte.
+//! other package part byte for byte; `office_merge` and `office_split` append
+//! plain DOCX files and cut one DOCX into heading or fixed-block parts.
 //!
 //! All tools resolve paths through the shared workspace path resolver, so a
 //! relative path stays inside the session workspace unless an escalation was
@@ -25,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::fmt as officefmt;
-use super::fmt::{OfficeError, WriteSpec};
+use super::fmt::{OfficeError, SplitMode, WriteSpec};
 use crate::contract::{
     decode_args, Call, Result as ToolResult, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
 };
@@ -34,6 +35,8 @@ use crate::Tool;
 pub const READ_NAME: &str = "office_read";
 pub const WRITE_NAME: &str = "office_write";
 pub const EDIT_NAME: &str = "office_edit";
+pub const MERGE_NAME: &str = "office_merge";
+pub const SPLIT_NAME: &str = "office_split";
 
 const CODE_OFFICE_EXISTS: &str = "office_exists";
 
@@ -42,6 +45,10 @@ pub struct OfficeReadTool;
 pub struct OfficeWriteTool;
 
 pub struct OfficeEditTool;
+
+pub struct OfficeMergeTool;
+
+pub struct OfficeSplitTool;
 
 #[derive(Deserialize)]
 struct ReadArgs {
@@ -63,6 +70,28 @@ struct EditArgs {
     path: String,
     find: String,
     replace: String,
+}
+
+#[derive(Deserialize)]
+struct MergeArgs {
+    output: String,
+    inputs: Vec<String>,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(Deserialize)]
+struct SplitArgs {
+    path: String,
+    into: String,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    level: Option<usize>,
+    #[serde(default)]
+    blocks: Option<usize>,
+    #[serde(default)]
+    overwrite: bool,
 }
 
 fn resolve_path(call: &Call, raw: &str) -> std::result::Result<PathBuf, ToolResult> {
@@ -373,6 +402,195 @@ impl Tool for OfficeEditTool {
     }
 }
 
+impl Tool for OfficeMergeTool {
+    fn untrusted(&self) -> bool {
+        true
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: MERGE_NAME.into(),
+            description: "Merge two or more plain DOCX files into one new DOCX: the first input's package is the base and later documents' paragraphs and tables are appended in order. A later document that carries images, headers/footers, comments or a styles.xml differing from the base is refused with office_unsupported. Existing output is refused unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables}. Native OOXML only; no PDF/ODT. Use instead of shelling out to `h-agent office merge`.\n\nExample: {\"output\":\"out/all.docx\",\"inputs\":[\"a.docx\",\"b.docx\"]}".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "output": {"type": "string", "description": "Destination .docx path, relative to the workspace unless absolute."},
+                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more plain .docx paths, in appended order."},
+                    "overwrite": {"type": "boolean", "description": "Replace an existing output file. Default false."}
+                },
+                "required": ["output", "inputs"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: MergeArgs = match decode_args(&call) {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        if args.inputs.len() < 2 {
+            return ToolResult::error(
+                crate::ERR_BAD_ARGS,
+                format!("{MERGE_NAME}: inputs must name at least two .docx files"),
+            );
+        }
+        let output = match resolve_path(&call, &args.output) {
+            Ok(path) => path,
+            Err(result) => return result,
+        };
+        let mut inputs = Vec::with_capacity(args.inputs.len());
+        for raw in &args.inputs {
+            let path = match resolve_path(&call, raw) {
+                Ok(path) => path,
+                Err(result) => return result,
+            };
+            if !path.is_file() {
+                return ToolResult::error(
+                    CODE_NOT_FOUND,
+                    format!("{MERGE_NAME}: no such file: {}", path.display()),
+                );
+            }
+            inputs.push(path);
+        }
+        if output.exists() {
+            if !args.overwrite {
+                return ToolResult::error(
+                    CODE_OFFICE_EXISTS,
+                    format!(
+                        "{MERGE_NAME}: {} already exists; pass overwrite: true if replacing it is intended",
+                        output.display()
+                    ),
+                );
+            }
+            if !output.is_file() {
+                return ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!(
+                        "{MERGE_NAME}: {} exists and is not a regular file",
+                        output.display()
+                    ),
+                );
+            }
+        }
+        if let Some(parent) = output.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(error) = fs::create_dir_all(parent) {
+                    return ToolResult::error(
+                        CODE_IO_ERROR,
+                        format!("{MERGE_NAME}: cannot create {}: {error}", parent.display()),
+                    );
+                }
+            }
+        }
+        match officefmt::merge_docx(&output, &inputs) {
+            Ok(summary) => match serde_json::to_string(&summary) {
+                Ok(text) => ToolResult::ok(text),
+                Err(error) => ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{MERGE_NAME}: could not encode the summary: {error}"),
+                ),
+            },
+            Err(error) => office_failure(MERGE_NAME, error),
+        }
+    }
+}
+
+impl Tool for OfficeSplitTool {
+    fn untrusted(&self) -> bool {
+        true
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: SPLIT_NAME.into(),
+            description: "Split one DOCX into stem-01.docx, stem-02.docx, ... under `into` (created if missing), keeping a full copy of styles, headers/footers, media and comments in every part. `by` defaults to heading with `level` 1-6 (default 1); `by:\"blocks\"` requires `blocks` N and puts at most N top-level blocks per part. Refuses existing outputs unless overwrite:true, single-part splits, and non-DOCX input. Returns JSON {path, format, by, parts:[{path, bytes, paragraphs, tables}]}. Use instead of shelling out to `h-agent office split`.\n\nExample: {\"path\":\"report.docx\",\"into\":\"parts\",\"by\":\"heading\",\"level\":1}".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Existing .docx file to split, relative to the workspace unless absolute."},
+                    "into": {"type": "string", "description": "Destination directory for the part files, relative to the workspace unless absolute."},
+                    "by": {"type": "string", "enum": ["heading", "blocks"], "description": "Boundary mode: heading (default) or blocks."},
+                    "level": {"type": "integer", "minimum": 1, "maximum": 6, "description": "by heading: heading level 1-6 to break on. Default 1; not valid with by blocks."},
+                    "blocks": {"type": "integer", "minimum": 1, "description": "by blocks: maximum top-level blocks per part (required with by blocks)."},
+                    "overwrite": {"type": "boolean", "description": "Replace existing part files. Default false."}
+                },
+                "required": ["path", "into"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let args: SplitArgs = match decode_args(&call) {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        let path = match resolve_path(&call, &args.path) {
+            Ok(path) => path,
+            Err(result) => return result,
+        };
+        if !path.is_file() {
+            return ToolResult::error(
+                CODE_NOT_FOUND,
+                format!("{SPLIT_NAME}: no such file: {}", path.display()),
+            );
+        }
+        let into = match resolve_path(&call, &args.into) {
+            Ok(path) => path,
+            Err(result) => return result,
+        };
+        let by = args
+            .by
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("heading");
+        let mode = match by {
+            "heading" => {
+                if let Some(blocks) = args.blocks {
+                    return ToolResult::error(
+                        crate::ERR_BAD_ARGS,
+                        format!("{SPLIT_NAME}: blocks={blocks} only applies to by: \"blocks\""),
+                    );
+                }
+                SplitMode::Heading(args.level.unwrap_or(1))
+            }
+            "blocks" => {
+                if let Some(level) = args.level {
+                    return ToolResult::error(
+                        crate::ERR_BAD_ARGS,
+                        format!("{SPLIT_NAME}: level={level} only applies to by: \"heading\""),
+                    );
+                }
+                let Some(size) = args.blocks else {
+                    return ToolResult::error(
+                        crate::ERR_BAD_ARGS,
+                        format!("{SPLIT_NAME}: by: \"blocks\" needs a positive `blocks` count"),
+                    );
+                };
+                SplitMode::Blocks(size)
+            }
+            other => {
+                return ToolResult::error(
+                    crate::ERR_BAD_ARGS,
+                    format!("{SPLIT_NAME}: by must be \"heading\" or \"blocks\", got {other:?}"),
+                );
+            }
+        };
+        match officefmt::split_docx(&path, &into, mode, args.overwrite) {
+            Ok(summary) => match serde_json::to_string(&summary) {
+                Ok(text) => ToolResult::ok(text),
+                Err(error) => ToolResult::error(
+                    CODE_IO_ERROR,
+                    format!("{SPLIT_NAME}: could not encode the summary: {error}"),
+                ),
+            },
+            Err(error) => office_failure(SPLIT_NAME, error),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,6 +879,168 @@ mod tests {
         ));
         assert!(missing.is_error);
         assert_eq!(missing.code, CODE_NOT_FOUND);
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn merge_and_split_docx_tools_share_cli_guards() {
+        let ws = workspace("merge-split");
+        let dir = ws.to_string_lossy().into_owned();
+        for (name, title, body) in [("a.docx", "Part A", "Alpha"), ("b.docx", "Part B", "Beta")] {
+            let written = OfficeWriteTool.call(Call::new(
+                name,
+                WRITE_NAME,
+                json!({
+                    "path": name,
+                    "spec": {
+                        "format": "docx",
+                        "blocks": [
+                            {"type": "heading", "text": title, "level": 1},
+                            {"type": "paragraph", "text": body}
+                        ]
+                    }
+                }),
+                dir.clone(),
+            ));
+            assert!(!written.is_error, "{}", written.output);
+        }
+
+        let too_few = OfficeMergeTool.call(Call::new(
+            "m1",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx"]}),
+            dir.clone(),
+        ));
+        assert!(too_few.is_error);
+        assert_eq!(too_few.code, crate::ERR_BAD_ARGS);
+
+        let missing = OfficeMergeTool.call(Call::new(
+            "m2",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx", "nope.docx"]}),
+            dir.clone(),
+        ));
+        assert!(missing.is_error);
+        assert_eq!(missing.code, CODE_NOT_FOUND);
+
+        let escape = OfficeMergeTool.call(Call::new(
+            "m3",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx", "../outside.docx"]}),
+            dir.clone(),
+        ));
+        assert!(escape.is_error);
+        assert_eq!(escape.code, CODE_OUTSIDE_WORKSPACE);
+
+        let merged = OfficeMergeTool.call(Call::new(
+            "m4",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx", "b.docx"]}),
+            dir.clone(),
+        ));
+        assert!(!merged.is_error, "{}", merged.output);
+        let summary: serde_json::Value = serde_json::from_str(&merged.output).expect("json");
+        assert_eq!(summary["format"], json!("docx"));
+        assert_eq!(summary["inputs"], json!(2));
+        let read = OfficeReadTool.call(Call::new(
+            "m5",
+            READ_NAME,
+            json!({"path": "out/all.docx"}),
+            dir.clone(),
+        ));
+        assert!(!read.is_error, "{}", read.output);
+        let read: serde_json::Value = serde_json::from_str(&read.output).expect("json");
+        assert_eq!(
+            read["paragraphs"],
+            json!(["Part A", "Alpha", "Part B", "Beta"])
+        );
+
+        let refused = OfficeMergeTool.call(Call::new(
+            "m6",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx", "b.docx"]}),
+            dir.clone(),
+        ));
+        assert!(refused.is_error);
+        assert_eq!(refused.code, CODE_OFFICE_EXISTS);
+        let overwritten = OfficeMergeTool.call(Call::new(
+            "m7",
+            MERGE_NAME,
+            json!({"output": "out/all.docx", "inputs": ["a.docx", "b.docx"], "overwrite": true}),
+            dir.clone(),
+        ));
+        assert!(!overwritten.is_error, "{}", overwritten.output);
+
+        let split = OfficeSplitTool.call(Call::new(
+            "s1",
+            SPLIT_NAME,
+            json!({"path": "out/all.docx", "into": "parts"}),
+            dir.clone(),
+        ));
+        assert!(!split.is_error, "{}", split.output);
+        let summary: serde_json::Value = serde_json::from_str(&split.output).expect("json");
+        assert_eq!(summary["by"], json!("heading"));
+        assert_eq!(summary["parts"].as_array().map(Vec::len), Some(2));
+        assert!(ws.join("parts/all-01.docx").is_file());
+        assert!(ws.join("parts/all-02.docx").is_file());
+
+        let split_refused = OfficeSplitTool.call(Call::new(
+            "s2",
+            SPLIT_NAME,
+            json!({"path": "out/all.docx", "into": "parts"}),
+            dir.clone(),
+        ));
+        assert!(split_refused.is_error);
+        assert_eq!(split_refused.code, CODE_OFFICE_EXISTS);
+        let split_again = OfficeSplitTool.call(Call::new(
+            "s3",
+            SPLIT_NAME,
+            json!({"path": "out/all.docx", "into": "parts", "overwrite": true}),
+            dir.clone(),
+        ));
+        assert!(!split_again.is_error, "{}", split_again.output);
+
+        let blocks = OfficeSplitTool.call(Call::new(
+            "s4",
+            SPLIT_NAME,
+            json!({"path": "out/all.docx", "into": "by-blocks", "by": "blocks", "blocks": 2}),
+            dir.clone(),
+        ));
+        assert!(!blocks.is_error, "{}", blocks.output);
+        let summary: serde_json::Value = serde_json::from_str(&blocks.output).expect("json");
+        assert_eq!(summary["by"], json!("blocks"));
+        assert_eq!(summary["parts"].as_array().map(Vec::len), Some(2));
+
+        for (id, args) in [
+            (
+                "bad1",
+                json!({"path": "out/all.docx", "into": "bad", "blocks": 2}),
+            ),
+            (
+                "bad2",
+                json!({"path": "out/all.docx", "into": "bad", "by": "blocks"}),
+            ),
+            (
+                "bad3",
+                json!({"path": "out/all.docx", "into": "bad", "by": "blocks", "blocks": 2, "level": 1}),
+            ),
+            (
+                "bad4",
+                json!({"path": "out/all.docx", "into": "bad", "by": "pages"}),
+            ),
+        ] {
+            let result = OfficeSplitTool.call(Call::new(id, SPLIT_NAME, args, dir.clone()));
+            assert!(result.is_error, "{id} should be refused");
+            assert_eq!(result.code, crate::ERR_BAD_ARGS, "{id}: {}", result.output);
+        }
+        let escape = OfficeSplitTool.call(Call::new(
+            "s5",
+            SPLIT_NAME,
+            json!({"path": "out/all.docx", "into": "../escape"}),
+            dir,
+        ));
+        assert!(escape.is_error);
+        assert_eq!(escape.code, CODE_OUTSIDE_WORKSPACE);
         let _ = fs::remove_dir_all(&ws);
     }
 }

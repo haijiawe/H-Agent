@@ -73,6 +73,8 @@ pub const LABELS: &[(&str, &[&str])] = &[
         "office_edit",
         &["修改文档", "编辑文档", "替换文本", "Office"],
     ),
+    ("office_merge", &["合并文档", "合并", "DOCX", "Office"]),
+    ("office_split", &["拆分文档", "拆分", "DOCX", "Office"]),
     ("read_media", &["音视频", "媒体", "视频", "音频"]),
     ("web_fetch", &["抓网页", "网页内容", "读取网页", "链接"]),
     ("web_search", &["联网搜索", "网络搜索", "搜索", "查资料"]),

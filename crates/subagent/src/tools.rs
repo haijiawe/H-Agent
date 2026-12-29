@@ -176,6 +176,8 @@ mod tests {
             "fs_apply_patch",
             "office_write",
             "office_edit",
+            "office_merge",
+            "office_split",
             "shell",
             "job",
             "pty",

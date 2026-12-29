@@ -24,9 +24,10 @@ use h_agent_llm::ToolSpec;
 use h_agent_tool::builtin::{
     AskUserTool, BrowserCheck, BrowserSessionTool, ChartTool, CheckpointTool, DataQueryTool,
     EnvironmentTool, FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobTool,
-    LspTool, OfficeEditTool, OfficeReadTool, OfficeWriteTool, PresentTool, ProgressTool, PtyTool,
-    ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool, ResearchTool, SearchConfig,
-    SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool, WebSearchTool, WorktreeTool,
+    LspTool, OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool,
+    PresentTool, ProgressTool, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool, RepoMapTool,
+    ResearchTool, SearchConfig, SessionTrace, ShellTool, TodoWriteTool, VerifyTool, WebFetchTool,
+    WebSearchTool, WorktreeTool,
 };
 use h_agent_tool::lsp::LspServer;
 use h_agent_tool::truncate::Limits;
@@ -80,6 +81,10 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   `H_AGENT_OCR_CMD`), a new general-document capability rather than prose
 ///   (34 tools, 11053 estimated). The ceiling moves to 11100 and is not a
 ///   reserve for future tools.
+/// - 2026-12-29: `office_merge` and `office_split` join the shared Office
+///   surface, bringing the CLI's DOCX merge/split to the model as native OOXML
+///   capabilities (36 tools, 11728 estimated). The ceiling moves to 11800 and
+///   is not a reserve for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -87,7 +92,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 11_100;
+const SURFACE_TOKEN_CEILING: usize = 11_800;
 
 /// Ceiling for one tool's name + description + schema.
 ///
@@ -177,6 +182,8 @@ fn surface() -> Vec<Arc<dyn Tool>> {
         Arc::new(OfficeReadTool),
         Arc::new(OfficeWriteTool),
         Arc::new(OfficeEditTool),
+        Arc::new(OfficeMergeTool),
+        Arc::new(OfficeSplitTool),
         Arc::new(ShellTool::new(limits).with_sandbox(Arc::clone(&sandbox))),
         Arc::new(TodoWriteTool::new(limits)),
         Arc::new(EnvironmentTool),
