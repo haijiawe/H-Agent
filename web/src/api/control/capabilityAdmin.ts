@@ -48,6 +48,8 @@ export interface McpEntry {
   env: string[];
   headers: Record<string, string>;
   timeoutMs: number;
+  allowedTools: string[];
+  deniedTools: string[];
   oauth: boolean;
   enabled: boolean;
   complete: boolean;
@@ -61,6 +63,8 @@ export interface McpReport {
 export interface McpTool {
   name: string;
   description: string;
+  /** False when the server entry's allow/deny lists hide this tool. */
+  allowed: boolean;
 }
 
 export interface McpProbeReply {
@@ -72,6 +76,22 @@ export interface McpProbeReply {
   error: string;
   tools: McpTool[];
   elapsedMs: number;
+}
+
+export interface McpLogEntry {
+  at: string;
+  server: string;
+  transport: string;
+  source: string;
+  status: string;
+  ok: boolean;
+  toolCount: number;
+  hiddenTools: number;
+  error: string;
+}
+
+export interface McpLogReport {
+  entries: McpLogEntry[];
 }
 
 export interface McpOAuthStatus {
@@ -190,6 +210,8 @@ export interface McpUpdateRequest {
   env?: string[];
   headers?: Record<string, string>;
   timeoutMs?: number;
+  allowedTools?: string[];
+  deniedTools?: string[];
 }
 
 function text(value: unknown): string {
@@ -341,6 +363,8 @@ export function parseMcp(value: unknown): McpReport {
       env: strings(row.env),
       headers: pairs(row.headers),
       timeoutMs: count(row.timeoutMs),
+      allowedTools: strings(row.allowedTools),
+      deniedTools: strings(row.deniedTools),
       oauth: row.oauth === true,
       enabled: row.enabled !== false,
       complete: row.complete === true,
@@ -361,7 +385,11 @@ export function parseMcpProbe(value: unknown): McpProbeReply | null {
     const tool = raw as Record<string, unknown>;
     const toolName = text(tool.name);
     if (toolName === '') continue;
-    tools.push({ name: toolName, description: text(tool.description) });
+    tools.push({
+        name: toolName,
+        description: text(tool.description),
+        allowed: tool.allowed !== false,
+      });
   }
   return {
     name,
@@ -373,6 +401,30 @@ export function parseMcpProbe(value: unknown): McpProbeReply | null {
     tools,
     elapsedMs: count(row.elapsedMs),
   };
+}
+
+export function parseMcpLog(value: unknown): McpLogReport | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const entries: McpLogEntry[] = [];
+  for (const raw of Array.isArray(row.entries) ? row.entries : []) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const entry = raw as Record<string, unknown>;
+    const server = text(entry.server);
+    if (server === '') continue;
+    entries.push({
+      at: text(entry.at),
+      server,
+      transport: text(entry.transport),
+      source: text(entry.source),
+      status: text(entry.status),
+      ok: entry.ok === true,
+      toolCount: count(entry.toolCount),
+      hiddenTools: count(entry.hiddenTools),
+      error: text(entry.error),
+    });
+  }
+  return { entries };
 }
 
 export function parseMcpOAuth(value: unknown): McpOAuthStatus | null {

@@ -1768,13 +1768,16 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
+                            [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
                    [--dry-run] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
                            [--timeout-ms <n>]
+                           [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp remove <name>
+h-agent mcp log [--limit <n>] [--json]
 h-agent mcp login <server> [--no-browser] [--manual]
 h-agent mcp status <server>
 h-agent mcp logout <server>
@@ -1807,6 +1810,14 @@ h-agent mcp logout <server>
 `disabled` 与 `oauth` 原样保留，因此改命令不会悄悄丢掉授权。可选的
 `--new-name` 会在冲突检查后迁移条目键；与其他服务器重名时拒绝。不传时名称
 仍是身份，保持不动。写入路径与 `install` 共用同一套加锁、整份校验与备份。
+
+`--allow-tool` 与 `--deny-tool` 可重复，写入 `allowedTools` / `deniedTools`；
+每次 `install`/`update` 都会整体替换这两个列表，省略即清空旧规则。匹配服务器
+`tools/list` 的原始工具名，允许列表为空表示全部允许，禁用列表始终优先。工具名为空、
+重复或同时出现在两个列表里，命令行报用法错误，`config.json` 报校验错误。
+`mcp log [--limit <n>] [--json]` 从 `<dataDir>/mcp/connections.jsonl` 读取，最新
+在前，默认 20 条、最多 200 条；运行时装配与每次真实 `probe` 都会追加记录，绝不记录
+密钥或请求头值。
 
 ```json
 {
@@ -1852,7 +1863,7 @@ Windows 用 DPAPI 加密，其它平台 `0600`。过期前自动 refresh；没�
 - **stderr**：`h-agent mcp: <message>`，一行，带前缀。
 - **退出 `0`**：命令完成。**`1`**：server 不存在、没有 oauth 段、发现/注册/换码失败、
   重名、条目不完整，或 token/config 读不出、校验不过。**`2`**：用法错误（未知子命令、
-  server 名缺失或多余、未知选项，或在 `login` 之外用 `--no-browser`/`--manual`）。
+  server 名缺失或多余、未知选项、相互冲突的工具规则，或在 `login` 之外用 `--no-browser`/`--manual`）。
 
 ---
 

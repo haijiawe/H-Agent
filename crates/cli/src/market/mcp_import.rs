@@ -989,6 +989,8 @@ pub fn import_selected(request: &McpImportRequest) -> std::result::Result<McpImp
                     url: candidate.url.clone(),
                     headers: Default::default(),
                     timeout_ms: 0,
+                    allowed_tools: Vec::new(),
+                    denied_tools: Vec::new(),
                     oauth: None,
                     disabled: false,
                 };

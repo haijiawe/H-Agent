@@ -428,6 +428,7 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
       tools: [],
       elapsedMs: 0,
     })),
+    mcpLog: vi.fn(async () => ({ entries: [] })),
     mcpOAuthStatus: vi.fn(async (name: string) => ({
       name,
       configured: false,

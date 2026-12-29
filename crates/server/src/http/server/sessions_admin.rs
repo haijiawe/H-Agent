@@ -701,6 +701,20 @@ impl Server {
         Ok(Response::json(200, &report))
     }
 
+    pub(in crate::server) fn handle_mcp_log(&self, request: &Request) -> ApiResult<Response> {
+        let limit = request
+            .query("limit")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(50)
+            .min(h_agent_config::MCP_CONNECTION_LOG_LIMIT);
+        let admin = self.capability_admin()?;
+        let entries = admin.mcp_log(limit).map_err(control_failure)?;
+        Ok(Response::json(
+            200,
+            &crate::control_route::McpLogReport { entries },
+        ))
+    }
+
     pub(in crate::server) fn handle_mcp_toggle(
         &self,
         request: &Request,

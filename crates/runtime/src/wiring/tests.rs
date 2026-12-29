@@ -224,6 +224,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
         owns_resource: false,
         owns_prompt: false,
         reserved: BTreeSet::new(),
+        filter: McpToolFilter::default(),
         spec: ToolSpec {
             name: refresh_name.clone(),
             description: "refresh".into(),
@@ -313,6 +314,7 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
         owns_resource: true,
         owns_prompt: true,
         reserved: BTreeSet::new(),
+        filter: McpToolFilter::default(),
         spec: ToolSpec {
             name: refresh_name.clone(),
             description: "refresh".into(),
@@ -391,6 +393,31 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
     );
     assert!(registry.lookup(&resource_name).is_none());
     assert!(registry.lookup(&prompt_name).is_none());
+}
+
+#[test]
+fn mcp_tool_filter_allows_all_by_default_and_applies_allow_then_deny() {
+    let mut server = h_agent_config::MCPServerConfig {
+        name: "filtered".into(),
+        command: vec!["server".into()],
+        ..Default::default()
+    };
+    let defs = || vec![mcp_def("search"), mcp_def("fetch"), mcp_def("delete")];
+    let (kept, hidden) = McpToolFilter::from_server(&server).filter(defs());
+    assert_eq!(kept.len(), 3);
+    assert_eq!(hidden, 0);
+
+    server.allowed_tools = vec!["search".into(), "fetch".into()];
+    let (kept, hidden) = McpToolFilter::from_server(&server).filter(defs());
+    let names: Vec<&str> = kept.iter().map(|def| def.name.as_str()).collect();
+    assert_eq!(names, vec!["search", "fetch"]);
+    assert_eq!(hidden, 1);
+
+    server.denied_tools = vec!["fetch".into()];
+    let (kept, hidden) = McpToolFilter::from_server(&server).filter(defs());
+    let names: Vec<&str> = kept.iter().map(|def| def.name.as_str()).collect();
+    assert_eq!(names, vec!["search"], "deny wins even when also allowed");
+    assert_eq!(hidden, 2);
 }
 
 #[test]

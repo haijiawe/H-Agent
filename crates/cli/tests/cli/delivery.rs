@@ -648,6 +648,11 @@ fn mcp_help_prints_its_usage_and_missing_command_is_usage_error() {
     let (code, stdout, stderr) = run_cli(&["mcp", "--help"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("h-agent mcp login <server>"), "{stdout}");
+    assert!(stdout.contains("--allow-tool <name>"), "{stdout}");
+    assert!(
+        stdout.contains("log                  show recent connection attempts"),
+        "{stdout}"
+    );
     assert!(stderr.is_empty(), "{stderr}");
 
     let (code, stdout, stderr) = run_cli(&["mcp"]);
@@ -684,6 +689,70 @@ fn mcp_update_can_move_an_entry_key_without_dropping_state() {
     assert_eq!(server["disabled"], true);
     assert_eq!(server["oauth"]["token"], "keep");
     assert_eq!(server["command"][1], "server.js");
+}
+
+#[test]
+fn mcp_update_and_log_round_trip_tool_access_and_connection_records() {
+    let dir = TempDir::new("mcp-tool-access");
+    dir.write(
+        "config.json",
+        r#"{"mcp":{"servers":[{"name":"files","command":["node","server.js"]}]}}"#,
+    );
+    let _home = AgentHome::set(&dir);
+    let (code, stdout, stderr) = run_cli(&[
+        "mcp",
+        "update",
+        "files",
+        "--command",
+        "node",
+        "--arg",
+        "server.js",
+        "--allow-tool",
+        "read_file",
+        "--deny-tool",
+        "delete_file",
+    ]);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let raw = fs::read_to_string(dir.path.join("config.json")).expect("config");
+    let config: serde_json::Value = serde_json::from_str(&raw).expect("json");
+    let server = &config["mcp"]["servers"][0];
+    assert_eq!(server["allowedTools"], serde_json::json!(["read_file"]));
+    assert_eq!(server["deniedTools"], serde_json::json!(["delete_file"]));
+
+    let (code, _stdout, stderr) = run_cli(&[
+        "mcp",
+        "update",
+        "files",
+        "--command",
+        "node",
+        "--allow-tool",
+        "both",
+        "--deny-tool",
+        "both",
+    ]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("both allowedTools and deniedTools"),
+        "{stderr}"
+    );
+
+    fs::create_dir_all(dir.path.join("mcp")).expect("mcp log dir");
+    fs::write(
+        dir.path.join("mcp").join("connections.jsonl"),
+        concat!(
+            "{\"at\":\"2026-12-29T00:00:00Z\",\"server\":\"old\",\"transport\":\"stdio\",\"source\":\"runtime\",\"status\":\"dial_failed\",\"ok\":false,\"toolCount\":0,\"hiddenTools\":0,\"error\":\"boom\"}\n",
+            "{\"at\":\"2026-12-29T00:00:01Z\",\"server\":\"files\",\"transport\":\"stdio\",\"source\":\"probe\",\"status\":\"connected\",\"ok\":true,\"toolCount\":2,\"hiddenTools\":1,\"error\":\"\"}\n"
+        ),
+    )
+    .expect("seed log");
+    let (code, stdout, stderr) = run_cli(&["mcp", "log", "--limit", "1", "--json"]);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let entries: serde_json::Value = serde_json::from_str(&stdout).expect("log json");
+    let entries = entries.as_array().expect("array");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["server"], "files");
+    assert_eq!(entries[0]["hiddenTools"], 1);
+    assert_eq!(entries[0]["source"], "probe");
 }
 
 #[test]

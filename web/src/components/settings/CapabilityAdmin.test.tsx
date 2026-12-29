@@ -76,6 +76,8 @@ function mcpServer(name: string, enabled = true): McpEntry {
     env: [],
     headers: {},
     timeoutMs: 0,
+    allowedTools: [],
+    deniedTools: [],
     oauth: false,
     enabled,
     complete: true,
@@ -127,8 +129,21 @@ function stub(overrides: Partial<CapabilityAdminClient> = {}): CapabilityAdminCl
       serverName: name,
       serverVersion: '1.0',
       error: '',
-      tools: [{ name: 'read_file', description: 'Read a file' }],
+      tools: [{ name: 'read_file', description: 'Read a file', allowed: true }],
       elapsedMs: 12,
+    })),
+    mcpLog: vi.fn(async () => ({
+      entries: [{
+        at: '2026-12-29T00:00:00Z',
+        server: 'alpha',
+        transport: 'stdio',
+        source: 'runtime',
+        status: 'connected',
+        ok: true,
+        toolCount: 2,
+        hiddenTools: 1,
+        error: '',
+      }],
     })),
     mcpOAuthStatus: vi.fn(async (name): Promise<McpOAuthStatus> => ({
       name,
@@ -532,6 +547,44 @@ describe('CapabilityAdmin', () => {
     );
   });
 
+  it('saves MCP tool allow and deny lists and refuses a conflict', async () => {
+    const client = stub();
+    live = mount(<CapabilityAdmin client={client} />);
+    await loadMcp(live.container);
+    interact(() =>
+      (live!.container.querySelector('[data-testid="settings-mcp-edit-alpha"]') as HTMLElement).click(),
+    );
+    typeInto(
+      live.container.querySelector('[data-testid="settings-mcp-editor-allowed-tools"]') as HTMLTextAreaElement,
+      'search\n',
+    );
+    typeInto(
+      live.container.querySelector('[data-testid="settings-mcp-editor-denied-tools"]') as HTMLTextAreaElement,
+      'search',
+    );
+    interact(() =>
+      (live!.container.querySelector('[data-testid="settings-mcp-editor-save"]') as HTMLElement).click(),
+    );
+    await waitFor(() => live!.container.querySelector('[data-testid="settings-mcp-editor-error"]') !== null);
+    expect(client.updateMcp).not.toHaveBeenCalled();
+    typeInto(
+      live.container.querySelector('[data-testid="settings-mcp-editor-denied-tools"]') as HTMLTextAreaElement,
+      'delete_file',
+    );
+    interact(() =>
+      (live!.container.querySelector('[data-testid="settings-mcp-editor-save"]') as HTMLElement).click(),
+    );
+    await waitFor(() => vi.mocked(client.updateMcp).mock.calls.length === 1);
+    expect(client.updateMcp).toHaveBeenCalledWith(
+      'alpha',
+      expect.objectContaining({
+        name: 'alpha',
+        allowedTools: ['search'],
+        deniedTools: ['delete_file'],
+      }),
+    );
+  });
+
   it('creates a skill from the panel and refreshes the list', async () => {
     const client = stub();
     live = mount(<CapabilityAdmin client={client} />);
@@ -656,6 +709,24 @@ describe('CapabilityAdmin', () => {
     );
     expect(client.probeMcp).toHaveBeenCalledWith('alpha');
     expect(live.container.textContent).toContain('read_file');
+  });
+
+  it('loads the MCP connection log on demand', async () => {
+    const client = stub();
+    live = mount(<CapabilityAdmin client={client} />);
+    await loadMcp(live.container);
+    expect(client.mcpLog).not.toHaveBeenCalled();
+    interact(() =>
+      (live!.container.querySelector('[data-testid="settings-mcp-log-refresh"]') as HTMLElement).click(),
+    );
+    await waitFor(
+      () => live!.container.querySelector('[data-testid="settings-mcp-log"]') !== null,
+    );
+    expect(client.mcpLog).toHaveBeenCalledWith(20);
+    const log = live.container.querySelector('[data-testid="settings-mcp-log"]');
+    expect(log?.textContent).toContain('alpha');
+    expect(log?.textContent).toContain('connected');
+    expect(log?.textContent).toContain('隐藏 1 个');
   });
 
   it('loads OAuth state on its own and logs out without hiding the card', async () => {

@@ -3,7 +3,7 @@ dir: crates/server
 layer: L3
 role: HTTP/1.1 and WebSocket over the session log
 public: [Server, OpenTurn, Call, Reply, Report, Entry]
-may_import: [h-agent-core, h-agent-session, h-agent-protocol, h-agent-agent, h-agent-goal, h-agent-subagent, h-agent-schedule, h-agent-runtime]
+may_import: [h-agent-core, h-agent-session, h-agent-protocol, h-agent-agent, h-agent-goal, h-agent-subagent, h-agent-schedule, h-agent-runtime, h-agent-config]
 must_not:
   - import a crate from a higher layer
   - claim behaviour that does not exist yet
@@ -107,7 +107,7 @@ impl EventWriter for Server { /* append, last_seq, path */ }
 
 ## 依赖与边界
 
-运行时依赖限于 `h-agent-core`、`h-agent-session`、`h-agent-protocol`、`h-agent-goal`、`h-agent-subagent`、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
+运行时依赖限于 `h-agent-core`、`h-agent-session`、`h-agent-protocol`、`h-agent-goal`、`h-agent-subagent`、`h-agent-config`（只借用 MCP 连接日志类型与上限）、`serde`、`serde_json`（见 `Cargo.toml`）。不要把 agent 逻辑放进来：服务端读日志、追加 intake 记录、把轮次交给 `TurnRunner`；它不得拥有 provider 或工具注册表。审批超时是一个由日志承诺下来的决定，所以这个决定在与其他所有变更相同的追加锁之下被追加。
 
 ### 内嵌 UI 的构建步骤
 

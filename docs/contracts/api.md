@@ -224,6 +224,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 74 | `POST` | `/api/mcp/install` | Add one MCP server entry to `config.json` | `201` |
 | 74a | `GET` | `/api/mcp/import` | Scan Codex / Claude Code / Kimi Code / ZCode / Antigravity user configs for importable MCP servers | `200` |
 | 74b | `POST` | `/api/mcp/import` | Add selected servers from one import source to `config.json`; report conflicts and blocked entries | `201` |
+| 74c | `GET` | `/api/mcp/log` | Recent MCP connection attempts, newest first (up to 200) | `200` |
 | 75 | `POST` | `/api/mcp/{name}/enable` `/disable`; `PUT` `/api/mcp/{name}` | Set one entry's `disabled` flag; or replace its editable fields | `200` |
 | 76 | `POST` | `/api/mcp/{name}/remove` | Delete one MCP server entry | `200` |
 | 77 | `GET` | `/api/github/credential` | Whether a GitHub token is saved; never the token | `200` |
@@ -2939,8 +2940,12 @@ means no CLI. A successful save invalidates resident Web hosts on the next turn.
 
 The configured MCP servers, disabled ones included. `200` answers
 `{"servers":[{"name","transport","command","url","env","headers","timeoutMs",
-"oauth","enabled","complete","problem"}]}`. `env` is a list of `K=V` strings;
-`headers` is a string map; `timeoutMs` is `0` when the package default is used.
+"allowedTools","deniedTools","oauth","enabled","complete","problem"}]}`. `env` is a
+list of `K=V` strings; `headers` is a string map; `timeoutMs` is `0` when the
+package default is used. `allowedTools` limits the bridge to those remote tool
+names (empty allows every advertised tool), and `deniedTools` always hides a
+name even when it is also allowed; matching is against the server's own
+`tools/list` name.
 `oauth:true` only means the entry has an `oauth` section; it does not mean a
 token is stored. `complete` is **configuration completeness** (a command or a
 URL exists), not connection state; `probe` answers the real state. `problem`
@@ -2952,10 +2957,12 @@ an unreadable config is `500`.
 
 Really connect once: `dial` → `initialize` → `tools/list` → `close`. An empty
 JSON object is enough. `200` answers `{"name","ok","status","serverName",
-"serverVersion","error","tools":[{"name","description"}],"elapsedMs"}`.
+"serverVersion","error","tools":[{"name","description","allowed"}],"elapsedMs"}`.
 `status` is `connected`, `disabled`, `unconfigured`, `unauthorized` or `error`;
 only `connected` has `ok:true`, and `tools` is what the server actually
-advertised. A disabled entry starts no process and answers `disabled` directly.
+advertised. `tools[].allowed` is `false` when this entry's allow/deny lists hide
+the tool, so the operator can see what a rule filters. Each real probe appends
+one record to the persistent connection log. A disabled entry starts no process and answers `disabled` directly.
 A failed stdio spawn, a refused HTTP handshake, or an `initialize`/`tools/list`
 error keeps the original `error` text. With `timeoutMs:0` the MCP package
 default of 60 seconds bounds each call. Probing changes no configuration and
@@ -2975,12 +2982,26 @@ afterwards. `POST /api/mcp/{name}/oauth/logout` deletes the token file and
 answers the same status shape; no token is also `200`. No such server is
 `404`; no `oauth` section is `422`; no CLI is `501`.
 
+### 4.74c `GET /api/mcp/log`
+
+Recent MCP connection attempts, newest first. `200` answers
+`{"entries":[{"at","server","transport","source","status","ok","toolCount",
+"hiddenTools","error"}]}`. `source` is `runtime` for a session wiring attempt or
+`probe` for a real probe; `status` is `connected`, `dial_failed`,
+`initialize_failed`, `tools_failed`, `headers_failed` or `unauthorized`.
+`toolCount` is what the server advertised and `hiddenTools` how many the
+allow/deny lists filtered out. The log lives at
+`<dataDir>/mcp/connections.jsonl`, keeps at most 200 records, and never contains
+OAuth tokens, header values or environment variables. `limit` query parameter
+defaults to 50 and is clamped to 200; `limit=0` returns every retained record.
+
 ### 4.75 `POST /api/mcp/install`
 
 Add one server entry to `config.json`. Body:
 `{"name":"fetch","transport":"stdio","command":["npx","-y","fetch"],
-"url":"","env":["K=V"],"headers":{"X-Key":"…"},"timeoutMs":30000}`. `name` and
-either a command or a URL are required. `201` answers
+"url":"","env":["K=V"],"headers":{"X-Key":"…"},"timeoutMs":30000,
+"allowedTools":["fetch"],"deniedTools":["delete"]}`. `name` and either a command
+or a URL are required; the tool lists are optional. `201` answers
 `{"name","enabled":true,"message"}`.
 
 The write is serialised by `config.json.lock`, validates the whole config before
@@ -3026,7 +3047,8 @@ entry; `501` means no CLI. The write path is the same lock-and-validate as
 install.
 
 `PUT` replaces the editable fields of one entry: `transport`, `command`, `url`,
-`env`, `headers` and `timeoutMs`. The path name is the current identity; a
+`env`, `headers`, `timeoutMs`, `allowedTools` and `deniedTools`. Duplicate or
+empty tool names and names in both lists are rejected as `422`. The path name is the current identity; a
 `name` in the body is overwritten by it. A non-empty `newName` moves the entry
 key after checking that no other server owns it; a conflict is `409`. An empty
 command plus an empty URL is `422`. `disabled` and `oauth` are preserved, so

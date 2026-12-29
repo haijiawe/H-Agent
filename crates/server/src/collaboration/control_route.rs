@@ -659,6 +659,14 @@ pub struct McpTool {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// False when this server's allowedTools/deniedTools filters the tool out.
+    /// Probes still list hidden tools so the operator can see what a rule hides.
+    #[serde(default = "default_true")]
+    pub allowed: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// A real initialize + tools/list probe. `ok` is false for a disabled server,
@@ -718,6 +726,12 @@ pub struct McpServerFields {
     pub headers: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub timeout_ms: i32,
+    /// Remote tool names the bridge may expose; empty allows every tool.
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
+    /// Remote tool names the bridge always hides.
+    #[serde(default)]
+    pub denied_tools: Vec<String>,
 }
 
 macro_rules! deref_server_fields {
@@ -761,6 +775,16 @@ pub struct McpEntry {
 #[serde(rename_all = "camelCase")]
 pub struct McpReport {
     pub servers: Vec<McpEntry>,
+}
+
+/// Recent MCP connection attempts, newest first, capped by the config layer's
+/// ring (`MCP_CONNECTION_LOG_LIMIT`). Entries never carry OAuth tokens or
+/// header values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpLogReport {
+    #[serde(default)]
+    pub entries: Vec<h_agent_config::MCPConnectionLogEntry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1366,6 +1390,15 @@ pub trait Admin: Send + Sync {
         Err(Problem::Io(
             "MCP probing is not available in this process".to_string(),
         ))
+    }
+
+    /// Read recent MCP connection attempts, newest first. `limit == 0` returns
+    /// every retained record.
+    fn mcp_log(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<h_agent_config::MCPConnectionLogEntry>, Problem> {
+        Ok(Vec::new())
     }
 
     /// Read the MCP server entries other coding tools keep in their user

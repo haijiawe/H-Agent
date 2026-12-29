@@ -350,6 +350,9 @@ pub(super) struct McpRefreshTool {
     /// Names this server has already spent on resources, prompts, changes and
     /// refresh. A remote tool with the same short name must not overwrite them.
     pub(super) reserved: BTreeSet<String>,
+    /// Allow/deny lists from the server's config entry. Re-applied on every
+    /// refresh so a tool hidden at startup cannot reappear after `list_changed`.
+    pub(super) filter: super::McpToolFilter,
     pub(super) spec: ToolSpec,
     pub(super) limits: Limits,
 }
@@ -361,6 +364,7 @@ type ListRefresh = (usize, Vec<String>, Vec<String>);
 
 impl McpRefreshTool {
     fn apply_tools(&self, defs: Vec<ToolDef>) -> ToolRefresh {
+        let (defs, _hidden) = self.filter.filter(defs);
         let mut next: BTreeSet<String> = BTreeSet::new();
         let mut added = Vec::new();
         let mut skipped = Vec::new();

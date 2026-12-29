@@ -2117,13 +2117,16 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--command <program>] [--arg <value>]...
                             [--url <url>] [--env <K=V>]... [--header <K=V>]...
                             [--timeout-ms <n>]
+                            [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
                    [--dry-run] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
                            [--timeout-ms <n>]
+                           [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp remove <name>
+h-agent mcp log [--limit <n>] [--json]
 h-agent mcp login <server> [--no-browser] [--manual]
 h-agent mcp status <server>
 h-agent mcp logout <server>
@@ -2165,6 +2168,16 @@ command cannot silently drop an authorization. `--new-name` moves the entry key
 after a conflict check; a name already used by another server is refused. Without
 it the name is the identity and stays fixed. The write path shares install's
 lock, whole-config validation and backup.
+
+`--allow-tool` and `--deny-tool` are repeatable and write `allowedTools` /
+`deniedTools`; both lists are replaced together on every `install`/`update`, so
+omitting them clears the previous rules. Matching is against the server's own
+`tools/list` name, an empty allow list allows everything, and the deny list
+always wins. Empty, duplicate or contradictory names are usage errors for the
+flags (and validation errors for `config.json`). `mcp log [--limit <n>] [--json]`
+reads `<dataDir>/mcp/connections.jsonl` newest first, default 20 and at most 200;
+runtime wiring and every real `probe` append a record, while secrets and header
+values are never logged.
 
 ```json
 {
@@ -2219,8 +2232,8 @@ config validation error.
 - **Exit `0`**: the command completed. **`1`**: no such server, no OAuth section,
   discovery/registration/exchange failed, a duplicate name, an incomplete entry,
   or the token/config cannot be read or validated. **`2`**: usage error (unknown
-  subcommand, missing/extra server name, unknown option, or
-  `--no-browser`/`--manual` outside `login`).
+  subcommand, missing/extra server name, unknown option, a contradictory tool
+  rule, or `--no-browser`/`--manual` outside `login`).
 
 ---
 

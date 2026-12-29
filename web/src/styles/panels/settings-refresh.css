@@ -2479,6 +2479,63 @@
   color: var(--text-3);
 }
 
+.settings-admin-tools li.is-blocked code {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.settings-admin-tool-blocked {
+  color: var(--danger);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.settings-admin-mcp-log {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.settings-admin-mcp-log ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-admin-mcp-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+}
+
+.settings-admin-mcp-log li.is-error span:nth-of-type(2) {
+  color: var(--danger);
+}
+
+.settings-admin-mcp-log li.is-ok span:nth-of-type(2) {
+  color: var(--success, var(--accent));
+}
+
+.settings-admin-mcp-log small,
+.settings-admin-mcp-log em {
+  color: var(--text-3);
+  font-style: normal;
+}
+
+.settings-admin-mcp-log em {
+  color: var(--danger);
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .settings-admin-advanced {
   margin: 8px 0 4px;
   padding: 8px 0 0;

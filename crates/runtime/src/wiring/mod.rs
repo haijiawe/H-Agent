@@ -1144,6 +1144,69 @@ fn register_plugins(
     ))
 }
 
+/// Per-server allow/deny snapshot taken at wiring time. The settings form and
+/// CLI flatten these lists in `config.json`; matching is against the remote
+/// tool name exactly as `tools/list` reports it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct McpToolFilter {
+    allowed: BTreeSet<String>,
+    denied: BTreeSet<String>,
+}
+
+impl McpToolFilter {
+    pub(super) fn from_server(server: &h_agent_config::MCPServerConfig) -> Self {
+        Self {
+            allowed: server.allowed_tools.iter().cloned().collect(),
+            denied: server.denied_tools.iter().cloned().collect(),
+        }
+    }
+
+    pub(super) fn allows(&self, tool_name: &str) -> bool {
+        let name = tool_name.trim();
+        if self.denied.contains(name) {
+            return false;
+        }
+        self.allowed.is_empty() || self.allowed.contains(name)
+    }
+
+    /// Split a `tools/list` result into exposed definitions and the count that
+    /// the allow/deny lists hid. Shared by the initial registration and the
+    /// refresh bridge so a later `list_changed` cannot re-admit a hidden tool.
+    pub(super) fn filter(
+        &self,
+        defs: Vec<h_agent_mcp::ToolDef>,
+    ) -> (Vec<h_agent_mcp::ToolDef>, usize) {
+        let before = defs.len();
+        let kept: Vec<h_agent_mcp::ToolDef> = defs
+            .into_iter()
+            .filter(|def| self.allows(&def.name))
+            .collect();
+        let hidden = before.saturating_sub(kept.len());
+        (kept, hidden)
+    }
+}
+
+fn mcp_log_entry(
+    server: &h_agent_config::MCPServerConfig,
+    status: &str,
+    ok: bool,
+    tool_count: usize,
+    hidden_tools: usize,
+    error: String,
+) -> h_agent_config::MCPConnectionLogEntry {
+    h_agent_config::MCPConnectionLogEntry {
+        at: String::new(),
+        server: server.name.clone(),
+        transport: server.effective_transport().to_string(),
+        source: "runtime".to_string(),
+        status: status.to_string(),
+        ok,
+        tool_count,
+        hidden_tools,
+        error,
+    }
+}
+
 /// Builds the full tool set for one command.
 ///
 /// Refuses rather than notes when the workbench names a tool this build does
@@ -1156,6 +1219,7 @@ struct PreparedMcp {
     defs: Vec<h_agent_mcp::ToolDef>,
     resources: Vec<h_agent_mcp::ResourceDef>,
     prompts: Vec<h_agent_mcp::PromptDef>,
+    filter: McpToolFilter,
 }
 
 fn mcp_headers(
@@ -1207,7 +1271,23 @@ fn connect_mcp_server(
     logger: &NoteLogger,
     notes: &mut Notes,
 ) -> Option<PreparedMcp> {
-    let headers = mcp_headers(server, options, notes)?;
+    let headers = match mcp_headers(server, options, notes) {
+        Some(headers) => headers,
+        None => {
+            let _ = h_agent_config::append_mcp_connection_log(
+                &options.cfg.data_dir,
+                &mcp_log_entry(
+                    server,
+                    "headers_failed",
+                    false,
+                    0,
+                    0,
+                    "headers or OAuth token could not be resolved".to_string(),
+                ),
+            );
+            return None;
+        }
+    };
     let mut spec = McpServer {
         name: server.name.clone(),
         transport: transport_of(server.effective_transport()),
@@ -1233,17 +1313,27 @@ fn connect_mcp_server(
         Err(err) => {
             // One bad server must not cost the operator the other servers
             // or the turn: say which one and continue.
+            let message = err.to_string();
             notes.push(format!("mcp server skipped: {:?}: {err}", server.name,));
+            let _ = h_agent_config::append_mcp_connection_log(
+                &options.cfg.data_dir,
+                &mcp_log_entry(server, "dial_failed", false, 0, 0, message),
+            );
             return None;
         }
     };
     let info = match client.initialize() {
         Ok(info) => info,
         Err(err) => {
+            let message = err.to_string();
             notes.push(format!(
                 "mcp server skipped: {:?}: initialize: {err}",
                 server.name
             ));
+            let _ = h_agent_config::append_mcp_connection_log(
+                &options.cfg.data_dir,
+                &mcp_log_entry(server, "initialize_failed", false, 0, 0, message),
+            );
             let _ = client.close();
             return None;
         }
@@ -1251,14 +1341,33 @@ fn connect_mcp_server(
     let defs = match client.tools() {
         Ok(defs) => defs,
         Err(err) => {
+            let message = err.to_string();
             notes.push(format!(
                 "mcp server skipped: {:?}: list tools: {err}",
                 server.name
             ));
+            let _ = h_agent_config::append_mcp_connection_log(
+                &options.cfg.data_dir,
+                &mcp_log_entry(server, "tools_failed", false, 0, 0, message),
+            );
             let _ = client.close();
             return None;
         }
     };
+    let filter = McpToolFilter::from_server(server);
+    let advertised = defs.len();
+    let (defs, hidden_tools) = filter.filter(defs);
+    let _ = h_agent_config::append_mcp_connection_log(
+        &options.cfg.data_dir,
+        &mcp_log_entry(
+            server,
+            "connected",
+            true,
+            advertised,
+            hidden_tools,
+            String::new(),
+        ),
+    );
     // Resources and prompts are negotiated surfaces, not guesses: only ask
     // when the server declared them. A method-level failure stays a note,
     // because one broken surface must not remove the server's tools.
@@ -1290,6 +1399,7 @@ fn connect_mcp_server(
         defs,
         resources,
         prompts,
+        filter,
     })
 }
 
@@ -1570,6 +1680,7 @@ fn register_mcp_refresh(
     resource_known: BTreeSet<String>,
     prompt_known: BTreeSet<String>,
     surfaces: McpSurfaces,
+    filter: McpToolFilter,
     bridge_rules: &mut Vec<h_agent_tool::Rule>,
 ) {
     if owns_refresh {
@@ -1610,6 +1721,7 @@ fn register_mcp_refresh(
                 owns_resource,
                 owns_prompt,
                 reserved: reserved.clone(),
+                filter: filter.clone(),
                 spec: ToolSpec {
                     name: refresh_name.to_string(),
                     description,
@@ -1646,6 +1758,7 @@ fn register_mcp_servers(
             defs,
             resources,
             prompts,
+            filter,
         } = prepared;
         let server_name = name;
         let mut surfaces = McpSurfaces::of(&info.capabilities);
@@ -1719,6 +1832,7 @@ fn register_mcp_servers(
             resource_known,
             prompt_known,
             surfaces,
+            filter,
             bridge_rules,
         );
     }

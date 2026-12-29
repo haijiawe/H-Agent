@@ -429,6 +429,8 @@ impl Admin for FakeAdmin {
                     env: Vec::new(),
                     headers: std::collections::BTreeMap::new(),
                     timeout_ms: 0,
+                    allowed_tools: vec!["read_file".into()],
+                    denied_tools: vec!["write_file".into()],
                 },
                 oauth: false,
                 enabled: true,
@@ -504,9 +506,28 @@ impl Admin for FakeAdmin {
             tools: vec![McpTool {
                 name: "read_file".into(),
                 description: "Read a file".into(),
+                allowed: true,
             }],
             ..McpProbeReply::default()
         })
+    }
+
+    fn mcp_log(&self, limit: usize) -> Result<Vec<h_agent_config::MCPConnectionLogEntry>, Problem> {
+        let mut entries = vec![h_agent_config::MCPConnectionLogEntry {
+            at: "2026-12-29T00:00:00Z".into(),
+            server: "filesystem".into(),
+            transport: "stdio".into(),
+            source: "runtime".into(),
+            status: "connected".into(),
+            ok: true,
+            tool_count: 2,
+            hidden_tools: 1,
+            error: String::new(),
+        }];
+        if limit > 0 {
+            entries.truncate(limit);
+        }
+        Ok(entries)
     }
 
     fn mcp_oauth_status(&self, name: &str) -> Result<McpOAuthStatus, Problem> {
@@ -2177,6 +2198,14 @@ fn mcp_entries_can_be_added_switched_and_removed_through_the_cli_seam() {
     let report: Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(report["servers"][0]["name"], "filesystem");
     assert_eq!(report["servers"][0]["complete"], true);
+    assert_eq!(report["servers"][0]["allowedTools"][0], "read_file");
+    assert_eq!(report["servers"][0]["deniedTools"][0], "write_file");
+
+    let (status, body) = fixture.api("GET", "/api/mcp/log?limit=1");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let log: Value = serde_json::from_slice(&body).expect("log json");
+    assert_eq!(log["entries"][0]["server"], "filesystem");
+    assert_eq!(log["entries"][0]["hiddenTools"], 1);
 
     let (status, body) = fixture.api_body(
         "POST",
@@ -2212,7 +2241,9 @@ fn mcp_entries_can_be_added_switched_and_removed_through_the_cli_seam() {
             "command": ["npx", "-y", "server"],
             "env": ["K=V"],
             "headers": {"X-Key": "v"},
-            "timeoutMs": 30000
+            "timeoutMs": 30000,
+            "allowedTools": ["read_file"],
+            "deniedTools": ["delete_file"]
         })),
     );
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -2223,6 +2254,8 @@ fn mcp_entries_can_be_added_switched_and_removed_through_the_cli_seam() {
     assert_eq!(updates[0].new_name, "filesystem-next");
     assert_eq!(updates[0].env, vec!["K=V"]);
     assert_eq!(updates[0].timeout_ms, 30000);
+    assert_eq!(updates[0].allowed_tools, vec!["read_file"]);
+    assert_eq!(updates[0].denied_tools, vec!["delete_file"]);
     drop(updates);
 
     let (status, _) = fixture.api_body(

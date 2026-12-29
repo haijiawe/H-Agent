@@ -224,6 +224,57 @@ fn transport_is_inferred_from_command_or_url() {
 }
 
 #[test]
+fn mcp_tool_allow_and_deny_lists_are_validated_and_deny_wins() {
+    let mut server = h_agent_config::MCPServerConfig {
+        name: "filtered".to_string(),
+        command: vec!["server".to_string()],
+        ..Default::default()
+    };
+    assert!(
+        server.allows_tool("search"),
+        "empty allow lists allow every tool"
+    );
+    server.allowed_tools = vec!["search".to_string(), "fetch".to_string()];
+    assert!(server.allows_tool("search"));
+    assert!(!server.allows_tool("delete"));
+    server.denied_tools = vec!["fetch".to_string()];
+    assert!(!server.allows_tool("fetch"), "deny wins over allow");
+
+    let dir = TempDir::new("mcp-tool-filter");
+    let conflicting = dir.file(
+        "conflict.json",
+        r#"{"mcp":{"servers":[{"name":"bad","command":["srv"],"allowedTools":["search"],"deniedTools":["search"]}]}}"#,
+    );
+    let config = load(&conflicting);
+    assert!(
+        config
+            .mcp_warnings()
+            .iter()
+            .any(|line| line.contains("both allowedTools and deniedTools")),
+        "{:?}",
+        config.mcp_warnings()
+    );
+    assert!(config.usable_mcp_servers().is_empty());
+    let duplicate = load(&dir.file(
+        "duplicate.json",
+        r#"{"mcp":{"servers":[{"name":"bad","command":["srv"],"deniedTools":["a","a"]}]}}"#,
+    ));
+    assert!(
+        duplicate
+            .mcp_warnings()
+            .iter()
+            .any(|line| line.contains("duplicate tool")),
+        "{:?}",
+        duplicate.mcp_warnings()
+    );
+    let good = load(&dir.file(
+        "good.json",
+        r#"{"mcp":{"servers":[{"name":"ok","command":["srv"],"allowedTools":["search"],"deniedTools":["fetch"]}]}}"#,
+    ));
+    assert_eq!(good.usable_mcp_servers().len(), 1);
+}
+
+#[test]
 fn mcp_oauth_is_opt_in_and_rejects_plain_http_off_loopback() {
     let dir = TempDir::new("mcp-oauth");
     let good = dir.file(

@@ -1583,6 +1583,12 @@ impl Admin for Control {
         if request.timeout_ms > 0 {
             args.extend(["--timeout-ms".to_string(), request.timeout_ms.to_string()]);
         }
+        for tool in &request.allowed_tools {
+            args.extend(["--allow-tool".to_string(), tool.clone()]);
+        }
+        for tool in &request.denied_tools {
+            args.extend(["--deny-tool".to_string(), tool.clone()]);
+        }
         let message = run_mcp_command(args)?;
         crate::mcpcmd::catalog().map_err(Problem::Io)?;
         crate::capabilities_epoch::bump();
@@ -1611,6 +1617,10 @@ impl Admin for Control {
 
     fn probe_mcp(&self, name: &str) -> Result<McpProbeReply, Problem> {
         crate::mcpcmd::probe(name).map_err(map_capability_error)
+    }
+
+    fn mcp_log(&self, limit: usize) -> Result<Vec<h_agent_config::MCPConnectionLogEntry>, Problem> {
+        crate::mcpcmd::connection_log(limit).map_err(map_capability_error)
     }
 
     fn scan_mcp_imports(&self) -> Result<McpImportScan, Problem> {

@@ -230,6 +230,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "扫描 Codex、Claude Code、Kimi Code、ZCode、Antigravity 用户配置中的 MCP 服务器；不含环境变量、请求头与凭据",
     },
     Route {
+        method: "GET",
+        path: "/api/mcp/log",
+        purpose: "最近的 MCP 连接尝试（最新在前，最多 200 条）；不含 OAuth 令牌与请求头值",
+    },
+    Route {
         method: "POST",
         path: "/api/mcp/import",
         purpose: "把某个来源里选中的 MCP 服务器写入 config.json；重名或阻塞项逐条报告",

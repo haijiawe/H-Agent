@@ -49,6 +49,7 @@ import {
   parseMcp,
   parseMcpImportReply,
   parseMcpImportScan,
+  parseMcpLog,
   parseMcpOAuth,
   parseMcpProbe,
   parseMutation,
@@ -58,6 +59,7 @@ import {
   type McpImportRequest,
   type McpImportScan,
   type McpInstallRequest,
+  type McpLogReport,
   type McpOAuthStatus,
   type McpProbeReply,
   type McpReport,
@@ -833,6 +835,8 @@ export interface AgentApi {
   removeMcp(name: string): Promise<MutationReply>;
   /** Dial one server, initialize MCP and list its tools. */
   probeMcp(name: string): Promise<McpProbeReply>;
+  /** Recent connection attempts, newest first. */
+  mcpLog(limit?: number): Promise<McpLogReport>;
   /** Token presence for an HTTP server with an `oauth` section. */
   mcpOAuthStatus(name: string): Promise<McpOAuthStatus>;
   /** Start the browser OAuth flow in the server process. */
@@ -1823,6 +1827,17 @@ export class AgentClient implements AgentApi {
         throw new ApiError('bad_mcp_probe', '服务端没有返回探测结果', 200);
       }
       return reply;
+    });
+  }
+
+  mcpLog(limit?: number): Promise<McpLogReport> {
+    const query = limit === undefined ? '' : `?limit=${encodeURIComponent(String(limit))}`;
+    return this.request<unknown>(`/api/mcp/log${query}`).then((value) => {
+      const report = parseMcpLog(value);
+      if (report === null) {
+        throw new ApiError('bad_mcp_log', '服务端没有返回 MCP 连接日志', 200);
+      }
+      return report;
     });
   }
 

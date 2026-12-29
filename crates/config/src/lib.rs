@@ -21,7 +21,13 @@ use std::path::{Path, PathBuf};
 use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod mcp_log;
 pub mod subscription;
+
+pub use mcp_log::{
+    append_mcp_connection_log, mcp_connection_log_path, read_mcp_connection_log,
+    MCPConnectionLogEntry, MCP_CONNECTION_LOG_LIMIT,
+};
 
 /// Sandbox modes, ordered from most to least restrictive.
 pub const SANDBOX_READ_ONLY: &str = "read-only";
@@ -1443,6 +1449,10 @@ impl Config {
                     format!("{at}: timeoutMs {} is negative", server.timeout_ms),
                 ));
             }
+            if let Some(problem) = Self::mcp_tool_access_problem(server, &at) {
+                problems.push((index, problem));
+                continue;
+            }
             if server.oauth.is_some() && server.effective_transport() != MCP_TRANSPORT_HTTP {
                 problems.push((
                     index,
@@ -1459,6 +1469,40 @@ impl Config {
             }
         }
         problems
+    }
+
+    /// Allow/deny names are matched verbatim against `tools/list`, so empty,
+    /// duplicated or contradictory entries are configuration mistakes rather
+    /// than something to silently trim.
+    fn mcp_tool_access_problem(server: &MCPServerConfig, at: &str) -> Option<String> {
+        let mut seen = std::collections::HashSet::new();
+        for (field, tools) in [
+            ("allowedTools", &server.allowed_tools),
+            ("deniedTools", &server.denied_tools),
+        ] {
+            for tool in tools {
+                let name = tool.trim();
+                if name.is_empty() {
+                    return Some(format!("{at}: {field} contains an empty tool name"));
+                }
+                if name != tool {
+                    return Some(format!(
+                        "{at}: {field} entry {tool:?} has leading or trailing whitespace"
+                    ));
+                }
+                if !seen.insert((field, name)) {
+                    return Some(format!("{at}: {field} contains duplicate tool {name:?}"));
+                }
+            }
+        }
+        for tool in &server.denied_tools {
+            if server.allowed_tools.iter().any(|allowed| allowed == tool) {
+                return Some(format!(
+                    "{at}: tool {tool:?} is listed in both allowedTools and deniedTools"
+                ));
+            }
+        }
+        None
     }
 
     fn mcp_identity_problem<'a>(
@@ -1708,6 +1752,17 @@ impl MCPServerConfig {
         } else {
             ""
         }
+    }
+
+    /// Whether one remote tool name may be exposed by this entry. A non-empty
+    /// allow list is an allow-list; the deny list always wins over it. Matching
+    /// is against the server's own name, before any bridge prefix is added.
+    pub fn allows_tool(&self, tool_name: &str) -> bool {
+        let name = tool_name.trim();
+        if self.denied_tools.iter().any(|denied| denied == name) {
+            return false;
+        }
+        self.allowed_tools.is_empty() || self.allowed_tools.iter().any(|allowed| allowed == name)
     }
 }
 

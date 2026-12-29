@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 h-agent-core = { path = "../core" }
+h-agent-config = { path = "../config" }
 h-agent-session = { path = "../session" }
 h-agent-protocol = { path = "../protocol" }
 h-agent-agent = { path = "../agent" }

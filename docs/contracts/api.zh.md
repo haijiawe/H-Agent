@@ -203,6 +203,7 @@ the Rust signatures live in the crates' README.md files.
 | 74 | `POST` | `/api/mcp/install` | 往 `config.json` 加一条 MCP 服务器 | `201` |
 | 74a | `GET` | `/api/mcp/import` | 扫描 Codex / Claude Code / Kimi Code / ZCode / Antigravity 用户配置中可导入的 MCP 服务器 | `200` |
 | 74b | `POST` | `/api/mcp/import` | 把某个来源里选中的 MCP 服务器写入 `config.json`；报告重名与阻塞项 | `201` |
+| 74c | `GET` | `/api/mcp/log` | 最近的 MCP 连接尝试，最新在前（最多 200 条） | `200` |
 | 75 | `POST` | `/api/mcp/{name}/enable` `/disable`；`PUT` `/api/mcp/{name}` | 改一条的 `disabled` 标志；或替换它的可编辑字段 | `200` |
 | 76 | `POST` | `/api/mcp/{name}/remove` | 删除一条 MCP 服务器 | `200` |
 | 77 | `GET` | `/api/github/credential` | 是否已保存 GitHub 令牌；永远不回传令牌本身 | `200` |
@@ -2392,8 +2393,11 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 
 已配置的 MCP 服务器，含停用条目。`200` 回
 `{"servers":[{"name","transport","command","url","env","headers","timeoutMs",
-"oauth","enabled","complete","problem"}]}`。`env` 是 `K=V` 字符串列表，`headers` 是
-字符串映射，`timeoutMs` 为 `0` 表示用包默认值。`oauth:true` 只表示条目里有
+"allowedTools","deniedTools","oauth","enabled","complete","problem"}]}`。`env` 是
+`K=V` 字符串列表，`headers` 是字符串映射，`timeoutMs` 为 `0` 表示用包默认值。
+`allowedTools` 把桥接限制在这些远程工具名内（空表示允许服务器宣告的全部工具），
+`deniedTools` 始终隐藏对应工具且优先于允许列表；匹配的是服务器 `tools/list` 的
+原始工具名。`oauth:true` 只表示条目里有
 `oauth` 段；它不代表已经拿到令牌，令牌状态是单独查询。`complete` 是**配置完整性**
 （命令或 URL 至少有一个），不是连接状态；真实连接由 `probe` 回答。`problem` 是
 配置校验器的原话。停用条目仍作为数据被校验，但不会报成启动问题。没有 CLI 的服务端回
@@ -2403,9 +2407,11 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 
 真的连一次 MCP 服务器：`dial` → `initialize` → `tools/list` → `close`。请求体为空
 对象即可。`200` 回
-`{"name","ok","status","serverName","serverVersion","error","tools":[{"name","description"}],
+`{"name","ok","status","serverName","serverVersion","error","tools":[{"name","description","allowed"}],
 "elapsedMs"}`。`status` 是 `connected`、`disabled`、`unconfigured`、`unauthorized`
 或 `error`；只有 `connected` 时 `ok:true`，`tools` 是服务器实际宣告的工具。
+`tools[].allowed` 为 `false` 表示该条目的允许/禁用列表会隐藏这个工具，便于操作者
+看清规则过滤了什么。每次真实探测都会向持久连接日志追加一条记录。
 停用条目不启动进程，直接回 `disabled`。stdio 启动失败、HTTP 拒绝握手、`initialize`
 或 `tools/list` 报错都会保留 `error` 原文；`timeoutMs` 为 `0` 时单次调用上限是 MCP 包
 默认的 60 秒。探测不改变配置，也不缓存结果。没有该条目是 `404`；没有 CLI 是 `501`。
@@ -2421,12 +2427,25 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 /api/mcp/{name}/oauth/logout` 删除令牌文件并回删除后的同一状态形状；没有令牌时也
 是 `200`。`404` 表示没有该服务器；没有 `oauth` 段是 `422`；没有 CLI 是 `501`。
 
+### 4.74c `GET /api/mcp/log`
+
+最近的 MCP 连接尝试，最新在前。`200` 回
+`{"entries":[{"at","server","transport","source","status","ok","toolCount",
+"hiddenTools","error"}]}`。`source` 为 `runtime` 表示会话装配时的连接尝试，
+`probe` 表示真实探测；`status` 为 `connected`、`dial_failed`、
+`initialize_failed`、`tools_failed`、`headers_failed` 或 `unauthorized`。
+`toolCount` 是服务器宣告的工具数，`hiddenTools` 是被允许/禁用列表隐藏的数量。
+日志位于 `<dataDir>/mcp/connections.jsonl`，最多保留 200 条，不含 OAuth 令牌、
+请求头值或环境变量。查询参数 `limit` 默认 50，上限 200；`limit=0` 返回全部保留
+记录。
+
 ### 4.75 `POST /api/mcp/install`
 
 往 `config.json` 加一条服务器。请求体：
 `{"name":"fetch","transport":"stdio","command":["npx","-y","fetch"],
-"url":"","env":["K=V"],"headers":{"X-Key":"…"},"timeoutMs":30000}`。`name` 与
-命令或 URL 二者之一必填。`201` 回 `{"name","enabled":true,"message"}`。
+"url":"","env":["K=V"],"headers":{"X-Key":"…"},"timeoutMs":30000,
+"allowedTools":["fetch"],"deniedTools":["delete"]}`。`name` 与 命令或 URL
+二者之一必填；工具列表可选。`201` 回 `{"name","enabled":true,"message"}`。
 
 写入由 `config.json.lock` 串行化，替换前校验整份配置，并保留 `.json.bak`。
 重名是 `409`；条目不完整是 `422`。失败时旧文件留在原处。
@@ -2460,8 +2479,9 @@ frontmatter 的 `name`，这是扫描器与主流 Agent Skills 实现共同的�
 不变，不启动也不杀死任何进程：运行中的会话保留启动时连上的服务器。`404` 表示
 没有该条目；`501` 表示没有 CLI。写入路径与安装同一套加锁加校验。
 
-`PUT` 替换一条的可编辑字段：`transport`、`command`、`url`、`env`、`headers`
-和 `timeoutMs`。路径里的名字是当前身份，请求体 `name` 会被它覆盖。可选的
+`PUT` 替换一条的可编辑字段：`transport`、`command`、`url`、`env`、`headers`、
+`timeoutMs`、`allowedTools` 与 `deniedTools`。工具名为空、重复或同时出现在两个
+列表里会被拒绝为 `422`。路径里的名字是当前身份，请求体 `name` 会被它覆盖。可选的
 `newName` 非空时会迁移条目键：先检查没有别的服务器占用该名，再在同一个
 `config.json` 写入新键；冲突是 `409`。命令与 URL 都空是 `422`。`disabled` 与
 `oauth` 原样保留，保存命令不会悄悄丢掉授权。与安装同一套加锁、整份配置校验和

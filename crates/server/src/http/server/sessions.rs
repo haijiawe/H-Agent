@@ -703,6 +703,7 @@ impl Server {
         match (segments.len(), request.method.as_str()) {
             (1, "GET") => self.handle_mcp(),
             (2, "GET") if segments[1] == "import" => self.handle_mcp_import_scan(),
+            (2, "GET") if segments[1] == "log" => self.handle_mcp_log(request),
             (2, "POST") if segments[1] == "install" => self.handle_mcp_install(request),
             (2, "POST") if segments[1] == "import" => self.handle_mcp_import(request),
             (2, "PUT") => self.handle_mcp_update(request, segments[1]),

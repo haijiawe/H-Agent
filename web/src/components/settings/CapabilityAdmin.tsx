@@ -18,6 +18,7 @@ import type {
   McpImportRequest,
   McpImportScan,
   McpInstallRequest,
+  McpLogReport,
   McpOAuthStatus,
   McpProbeReply,
   McpReport,
@@ -61,6 +62,7 @@ export interface CapabilityAdminClient {
   importMcp(request: McpImportRequest): Promise<McpImportReply>;
   removeMcp(name: string): Promise<MutationReply>;
   probeMcp(name: string): Promise<McpProbeReply>;
+  mcpLog(limit?: number): Promise<McpLogReport>;
   mcpOAuthStatus(name: string): Promise<McpOAuthStatus>;
   startMcpOAuth(name: string): Promise<MutationReply>;
   logoutMcpOAuth(name: string): Promise<McpOAuthStatus>;
@@ -144,6 +146,7 @@ export function CapabilityAdmin({
   } | null>(null);
   const [mcpProbes, setMcpProbes] = useState<Record<string, McpProbeReply | null>>({});
   const [mcpOAuth, setMcpOAuth] = useState<Record<string, McpOAuthStatus | null>>({});
+  const [mcpLog, setMcpLog] = useState<McpLogReport | null>(null);
   const [skillQuery, setSkillQuery] = useState('');
   const [mcpQuery, setMcpQuery] = useState('');
   const [skillLimit, setSkillLimit] = useState(PAGE_SIZE);
@@ -177,6 +180,7 @@ export function CapabilityAdmin({
     setMcp(report);
     setMcpProbes({});
     setMcpOAuth({});
+    setMcpLog(null);
     // OAuth state is a separate query because it lives in the token file, not
     // config.json. Load it for every server with an oauth section so the card
     // does not open on an ambiguous "unknown" until the operator clicks refresh.
@@ -382,6 +386,17 @@ export function CapabilityAdmin({
           ? ui('cap.mcp.probe.ok', { v1: name, v2: String(reply.tools.length) })
           : ui('cap.mcp.probe.failed', { v1: name }),
       );
+    } catch (cause: unknown) {
+      setError(messageOf(cause));
+    } finally {
+      finish();
+    }
+  };
+
+  const readMcpLog = async (): Promise<void> => {
+    if (!start('mcp-log')) return;
+    try {
+      setMcpLog(await client.mcpLog(20));
     } catch (cause: unknown) {
       setError(messageOf(cause));
     } finally {
@@ -1433,12 +1448,48 @@ export function CapabilityAdmin({
                 <button
                   type="button"
                   className="button settings-admin-refresh"
+                  data-testid="settings-mcp-log-refresh"
+                  onClick={() => void readMcpLog()}
+                  disabled={busy !== null}
+                >
+                  {busy === 'mcp-log' ? ui('cap.loading') : ui('cap.mcp.log.refresh')}
+                </button>
+                <button
+                  type="button"
+                  className="button settings-admin-refresh"
                   onClick={() => void loadMcp()}
                   disabled={busy !== null}
                 >
                   {busy === 'mcp' ? ui('cap.loading') : ui('cap.mcp.refresh')}
                 </button>
               </div>
+
+              {mcpLog === null ? null : (
+                <div className="settings-admin-mcp-log" data-testid="settings-mcp-log">
+                  <strong>{ui('cap.mcp.log.title', { v1: String(mcpLog.entries.length) })}</strong>
+                  {mcpLog.entries.length === 0 ? (
+                    <p>{ui('cap.mcp.log.empty')}</p>
+                  ) : (
+                    <ul>
+                      {mcpLog.entries.map((entry, index) => (
+                        <li key={`${entry.at}-${entry.server}-${index}`} className={entry.ok ? 'is-ok' : 'is-error'}>
+                          <code>{entry.at}</code>
+                          <span>{entry.server}</span>
+                          <span>{entry.status}</span>
+                          <small>
+                            {ui('cap.mcp.log.meta', {
+                              v1: entry.source,
+                              v2: String(entry.toolCount),
+                              v3: String(entry.hiddenTools),
+                            })}
+                          </small>
+                          {entry.error ? <em>{entry.error}</em> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {mcpImportOpen ? (
                 <McpImportPanel
@@ -1566,8 +1617,13 @@ export function CapabilityAdmin({
                                     </strong>
                                     <ul>
                                       {mcpProbes[server.name]?.tools.map((tool) => (
-                                        <li key={tool.name}>
+                                        <li key={tool.name} className={tool.allowed ? undefined : 'is-blocked'}>
                                           <code>{tool.name}</code>
+                                          {tool.allowed ? null : (
+                                            <em className="settings-admin-tool-blocked">
+                                              {ui('cap.mcp.probe.blocked')}
+                                            </em>
+                                          )}
                                           {tool.description ? <span>{tool.description}</span> : null}
                                         </li>
                                       ))}

@@ -427,6 +427,8 @@ pub(super) fn normalize_mcp_server(
         url: resolved_url.value,
         headers,
         timeout_ms,
+        allowed_tools: Vec::new(),
+        denied_tools: Vec::new(),
         oauth: None,
         disabled,
     })

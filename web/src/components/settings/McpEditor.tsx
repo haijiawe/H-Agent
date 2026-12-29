@@ -19,6 +19,8 @@ interface Draft {
   env: string;
   headers: string;
   timeoutMs: string;
+  allowedTools: string;
+  deniedTools: string;
 }
 
 function draftFrom(entry: McpEntry | null, seed?: McpDraftSeed): Draft {
@@ -32,6 +34,8 @@ function draftFrom(entry: McpEntry | null, seed?: McpDraftSeed): Draft {
       env: seed?.env ?? '',
       headers: seed?.headers ?? '',
       timeoutMs: seed?.timeoutMs ?? '',
+      allowedTools: '',
+      deniedTools: '',
     };
   }
   return {
@@ -45,6 +49,8 @@ function draftFrom(entry: McpEntry | null, seed?: McpDraftSeed): Draft {
       .map(([key, value]) => `${key}=${value}`)
       .join('\n'),
     timeoutMs: entry.timeoutMs > 0 ? String(entry.timeoutMs) : '',
+    allowedTools: entry.allowedTools.join('\n'),
+    deniedTools: entry.deniedTools.join('\n'),
   };
 }
 
@@ -136,6 +142,18 @@ export function McpEditor({
       setError(ui('cap.mcp.editor.badTimeout'));
       return;
     }
+    const allowedTools = lines(draft.allowedTools);
+    const deniedTools = lines(draft.deniedTools);
+    if (new Set(allowedTools).size !== allowedTools.length
+      || new Set(deniedTools).size !== deniedTools.length) {
+      setError(ui('cap.mcp.editor.duplicateTool'));
+      return;
+    }
+    const conflict = deniedTools.find((tool) => allowedTools.includes(tool));
+    if (conflict !== undefined) {
+      setError(ui('cap.mcp.editor.toolConflict', { v1: conflict }));
+      return;
+    }
     setError(null);
     onSubmit({
       name,
@@ -150,6 +168,8 @@ export function McpEditor({
         ? {}
         : { headers: headers.headers }),
       ...(timeout === '' ? {} : { timeoutMs: Number(timeout) }),
+      ...(allowedTools.length === 0 ? {} : { allowedTools }),
+      ...(deniedTools.length === 0 ? {} : { deniedTools }),
     });
   };
 
@@ -266,6 +286,26 @@ export function McpEditor({
             placeholder="Authorization=Bearer ..."
             data-testid="settings-mcp-editor-headers"
             onChange={(event) => update({ headers: event.target.value })}
+          />
+        </label>
+        <label className="settings-admin-field is-wide">
+          <span>{ui('cap.mcp.editor.allowedTools')}</span>
+          <textarea
+            className="input settings-admin-textarea"
+            value={draft.allowedTools}
+            placeholder={ui('cap.mcp.editor.allowedToolsPlaceholder')}
+            data-testid="settings-mcp-editor-allowed-tools"
+            onChange={(event) => update({ allowedTools: event.target.value })}
+          />
+        </label>
+        <label className="settings-admin-field is-wide">
+          <span>{ui('cap.mcp.editor.deniedTools')}</span>
+          <textarea
+            className="input settings-admin-textarea"
+            value={draft.deniedTools}
+            placeholder={ui('cap.mcp.editor.deniedToolsPlaceholder')}
+            data-testid="settings-mcp-editor-denied-tools"
+            onChange={(event) => update({ deniedTools: event.target.value })}
           />
         </label>
       </div>

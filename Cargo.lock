@@ -518,6 +518,7 @@ version = "1.0.1"
 dependencies = [
  "flate2",
  "h-agent-agent",
+ "h-agent-config",
  "h-agent-core",
  "h-agent-goal",
  "h-agent-protocol",

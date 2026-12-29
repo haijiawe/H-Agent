@@ -107,6 +107,15 @@ pub struct MCPServerConfig {
     /// One-call timeout; zero means the MCP package default.
     #[serde(skip_serializing_if = "is_zero_i32")]
     pub timeout_ms: i32,
+    /// Remote tool names this server may expose. Empty means every tool the
+    /// server advertises; non-empty restricts the bridge to these names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_tools: Vec<String>,
+    /// Remote tool names that are always hidden, even if listed in
+    /// `allowed_tools`. Matching is against the server's own tool name, before
+    /// the `mcp__<server>__` prefix.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub denied_tools: Vec<String>,
     /// OAuth for this HTTP server. `Some({})` asks for metadata discovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<MCPOAuthConfig>,

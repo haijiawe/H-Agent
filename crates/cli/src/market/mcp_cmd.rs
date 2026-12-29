@@ -41,6 +41,7 @@ commands:
   import               import servers from another coding tool's user config
   update <name>        replace the editable fields of one server
   remove <name>        delete the entry
+  log                  show recent connection attempts (newest first)
 
 oauth:
   h-agent mcp login <server> [--no-browser|--manual]  authorize one HTTP server
@@ -58,6 +59,10 @@ flags:
   --env <K=V>          one stdio environment pair; may be repeated
   --header <K=V>       one http header; may be repeated
   --timeout-ms <n>     one-call timeout; zero means the package default
+  --allow-tool <name>  remote tool this server may expose; repeatable;
+                       omitted means every advertised tool is allowed
+  --deny-tool <name>   remote tool to hide even if allowed; repeatable
+  --limit <n>          records to show for `log` (default 20, max 200)
   --from <tool>        import source: codex, claude-code, kimi-code, zcode,
                        antigravity; repeatable (default: all)
   --dry-run            list what import would add without writing
@@ -76,6 +81,9 @@ const VALUE_FLAGS: &[&str] = &[
     "env",
     "header",
     "timeout-ms",
+    "allow-tool",
+    "deny-tool",
+    "limit",
     "from",
 ];
 
@@ -91,6 +99,9 @@ struct Options {
     env: Vec<String>,
     headers: Vec<String>,
     timeout_ms: i32,
+    allowed_tools: Vec<String>,
+    denied_tools: Vec<String>,
+    limit: usize,
     from: Vec<String>,
     dry_run: bool,
     positionals: Vec<String>,
@@ -118,6 +129,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "import" => import_command(&opt, stdout, stderr),
         "update" => update_command(&opt, &reordered, stdout, stderr),
         "remove" => remove(&opt, &reordered, stdout, stderr),
+        "log" => log_command(&opt, stdout, stderr),
         other => {
             let _ = writeln!(stderr, "h-agent mcp: unknown command {other:?}\n\n{USAGE}");
             EXIT_USAGE
@@ -126,7 +138,10 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
 }
 
 fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options, i32> {
-    let mut opt = Options::default();
+    let mut opt = Options {
+        limit: 20,
+        ..Options::default()
+    };
     let mut parser = FlagParser::new(args, "h-agent mcp", stderr);
     while let Some(flag) = parser.next_flag()? {
         match flag.name.as_str() {
@@ -139,6 +154,18 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "transport" => opt.transport = parser.value(&flag)?,
             "env" => opt.env.push(parser.value(&flag)?),
             "header" => opt.headers.push(parser.value(&flag)?),
+            "allow-tool" => opt.allowed_tools.push(parser.value(&flag)?),
+            "deny-tool" => opt.denied_tools.push(parser.value(&flag)?),
+            "limit" => {
+                let value = parser.value(&flag)?;
+                opt.limit = match value.parse() {
+                    Ok(number) => number,
+                    Err(_) => {
+                        parser.error("h-agent mcp: --limit needs a non-negative number");
+                        return Err(EXIT_USAGE);
+                    }
+                };
+            }
             "from" => opt.from.push(parser.value(&flag)?),
             "dry-run" if flag.inline.is_none() => opt.dry_run = true,
             "timeout-ms" => {
@@ -236,6 +263,8 @@ pub fn catalog() -> std::result::Result<McpReport, String> {
                 env: server.env.clone(),
                 headers: server.headers.clone(),
                 timeout_ms: server.timeout_ms,
+                allowed_tools: server.allowed_tools.clone(),
+                denied_tools: server.denied_tools.clone(),
             },
             oauth: server.oauth.is_some(),
             enabled: !server.disabled,
@@ -304,6 +333,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
                 headers.push(format!("Authorization: Bearer {token}"));
             }
             Err(error) => {
+                probe_log(&cfg, server, "unauthorized", false, 0, 0, &error);
                 return Ok(McpProbeReply {
                     name: name.to_string(),
                     ok: false,
@@ -311,7 +341,7 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
                     error,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     ..McpProbeReply::default()
-                })
+                });
             }
         }
     }
@@ -332,25 +362,29 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
     let mut client = match h_agent_mcp::dial(&spec, Arc::new(h_agent_mcp::NoopLogger)) {
         Ok(client) => client,
         Err(error) => {
+            let message = error.to_string();
+            probe_log(&cfg, server, "dial_failed", false, 0, 0, &message);
             return Ok(McpProbeReply {
                 name: name.to_string(),
                 ok: false,
                 status: "error".to_string(),
-                error: error.to_string(),
+                error: message,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 ..McpProbeReply::default()
-            })
+            });
         }
     };
     let info = match client.initialize() {
         Ok(info) => info,
         Err(error) => {
             let _ = client.close();
+            let message = format!("initialize: {error}");
+            probe_log(&cfg, server, "initialize_failed", false, 0, 0, &message);
             return Ok(McpProbeReply {
                 name: name.to_string(),
                 ok: false,
                 status: "error".to_string(),
-                error: format!("initialize: {error}"),
+                error: message,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 ..McpProbeReply::default()
             });
@@ -360,19 +394,27 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         Ok(tools) => tools,
         Err(error) => {
             let _ = client.close();
+            let message = format!("tools/list: {error}");
+            probe_log(&cfg, server, "tools_failed", false, 0, 0, &message);
             return Ok(McpProbeReply {
                 name: name.to_string(),
                 ok: false,
                 status: "error".to_string(),
                 server_name: info.name,
                 server_version: info.version,
-                error: format!("tools/list: {error}"),
+                error: message,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 ..McpProbeReply::default()
             });
         }
     };
     let _ = client.close();
+    let advertised = tools.len();
+    let hidden = tools
+        .iter()
+        .filter(|tool| !server.allows_tool(&tool.name))
+        .count();
+    probe_log(&cfg, server, "connected", true, advertised, hidden, "");
     Ok(McpProbeReply {
         name: name.to_string(),
         ok: true,
@@ -382,13 +424,87 @@ pub fn probe(name: &str) -> std::result::Result<McpProbeReply, String> {
         error: String::new(),
         tools: tools
             .into_iter()
-            .map(|tool| McpTool {
-                name: tool.name,
-                description: tool.description,
+            .map(|tool| {
+                let allowed = server.allows_tool(&tool.name);
+                McpTool {
+                    name: tool.name,
+                    description: tool.description,
+                    allowed,
+                }
             })
             .collect(),
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+fn probe_log(
+    cfg: &h_agent_config::Config,
+    server: &MCPServerConfig,
+    status: &str,
+    ok: bool,
+    tool_count: usize,
+    hidden_tools: usize,
+    error: &str,
+) {
+    let _ = h_agent_config::append_mcp_connection_log(
+        &cfg.data_dir,
+        &h_agent_config::MCPConnectionLogEntry {
+            at: String::new(),
+            server: server.name.clone(),
+            transport: server.effective_transport().to_string(),
+            source: "probe".to_string(),
+            status: status.to_string(),
+            ok,
+            tool_count,
+            hidden_tools,
+            error: error.to_string(),
+        },
+    );
+}
+
+/// Read the persistent MCP connection log. `limit == 0` returns every record,
+/// still capped at the config layer's ring size.
+pub fn connection_log(
+    limit: usize,
+) -> std::result::Result<Vec<h_agent_config::MCPConnectionLogEntry>, String> {
+    let path = config_path()?;
+    let cfg = h_agent_config::Config::load(&path).map_err(|error| error.message().to_string())?;
+    Ok(h_agent_config::read_mcp_connection_log(
+        &cfg.data_dir,
+        limit,
+    ))
+}
+
+fn log_command(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    match connection_log(opt.limit) {
+        Ok(entries) => {
+            if opt.json {
+                return crate::write_json(stdout, stderr, "mcp log", &entries);
+            }
+            if entries.is_empty() {
+                let _ = writeln!(stdout, "no MCP connection attempts recorded");
+                return EXIT_OK;
+            }
+            for entry in entries {
+                let outcome = if entry.ok { "ok" } else { "failed" };
+                let detail = if entry.error.is_empty() {
+                    format!("{} tools ({} hidden)", entry.tool_count, entry.hidden_tools)
+                } else {
+                    entry.error.clone()
+                };
+                let _ = writeln!(
+                    stdout,
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    entry.at, entry.server, entry.transport, entry.source, outcome, detail
+                );
+            }
+            EXIT_OK
+        }
+        Err(message) => {
+            let _ = writeln!(stderr, "h-agent mcp: {message}");
+            EXIT_FAILURE
+        }
+    }
 }
 
 fn server_with_oauth(
@@ -564,6 +680,16 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         };
         headers.insert(key.trim().to_string(), value.trim().to_string());
     }
+    let Some(allowed_tools) = normalize_tool_list(&opt.allowed_tools) else {
+        return EXIT_USAGE;
+    };
+    let Some(denied_tools) = normalize_tool_list(&opt.denied_tools) else {
+        return EXIT_USAGE;
+    };
+    if let Some(message) = tool_list_conflict(&allowed_tools, &denied_tools) {
+        let _ = writeln!(stderr, "h-agent mcp: {message}");
+        return EXIT_USAGE;
+    }
     let entry = MCPServerConfig {
         name: name.to_string(),
         transport: opt.transport.trim().to_string(),
@@ -572,6 +698,8 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         url: opt.url.trim().to_string(),
         headers,
         timeout_ms: opt.timeout_ms,
+        allowed_tools,
+        denied_tools,
         oauth: None,
         disabled: false,
     };
@@ -824,6 +952,13 @@ pub fn update(request: &McpUpdateRequest) -> std::result::Result<MutationReply, 
     if request.timeout_ms < 0 {
         return Err("timeout must not be negative".to_string());
     }
+    let allowed_tools = normalize_tool_list(&request.allowed_tools)
+        .ok_or_else(|| "allowedTools contains an empty or duplicate tool name".to_string())?;
+    let denied_tools = normalize_tool_list(&request.denied_tools)
+        .ok_or_else(|| "deniedTools contains an empty or duplicate tool name".to_string())?;
+    if let Some(message) = tool_list_conflict(&allowed_tools, &denied_tools) {
+        return Err(message);
+    }
     for pair in &request.env {
         let Some((key, _)) = pair.split_once('=') else {
             return Err(format!("environment entries need K=V, got {pair:?}"));
@@ -867,7 +1002,14 @@ pub fn update(request: &McpUpdateRequest) -> std::result::Result<MutationReply, 
         if final_name != name {
             entry.insert("name".to_string(), Value::String(final_name.clone()));
         }
-        apply_editable_fields(entry, request, transport, &command)
+        apply_editable_fields(
+            entry,
+            request,
+            transport,
+            &command,
+            &allowed_tools,
+            &denied_tools,
+        )
     })?;
     let action = if final_name == name {
         format!("updated {name}")
@@ -887,11 +1029,32 @@ fn validate_mcp_name(name: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+fn normalize_tool_list(values: &[String]) -> Option<Vec<String>> {
+    let mut tools = Vec::new();
+    for value in values {
+        let name = value.trim();
+        if name.is_empty() || tools.iter().any(|existing| existing == name) {
+            return None;
+        }
+        tools.push(name.to_string());
+    }
+    Some(tools)
+}
+
+fn tool_list_conflict(allowed: &[String], denied: &[String]) -> Option<String> {
+    denied
+        .iter()
+        .find(|tool| allowed.iter().any(|allowed| allowed == *tool))
+        .map(|tool| format!("tool {tool:?} is listed in both allowedTools and deniedTools"))
+}
+
 fn apply_editable_fields(
     entry: &mut serde_json::Map<String, Value>,
     request: &McpUpdateRequest,
     transport: &str,
     command: &[String],
+    allowed_tools: &[String],
+    denied_tools: &[String],
 ) -> std::result::Result<(), String> {
     set_or_remove(entry, "transport", Value::String(transport.to_string()));
     set_or_remove(
@@ -911,6 +1074,16 @@ fn apply_editable_fields(
         serde_json::to_value(&request.headers).map_err(|error| error.to_string())?,
     );
     set_or_remove(entry, "timeoutMs", Value::Number(request.timeout_ms.into()));
+    set_or_remove(
+        entry,
+        "allowedTools",
+        Value::Array(allowed_tools.iter().cloned().map(Value::String).collect()),
+    );
+    set_or_remove(
+        entry,
+        "deniedTools",
+        Value::Array(denied_tools.iter().cloned().map(Value::String).collect()),
+    );
     Ok(())
 }
 
@@ -950,6 +1123,24 @@ fn update_command(
     let Some(headers) = parse_headers(&opt.headers, stderr) else {
         return EXIT_USAGE;
     };
+    let Some(allowed_tools) = normalize_tool_list(&opt.allowed_tools) else {
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: --allow-tool needs a unique non-empty name"
+        );
+        return EXIT_USAGE;
+    };
+    let Some(denied_tools) = normalize_tool_list(&opt.denied_tools) else {
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: --deny-tool needs a unique non-empty name"
+        );
+        return EXIT_USAGE;
+    };
+    if let Some(message) = tool_list_conflict(&allowed_tools, &denied_tools) {
+        let _ = writeln!(stderr, "h-agent mcp: {message}");
+        return EXIT_USAGE;
+    }
     let request = McpUpdateRequest {
         name,
         new_name: opt.new_name.trim().to_string(),
@@ -960,6 +1151,8 @@ fn update_command(
             env,
             headers,
             timeout_ms: opt.timeout_ms,
+            allowed_tools,
+            denied_tools,
         },
     };
     match update(&request) {
