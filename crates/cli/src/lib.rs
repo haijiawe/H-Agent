@@ -136,6 +136,8 @@ pub mod provideradmin;
 pub mod providers;
 #[path = "admin/telemetry.rs"]
 pub mod telemetry;
+#[path = "admin/update_cmd.rs"]
+pub mod updatecmd;
 
 // delivery: verify reports, PR drafts, GitHub credentials and publish
 #[path = "delivery/delivery.rs"]
@@ -447,6 +449,7 @@ usage:
   h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
+  h-agent update [flags]         check for a newer release without installing it
   h-agent help                   this message
 
 docs: docs/README.md
@@ -514,6 +517,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             0
         }
         "doctor" => doctor::run(&args[1..], stdout, stderr),
+        "update" => updatecmd::run(&args[1..], stdout, stderr),
         "office" => officecmd::run(&args[1..], stdout, stderr),
         "chat" => chat::run(&args[1..], stdout, stderr),
         "web" => web::run(&args[1..], stdout, stderr),

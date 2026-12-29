@@ -122,6 +122,7 @@ agent <command> [flags]
 | `h-agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
 | `h-agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
 | `h-agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
+| `h-agent update [flags]` | `--json`、`--url`、`--timeout` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；只读 | `0`、`1` 或 `2` |
 
 `h-agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
 `archive`。`resume` 不是子命令，恢复是 `h-agent chat --resume <id>`（§2.3），因为在
@@ -190,6 +191,7 @@ usage:
   h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
+  h-agent update [flags]         check for a newer release without installing it
   h-agent help                   this message
 
 docs: docs/README.md
@@ -2378,6 +2380,28 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   与会话日志不存在 `404`。
 - **边界**：每个会话一条 worker 线程和一个 `Host`；关闭会话或 `shutdown` 会取消
   当前回合并释放运行时。线上格式见 `docs/guides/33-integrating-kernel.md`。
+
+---
+
+### 2.24 `h-agent update [flags]`
+
+检查是否有更新的 H-Agent 发布版本。只读：从不下载、安装或替换当前二进制。
+
+- **参数**：`--json`、`--url <url>`、`--timeout <seconds>`（1–120，默认 15）、
+  `--help`。优先级为 `--url` 高于 `H_AGENT_UPDATE_URL`，环境变量高于默认的
+  GitHub latest release 端点
+  （`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`）。非 HTTPS
+  端点会被拒绝，loopback 除外。未知参数以 `2` 退出。
+- **输出**：一行人类可读状态（`up to date: …`、`update available: …` 或
+  `ahead of latest release: …`），或一个 JSON 对象，字段包括 `current`、`latest`、
+  `latestTag`、`status`（`up_to_date`、`update_available`、`ahead`）、
+  `updateAvailable`、`prerelease`、`releaseName`、`releaseUrl`、`publishedAt`
+  与 `endpoint`。
+- **退出码**：检查完成即 `0`（有更新也是 `0`）；网络、HTTP、JSON 或非 semver
+  发布数据失败为 `1`（诊断写 stderr，stdout 保持为空）；用法错误为 `2`。
+- **边界**：发布标签必须是语义化版本（`v1.2.3` 或 `1.2.3-rc.1`）；GitHub API 的
+  错误 `message` 会裁剪后展示，且不发送令牌。下载、签名校验与安装仍由操作者完成，
+  没有自动更新器。
 
 ---
 

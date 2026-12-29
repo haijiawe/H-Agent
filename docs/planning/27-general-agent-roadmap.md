@@ -77,7 +77,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
 | 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线；`transcribe` 一等转写工具已落地（2026-12-29，经 `H_AGENT_ASR_CMD`，长音频分段 + 时间戳，`asr_unavailable`/`asr_failed`）；`image_gen` 本机图像生成/编辑已落地（2026-12-29，经 `H_AGENT_IMAGE_CMD`，临时文件校验真实图片后发布，`image_unavailable`/`image_failed`/`image_exists`） | 缺视频理解一等工具；图像生成/编辑仍是操作者本机命令适配器，不内置模型；OCR 需本机 Tesseract 或操作者命令 |
 | 评测/观测 | `h-agent eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
-| 安装/更新 | `doctor`、单二进制、Web 首次运行向导（2026-12-29：provider → 工作区 → smoke → 结果与可执行修复建议） | 缺自动更新、跨平台安装包 |
+| 安装/更新 | `doctor`、单二进制、Web 首次运行向导（2026-12-29：provider → 工作区 → smoke → 结果与可执行修复建议）、`h-agent update` 版本检查（2026-12-29：查 GitHub latest release 或 `--url`/`H_AGENT_UPDATE_URL`，semver 比较，`--json`，只读提示） | 缺自动更新（下载/签名/回滚）与跨平台安装包 |
 
 ### 1.3 改造前的 Office 技能是什么（2026-12-02 之前）
 
@@ -771,7 +771,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   浏览器 localStorage 记 dismissed；首次加载快照里 provider 已就绪（既有安装或环境密钥）时向导
   直接隐藏、不遮住控制台；后端路由缺失时优雅降级。边界：向导不写 config.json，工作区
   选择不持久化到服务端。
-- 安装/更新：先做 Windows 安装包与版本检查；自动更新要签名与回滚，不急着做。
+- 安装/更新：版本检查已落地（2026-12-29，`h-agent update [--json] [--url <url>] [--timeout <sec>]`，读 GitHub latest release 或 `H_AGENT_UPDATE_URL`，semver 比较，只读不安装）；Windows 安装包与自动更新（需签名与回滚）仍未做。
 
 **验收**：从空配置到完成一条 G1 任务不超过十分钟；每个设置项都有“为什么需要”
 和“失败怎么办”；安装的 skill 能卸载干净。

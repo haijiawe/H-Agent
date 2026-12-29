@@ -129,6 +129,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent doctor --json` | — | JSON report on stdout | `0` or `1` |
 | `h-agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
 | `h-agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
+| `h-agent update [flags]` | `--json`, `--url`, `--timeout` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only | `0`, `1` or `2` |
 
 `h-agent session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
@@ -200,6 +201,7 @@ usage:
   h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
+  h-agent update [flags]         check for a newer release without installing it
   h-agent help                   this message
 
 docs: docs/README.md
@@ -2896,6 +2898,32 @@ diagnostics go to stderr.
 - **Boundary**: one worker thread and one `Host` per session; closing the
   session or `shutdown` cancels the turn and drops its runtime. The wire shape
   is documented in `docs/guides/33-integrating-kernel.md`.
+
+---
+
+### 2.24 `h-agent update [flags]`
+
+Checks whether a newer H-Agent release exists. Read-only: it never downloads,
+installs or replaces the running binary.
+
+- **Flags**: `--json`, `--url <url>`, `--timeout <seconds>` (1–120, default 15),
+  `--help`. `--url` wins over `H_AGENT_UPDATE_URL`, which wins over the default
+  GitHub latest-release endpoint
+  (`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`).
+  Non-HTTPS endpoints are rejected unless the host is loopback. Unknown flags
+  exit `2`.
+- **Output**: one human line (`up to date: …`, `update available: …`, or
+  `ahead of latest release: …`) or one JSON object with `current`, `latest`,
+  `latestTag`, `status` (`up_to_date`, `update_available`, `ahead`),
+  `updateAvailable`, `prerelease`, `releaseName`, `releaseUrl`, `publishedAt`
+  and `endpoint`.
+- **Exit**: `0` when the check completes (also when an update is available), `1`
+  on a network, HTTP, JSON or non-semver release payload failure (diagnostic on
+  stderr, stdout stays empty), `2` on a usage error.
+- **Boundary**: release tags must be semantic versions (`v1.2.3` or
+  `1.2.3-rc.1`); GitHub API error `message` is surfaced clipped and no token is
+  sent. Downloading, signature verification and installation stay with the
+  operator; there is no auto-updater.
 
 ---
 
