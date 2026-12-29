@@ -587,6 +587,49 @@ fn an_expired_lease_returns_the_claim_to_pending() {
 }
 
 #[test]
+fn an_unleased_claim_is_reopened_only_by_the_takeover_path() {
+    let board = board("unleased-recover");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let claimed = board.try_claim("t1", "legacy").expect("legacy claim");
+    assert_eq!(claimed.lease_until, None);
+    assert_eq!(
+        board
+            .recover_expired_leases(u64::MAX)
+            .expect("expired recovery leaves unleased claims"),
+        vec![]
+    );
+    assert_eq!(board.task("t1").expect("task").status, Status::InProgress);
+
+    let reopened = board.recover_unleased_claims().expect("takeover");
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].status, Status::Pending);
+    assert_eq!(reopened[0].owner, None);
+    assert_eq!(reopened[0].lease_until, None);
+    assert_eq!(reopened[0].revision, claimed.revision + 1);
+    assert!(reopened[0]
+        .last_error
+        .as_deref()
+        .is_some_and(|message| message.contains("no lease")));
+    let stale = board
+        .complete("t1", claimed.revision)
+        .expect_err("the legacy owner's revision is stale");
+    assert_eq!(stale.kind(), ErrorKind::Conflict);
+
+    let exhausted_dir = temp_dir("unleased-budget");
+    let exhausted = Board::open(&exhausted_dir).expect("board");
+    exhausted
+        .add_task(NewTask::new("bounded").id("t2").max_attempts(1))
+        .expect("add task");
+    exhausted.try_claim("t2", "legacy").expect("legacy claim");
+    let reopened = exhausted.recover_unleased_claims().expect("takeover");
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].status, Status::Failed);
+    assert_eq!(reopened[0].owner, None);
+}
+
+#[test]
 fn renewing_a_lease_touches_only_live_leases_of_named_owners() {
     let board = board("lease-renew");
     board

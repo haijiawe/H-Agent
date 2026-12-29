@@ -647,6 +647,38 @@ impl Board {
         Ok(reopened)
     }
 
+    /// Reopen every `in_progress` claim that has no lease at all.
+    ///
+    /// This is the takeover path for boards written by older runners that did
+    /// not use leases. It is deliberately separate from
+    /// [`Board::recover_expired_leases`] because an unleased claim could still
+    /// be live; a leased run opts in before claiming, and the stale owner's
+    /// later complete/reopen is refused by the revision it no longer matches.
+    /// Budget exhaustion is honoured the same way as expired leases.
+    pub fn recover_unleased_claims(&self) -> Result<Vec<Task>> {
+        let _file = self.lock_file()?;
+        let mut guard = lock(&self.state);
+        let mut next = read_state(&self.path())?;
+        let mut reopened = Vec::new();
+        for task in next.tasks.values_mut() {
+            if task.status == Status::InProgress && task.lease_until.is_none() {
+                task.last_error =
+                    Some("claim had no lease and was reopened for takeover".to_string());
+                task.status = exhausted(task);
+                task.owner = None;
+                task.revision = task.revision.saturating_add(1);
+                next.revision = next.revision.saturating_add(1);
+                reopened.push(task.clone());
+            }
+        }
+        if reopened.is_empty() {
+            *guard = next;
+            return Ok(reopened);
+        }
+        self.commit(&mut guard, next)?;
+        Ok(reopened)
+    }
+
     /// Extend live leases owned by `owners` to `now + lease_ms`.
     ///
     /// This is a heartbeat, not a state transition: revisions do not move, so

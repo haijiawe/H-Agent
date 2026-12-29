@@ -307,6 +307,22 @@ pub fn run(plan: &Plan, board: &Board, runner: &dyn WorkerRunner) -> Report {
     let mut refusals: Vec<WorkerOutcome> = Vec::new();
     let mut runnable: Vec<(WorkerSpec, Option<Claimed>)> = Vec::with_capacity(roster.len());
     if plan.task_lease_ms.is_some() {
+        match board.recover_unleased_claims() {
+            Ok(reopened) => {
+                for task in reopened {
+                    problems.insert(format!(
+                        "board: reopened legacy claim without a lease on task {:?}",
+                        task.id
+                    ));
+                }
+            }
+            Err(error) => {
+                problems.insert(format!(
+                    "board: could not recover legacy claims without leases: {}",
+                    error.message()
+                ));
+            }
+        }
         match board.recover_expired_leases(now_millis().max(0) as u64) {
             Ok(reopened) => {
                 for task in reopened {

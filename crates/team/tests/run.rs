@@ -736,6 +736,42 @@ fn a_plan_with_leases_recovers_an_expired_claim_and_finishes_it() {
 }
 
 #[test]
+fn a_plan_with_leases_recovers_a_legacy_unleased_claim_and_finishes_it() {
+    let (dir, board) = board("lease-legacy-run");
+    board
+        .add_task(NewTask::new("one").id("t1"))
+        .expect("add task");
+    let legacy = board.try_claim("t1", "legacy").expect("legacy claim");
+    assert_eq!(legacy.lease_until, None);
+    let runner = RecordingRunner::from_fn(|_| Ok(WorkerResult::ok("done")));
+    let plan = Plan::new(&dir)
+        .worker(WorkerSpec::new("alpha", "work").task("t1"))
+        .task_lease_ms(5_000);
+    let report = run(&plan, &board, &runner);
+    assert!(report.ok(), "{report:?}");
+    assert_eq!(
+        report.tasks,
+        TaskCounts {
+            claimed: 1,
+            completed: 1,
+            failed: 0
+        }
+    );
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|line| line.contains("reopened legacy claim without a lease on task \"t1\"")),
+        "{:?}",
+        report.problems
+    );
+    let task = board.task("t1").expect("task");
+    assert_eq!(task.status, h_agent_team::Status::Completed);
+    assert_eq!(task.owner.as_deref(), Some("alpha"));
+    assert_eq!(task.lease_until, None);
+}
+
+#[test]
 fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
     let (dir, board) = board("lease-heartbeat");
     board
