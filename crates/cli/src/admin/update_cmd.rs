@@ -5,7 +5,9 @@
 //! with the running binary's version. `--install` explicitly downloads a
 //! matching release asset, verifies its SHA-256, keeps the previous binary as
 //! `<target>.bak` and swaps the new bytes in atomically; `--rollback` restores
-//! that backup. Neither path runs an installer or a shell.
+//! that backup. Neither path runs an installer or a shell. With `--pubkey` or
+//! `H_AGENT_UPDATE_PUBKEY`, `--install` also requires a detached Ed25519
+//! signature over the downloaded asset bytes before touching the target.
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -27,11 +29,17 @@ pub const DEFAULT_URL: &str = "https://api.github.com/repos/haijiawe/H-Agent/rel
 pub const ENV_URL: &str = "H_AGENT_UPDATE_URL";
 /// Optional expected checksum for `--install`; `--sha256` takes precedence.
 pub const ENV_SHA256: &str = "H_AGENT_UPDATE_SHA256";
+/// Optional Ed25519 public key (64 hex characters) that requires a detached
+/// release signature; `--pubkey` takes precedence.
+pub const ENV_PUBKEY: &str = "H_AGENT_UPDATE_PUBKEY";
+/// Optional path to a detached signature file; `--signature` takes precedence.
+pub const ENV_SIGNATURE: &str = "H_AGENT_UPDATE_SIGNATURE";
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 const MAX_TIMEOUT_SECS: u64 = 120;
 const MAX_BODY_BYTES: usize = 512 << 10;
 const MAX_ASSET_BYTES: usize = 256 << 20;
 const MAX_CHECKSUM_BYTES: usize = 1 << 20;
+const MAX_SIGNATURE_BYTES: usize = 4096;
 const ERROR_CHARS: usize = 240;
 const TAG_CHARS: usize = 120;
 const NAME_CHARS: usize = 200;
@@ -54,6 +62,10 @@ Flags:
   --sha256 <hex>       expected SHA-256 of the downloaded asset (default:
                        release asset digest, checksum asset, or
                        H_AGENT_UPDATE_SHA256)
+  --pubkey <hex>       require a detached Ed25519 signature from this 64-hex
+                       public key (environment H_AGENT_UPDATE_PUBKEY)
+  --signature <path>   detached signature file, hex/base64/raw 64 bytes
+                       (default: H_AGENT_UPDATE_SIGNATURE, then <asset>.sig)
   --target <path>      binary path to replace (default: the running h-agent;
                        a backup is kept at <path>.bak)
   --rollback           restore <target>.bak over <target> without using the network
@@ -72,6 +84,8 @@ struct Options {
     rollback: bool,
     asset: Option<String>,
     sha256: Option<String>,
+    pubkey: Option<String>,
+    signature: Option<String>,
     target: Option<String>,
 }
 
@@ -214,8 +228,19 @@ struct InstallReport {
     asset: String,
     asset_url: String,
     sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<SignatureReport>,
     target: String,
     backup: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignatureReport {
+    verified: bool,
+    algorithm: String,
+    public_key: String,
+    source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -305,6 +330,31 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 options.sha256 = Some(normalized);
                 index += 1;
             }
+            "--pubkey" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --pubkey needs a value");
+                };
+                let Some(normalized) = normalize_hex_key(value) else {
+                    return usage_error(
+                        stderr,
+                        &format!(
+                            "h-agent update: --pubkey must be 64 hex characters, got {value:?}"
+                        ),
+                    );
+                };
+                options.pubkey = Some(normalized);
+                index += 1;
+            }
+            "--signature" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --signature needs a value");
+                };
+                if value.trim().is_empty() {
+                    return usage_error(stderr, "h-agent update: --signature must not be empty");
+                }
+                options.signature = Some(value.clone());
+                index += 1;
+            }
             "--target" => {
                 let Some(value) = args.get(index) else {
                     return usage_error(stderr, "h-agent update: --target needs a value");
@@ -356,6 +406,10 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
 }
 
 fn normalize_sha256(raw: &str) -> Option<String> {
+    normalize_hex_key(raw)
+}
+
+fn normalize_hex_key(raw: &str) -> Option<String> {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.len() == 64 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit()) {
         Some(trimmed)
@@ -371,16 +425,26 @@ fn validate_options(options: &Options, stderr: &mut dyn Write) -> Result<(), i32
             "h-agent update: --install and --rollback cannot be combined",
         );
     }
-    if options.rollback && (options.asset.is_some() || options.sha256.is_some()) {
+    if options.rollback
+        && (options.asset.is_some()
+            || options.sha256.is_some()
+            || options.pubkey.is_some()
+            || options.signature.is_some())
+    {
         return usage_error(
             stderr,
-            "h-agent update: --rollback does not take --asset or --sha256",
+            "h-agent update: --rollback does not take --asset, --sha256, --pubkey or --signature",
         );
     }
-    if !options.install && (options.asset.is_some() || options.sha256.is_some()) {
+    if !options.install
+        && (options.asset.is_some()
+            || options.sha256.is_some()
+            || options.pubkey.is_some()
+            || options.signature.is_some())
+    {
         return usage_error(
             stderr,
-            "h-agent update: --asset and --sha256 require --install",
+            "h-agent update: --asset, --sha256, --pubkey and --signature require --install",
         );
     }
     if !options.install && !options.rollback && options.target.is_some() {
@@ -705,6 +769,152 @@ fn resolve_checksum(
     )
 }
 
+fn decode_hex(raw: &str) -> Option<Vec<u8>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(trimmed.len() / 2);
+    for pair in trimmed.as_bytes().as_chunks::<2>().0 {
+        let text = std::str::from_utf8(pair).ok()?;
+        out.push(u8::from_str_radix(text, 16).ok()?);
+    }
+    Some(out)
+}
+
+fn decode_base64_signature(text: &str) -> Option<[u8; 64]> {
+    let cleaned: String = text
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace())
+        .collect();
+    let cleaned = cleaned.trim_end_matches('=');
+    if cleaned.len() != 86 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(64);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for ch in cleaned.bytes() {
+        let value = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    if bits > 0 && (buffer & ((1u32 << bits) - 1)) != 0 {
+        return None;
+    }
+    out.try_into().ok()
+}
+
+fn parse_ed25519_signature(bytes: &[u8]) -> Option<[u8; 64]> {
+    if bytes.len() == 64 {
+        let mut raw = [0u8; 64];
+        raw.copy_from_slice(bytes);
+        return Some(raw);
+    }
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    let text = text.strip_prefix("ed25519:").unwrap_or(text).trim();
+    if text.len() == 128 && text.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return decode_hex(text)?.try_into().ok();
+    }
+    decode_base64_signature(text)
+}
+
+fn resolve_public_key(flag: Option<&str>) -> Result<Option<String>, String> {
+    if let Some(value) = flag {
+        return normalize_hex_key(value)
+            .map(Some)
+            .ok_or_else(|| "--pubkey must be 64 hex characters".to_string());
+    }
+    match std::env::var(ENV_PUBKEY) {
+        Ok(value) if !value.trim().is_empty() => normalize_hex_key(&value)
+            .map(Some)
+            .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters")),
+        _ => Ok(None),
+    }
+}
+
+fn read_signature_file(path: &str) -> Result<(Vec<u8>, String), String> {
+    let metadata = fs::metadata(path).map_err(|err| format!("read signature {path}: {err}"))?;
+    if !metadata.is_file() {
+        return Err(format!("signature {path} is not a file"));
+    }
+    if metadata.len() as usize > MAX_SIGNATURE_BYTES {
+        return Err(format!(
+            "signature {path} is {} bytes; limit is {MAX_SIGNATURE_BYTES}",
+            metadata.len()
+        ));
+    }
+    let bytes = fs::read(path).map_err(|err| format!("read signature {path}: {err}"))?;
+    Ok((bytes, path.to_string()))
+}
+
+fn resolve_signature(
+    options: &Options,
+    assets: &[ReleaseAsset],
+    asset: &ReleaseAsset,
+    timeout_secs: u64,
+) -> Result<(Vec<u8>, String), String> {
+    if let Some(path) = options.signature.as_deref() {
+        return read_signature_file(path.trim());
+    }
+    if let Ok(path) = std::env::var(ENV_SIGNATURE) {
+        if !path.trim().is_empty() {
+            return read_signature_file(path.trim());
+        }
+    }
+    for suffix in [".sig", ".ed25519"] {
+        let wanted = format!("{}{suffix}", asset.name);
+        if let Some(sidecar) = assets.iter().find(|candidate| {
+            candidate.name.eq_ignore_ascii_case(&wanted)
+                && !candidate.browser_download_url.trim().is_empty()
+        }) {
+            let bytes = download_bytes(
+                &sidecar.browser_download_url,
+                timeout_secs,
+                MAX_SIGNATURE_BYTES,
+            )?;
+            return Ok((bytes, sidecar.name.clone()));
+        }
+    }
+    Err(format!(
+        "refusing to install without a release signature; pass --signature <file>, set \
+         {ENV_SIGNATURE}, or publish a {}.sig asset",
+        asset.name
+    ))
+}
+
+fn verify_ed25519(
+    bytes: &[u8],
+    signature_bytes: &[u8],
+    public_key_hex: &str,
+) -> Result<(), String> {
+    let key = decode_hex(public_key_hex)
+        .filter(|key| key.len() == 32)
+        .ok_or_else(|| "release public key is not 32 bytes of hex".to_string())?;
+    let signature = parse_ed25519_signature(signature_bytes).ok_or_else(|| {
+        "release signature is not hex, base64 or raw Ed25519 (64 bytes)".to_string()
+    })?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
+        .verify(bytes, &signature)
+        .map_err(|_| {
+            format!(
+                "release signature verification failed for public key {}",
+                public_key_hex
+            )
+        })
+}
+
 fn resolve_target(explicit: Option<&str>) -> Result<PathBuf, String> {
     let target = match explicit {
         Some(path) => PathBuf::from(path),
@@ -855,6 +1065,7 @@ fn install_release(
             ));
         }
     }
+    let public_key = resolve_public_key(options.pubkey.as_deref())?;
     let expected = resolve_checksum(options.sha256.as_deref(), assets, &asset, timeout_secs)?;
     let bytes = download_bytes(&asset_url, timeout_secs, MAX_ASSET_BYTES)?;
     if let Some(size) = asset.size {
@@ -866,6 +1077,20 @@ fn install_release(
             ));
         }
     }
+    let signature = match public_key.as_deref() {
+        Some(key) => {
+            let (signature_bytes, source) =
+                resolve_signature(options, assets, &asset, timeout_secs)?;
+            verify_ed25519(&bytes, &signature_bytes, key)?;
+            Some(SignatureReport {
+                verified: true,
+                algorithm: "ed25519".to_string(),
+                public_key: key.to_string(),
+                source: clip(&source, NAME_CHARS),
+            })
+        }
+        None => None,
+    };
     let target = resolve_target(options.target.as_deref())?;
     let backup = sibling_with_suffix(&target, ".bak");
     install_binary_at(&target, &backup, &bytes, &expected)?;
@@ -874,6 +1099,7 @@ fn install_release(
         asset: clip(&asset.name, NAME_CHARS),
         asset_url,
         sha256: expected,
+        signature,
         target: target.display().to_string(),
         backup: backup.display().to_string(),
     })
@@ -902,9 +1128,16 @@ fn render_human(report: &Report) -> String {
     };
     if let Some(install) = &report.install {
         line.push_str(&format!(
-            "; installed {} to {} (backup {}, sha256 {})",
+            "; installed {} to {} (backup {}, sha256 {}",
             install.asset, install.target, install.backup, install.sha256
         ));
+        if let Some(signature) = &install.signature {
+            line.push_str(&format!(
+                ", {} signature verified from {}",
+                signature.algorithm, signature.source
+            ));
+        }
+        line.push(')');
     }
     line
 }
@@ -1078,6 +1311,45 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    fn hex_encode(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn base64_encode(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let first = chunk[0] as u32;
+            let second = chunk.get(1).copied().unwrap_or(0) as u32;
+            let third = chunk.get(2).copied().unwrap_or(0) as u32;
+            let combined = (first << 16) | (second << 8) | third;
+            out.push(ALPHABET[((combined >> 18) & 0x3f) as usize] as char);
+            out.push(ALPHABET[((combined >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                ALPHABET[((combined >> 6) & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                ALPHABET[(combined & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    fn ed25519_key_and_signature(message: &[u8]) -> (String, Vec<u8>) {
+        use ring::signature::KeyPair;
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("keypair");
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8 key");
+        let public_key = hex_encode(pair.public_key().as_ref());
+        let signature = pair.sign(message).as_ref().to_vec();
+        (public_key, signature)
     }
 
     #[test]
@@ -1473,6 +1745,191 @@ mod tests {
         );
         assert_eq!(
             run(&strings(&["--target", "some-file"]), &mut out, &mut err),
+            EXIT_USAGE
+        );
+    }
+
+    #[test]
+    fn verifies_ed25519_signatures_in_hex_base64_and_raw_forms() {
+        let message = b"release bytes";
+        let (public_key, signature) = ed25519_key_and_signature(message);
+        verify_ed25519(message, &signature, &public_key).expect("raw signature");
+        verify_ed25519(message, hex_encode(&signature).as_bytes(), &public_key)
+            .expect("hex signature");
+        let wrapped = format!("ed25519:{}\n", base64_encode(&signature));
+        verify_ed25519(message, wrapped.as_bytes(), &public_key).expect("base64 signature");
+
+        assert!(verify_ed25519(b"tampered", &signature, &public_key).is_err());
+        assert!(verify_ed25519(message, b"not a signature", &public_key).is_err());
+        assert!(verify_ed25519(message, &signature, &"0".repeat(64)).is_err());
+        assert!(parse_ed25519_signature(b"AA==").is_none());
+    }
+
+    #[test]
+    fn install_cli_fetches_and_verifies_a_release_signature_sidecar() {
+        let target = scratch_target("signature");
+        fs::write(&target, b"old binary").expect("write old");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let asset_bytes = b"signed h-agent binary bytes";
+        let sha = sha256_hex(asset_bytes);
+        let (public_key, signature) = ed25519_key_and_signature(asset_bytes);
+        let signature_text = base64_encode(&signature);
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}},{{"name":"h-agent-test.sig","browser_download_url":"http://127.0.0.1:{port}/asset.sig"}}]}}"#,
+            asset_bytes.len()
+        );
+        let handle = serve_sequence(
+            listener,
+            vec![
+                release.into_bytes(),
+                asset_bytes.to_vec(),
+                signature_text.into_bytes(),
+            ],
+        );
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--json",
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--pubkey",
+                &public_key,
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let requests = handle.join().expect("server");
+        assert_eq!(code, EXIT_OK, "stderr: {}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["install"]["signature"]["verified"], true);
+        assert_eq!(json["install"]["signature"]["algorithm"], "ed25519");
+        assert_eq!(json["install"]["signature"]["publicKey"], public_key);
+        assert_eq!(json["install"]["signature"]["source"], "h-agent-test.sig");
+        assert_eq!(fs::read(&target).expect("target"), asset_bytes);
+        assert_eq!(requests.len(), 3, "requests: {requests:?}");
+        assert!(requests[2].starts_with("GET /asset.sig "), "{requests:?}");
+    }
+
+    #[test]
+    fn install_refuses_missing_or_invalid_signature_without_touching_target() {
+        let target = scratch_target("bad-signature");
+        fs::write(&target, b"old binary").expect("write old");
+        let asset_bytes = b"unsigned h-agent binary bytes";
+        let sha = sha256_hex(asset_bytes);
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}}]}}"#,
+            asset_bytes.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes(), asset_bytes.to_vec()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let (public_key, _) = ed25519_key_and_signature(asset_bytes);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--pubkey",
+                &public_key,
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join();
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(
+            String::from_utf8_lossy(&err).contains("release signature"),
+            "stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}},{{"name":"h-agent-test.sig","browser_download_url":"http://127.0.0.1:{port}/asset.sig"}}]}}"#,
+            asset_bytes.len()
+        );
+        let wrong_signature = vec![0u8; 64];
+        let handle = serve_sequence(
+            listener,
+            vec![release.into_bytes(), asset_bytes.to_vec(), wrong_signature],
+        );
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--pubkey",
+                &public_key,
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join();
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(
+            String::from_utf8_lossy(&err).contains("signature verification failed"),
+            "stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(
+            run(&strings(&["--pubkey", &public_key]), &mut out, &mut err),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(
+                &strings(&["--install", "--pubkey", "not-hex"]),
+                &mut out,
+                &mut err
+            ),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(
+                &strings(&["--rollback", "--pubkey", &public_key]),
+                &mut out,
+                &mut err
+            ),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(&strings(&["--signature", "sig"]), &mut out, &mut err),
             EXIT_USAGE
         );
     }

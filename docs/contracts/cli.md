@@ -129,7 +129,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent doctor --json` | — | JSON report on stdout | `0` or `1` |
 | `h-agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
 | `h-agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
-| `h-agent update [flags]` | `--json`, `--url`, `--timeout`, `--install`, `--asset`, `--sha256`, `--target`, `--rollback` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` | `0`, `1` or `2` |
+| `h-agent update [flags]` | `--json`, `--url`, `--timeout`, `--install`, `--asset`, `--sha256`, `--pubkey`, `--signature`, `--target`, `--rollback` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` | `0`, `1` or `2` |
 
 `h-agent session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
@@ -2921,41 +2921,51 @@ Checks whether a newer H-Agent release exists, and can explicitly install or
 roll back a release binary.
 
 - **Flags**: `--json`, `--url <url>`, `--timeout <seconds>` (1–120, default 15),
-  `--install`, `--asset <name>`, `--sha256 <hex>`, `--target <path>`,
-  `--rollback`, `--help`. `--url` wins over `H_AGENT_UPDATE_URL`, which wins
-  over the default GitHub latest-release endpoint
+  `--install`, `--asset <name>`, `--sha256 <hex>`, `--pubkey <hex>`,
+  `--signature <path>`, `--target <path>`, `--rollback`, `--help`. `--url`
+  wins over `H_AGENT_UPDATE_URL`, which wins over the default GitHub
+  latest-release endpoint
   (`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`).
   Non-HTTPS endpoints are rejected unless the host is loopback. Unknown flags
-  and conflicting modes (`--install --rollback`, `--asset`/`--sha256` without
-  `--install`, `--target` without a mode) exit `2`.
+  and conflicting modes (`--install --rollback`, `--asset`/`--sha256`/
+  `--pubkey`/`--signature` without `--install`, `--target` without a mode) exit
+  `2`.
 - **Output**: one human line (`up to date: …`, `update available: …`, or
   `ahead of latest release: …`) or one JSON object with `current`, `latest`,
   `latestTag`, `status` (`up_to_date`, `update_available`, `ahead`),
   `updateAvailable`, `prerelease`, `releaseName`, `releaseUrl`, `publishedAt`
   and `endpoint`. With `--install` and an available update the JSON also carries
-  `install` (`installed`, `asset`, `assetUrl`, `sha256`, `target`, `backup`) and
-  the human line appends `; installed …`. `--rollback --json` prints
-  `rolledBack`, `target`, `backup` and `restoredSha256`.
+  `install` (`installed`, `asset`, `assetUrl`, `sha256`, optional `signature`,
+  `target`, `backup`) and the human line appends `; installed …`.
+  `signature` carries `verified`, `algorithm` (`ed25519`), `publicKey` and
+  `source`. `--rollback --json` prints `rolledBack`, `target`, `backup` and
+  `restoredSha256`.
 - **Install**: `--install` downloads the matching host asset (or the exact
   `--asset` name) over HTTPS, requires a SHA-256 from `--sha256` >
   `H_AGENT_UPDATE_SHA256` > asset `digest` > a `sha256` checksum asset, rejects
   empty/oversized files and size mismatches, writes a sibling temporary file,
   copies the current target to `<target>.bak`, swaps the binary and removes the
-  temporary old path. Already up to date or ahead is a successful no-op. No
-  installer, script or shell is executed and no token is sent.
+  temporary old path. With `--pubkey <64 hex>` or `H_AGENT_UPDATE_PUBKEY`, it
+  also requires a detached Ed25519 signature over the asset bytes, read from
+  `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE` (a file path) > a
+  `<asset>.sig` or `<asset>.ed25519` release asset (up to 4 KiB; hex, base64 or
+  raw 64 bytes), and refuses to install on a missing or invalid signature.
+  Already up to date or ahead is a successful no-op. No installer, script or
+  shell is executed and no token is sent.
 - **Rollback**: `--rollback` restores `<target>.bak` over `<target>` without any
   network call, moving the current binary aside first and restoring it if the
   rename fails.
 - **Exit**: `0` when the check, install or rollback completes (also when an
   update is available), `1` on a network, HTTP, JSON, non-semver, missing
-  checksum, checksum mismatch or filesystem failure (diagnostic on stderr,
-  stdout stays empty), `2` on a usage error.
+  checksum, checksum mismatch, missing or invalid signature or filesystem
+  failure (diagnostic on stderr, stdout stays empty), `2` on a usage error.
 - **Boundary**: release tags must be semantic versions (`v1.2.3` or
   `1.2.3-rc.1`); GitHub API error `message` is surfaced clipped and no token is
-  sent. There is no cryptographic release signature, delta update or automatic
-  background updater; checksums are integrity checks, not publisher
-  authentication, and a running Windows binary is replaced by rename and may
-  leave a `.old-<pid>` file until the next restart.
+  sent. Signature verification only runs when the operator supplies a public
+  key; there is no embedded release key, key rotation or minisign format.
+  Checksums remain integrity checks, not publisher authentication. There is no
+  delta update or automatic background updater, and a running Windows binary is
+  replaced by rename and may leave a `.old-<pid>` file until the next restart.
 
 ---
 
