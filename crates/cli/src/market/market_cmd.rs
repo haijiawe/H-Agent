@@ -36,7 +36,8 @@ commands:
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
-  rollback <name>      restore the previous version kept by the last replacement
+  rollback <name>      restore the previous version kept by the last replacement;
+                       `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -47,7 +48,8 @@ flags:
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
                        keeps the old version if the replacement fails, and on success
-                       keeps it as a one-step rollback snapshot for `rollback`
+                       keeps it as a rollback snapshot (up to five per bundle)
+  --snapshot <id>      `rollback`: restore this kept snapshot id instead of the newest
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -77,6 +79,7 @@ const VALUE_FLAGS: &[&str] = &[
     "os",
     "arch",
     "trusted-keys",
+    "snapshot",
 ];
 
 #[derive(Debug, Default)]
@@ -94,6 +97,7 @@ struct Options {
     arch: String,
     require_signature: bool,
     trusted_keys: String,
+    snapshot: String,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -152,6 +156,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "arch" => opt.arch = parser.value(&flag)?,
             "require-signature" if flag.inline.is_none() => opt.require_signature = true,
             "trusted-keys" => opt.trusted_keys = parser.value(&flag)?,
+            "snapshot" => opt.snapshot = parser.value(&flag)?,
             "" => {}
             other => {
                 parser.unknown(other);
@@ -251,9 +256,20 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
         let rows: Vec<serde_json::Value> = records
             .iter()
             .map(|record| {
-                let previous = h_agent_market::previous_of(store, &record.name)
-                    .ok()
-                    .flatten();
+                let history = h_agent_market::history_of(store, &record.name)
+                    .unwrap_or_default();
+                let previous = history.first().map(|entry| entry.snapshot.record.version.clone());
+                let history_json: Vec<serde_json::Value> = history
+                    .iter()
+                    .map(|entry| {
+                        serde_json::json!({
+                            "id": entry.id,
+                            "version": entry.snapshot.record.version,
+                            "replacedAt": entry.snapshot.replaced_at,
+                            "replacedBy": entry.snapshot.replaced_by,
+                        })
+                    })
+                    .collect();
                 serde_json::json!({
                     "name": record.name,
                     "version": record.version,
@@ -266,7 +282,8 @@ fn list(store: &Store, opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn W
                     "installedAt": record.installed_at,
                     "signedBy": record.signed_by.clone().unwrap_or_default(),
                     "signatureStatus": if record.signed_by.is_some() { "verified" } else { "unsigned" },
-                    "previousVersion": previous.as_ref().map(|kept| kept.record.version.clone()).unwrap_or_default(),
+                    "previousVersion": previous.unwrap_or_default(),
+                    "history": history_json,
                     "files": record.files.len(),
                     "path": store.bundle_dir(&record.name).display().to_string(),
                 })
@@ -592,7 +609,9 @@ fn rollback(
         let _ = writeln!(stderr, "h-agent market: rollback needs a bundle name");
         return EXIT_USAGE;
     };
-    let rolled = match h_agent_market::rollback(store, name) {
+    let wanted = opt.snapshot.trim();
+    let snapshot_id = (!wanted.is_empty()).then_some(wanted);
+    let rolled = match h_agent_market::rollback_to(store, name, snapshot_id) {
         Ok(rolled) => rolled,
         Err(err) => return fail(stderr, "h-agent market", &err),
     };
@@ -1404,14 +1423,59 @@ mod tests {
             "a successful replacement keeps the displaced version as a rollback snapshot"
         );
         assert_eq!(row["sha256"], second.sha256);
+        assert_eq!(row["history"].as_array().map(Vec::len), Some(1));
+        assert_eq!(row["history"][0]["version"], "1.0.0");
 
-        let (code, stdout, stderr) =
-            run_market(&["rollback", "hello", "--root", &market_arg, "--json"]);
+        let (third, third_tar) = pack("hello", "3.0.0", "// v3\n");
+        replace_with(
+            &store,
+            &third,
+            &{
+                let path = root.join("third.tar.gz");
+                std::fs::write(&path, &third_tar).expect("write tarball");
+                path
+            },
+            &SignaturePolicy::default(),
+        )
+        .expect("replace with 3.0.0");
+        let (code, stdout, stderr) = run_market(&["list", "--root", &market_arg, "--json"]);
+        assert_eq!(code, 0, "{stderr}");
+        let listed: serde_json::Value = serde_json::from_str(&stdout).expect("list json");
+        let row = &listed["bundles"][0];
+        assert_eq!(row["version"], "3.0.0");
+        assert_eq!(row["previousVersion"], "2.0.0");
+        assert_eq!(row["history"].as_array().map(Vec::len), Some(2));
+        assert_eq!(row["history"][0]["id"], "0002");
+        assert_eq!(row["history"][0]["version"], "2.0.0");
+        assert_eq!(row["history"][1]["id"], "0001");
+        assert_eq!(row["history"][1]["version"], "1.0.0");
+
+        let (code, _stdout, stderr) = run_market(&[
+            "rollback",
+            "hello",
+            "--root",
+            &market_arg,
+            "--snapshot",
+            "9999",
+            "--json",
+        ]);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stderr.contains("no previous snapshot"), "{stderr}");
+
+        let (code, stdout, stderr) = run_market(&[
+            "rollback",
+            "hello",
+            "--root",
+            &market_arg,
+            "--snapshot",
+            "0001",
+            "--json",
+        ]);
         assert_eq!(code, 0, "{stderr}");
         let rolled: serde_json::Value = serde_json::from_str(&stdout).expect("rollback json");
         assert_eq!(rolled["name"], "hello");
         assert_eq!(rolled["version"], "1.0.0");
-        assert_eq!(rolled["displacedVersion"], "2.0.0");
+        assert_eq!(rolled["displacedVersion"], "3.0.0");
         assert_eq!(
             std::fs::read_to_string(store.bundle_dir("hello").join("index.js")).expect("read"),
             "// v1\n"

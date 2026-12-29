@@ -1756,11 +1756,20 @@ impl Admin for Control {
         })
     }
 
-    fn market_rollback(&self, name: &str) -> Result<MarketMutationReply, Problem> {
+    fn market_rollback(
+        &self,
+        name: &str,
+        snapshot_id: Option<&str>,
+    ) -> Result<MarketMutationReply, Problem> {
         if name.trim().is_empty() {
             return Err(Problem::Invalid("rollback needs a bundle name".to_string()));
         }
-        let value = self.market_json(&["rollback".to_string(), name.to_string()])?;
+        let mut args = vec!["rollback".to_string(), name.to_string()];
+        if let Some(id) = snapshot_id.map(str::trim).filter(|id| !id.is_empty()) {
+            args.push("--snapshot".to_string());
+            args.push(id.to_string());
+        }
+        let value = self.market_json(&args)?;
         // The restored files replace the installed bundle; a new epoch makes
         // the next turn load the previous version instead of the displaced one.
         let _ = self.reload_plugins();

@@ -23,7 +23,15 @@ export interface MarketClient {
   searchMarket(request: { index: string; query: string }): Promise<MarketSearchReply>;
   installMarket(request: { index: string; name: string; force?: boolean }): Promise<MarketMutationReply>;
   removeMarket(name: string): Promise<MarketMutationReply>;
-  rollbackMarket(name: string): Promise<MarketMutationReply>;
+  rollbackMarket(name: string, snapshotId?: string): Promise<MarketMutationReply>;
+}
+
+function rollbackStateKey(name: string, snapshotId?: string): string {
+  return snapshotId === undefined ? name : `${name}#${snapshotId}`;
+}
+
+function rollbackBusyKey(name: string, snapshotId?: string): string {
+  return snapshotId === undefined ? `rollback:${name}` : `rollback:${name}:${snapshotId}`;
 }
 
 function messageOf(value: unknown): string {
@@ -289,24 +297,32 @@ export function MarketSection({
     }
   };
 
-  const rollback = async (bundle: MarketBundle): Promise<void> => {
-    if (rollingBack !== bundle.name) {
-      setRollingBack(bundle.name);
+  const rollback = async (
+    bundle: MarketBundle,
+    snapshotId?: string,
+    version?: string,
+  ): Promise<void> => {
+    const stateKey = rollbackStateKey(bundle.name, snapshotId);
+    if (rollingBack !== stateKey) {
+      setRollingBack(stateKey);
       setRemoving(null);
       setUpgrading(null);
       setNotice(
         ui('market.rollbackConfirm', {
-          v1: bundle.previousVersion,
+          v1: version ?? bundle.previousVersion,
           v2: bundle.version,
         }),
       );
       return;
     }
     setRollingBack(null);
-    const key = `rollback:${bundle.name}`;
+    const key = rollbackBusyKey(bundle.name, snapshotId);
     if (!start(key)) return;
     try {
-      const reply = await client.rollbackMarket(bundle.name);
+      const reply =
+        snapshotId === undefined
+          ? await client.rollbackMarket(bundle.name)
+          : await client.rollbackMarket(bundle.name, snapshotId);
       if (!live.current) return;
       setNotice(reply.message);
       await load();
@@ -554,6 +570,35 @@ export function MarketSection({
                     {ui('market.previous', { v1: bundle.previousVersion })}
                   </p>
                 )}
+                {(bundle.history ?? []).length > 1 ? (
+                  <div className="settings-market-history">
+                    <span className="settings-market-meta">
+                      {ui('market.history', { v1: (bundle.history ?? []).length })}
+                    </span>
+                    {(bundle.history ?? []).slice(1).map((entry) => {
+                      const stateKey = rollbackStateKey(bundle.name, entry.id);
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={
+                            rollingBack === stateKey
+                              ? 'button settings-market-rollback is-confirming'
+                              : 'button settings-market-rollback'
+                          }
+                          disabled={busy !== null}
+                          onClick={() => void rollback(bundle, entry.id, entry.version)}
+                        >
+                          {busy === rollbackBusyKey(bundle.name, entry.id)
+                            ? ui('cap.loading')
+                            : rollingBack === stateKey
+                              ? ui('market.rollbackConfirmButton')
+                              : ui('market.rollbackTo', { v1: entry.version })}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <div className="settings-market-row-actions">
                   {bundle.files > 0 ? (
                     <span className="settings-market-meta">
@@ -571,7 +616,7 @@ export function MarketSection({
                       disabled={busy !== null}
                       onClick={() => void rollback(bundle)}
                     >
-                      {busy === `rollback:${bundle.name}`
+                      {busy === rollbackBusyKey(bundle.name)
                         ? ui('cap.loading')
                         : rollingBack === bundle.name
                           ? ui('market.rollbackConfirmButton')

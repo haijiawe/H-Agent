@@ -3137,6 +3137,14 @@
   gap: 8px;
 }
 
+.settings-market-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .settings-market-meta {
   margin-right: auto;
   color: var(--text-3);

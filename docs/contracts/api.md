@@ -278,7 +278,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 126 | `GET` | `/api/usage` | Cross-session token totals read from the newest session logs; per-model/provider/tool groups and a session ranking, with optional cost estimation when a price table is configured | `200` |
 | 127 | `GET` | `/api/sessions/{id}/ci` | GitHub CI and review view for the session's recorded PR or a given repo/ref/pr using the saved credential: combined state, review queue, checks and workflow runs | `200` |
 | 128 | `POST` | `/api/sessions/{id}/ci/rerun` | Request a GitHub Actions workflow rerun after explicit `confirm: true`; `failedOnly` limits it to failed jobs | `202` |
-| 129 | `POST` | `/api/market/rollback` | Restore the previous version kept by the last forced replacement; refuse if the current install or snapshot was edited | `200` |
+| 129 | `POST` | `/api/market/rollback` | Restore the newest kept rollback snapshot, or the one named by `snapshotId`; refuse if the current install or snapshot was edited | `200` |
 | 130 | `POST` | `/api/sessions/{id}/ci/review` | Submit a pull-request review (`approve`, `request-changes` or `comment`) after explicit `confirm: true` | `200` |
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | Post a conversation comment on a pull request after explicit `confirm: true` | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | Merge a pull request with `merge`, `squash` or `rebase` after explicit `confirm: true` | `200` |
@@ -3498,16 +3498,17 @@ anything was written:
 Returns the local install record:
 
 ```json
-{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","description":"Demo bundle","author":"Acme","homepage":"https://example.com/alpha","kind":"plugin","source":"https://example.com/index.json","signedBy":"acme","signatureStatus":"verified","previousVersion":"0.9.0","sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
+{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","description":"Demo bundle","author":"Acme","homepage":"https://example.com/alpha","kind":"plugin","source":"https://example.com/index.json","signedBy":"acme","signatureStatus":"verified","previousVersion":"0.9.0","history":[{"id":"0002","version":"0.9.0","replacedAt":"2026-12-12T00:00:00Z","replacedBy":"1.0.0"},{"id":"0001","version":"0.8.0","replacedAt":"2026-12-11T00:00:00Z","replacedBy":"0.9.0"}],"sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
 ```
 
 `bundles` is the CLI's own list. Each bundle also carries `description`,
 `author`, `homepage`, `kind`, `source`, `signedBy`, `signatureStatus` and
 `previousVersion` (empty strings when the record has no such value, e.g. an old
-install or no rollback snapshot). `signatureStatus` is `verified` for a signed
+install or no rollback snapshot), plus `history`: the kept rollback snapshots,
+newest first, each with `id`, `version`, `replacedAt` and `replacedBy` (empty
+array when none). `signatureStatus` is `verified` for a signed
 record, `unsigned` otherwise; the detailed statuses below are reported by
-search. `previousVersion` names the one snapshot kept by the last successful
-`--force` replacement. `root` is the directory the CLI would use for
+search. `previousVersion` names the newest entry in `history`. `root` is the directory the CLI would use for
 this data directory, not a second guess by the server. `501` when this process
 has no CLI control handle.
 
@@ -3538,8 +3539,9 @@ The install checks the index's `sha256` and `size` before writing anything under
 executes the bundle. `force` replaces an installed copy transactionally and
 still refuses if an installed file was edited; a failed replacement leaves the
 old version unchanged and says so in the error message. On success the old
-version is kept under `<market>/.previous/<name>` as a one-step rollback
-snapshot. `404` when the index has no such bundle; `409`
+version is kept under `<market>/.previous/<name>/snapshots/<id>` (up to five
+per bundle; the flat folder written by older builds reads as snapshot `0000`).
+`404` when the index has no such bundle; `409`
 when a file was edited; `422` when `index` or `name` is empty.
 
 ### 4.97 `POST /api/market/remove`
@@ -3898,19 +3900,21 @@ calls `POST /api/sessions/{id}/pr/publish`.
 ### 4.109 `POST /api/market/rollback`
 
 ```json
-{"name":"alpha"}
+{"name":"alpha","snapshotId":"0001"}
 ```
 
-Restores the one-step snapshot kept by the last successful `--force`
-replacement under `<market>/.previous/<name>`, writes `200` with
-`{"name","version","message"}` (the message names the displaced version), and
-bumps the capability epoch so the next turn loads the restored files. The
-snapshot is verified before the swap; an edited current install or an edited
-snapshot is refused with `409` and leaves both directories in place. An empty
-or missing `name` is `422`; an unknown bundle or a bundle with no snapshot is
-`404`; no CLI handle is `501`. The snapshot is consumed by a successful
-rollback, so repeated toggling needs another forced replacement; plugin
-configuration in `config.json` is not reset by a rollback.
+Restores the newest rollback snapshot under
+`<market>/.previous/<name>/`, or the snapshot named by the optional
+`snapshotId` (`previousVersion`/`history[].id` from `GET /api/market`; omitted
+or empty means newest), writes `200` with `{"name","version","message"}` (the
+message names the displaced version), and bumps the capability epoch so the
+next turn loads the restored files. The chosen snapshot is verified before the
+swap; an edited current install or an edited snapshot is refused with `409`
+and leaves both directories in place. Snapshots newer than the chosen one are
+discarded with the displaced install; older snapshots remain for further
+rollbacks. An empty or missing `name` is `422`; an unknown bundle, an unknown
+snapshot id or a bundle with no snapshot is `404`; no CLI handle is `501`.
+Plugin configuration in `config.json` is not reset by a rollback.
 
 ### 4.110 `POST /api/sessions/{id}/ci/review`
 

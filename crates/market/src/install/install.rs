@@ -297,62 +297,18 @@ pub fn replace_with(
     })
 }
 
-/// Keep `backup` and `previous` under `<root>/.previous/<name>/`.
-///
-/// On any failure the partial snapshot is removed and the backup directory is
-/// left for the caller to drop: a half-written snapshot must never be offered
-/// to [`rollback`].
-fn keep_previous(
-    store: &Store,
-    name: &str,
-    backup: &Path,
-    previous: &InstalledRecord,
-    replaced_by: &str,
-) -> Result<()> {
-    let root = store.previous_dir(name);
-    if root.exists() {
-        fs::remove_dir_all(&root)?;
-    }
-    fs::create_dir_all(&root)?;
-    let snapshot = PreviousInstall {
-        record: previous.clone(),
-        replaced_at: now_rfc3339(),
-        replaced_by: replaced_by.to_string(),
-    };
-    let bundle = root.join("bundle");
-    move_into_place(backup, &bundle).map_err(|err| {
-        let _ = fs::remove_dir_all(&root);
-        invalid_with(
-            ERR_UNSAFE_PATH,
-            format!("cannot keep the previous version of {name}: {err}"),
-        )
-    })?;
-    let encoded = serde_json::to_vec_pretty(&snapshot).map_err(|err| {
-        let _ = fs::remove_dir_all(&root);
-        invalid_with(
-            ERR_RECORD_CORRUPT,
-            format!("cannot encode the previous record for {name}: {err}"),
-        )
-    })?;
-    let record_path = root.join("record.json");
-    if let Err(err) = fs::write(&record_path, encoded) {
-        let _ = fs::remove_dir_all(&root);
-        return Err(invalid_with(
-            ERR_RECORD_CORRUPT,
-            format!("cannot write {}: {err}", record_path.display()),
-        ));
-    }
-    Ok(())
+/// How many displaced versions are kept per bundle for rollback.
+pub const MAX_PREVIOUS_SNAPSHOTS: usize = 5;
+
+/// One snapshot a rollback can restore, with its stable id in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotEntry {
+    pub id: String,
+    pub snapshot: PreviousInstall,
 }
 
-/// Read the snapshot kept for `name`, if any.
-pub fn previous_of(store: &Store, name: &str) -> Result<Option<PreviousInstall>> {
-    let path = store.previous_dir(name).join("record.json");
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
+fn read_snapshot(path: &Path, name: &str) -> Result<PreviousInstall> {
+    let bytes = fs::read(path)?;
     let snapshot: PreviousInstall = serde_json::from_slice(&bytes).map_err(|err| {
         invalid_with(
             ERR_RECORD_CORRUPT,
@@ -374,16 +330,179 @@ pub fn previous_of(store: &Store, name: &str) -> Result<Option<PreviousInstall>>
             ),
         ));
     }
-    Ok(Some(snapshot))
+    Ok(snapshot)
 }
 
-/// Put the previous version of `name` back, once.
+/// Snapshots oldest first, each with the directory that holds `record.json` and `bundle/`.
 ///
-/// The current install is verified untouched first (same refusal as uninstall),
-/// and so is the snapshot: a rollback never restores files that do not match
-/// the record they were kept with. On any failure the current version is left
-/// in place and the snapshot stays where it was.
+/// The flat `record.json`+`bundle` layout written by one-stop builds is read as
+/// id `0000`, older than every numbered snapshot under `snapshots/`.
+fn raw_history(store: &Store, name: &str) -> Result<Vec<(String, PathBuf, PreviousInstall)>> {
+    let root = store.previous_dir(name);
+    if !root.exists() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    let legacy_record = root.join("record.json");
+    if legacy_record.is_file() && root.join("bundle").exists() {
+        entries.push((
+            "0000".to_string(),
+            root.clone(),
+            read_snapshot(&legacy_record, name)?,
+        ));
+    }
+    let snaps = root.join("snapshots");
+    if snaps.is_dir() {
+        let mut dirs: Vec<(String, PathBuf)> = fs::read_dir(&snaps)?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| {
+                let id = entry.file_name().to_string_lossy().into_owned();
+                id.chars()
+                    .all(|c| c.is_ascii_digit())
+                    .then(|| (id, entry.path()))
+            })
+            .filter(|(_, path)| path.join("record.json").is_file())
+            .collect();
+        dirs.sort_by(|a, b| a.0.cmp(&b.0));
+        for (id, dir) in dirs {
+            let snapshot = read_snapshot(&dir.join("record.json"), name)?;
+            entries.push((id, dir, snapshot));
+        }
+    }
+    Ok(entries)
+}
+
+fn remove_snapshot_dir(root: &Path, id: &str, dir: &Path) {
+    if id == "0000" && dir == root {
+        let _ = fs::remove_dir_all(root.join("bundle"));
+        let _ = fs::remove_file(root.join("record.json"));
+    } else {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let snaps = root.join("snapshots");
+    if snaps.is_dir()
+        && fs::read_dir(&snaps)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false)
+    {
+        let _ = fs::remove_dir(&snaps);
+    }
+    let root_empty = fs::read_dir(root)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(false);
+    if root_empty {
+        let _ = fs::remove_dir(root);
+    }
+}
+
+fn prune_snapshots(store: &Store, name: &str, keep: usize) {
+    let Ok(mut entries) = raw_history(store, name) else {
+        return;
+    };
+    if entries.len() <= keep {
+        return;
+    }
+    let root = store.previous_dir(name);
+    let drop_count = entries.len() - keep;
+    for (id, dir, _) in entries.drain(..drop_count).collect::<Vec<_>>() {
+        remove_snapshot_dir(&root, &id, &dir);
+    }
+}
+
+/// Every snapshot kept for `name`, newest first.
+pub fn history_of(store: &Store, name: &str) -> Result<Vec<SnapshotEntry>> {
+    let mut entries = raw_history(store, name)?;
+    entries.reverse();
+    Ok(entries
+        .into_iter()
+        .map(|(id, _, snapshot)| SnapshotEntry { id, snapshot })
+        .collect())
+}
+
+/// Keep `backup` under `<root>/.previous/<name>/snapshots/<id>/`.
+///
+/// Older snapshots are kept up to [`MAX_PREVIOUS_SNAPSHOTS`]: a sequence of
+/// replacements can be rolled back step by step instead of only undoing the last
+/// one. On any failure the partial snapshot is removed and the backup directory
+/// is left for the caller to drop.
+fn keep_previous(
+    store: &Store,
+    name: &str,
+    backup: &Path,
+    previous: &InstalledRecord,
+    replaced_by: &str,
+) -> Result<()> {
+    let root = store.previous_dir(name);
+    let snaps = root.join("snapshots");
+    fs::create_dir_all(&snaps)?;
+    let entries = raw_history(store, name)?;
+    let next = entries
+        .iter()
+        .filter_map(|(id, _, _)| id.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let id = format!("{next:04}");
+    let dir = snaps.join(&id);
+    if let Err(err) = fs::create_dir_all(&dir) {
+        return Err(invalid_with(
+            ERR_UNSAFE_PATH,
+            format!("cannot create {}: {err}", dir.display()),
+        ));
+    }
+    let snapshot = PreviousInstall {
+        record: previous.clone(),
+        replaced_at: now_rfc3339(),
+        replaced_by: replaced_by.to_string(),
+    };
+    let bundle = dir.join("bundle");
+    if let Err(err) = move_into_place(backup, &bundle) {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(invalid_with(
+            ERR_UNSAFE_PATH,
+            format!("cannot keep the previous version of {name}: {err}"),
+        ));
+    }
+    let encoded = match serde_json::to_vec_pretty(&snapshot) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(invalid_with(
+                ERR_RECORD_CORRUPT,
+                format!("cannot encode the previous record for {name}: {err}"),
+            ));
+        }
+    };
+    let record_path = dir.join("record.json");
+    if let Err(err) = fs::write(&record_path, encoded) {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(invalid_with(
+            ERR_RECORD_CORRUPT,
+            format!("cannot write {}: {err}", record_path.display()),
+        ));
+    }
+    prune_snapshots(store, name, MAX_PREVIOUS_SNAPSHOTS);
+    Ok(())
+}
+
+/// Read the most recent snapshot kept for `name`, if any.
+pub fn previous_of(store: &Store, name: &str) -> Result<Option<PreviousInstall>> {
+    Ok(history_of(store, name)?
+        .into_iter()
+        .next()
+        .map(|e| e.snapshot))
+}
+
+/// Put the most recent previous version of `name` back.
 pub fn rollback(store: &Store, name: &str) -> Result<RolledBack> {
+    rollback_to(store, name, None)
+}
+
+/// Put a specific snapshot (or the newest when `snapshot_id` is `None` or empty)
+/// back. Snapshots taken after the chosen one are discarded with the displaced
+/// install; older snapshots remain available for further rollbacks.
+pub fn rollback_to(store: &Store, name: &str, snapshot_id: Option<&str>) -> Result<RolledBack> {
     if !is_safe_name(name) {
         return Err(refuse_with(
             crate::error::ERR_BUNDLE_NAME,
@@ -395,14 +514,33 @@ pub fn rollback(store: &Store, name: &str) -> Result<RolledBack> {
         .find(name)
         .cloned()
         .ok_or_else(|| not_found_with(ERR_NOT_INSTALLED, format!("{name:?} is not installed")))?;
-    let previous = previous_of(store, name)?.ok_or_else(|| {
-        not_found_with(
-            ERR_NO_PREVIOUS,
-            format!("{name:?} has no previous version to roll back to"),
-        )
-    })?;
-    let prev_root = store.previous_dir(name);
-    let prev_bundle = prev_root.join("bundle");
+    let entries = raw_history(store, name)?;
+    let (target_index, target_id, target_dir, previous) = match snapshot_id.map(str::trim) {
+        Some(want) if !want.is_empty() => {
+            let index = entries
+                .iter()
+                .position(|(id, _, _)| id == want)
+                .ok_or_else(|| {
+                    not_found_with(
+                        ERR_NO_PREVIOUS,
+                        format!("{name:?} has no previous snapshot named {want:?}"),
+                    )
+                })?;
+            let (id, dir, snapshot) = entries[index].clone();
+            (index, id, dir, snapshot)
+        }
+        _ => {
+            let Some(index) = entries.len().checked_sub(1) else {
+                return Err(not_found_with(
+                    ERR_NO_PREVIOUS,
+                    format!("{name:?} has no previous version to roll back to"),
+                ));
+            };
+            let (id, dir, snapshot) = entries[index].clone();
+            (index, id, dir, snapshot)
+        }
+    };
+    let prev_bundle = target_dir.join("bundle");
     verify_installed(&prev_bundle, &previous.record, name)?;
     let target = store.bundle_dir(name);
     if target.exists() {
@@ -446,7 +584,11 @@ pub fn rollback(store: &Store, name: &str) -> Result<RolledBack> {
         restore_backup(aside.as_deref(), &target);
         return Err(err);
     }
-    let _ = fs::remove_dir_all(&prev_root);
+    let root = store.previous_dir(name);
+    for (id, dir, _) in &entries[target_index..] {
+        remove_snapshot_dir(&root, id, dir);
+    }
+    let _ = target_id;
     if let Some(slot) = aside {
         let _ = fs::remove_dir_all(&slot);
     }
@@ -1568,7 +1710,10 @@ mod tests {
             .expect("a snapshot is kept");
         assert_eq!(kept.record.version, "1.0.0");
         assert_eq!(kept.replaced_by, "2.0.0");
-        assert!(store.previous_dir("alpha").join("bundle").is_dir());
+        assert!(store
+            .previous_dir("alpha")
+            .join("snapshots/0001/bundle")
+            .is_dir());
 
         let rolled = rollback(&store, "alpha").expect("rollback");
         assert_eq!(rolled.version, "1.0.0");
@@ -1646,7 +1791,10 @@ mod tests {
         install(&store, &bundle_for("alpha", "1.0.0", &old), &old_path).expect("install old");
         replace_alpha(&store, &root, "2.0.0", b"new a");
         fs::write(
-            store.previous_dir("alpha").join("bundle").join("a.txt"),
+            store
+                .previous_dir("alpha")
+                .join("snapshots/0001/bundle")
+                .join("a.txt"),
             b"snapshot edited",
         )
         .expect("edit snapshot");
@@ -1693,6 +1841,73 @@ mod tests {
             !store.previous_dir("alpha").exists(),
             "uninstall drops the previous-version snapshot too"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn consecutive_replacements_keep_a_history_that_can_be_rolled_back_step_by_step() {
+        let root = scratch("rollback-history");
+        let store = Store::new(&root);
+        let v1 = tarball(&[("a.txt", b"one")]);
+        let v1_path = write_tarball(&root, &v1);
+        install(&store, &bundle_for("alpha", "1.0.0", &v1), &v1_path).expect("install v1");
+        replace_alpha(&store, &root, "2.0.0", b"two");
+        replace_alpha(&store, &root, "3.0.0", b"three");
+
+        let history = history_of(&store, "alpha").expect("history");
+        assert_eq!(history.len(), 2, "both displaced versions are kept");
+        assert_eq!(history[0].snapshot.record.version, "2.0.0");
+        assert_eq!(history[0].id, "0002");
+        assert_eq!(history[1].snapshot.record.version, "1.0.0");
+        assert_eq!(history[1].id, "0001");
+
+        // Roll back to the older snapshot directly: the newer snapshot goes
+        // away with the displaced install.
+        let rolled = rollback_to(&store, "alpha", Some("0001")).expect("rollback to v1");
+        assert_eq!(rolled.version, "1.0.0");
+        assert_eq!(rolled.displaced_version, "3.0.0");
+        assert_eq!(
+            fs::read(store.bundle_dir("alpha").join("a.txt")).expect("read"),
+            b"one".to_vec()
+        );
+        assert!(
+            history_of(&store, "alpha").expect("history").is_empty(),
+            "newer snapshot was consumed"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_is_bounded_and_rejects_an_unknown_snapshot_id() {
+        let root = scratch("rollback-cap");
+        let store = Store::new(&root);
+        let v1 = tarball(&[("a.txt", b"v1")]);
+        let v1_path = write_tarball(&root, &v1);
+        install(&store, &bundle_for("alpha", "1.0.0", &v1), &v1_path).expect("install v1");
+        for version in 2..=8 {
+            replace_alpha(
+                &store,
+                &root,
+                &format!("{version}.0.0"),
+                format!("v{version}").as_bytes(),
+            );
+        }
+        let history = history_of(&store, "alpha").expect("history");
+        assert_eq!(history.len(), MAX_PREVIOUS_SNAPSHOTS);
+        assert_eq!(history[0].snapshot.record.version, "7.0.0");
+        assert_eq!(
+            history.last().expect("oldest").snapshot.record.version,
+            "3.0.0",
+            "the oldest snapshots are pruned"
+        );
+
+        let err = rollback_to(&store, "alpha", Some("9999")).unwrap_err();
+        assert!(err.to_string().starts_with(ERR_NO_PREVIOUS), "{err}");
+        assert_eq!(list(&store).expect("list")[0].version, "8.0.0");
+
+        let rolled = rollback_to(&store, "alpha", None).expect("newest rollback");
+        assert_eq!(rolled.version, "7.0.0");
+        assert_eq!(history_of(&store, "alpha").expect("history").len(), 4);
         let _ = fs::remove_dir_all(&root);
     }
 }

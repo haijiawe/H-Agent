@@ -85,9 +85,9 @@ pub use index::{
 };
 pub use inflate::inflate;
 pub use install::{
-    extract_to, install, install_bytes, install_with, list, modified_files, previous_of,
-    record_source, replace_with, rollback, uninstall, Installed, PreviousInstall, Removed,
-    Replaced, RolledBack,
+    extract_to, history_of, install, install_bytes, install_with, list, modified_files,
+    previous_of, record_source, replace_with, rollback, rollback_to, uninstall, Installed,
+    PreviousInstall, Removed, Replaced, RolledBack, SnapshotEntry, MAX_PREVIOUS_SNAPSHOTS,
 };
 pub use pack::{pack_dir, Packed};
 pub use signature::{

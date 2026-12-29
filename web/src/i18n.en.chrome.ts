@@ -800,6 +800,8 @@ export const EN_EXTRA_CHROME: Record<string, string> = {
   "market.digest": "SHA-256 {v1}",
   "market.signedBy": "Signing key {v1}",
   "market.previous": "Can roll back to {v1}",
+  "market.rollbackTo": "Roll back to {v1}",
+  "market.history": "{v1} previous versions kept",
   "market.rollback": "Roll back to previous version",
   "market.rollbackConfirm": "Click confirm to replace {v2} with the previous version {v1}; edited files make the server refuse.",
   "market.rollbackConfirmButton": "Confirm rollback",

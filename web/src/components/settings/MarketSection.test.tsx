@@ -247,6 +247,38 @@ describe('MarketSection', () => {
     expect(load.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('rolls back to an older kept snapshot by its id after confirmation', async () => {
+    const rollback = vi.fn(async (name: string, snapshotId?: string) => ({
+      name,
+      version: '0.8.0',
+      message: `${name} 0.8.0 restored via ${snapshotId ?? 'newest'}`,
+    }));
+    const load = vi.fn(async () => ({
+      root: 'D:\\data\\market',
+      bundles: [
+        bundle('alpha', '1.0.0', {
+          previousVersion: '0.9.0',
+          history: [
+            { id: '0002', version: '0.9.0', replacedAt: '', replacedBy: '1.0.0' },
+            { id: '0001', version: '0.8.0', replacedAt: '', replacedBy: '0.9.0' },
+          ],
+        }),
+      ],
+    }));
+    const client: MarketClient = { ...stub(), market: load, rollbackMarket: rollback };
+    live = mount(<MarketSection client={client} />);
+    await waitFor(() => live!.container.textContent?.includes('保留 2 个历史版本') === true);
+
+    interact(() => button(live!.container, '回滚到 0.8.0').click());
+    expect(rollback).not.toHaveBeenCalled();
+    expect(button(live!.container, '确认回滚')).toBeTruthy();
+
+    interact(() => button(live!.container, '确认回滚').click());
+    await waitFor(() => rollback.mock.calls.length === 1);
+    expect(rollback).toHaveBeenCalledWith('alpha', '0001');
+    await waitFor(() => live!.container.textContent?.includes('via 0001') === true);
+  });
+
   it('forces an upgrade only after confirmation and resyncs when it fails', async () => {
     const load = vi.fn(async () => ({
       root: 'D:\\data\\market',

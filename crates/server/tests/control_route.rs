@@ -78,6 +78,7 @@ struct FakeAdmin {
     enqueues: Mutex<Vec<(String, TeamEnqueueRequest)>>,
     retry_tasks: Mutex<Vec<(String, String)>>,
     market_rollbacks: Mutex<Vec<String>>,
+    market_rollback_snapshots: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeAdmin {
@@ -797,11 +798,19 @@ impl Admin for FakeAdmin {
         })
     }
 
-    fn market_rollback(&self, name: &str) -> Result<MarketMutationReply, Problem> {
+    fn market_rollback(
+        &self,
+        name: &str,
+        snapshot_id: Option<&str>,
+    ) -> Result<MarketMutationReply, Problem> {
         self.market_rollbacks
             .lock()
             .expect("market rollbacks")
             .push(name.to_string());
+        self.market_rollback_snapshots
+            .lock()
+            .expect("market rollback snapshots")
+            .push(snapshot_id.map(str::to_string));
         if name == "missing" {
             return Err(Problem::NotFound(
                 "market: no previous version is kept for that bundle",
@@ -2244,6 +2253,31 @@ fn market_rollback_reaches_the_admin_and_keeps_refusals_typed() {
     assert_eq!(
         fixture.admin.market_rollbacks.lock().expect("rollbacks")[0],
         "hello"
+    );
+    assert_eq!(
+        fixture
+            .admin
+            .market_rollback_snapshots
+            .lock()
+            .expect("snapshots")[0],
+        None,
+        "a body without snapshotId restores the newest snapshot"
+    );
+
+    let (status, body) = fixture.api_body(
+        "POST",
+        "/api/market/rollback",
+        Some(&json!({"name": "hello", "snapshotId": "0001"})),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        fixture
+            .admin
+            .market_rollback_snapshots
+            .lock()
+            .expect("snapshots")[1],
+        Some("0001".to_string()),
+        "an explicit snapshotId is forwarded to the CLI"
     );
 
     // No snapshot is a 404, not a 500: the bundle exists, the rollback target

@@ -2822,7 +2822,8 @@ commands:
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
-  rollback <name>      restore the previous version kept by the last replacement
+  rollback <name>      restore the previous version kept by the last replacement;
+                       `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -2833,7 +2834,8 @@ flags:
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
                        keeps the old version if the replacement fails, and on success
-                       keeps it as a one-step rollback snapshot for `rollback`
+                       keeps it as a rollback snapshot (up to five per bundle)
+  --snapshot <id>      `rollback`: restore this kept snapshot id instead of the newest
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -2849,7 +2851,9 @@ flags:
 `tarball`（绝对的 http(s) URL）、`sha256`、`size` 以及可选的 `kind`（`plugin`、`skill` 或
 `workbench`；缺席等于 `plugin`），还可带 `author`、`homepage` 与 `signature`。
 `list --json` 报告记录的元数据（`description`、`author`、`homepage`、`kind`、`source`、
-`signedBy`、`signatureStatus`、`previousVersion`）；缺席的字符串输出空串而不是 `null`。
+`signedBy`、`signatureStatus`、`previousVersion`、`history`）；缺席的字符串输出空串而不是 `null`。
+`history` 按最新在前列出保留的回滚快照，每条含 `id`、`version`、`replacedAt` 与
+`replacedBy`；`previousVersion` 是最新一条的版本。
 `search --json` 额外给出 `author`、`homepage`、`kind`、`sha256`、`signedBy` 与
 `signatureStatus`，状态为 `verified`、`unsigned`、`unknown-key`、`no-keyring`、
 `unusable-keyring` 或 `invalid`；keyring 损坏只降级这个标签，不会让搜索失败。
@@ -2864,11 +2868,13 @@ flags:
 新 tarball 先通过校验并完整解包，旧目录随后才被移到 `<root>/.staging` 下；如果移动或写入
 新记录失败，旧目录会恢复，`installed.json` 保持不变。强制替换失败时旧版本留在原位，并在错误
 末尾追加 `(previous version <v> kept unchanged)`。成功后换下的目录及其记录保存在
-`<root>/.previous/<name>/`（`bundle/` 加 `record.json`）作为一步回滚快照，`list --json`
-把它的版本报告为 `previousVersion`。`rollback <name>` 先校验当前安装与快照，再换回快照、
-写回旧记录并消费掉快照；当前文件或快照被编辑过会拒绝，没有快照按未找到处理（`no previous`）。
-`--json` 在安装时把被替换版本报告为 `replaced`（全新安装为 `null`），回滚则报告 `name`、
-`version`、`displacedVersion`、`path`、`signedBy` 与 `files`。由于旧版本也可能保留在索引里，
+`<root>/.previous/<name>/snapshots/<id>/`（`bundle/` 加 `record.json`，每个 bundle 最多五个快照；
+旧版本写入的扁平目录按 `0000` 读取）作为回滚快照，`list --json`
+把最新版本报告为 `previousVersion` 并在 `history` 中列出全部快照。`rollback <name>`
+先校验当前安装与所选快照，再换回快照、写回旧记录，并丢弃该快照及更新的快照；
+`--snapshot <id>` 用于指定较旧快照（默认最新）。当前文件或快照被编辑过会拒绝，没有快照或未知 id
+按未找到处理（`no previous`）。`--json` 在安装时把被替换版本报告为 `replaced`（全新安装为
+`null`），回滚则报告 `name`、`version`、`displacedVersion`、`path`、`signedBy` 与 `files`。由于旧版本也可能保留在索引里，
 `install <name>@<older-version> --force` 在索引仍列出旧版本时仍是移动版本的路径。
 
 索引 URL 由操作者提供。没有账号或托管商店；签名校验通过 `--require-signature` 与

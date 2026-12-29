@@ -3470,7 +3470,8 @@ commands:
   search <text>        list index entries whose name or description matches
   install <name>       install a bundle (accepts name or name@version)
   remove <name>        uninstall a bundle, refusing if a file was edited
-  rollback <name>      restore the previous version kept by the last replacement
+  rollback <name>      restore the previous version kept by the last replacement;
+                       `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
 
@@ -3481,7 +3482,8 @@ flags:
   --index <url>        index URL; required by `search` and `install`
   --force              replace an installed bundle after verifying it is unmodified;
                        keeps the old version if the replacement fails, and on success
-                       keeps it as a one-step rollback snapshot for `rollback`
+                       keeps it as a rollback snapshot (up to five per bundle)
+  --snapshot <id>      `rollback`: restore this kept snapshot id instead of the newest
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack` writes the tarball (default: .)
@@ -3498,8 +3500,9 @@ The index is `{"version":1,"bundles":[...]}`. Each bundle carries `name`,
 an optional `kind` (`plugin`, `skill` or `workbench`; absent means `plugin`), plus
 optional `author`, `homepage` and `signature`. `list --json` reports the record
 metadata (`description`, `author`, `homepage`, `kind`, `source`, `signedBy`,
-`signatureStatus`, `previousVersion`); absent strings are empty rather than
-`null`. `search --json` adds `author`, `homepage`, `kind`, `sha256`, `signedBy`
+`signatureStatus`, `previousVersion`, `history`); absent strings are empty rather than
+`null`. `history` lists kept rollback snapshots newest first with `id`, `version`,
+`replacedAt` and `replacedBy`; `previousVersion` is the newest entry's version. `search --json` adds `author`, `homepage`, `kind`, `sha256`, `signedBy`
 and `signatureStatus`, where the status is `verified`, `unsigned`,
 `unknown-key`, `no-keyring`, `unusable-keyring` or `invalid`; a broken keyring
 only degrades that label and never fails the search.
@@ -3519,12 +3522,15 @@ and a failure while moving or recording the new version restores the old
 directory and leaves `installed.json` unchanged. A failed forced replacement
 keeps the previous version in place and appends `(previous version <v> kept
 unchanged)` to the error. On success the displaced directory and its record are
-kept under `<root>/.previous/<name>/` (`bundle/` plus `record.json`) as a
-one-step rollback snapshot, and `list --json` reports its version as
-`previousVersion`. `rollback <name>` verifies the current install and the
-snapshot, swaps the snapshot back, rewrites the old record, and consumes the
-snapshot; an edited current file or edited snapshot is refused, and a missing
-snapshot is `404`-style not-found (`no previous`). `--json` reports the displaced
+kept under `<root>/.previous/<name>/snapshots/<id>/` (`bundle/` plus `record.json`,
+up to five snapshots per bundle; the flat folder written by older builds reads as
+`0000`) as a rollback snapshot, and `list --json` reports the newest version as
+`previousVersion` and all of them in `history`. `rollback <name>` verifies the
+current install and the chosen snapshot, swaps it back, rewrites the old record,
+and discards that snapshot and any newer ones; `--snapshot <id>` picks an older
+kept snapshot (default newest). An edited current file or edited snapshot is
+refused, and a missing snapshot or unknown id is `404`-style not-found
+(`no previous`). `--json` reports the displaced
 version on install as `replaced` (`null` for a fresh install), and rollback
 reports `name`, `version`, `displacedVersion`, `path`, `signedBy` and `files`.
 Because older versions also stay in the index, `install <name>@<older-version>

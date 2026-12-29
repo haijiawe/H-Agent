@@ -33,6 +33,15 @@ export interface MarketBundle {
   signatureStatus: string;
   /** On an installed row, the version a rollback would restore; empty when none. */
   previousVersion: string;
+  /** Kept rollback snapshots, newest first; absent/empty on index rows. */
+  history?: MarketHistoryEntry[];
+}
+
+export interface MarketHistoryEntry {
+  id: string;
+  version: string;
+  replacedAt: string;
+  replacedBy: string;
 }
 
 export interface MarketReport {
@@ -71,6 +80,25 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+function history(value: unknown): MarketHistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+  const out: MarketHistoryEntry[] = [];
+  for (const raw of value) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const row = raw as Record<string, unknown>;
+    const id = text(row.id);
+    const version = text(row.version);
+    if (id === '' || version === '') continue;
+    out.push({
+      id,
+      version,
+      replacedAt: text(row.replacedAt),
+      replacedBy: text(row.replacedBy),
+    });
+  }
+  return out;
+}
+
 function bundle(value: unknown): MarketBundle | null {
   if (typeof value !== 'object' || value === null) return null;
   const row = value as Record<string, unknown>;
@@ -95,6 +123,7 @@ function bundle(value: unknown): MarketBundle | null {
     signedBy: text(row.signedBy),
     signatureStatus: text(row.signatureStatus),
     previousVersion: text(row.previousVersion),
+    history: history(row.history),
   };
 }
 

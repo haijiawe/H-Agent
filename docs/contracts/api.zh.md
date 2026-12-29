@@ -257,7 +257,7 @@ the Rust signatures live in the crates' README.md files.
 | 126 | `GET` | `/api/usage` | 跨会话用量总览：从最近的会话日志折出 token 合计、按模型/线路/工具分组与会话排行，配置价格表后估算费用 | `200` |
 | 127 | `GET` | `/api/sessions/{id}/ci` | 用已保存凭据读取会话记录 PR 或指定 repo/ref/pr 的 GitHub CI 与评审状态：合并状态、评审队列、检查与工作流运行 | `200` |
 | 128 | `POST` | `/api/sessions/{id}/ci/rerun` | 在显式 `confirm: true` 后请求重跑一次 GitHub Actions 工作流；`failedOnly` 只重跑失败作业 | `202` |
-| 129 | `POST` | `/api/market/rollback` | 恢复上一次强制替换保留的上一版本；当前安装或快照被编辑过时拒绝 | `200` |
+| 129 | `POST` | `/api/market/rollback` | 恢复最新的回滚快照，或 `snapshotId` 指定的较旧快照；当前安装或快照被编辑过时拒绝 | `200` |
 | 130 | `POST` | `/api/sessions/{id}/ci/review` | 在显式 `confirm: true` 后提交一次 pull request 评审（`approve`、`request-changes` 或 `comment`） | `200` |
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | 在显式 `confirm: true` 后在 pull request 上发表一条会话评论 | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | 在显式 `confirm: true` 后以 `merge`、`squash` 或 `rebase` 合并 pull request | `200` |
@@ -2885,14 +2885,14 @@ provider 客户端仍是启动时构建的那个；要换线路仍走
 返回本地安装记录：
 
 ```json
-{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","description":"Demo bundle","author":"Acme","homepage":"https://example.com/alpha","kind":"plugin","source":"https://example.com/index.json","signedBy":"acme","signatureStatus":"verified","previousVersion":"0.9.0","sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
+{"root":"C:\\data\\market","bundles":[{"name":"alpha","version":"1.0.0","description":"Demo bundle","author":"Acme","homepage":"https://example.com/alpha","kind":"plugin","source":"https://example.com/index.json","signedBy":"acme","signatureStatus":"verified","previousVersion":"0.9.0","history":[{"id":"0002","version":"0.9.0","replacedAt":"2026-12-12T00:00:00Z","replacedBy":"1.0.0"},{"id":"0001","version":"0.8.0","replacedAt":"2026-12-11T00:00:00Z","replacedBy":"0.9.0"}],"sha256":"…","installedAt":"2026-12-12T00:00:00Z","files":3,"path":"C:\\data\\market\\bundles\\alpha"}]}
 ```
 
 `bundles` 来自 CLI 自己的列表。每个 bundle 还带 `description`、`author`、`homepage`、
 `kind`、`source`、`signedBy`、`signatureStatus` 与 `previousVersion`（记录里没有时输出
-空串，例如旧安装或没有回滚快照）。`signatureStatus` 对有签名的记录是 `verified`，否则
-是 `unsigned`；更细的状态由搜索报告。`previousVersion` 是上一次成功的 `--force` 替换
-保留的一步快照。`root` 是 CLI 对这个数据目录实际使用的目录，
+空串，例如旧安装或没有回滚快照），以及 `history`：保留的回滚快照，最新的在前，每条含
+`id`、`version`、`replacedAt` 与 `replacedBy`（没有时为空数组）。`signatureStatus` 对有签名的记录是 `verified`，否则
+是 `unsigned`；更细的状态由搜索报告。`previousVersion` 即 `history` 最新一条的版本。`root` 是 CLI 对这个数据目录实际使用的目录，
 不是 server 再猜一次。没有 CLI 控制句柄时返回 `501`。
 
 ### 4.95 `POST /api/market/search`
@@ -2918,7 +2918,8 @@ provider 客户端仍是启动时构建的那个；要换线路仍走
 `sha256` 与 `size`，再写入 `<dataDir>/market`，返回 `201` 与
 `{"name","version","message"}`，从不执行 bundle。`force` 事务性替换已安装副本，
 安装后被编辑过的文件仍会拒绝；替换失败时旧版本保持不变，并在错误消息里说明。
-成功后旧版本保存在 `<market>/.previous/<name>` 作为一步回滚快照。索引里没有该
+成功后旧版本保存在 `<market>/.previous/<name>/snapshots/<id>`（每个 bundle 最多五个；
+旧版本写入的扁平目录按快照 `0000` 读取）。索引里没有该
 bundle 是 `404`；文件被编辑是 `409`；`index` 或 `name` 为空是 `422`。
 
 ### 4.97 `POST /api/market/remove`
@@ -3217,15 +3218,16 @@ token。
 ### 4.109 `POST /api/market/rollback`
 
 ```json
-{"name":"alpha"}
+{"name":"alpha","snapshotId":"0001"}
 ```
 
-恢复上一次成功的 `--force` 替换保存在 `<market>/.previous/<name>` 的一步快照，
+恢复 `<market>/.previous/<name>/` 中最新的回滚快照，或可选 `snapshotId`
+指定的较旧快照（`snapshotId` 来自 `GET /api/market` 的 `previousVersion`/`history[].id`，省略或为空即取最新），
 返回 `200` 与 `{"name","version","message"}`（消息里点名被换下的版本），并推进能力
-纪元，让下一回合加载恢复后的文件。交换前会校验快照；当前安装或快照被编辑过时返回
-`409` 并保持两个目录现状。`name` 为空或缺请求体是 `422`；未知 bundle 或没有快照的
-bundle 是 `404`；没有 CLI 控制句柄是 `501`。成功回滚会消费掉快照，想来回切换需要再做
-一次强制替换；回滚不会重置 `config.json` 里的插件配置。
+纪元，让下一回合加载恢复后的文件。交换前会校验选中的快照；当前安装或快照被编辑过时返回
+`409` 并保持两个目录现状。比所选快照更新的快照会随被换下的安装一起丢弃，更旧的快照仍可继续回滚。
+`name` 为空或缺请求体是 `422`；未知 bundle、未知快照 id 或没有快照的
+bundle 是 `404`；没有 CLI 控制句柄是 `501`。回滚不会重置 `config.json` 里的插件配置。
 
 ### 4.110 `POST /api/sessions/{id}/ci/review`
 

@@ -951,6 +951,32 @@ pub struct MarketBundle {
     /// no replacement snapshot is kept.
     #[serde(default)]
     pub previous_version: String,
+    /// Snapshots kept for rollback, newest first; empty on index rows.
+    #[serde(default)]
+    pub history: Vec<MarketHistoryEntry>,
+}
+
+/// One kept rollback snapshot of an installed bundle.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketHistoryEntry {
+    pub id: String,
+    pub version: String,
+    #[serde(default)]
+    pub replaced_at: String,
+    #[serde(default)]
+    pub replaced_by: String,
+}
+
+/// `POST /api/market/rollback` body. `snapshotId` is optional so older callers
+/// that only send `name` still restore the newest kept snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketRollbackRequest {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub snapshot_id: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1411,9 +1437,13 @@ pub trait Admin: Send + Sync {
         ))
     }
 
-    /// Put back the previous version kept by the last replacement. Refuses if
-    /// the current install or the kept snapshot was edited.
-    fn market_rollback(&self, _name: &str) -> Result<MarketMutationReply, Problem> {
+    /// Put back a kept snapshot of `name` (the newest when `snapshot_id` is
+    /// `None`). Refuses if the current install or the kept snapshot was edited.
+    fn market_rollback(
+        &self,
+        _name: &str,
+        _snapshot_id: Option<&str>,
+    ) -> Result<MarketMutationReply, Problem> {
         Err(Problem::Io(
             "the local market is not available in this process".to_string(),
         ))

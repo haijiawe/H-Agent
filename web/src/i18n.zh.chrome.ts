@@ -44,6 +44,8 @@ export const ZH_CHROME: Record<string, string> = {
   "market.digest": "SHA-256 {v1}",
   "market.signedBy": "签名密钥 {v1}",
   "market.previous": "可回滚到 {v1}",
+  "market.rollbackTo": "回滚到 {v1}",
+  "market.history": "保留 {v1} 个历史版本",
   "market.rollback": "回滚到上一版本",
   "market.rollbackConfirm": "再点一次“确认回滚”才会把 {v2} 换回上一版本 {v1}；被编辑过的文件会让服务端拒绝。",
   "market.rollbackConfirmButton": "确认回滚",

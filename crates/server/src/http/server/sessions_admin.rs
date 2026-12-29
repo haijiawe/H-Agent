@@ -922,15 +922,15 @@ impl Server {
         Ok(Response::json(200, &reply))
     }
 
-    /// `POST /api/market/rollback`: put back the previous version kept by the
-    /// last replacement. The CLI verifies both the current install and the
+    /// `POST /api/market/rollback`: put back the newest kept snapshot, or the one
+    /// named by `snapshotId`. The CLI verifies both the current install and the
     /// snapshot before moving either, so a refusal there leaves both untouched.
     pub(in crate::server) fn handle_market_rollback(
         &self,
         request: &Request,
     ) -> ApiResult<Response> {
         self.prepare_post(request)?;
-        let body: crate::control_route::MarketInstallRequest =
+        let body: crate::control_route::MarketRollbackRequest =
             self.parse_json(request)?.ok_or_else(|| {
                 ApiFailure::new(422, code::UNPROCESSABLE, "body must be a JSON object")
             })?;
@@ -941,8 +941,12 @@ impl Server {
                 "a rollback needs a bundle name",
             ));
         }
+        let snapshot = body.snapshot_id.trim();
+        let snapshot_id = (!snapshot.is_empty()).then_some(snapshot);
         let admin = self.capability_admin()?;
-        let reply = admin.market_rollback(&body.name).map_err(control_failure)?;
+        let reply = admin
+            .market_rollback(&body.name, snapshot_id)
+            .map_err(control_failure)?;
         Ok(Response::json(200, &reply))
     }
 
