@@ -517,6 +517,11 @@ pub const ROUTES: &[Route] = &[
         purpose: "给一个子代理写取消标记；运行器在下一次轮询时停止",
     },
     Route {
+        method: "POST",
+        path: "/api/sessions/{id}/subagents/{child}/retry",
+        purpose: "用已结束子代理的原指令、标签、模式与工具新建一个子代理重跑",
+    },
+    Route {
         method: "GET",
         path: "/api/sessions/{id}/delivery",
         purpose: "这个会话最近一次 verify 与 PR 草稿报告（只读缓存，没有运行就不存在）",

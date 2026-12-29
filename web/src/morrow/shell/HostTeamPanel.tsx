@@ -150,6 +150,15 @@ export function HostTeamPanel({
     [api, sessionId],
   );
 
+  const retrySubagent = useCallback(
+    async (child: string): Promise<void> => {
+      if (sessionId === null) return;
+      await api.retrySubagent(sessionId, child);
+      setSubagentAttempt((attempt) => attempt + 1);
+    },
+    [api, sessionId],
+  );
+
   const openChild = useCallback(
     (row: SubagentRow): void => {
       if (onOpenSubagent !== undefined) onOpenSubagent(row);
@@ -216,6 +225,7 @@ export function HostTeamPanel({
         onPrompt={promptSubagent}
         onInterrupt={interruptSubagent}
         onSpawn={spawnSubagent}
+        onRetry={retrySubagent}
         onOpen={openChild}
       />
     ),

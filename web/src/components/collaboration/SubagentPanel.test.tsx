@@ -59,6 +59,7 @@ describe('SubagentPanel', () => {
     expect(text).toContain('本会话下有 1 个子代理');
     expect(text).toContain('agent-1');
     expect(text).toContain('已在 1.5 s 内结束，共 2 轮');
+    expect(text).toContain('工时：累计 1.5 s · 2 轮 · 0 进行中');
     unmount();
   });
 
@@ -202,6 +203,40 @@ describe('SubagentPanel', () => {
     interact(() => stops[0]?.click());
     await waitFor(() => onInterrupt.mock.calls.length > 0);
     expect(onInterrupt).toHaveBeenCalledWith('live');
+    view.unmount();
+  });
+
+  it('offers retry only on a settled, readable child and wires it to the id', async () => {
+    const onRetry = vi.fn(async () => undefined);
+    const view = mount(
+      <SubagentPanel
+        tree={tree([
+          row({
+            sessionId: 'live',
+            name: 'agent-live',
+            timing: { settledMs: 0, active: true, turns: 1 },
+          }),
+          row({
+            sessionId: 'done',
+            name: 'agent-done',
+            timing: { settledMs: 1200, active: false, turns: 1 },
+          }),
+          row({
+            sessionId: 'ghost',
+            name: 'agent-ghost',
+            diagnostic: { kind: 'unavailable', detail: 'no session log for this child' },
+          }),
+        ])}
+        onRetry={onRetry}
+      />,
+    );
+    const retries = [...view.container.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (button) => button.textContent === '重试',
+    );
+    expect(retries).toHaveLength(1);
+    interact(() => retries[0]?.click());
+    await waitFor(() => onRetry.mock.calls.length > 0);
+    expect(onRetry).toHaveBeenCalledWith('done');
     view.unmount();
   });
 

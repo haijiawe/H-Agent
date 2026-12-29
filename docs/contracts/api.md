@@ -283,6 +283,7 @@ All paths are under `{base}`. `{id}` is a session id; an unknown id is
 | 130 | `POST` | `/api/sessions/{id}/ci/review` | Submit a pull-request review (`approve`, `request-changes` or `comment`) after explicit `confirm: true` | `200` |
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | Post a conversation comment on a pull request after explicit `confirm: true` | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | Merge a pull request with `merge`, `squash` or `rebase` after explicit `confirm: true` | `200` |
+| 133 | `POST` | `/api/sessions/{id}/subagents/{child}/retry` | Start a fresh child with a settled child's original prompt, label, mode and tools | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -3983,6 +3984,18 @@ rejected by GitHub as a `500` failure. Merging cannot be undone from this API.
 ```json
 {"action":"merge","repo":"owner/repo","pr":7,"state":"merged","url":"","sha":"abc123","message":"Pull Request successfully merged"}
 ```
+
+### 4.113 `POST /api/sessions/{id}/subagents/{child}/retry`
+
+Start a fresh child with the first user prompt recovered from a **settled**
+child's own log, its catalog or descriptor label, its catalog mode and its
+descriptor tool allow-list (rendered again as `--tools`; an empty allow-list
+becomes `none`). The old child log is only read; the new child gets a fresh id,
+sibling name and catalog row. `202` answers the same shape as
+`POST /api/sessions/{id}/subagents`: `{"session","child","name","accepted",
+"log"}`. `404` means the parent or child relation is unknown; `409` means the
+child is still active or has no user prompt to replay; `422` means the recorded
+tools are no longer available; `501` means the server has no process runner.
 
 ## 5. Error envelope
 

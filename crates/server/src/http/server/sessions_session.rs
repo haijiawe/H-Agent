@@ -1160,6 +1160,44 @@ impl Server {
                 }
             }
         };
+        // The mode is the caller's one real choice: a continuable child can be
+        // resumed after an interruption or a spent token budget, a one-shot child
+        // cannot. The catalog row must record the same mode the process is
+        // started with, because `prompt` later trusts this row.
+        let mode = match parsed.mode.trim() {
+            "" | "one-shot" => h_agent_subagent::Mode::OneShot,
+            "continuable" => h_agent_subagent::Mode::Continuable,
+            other => {
+                return Err(ApiFailure::new(
+                    422,
+                    code::UNPROCESSABLE,
+                    format!("mode must be one-shot or continuable, not {other:?}"),
+                ))
+            }
+        };
+        self.start_child_process(
+            parent,
+            prompt,
+            parsed.label.trim().to_string(),
+            mode,
+            tools,
+            brief,
+        )
+    }
+
+    /// Reserve a sibling name and child id, start the CLI process and record
+    /// the parent's catalog row. Shared by `POST …/subagents` and
+    /// `POST …/subagents/{child}/retry` so both obey the same ordering: spawn
+    /// first, catalog after, and a launch failure still leaves a true row.
+    fn start_child_process(
+        &self,
+        parent: &str,
+        prompt: String,
+        label: String,
+        mode: h_agent_subagent::Mode,
+        tools: String,
+        brief: String,
+    ) -> ApiResult<Response> {
         let Some(admin) = self.shared.options.control_admin.as_ref() else {
             return Err(ApiFailure::new(
                 501,
@@ -1196,24 +1234,9 @@ impl Server {
             .unwrap_or(0);
         let child = h_agent_subagent::new_child_id(now_ms)
             .map_err(|error| ApiFailure::new(500, code::INTERNAL, error.message()))?;
-        // The mode is the caller's one real choice: a continuable child can be
-        // resumed after an interruption or a spent token budget, a one-shot child
-        // cannot. The catalog row must record the same mode the process is
-        // started with, because `prompt` later trusts this row.
-        let mode = match parsed.mode.trim() {
-            "" | "one-shot" => h_agent_subagent::Mode::OneShot,
-            "continuable" => h_agent_subagent::Mode::Continuable,
-            other => {
-                return Err(ApiFailure::new(
-                    422,
-                    code::UNPROCESSABLE,
-                    format!("mode must be one-shot or continuable, not {other:?}"),
-                ))
-            }
-        };
         let request = crate::control_route::SubagentSpawnRequest {
             prompt,
-            label: parsed.label.trim().to_string(),
+            label: label.clone(),
             mode: mode.as_str().to_string(),
             tools,
             brief,
@@ -1221,8 +1244,11 @@ impl Server {
         let reply = admin
             .spawn_subagent(parent, &child, &name, &request)
             .map_err(control_failure)?;
-        let entry =
+        let mut entry =
             h_agent_subagent::CatalogEntry::new(child.clone(), mode).with_name(name.clone());
+        if !label.is_empty() {
+            entry = entry.with_label(label);
+        }
         let mut event = Event::new(
             parent,
             EventType::SUBAGENT_CATALOG,
@@ -1240,6 +1266,65 @@ impl Server {
             )
         })?;
         Ok(Response::json(202, &reply))
+    }
+
+    /// `POST /api/sessions/{id}/subagents/{child}/retry`: start a fresh child
+    /// with the same first prompt, label, mode and tool allow-list as a settled
+    /// child. The old log is only read; the new child gets its own id, name and
+    /// catalog row. A still-running child is a 409 instead of a duplicate run.
+    pub(in crate::server) fn handle_subagent_retry(
+        &self,
+        request: &Request,
+        parent: &str,
+        child: &str,
+    ) -> ApiResult<Response> {
+        self.prepare_post(request)?;
+        if !valid_session_id(parent) || !self.session_path(parent).is_file() {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such session"));
+        }
+        if !h_agent_subagent::is_child_id(child) {
+            return Err(ApiFailure::new(404, code::NOT_FOUND, "no such child"));
+        }
+        let data_dir = &self.shared.options.data_dir;
+        let entry = crate::control_route::child_entry(data_dir, parent, child)
+            .map_err(control_failure)?
+            .ok_or_else(|| ApiFailure::new(404, code::NOT_FOUND, "no such child"))?;
+        let source = crate::subagent_route::retry_source(data_dir, child, entry.label.as_deref())
+            .map_err(|problem| match problem {
+            crate::subagent_route::RetryProblem::NotFound => {
+                ApiFailure::new(404, code::NOT_FOUND, "no such child")
+            }
+            crate::subagent_route::RetryProblem::Active => ApiFailure::new(
+                409,
+                code::CONFLICT,
+                "this child is still running; interrupt it before retrying",
+            ),
+            crate::subagent_route::RetryProblem::NoPrompt => ApiFailure::new(
+                409,
+                code::CONFLICT,
+                "this child has no user prompt in its log to retry",
+            ),
+            crate::subagent_route::RetryProblem::Read(message) => ApiFailure::new(
+                500,
+                code::LOG_READ_FAILED,
+                format!("the child log could not be read for retry: {message}"),
+            ),
+        })?;
+        if let Err(message) = h_agent_subagent::tools::allow_list(&source.tools, data_dir) {
+            return Err(ApiFailure::new(
+                422,
+                code::UNPROCESSABLE,
+                format!("the original child tools cannot be replayed: {message}"),
+            ));
+        }
+        self.start_child_process(
+            parent,
+            source.prompt,
+            source.label.unwrap_or_default(),
+            entry.mode,
+            source.tools,
+            String::new(),
+        )
     }
 
     /// `POST /api/sessions/{id}/subagents/{child}/prompt`: append one turn to

@@ -1488,21 +1488,30 @@ pub type AdminHandle = Arc<dyn Admin>;
 
 /// The one child of `parent` with `child` as its id, using the parent's own
 /// `subagent/catalog` rows. Missing is `NotFound`; an unreadable log is `Io`.
-pub fn child_mode(
+pub fn child_entry(
     data_dir: &std::path::Path,
     parent: &str,
     child: &str,
-) -> Result<Option<h_agent_subagent::Mode>, Problem> {
+) -> Result<Option<h_agent_subagent::CatalogEntry>, Problem> {
     let nodes = h_agent_subagent::list::descendants(data_dir, parent)
         .map_err(|error| Problem::Io(error.message().to_string()))?;
     let mut stack = nodes;
     while let Some(node) = stack.pop() {
         if node.entry.child_id == child {
-            return Ok(Some(node.entry.mode));
+            return Ok(Some(node.entry));
         }
         stack.extend(node.children);
     }
     Ok(None)
+}
+
+/// The mode of one child, from the same catalog lookup [`child_entry`] does.
+pub fn child_mode(
+    data_dir: &std::path::Path,
+    parent: &str,
+    child: &str,
+) -> Result<Option<h_agent_subagent::Mode>, Problem> {
+    Ok(child_entry(data_dir, parent, child)?.map(|entry| entry.mode))
 }
 
 /// Flattened descendants, for the interrupt relation check.

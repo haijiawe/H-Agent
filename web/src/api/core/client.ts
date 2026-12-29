@@ -863,6 +863,11 @@ export interface AgentApi {
     id: string,
     request: SubagentSpawnRequest,
   ): Promise<SubagentSpawnAccepted>;
+  /**
+   * Start a fresh child with a settled child's original prompt, label, mode
+   * and tools; the old child's log stays untouched.
+   */
+  retrySubagent(id: string, child: string): Promise<SubagentSpawnAccepted>;
   /** Ask a running child to stop at its next cancel poll. */
   interruptSubagent(id: string, child: string): Promise<PromptReply>;
   /** Start one roster team on a fresh board; the answer names the board. */
@@ -2061,6 +2066,19 @@ export class AgentClient implements AgentApi {
       const reply = parseSpawnAccepted(value);
       if (reply === null) {
         throw new ApiError('bad_spawn_reply', '服务端没有确认子代理进程已启动', 202);
+      }
+      return reply;
+    });
+  }
+
+  retrySubagent(id: string, child: string): Promise<SubagentSpawnAccepted> {
+    return this.request<unknown>(
+      `/api/sessions/${encodeURIComponent(id)}/subagents/${encodeURIComponent(child)}/retry`,
+      { method: 'POST' },
+    ).then((value) => {
+      const reply = parseSpawnAccepted(value);
+      if (reply === null) {
+        throw new ApiError('bad_retry_reply', '服务端没有确认重试子代理已启动', 202);
       }
       return reply;
     });

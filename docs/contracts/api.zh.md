@@ -262,6 +262,7 @@ the Rust signatures live in the crates' README.md files.
 | 130 | `POST` | `/api/sessions/{id}/ci/review` | 在显式 `confirm: true` 后提交一次 pull request 评审（`approve`、`request-changes` 或 `comment`） | `200` |
 | 131 | `POST` | `/api/sessions/{id}/ci/comment` | 在显式 `confirm: true` 后在 pull request 上发表一条会话评论 | `200` |
 | 132 | `POST` | `/api/sessions/{id}/ci/merge` | 在显式 `confirm: true` 后以 `merge`、`squash` 或 `rebase` 合并 pull request | `200` |
+| 133 | `POST` | `/api/sessions/{id}/subagents/{child}/retry` | 用已结束子代理的原指令、标签、模式和工具新建一个子代理重跑 | `202` |
 
 ### 4.1 `GET /healthz`
 
@@ -3289,6 +3290,15 @@ bundle 是 `404`；没有 CLI 控制句柄是 `501`。回滚不会重置 `config
 ```json
 {"action":"merge","repo":"owner/repo","pr":7,"state":"merged","url":"","sha":"abc123","message":"Pull Request successfully merged"}
 ```
+
+### 4.113 `POST /api/sessions/{id}/subagents/{child}/retry`
+
+用已结束子代理自己日志里的首条用户指令、目录或描述符里的标签、目录里的模式以及描述符里的工具
+白名单（重新渲染为 `--tools`；空白名单变成 `none`），新建一个子代理重跑。旧子代理日志只读，
+新子代理拿到新的 id、同级名字和目录行。`202` 返回与 `POST /api/sessions/{id}/subagents` 相同的形状：
+`{"session","child","name","accepted","log"}`。`404` 表示父会话或子代理关系未知；`409` 表示
+子代理仍在运行或日志里没有可重放的指令；`422` 表示原来记录的工具已不可用；`501` 表示服务端
+没有进程启动器。
 
 ## 5. 错误信封
 

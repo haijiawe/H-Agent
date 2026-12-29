@@ -373,6 +373,13 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
       accepted: true,
       log: '',
     })),
+    retrySubagent: vi.fn(async () => ({
+      session: 'sess-1',
+      child: 'c',
+      name: 'agent-1',
+      accepted: true,
+      log: '',
+    })),
     skills: vi.fn(async () => ({ roots: [], skills: [], warnings: [], skipped: [] })),
     skill: vi.fn(async (name: string) => ({
       name,

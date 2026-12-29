@@ -923,6 +923,10 @@ export function SessionView({
           await api.spawnSubagent(sessionId, { prompt });
           setSubagentAttempt((previous) => previous + 1);
         }}
+        onRetry={async (child) => {
+          await api.retrySubagent(sessionId, child);
+          setSubagentAttempt((previous) => previous + 1);
+        }}
         onOpen={openSubagentWindow}
       />
     ),

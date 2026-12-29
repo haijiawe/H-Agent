@@ -993,6 +993,30 @@ impl Fixture {
         fs::create_dir_all(&sessions).expect("sessions dir");
         fs::write(sessions.join(format!("{child}.jsonl")), "").expect("child log");
     }
+
+    fn child_prompt(&self, child: &str, text: &str, tools: &[&str], label: &str) {
+        let path = self
+            .data_dir
+            .join("sessions")
+            .join(format!("{child}.jsonl"));
+        let store = h_agent_session::Store::open(&path, h_agent_session::store::configured())
+            .expect("open child log");
+        let mut descriptor = h_agent_subagent::Descriptor::one_shot("local").with_tool_filter(
+            h_agent_subagent::ToolFilter {
+                allow: Some(tools.iter().map(|name| (*name).to_string()).collect()),
+                deny: None,
+            },
+        );
+        descriptor.label = Some(label.to_string());
+        let descriptor_event = descriptor.event(child);
+        store.append(&descriptor_event).expect("append descriptor");
+        let user = h_agent_core::Event::new(
+            child,
+            h_agent_core::event::EventType::USER_MESSAGE,
+            Some(json!({"text": text})),
+        );
+        store.append(&user).expect("append prompt");
+    }
 }
 
 #[test]
@@ -1343,6 +1367,70 @@ fn a_continuable_child_accepts_one_prompt_and_a_one_shot_child_does_not() {
         Some(&json!({"text": "again"})),
     );
     assert_eq!(status, 404);
+}
+
+#[test]
+fn a_settled_child_can_be_retried_with_its_original_prompt_label_tools_and_mode() {
+    let fixture = Fixture::start("retry", true);
+    let parent = fixture.create_session();
+    let entry = CatalogEntry::new("agent-stuck", Mode::Continuable)
+        .with_name("agent-1")
+        .with_label("note");
+    fixture
+        .server
+        .append_event(&parent, &entry.event(&parent))
+        .expect("append catalog");
+    fixture.child_prompt(
+        "agent-stuck",
+        "  original brief  ",
+        &["fs_read", "fs_grep"],
+        "note",
+    );
+
+    let (status, bytes) = fixture.api(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents/agent-stuck/retry"),
+    );
+    assert_eq!(status, 202, "{}", String::from_utf8_lossy(&bytes));
+    let value: Value = serde_json::from_slice(&bytes).expect("json");
+    let retried = value["child"].as_str().expect("child id").to_string();
+    assert_ne!(retried, "agent-stuck");
+    assert_eq!(value["accepted"], json!(true));
+    let calls = fixture.admin.spawns.lock().expect("spawns").clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, parent);
+    assert_eq!(calls[0].1, retried);
+    assert_eq!(calls[0].3.prompt, "original brief");
+    assert_eq!(calls[0].3.label, "note");
+    assert_eq!(calls[0].3.mode, "continuable");
+    assert_eq!(calls[0].3.tools, "fs_read,fs_grep");
+    assert_eq!(calls[0].3.brief, "");
+
+    let (status, bytes) =
+        fixture.api_body("GET", &format!("/api/sessions/{parent}/subagents"), None);
+    assert_eq!(status, 200);
+    let tree: Value = serde_json::from_slice(&bytes).expect("tree");
+    assert_eq!(tree["count"], json!(2), "tree: {tree}");
+    assert!(tree["subagents"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .any(|row| row["sessionId"] == json!(retried)));
+
+    // A missing child is 404; a child whose log has no user message is 409,
+    // and neither starts a process.
+    let (status, _) = fixture.api(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents/nobody/retry"),
+    );
+    assert_eq!(status, 404);
+    fixture.catalog(&parent, "agent-empty", Mode::OneShot);
+    let (status, bytes) = fixture.api(
+        "POST",
+        &format!("/api/sessions/{parent}/subagents/agent-empty/retry"),
+    );
+    assert_eq!(status, 409, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(fixture.admin.spawns.lock().expect("spawns").len(), 1);
 }
 
 #[test]

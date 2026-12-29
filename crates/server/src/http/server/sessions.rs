@@ -1405,6 +1405,12 @@ impl Server {
                 }
                 self.handle_subagent_interrupt(request, segments[1], segments[3])
             }
+            5 if segments[2] == "subagents" && segments[4] == "retry" => {
+                if request.method != "POST" {
+                    return Err(method_not_allowed("POST"));
+                }
+                self.handle_subagent_retry(request, segments[1], segments[3])
+            }
             4 if segments[2] == "attachments" => {
                 if request.method != "GET" {
                     return Err(method_not_allowed("GET"));

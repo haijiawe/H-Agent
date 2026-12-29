@@ -34,6 +34,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use h_agent_core::event::EventType;
 use h_agent_subagent::list::{self, Diagnostic, Node};
 use h_agent_subagent::timing;
 
@@ -159,6 +160,97 @@ fn timing_of(data_dir: &Path, child_id: &str) -> Option<TimingRow> {
 /// A child that never submitted is a normal child: `None`, not an error.
 fn receipt_of(data_dir: &Path, child_id: &str) -> Option<serde_json::Value> {
     h_agent_subagent::receipt::of_child(data_dir, child_id)
+}
+
+/// The one-shot or continuable prompt a retry should replay, recovered from a
+/// settled child's own log: its first user message plus the label and tool
+/// allow-list its descriptor recorded. A brief is not replayed separately
+/// because the child's first user message already contains the rendered sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetrySource {
+    pub prompt: String,
+    pub label: Option<String>,
+    pub tools: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetryProblem {
+    NotFound,
+    Active,
+    NoPrompt,
+    Read(String),
+}
+
+/// Read the replay source for a settled child. Anything still running is
+/// refused: retrying it would start a duplicate of work that is not stuck.
+pub fn retry_source(
+    data_dir: &Path,
+    child: &str,
+    catalog_label: Option<&str>,
+) -> Result<RetrySource, RetryProblem> {
+    if !h_agent_subagent::is_child_id(child) {
+        return Err(RetryProblem::NotFound);
+    }
+    let path = h_agent_subagent::child_log_path(data_dir, child);
+    if !path.is_file() {
+        return Err(RetryProblem::NotFound);
+    }
+    let timing = timing::of_child(data_dir, child).map_err(|error| match error.kind() {
+        h_agent_core::ErrorKind::NotFound => RetryProblem::NotFound,
+        _ => RetryProblem::Read(error.message().to_string()),
+    })?;
+    if timing.active {
+        return Err(RetryProblem::Active);
+    }
+    let store = h_agent_session::Store::open(&path, h_agent_session::store::configured())
+        .map_err(|error| RetryProblem::Read(error.message().to_string()))?;
+    let mut prompt: Option<String> = None;
+    let mut descriptor_event: Option<h_agent_core::Event> = None;
+    store
+        .read_from(0, |event| {
+            if prompt.is_none() && event.typ == EventType::USER_MESSAGE.0 {
+                let text = event
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("text"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !text.is_empty() {
+                    prompt = Some(text.to_string());
+                }
+            }
+            if descriptor_event.is_none() && event.typ == EventType::SUBAGENT_DESCRIPTOR.0 {
+                descriptor_event = Some(event.clone());
+            }
+            Ok(())
+        })
+        .map_err(|error| RetryProblem::Read(error.message().to_string()))?;
+    let prompt = prompt.ok_or(RetryProblem::NoPrompt)?;
+    let descriptor = descriptor_event
+        .as_ref()
+        .and_then(|event| h_agent_subagent::descriptor::fold(std::slice::from_ref(event)));
+    let tools = descriptor
+        .as_ref()
+        .and_then(|descriptor| descriptor.tool_filter.as_ref())
+        .and_then(|filter| filter.allow.as_ref())
+        .map(|allow| {
+            if allow.is_empty() {
+                "none".to_string()
+            } else {
+                allow.join(",")
+            }
+        })
+        .unwrap_or_else(|| "read-only".to_string());
+    let label = catalog_label
+        .map(str::to_string)
+        .filter(|label| !label.trim().is_empty())
+        .or_else(|| descriptor.and_then(|descriptor| descriptor.label));
+    Ok(RetrySource {
+        prompt,
+        label,
+        tools,
+    })
 }
 
 fn diagnostic_row(diagnostic: &Diagnostic) -> DiagnosticRow {

@@ -13,7 +13,7 @@
 //   sessions still works and the operator still has `h-agent subagent tree`;
 // - a child whose log is unreadable keeps its row with the diagnostic, since
 //   hiding it would make it look like a child that never existed.
-import { describeState, flatten, modeLabel, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
+import { describeState, flatten, formatSettled, modeLabel, type SubagentRow, type SubagentTree } from '../../api/collaboration/subagents';
 import { t as ui } from '../../i18n';
 import { useState } from 'react';
 
@@ -31,6 +31,11 @@ export interface SubagentPanelProps {
   /** Create a new one-shot child. Omitted means no create button. */
   onSpawn?: (prompt: string) => Promise<void>;
   /**
+   * Re-run a settled child as a fresh child with the same prompt, label, mode
+   * and tools. Omitted means no retry button.
+   */
+  onRetry?: (child: string) => Promise<void>;
+  /**
    * Open this child's own transcript in the right-hand window. Omitted means
    * the panel stays a directory: a page that cannot read child logs must not
    * pretend a row is clickable.
@@ -44,7 +49,7 @@ function title(row: SubagentRow): string {
   return parts.join(' · ');
 }
 
-export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onOpen }: SubagentPanelProps) {
+export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onRetry, onOpen }: SubagentPanelProps) {
   const [target, setTarget] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -139,6 +144,7 @@ export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onO
     );
   if (tree === null) return null;
   const rows = flatten(tree.subagents);
+  const timed = rows.filter((row) => row.timing !== undefined);
   return (
     <section className="subagents" aria-label={ui('ui.232d2c850c')}>
       <div className="subagents-head">
@@ -146,6 +152,19 @@ export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onO
         {spawnButton}
       </div>
       {spawnForm}
+      {rows.length === 0 ? null : (
+        <p className="subagents-worktime muted">
+          {timed.length === 0
+            ? ui('工时：暂无计时')
+            : ui('工时：累计 {v1} · {v2} 轮 · {v3} 进行中', {
+                v1: formatSettled(
+                  timed.reduce((sum, row) => sum + (row.timing?.settledMs ?? 0), 0),
+                ),
+                v2: String(timed.reduce((sum, row) => sum + (row.timing?.turns ?? 0), 0)),
+                v3: String(timed.filter((row) => row.timing?.active === true).length),
+              })}
+        </p>
+      )}
       {notice === null ? null : <p className="subagents-notice" role="status">{notice}</p>}
       {actionError === null ? null : (
         <p className="banner banner-error" role="alert">{ui('子代理操作失败：{v1}', { v1: actionError })}</p>
@@ -209,6 +228,26 @@ export function SubagentPanel({ tree, error, onPrompt, onInterrupt, onSpawn, onO
                 }}
               >
                 {busy === `stop:${row.sessionId}` ? ui('停止中…') : ui('停止')}
+              </button>
+            ) : null}
+            {onRetry !== undefined &&
+            row.timing !== undefined &&
+            row.timing.active !== true &&
+            row.diagnostic === undefined ? (
+              <button
+                type="button"
+                className="button subagent-action subagent-retry"
+                disabled={busy !== null}
+                aria-label={ui('重试 {v1}', { v1: row.name ?? row.sessionId })}
+                onClick={() => {
+                  run(
+                    `retry:${row.sessionId}`,
+                    () => onRetry(row.sessionId),
+                    ui('已用原指令重试，进度看新子代理日志'),
+                  );
+                }}
+              >
+                {busy === `retry:${row.sessionId}` ? ui('重试中…') : ui('重试')}
               </button>
             ) : null}
             {target === row.sessionId && onPrompt !== undefined ? (
