@@ -65,6 +65,7 @@ fn describe_tool(name: &str) -> &'static str {
         "read_pdf" => "提取 PDF 的文本层（可按页读取；加密拒绝，扫描件会说明没有文本）",
         "read_media" => "读取音频/视频的容器、时长、编码与分辨率；抽帧需 ffmpeg，转写需操作者配置 ASR 命令，attach 可把整文件交给支持的模型",
         "transcribe" => "用本机 ASR 命令转写本地音频；长音频分段并回填起止时间，合并为全文；未配置 H_AGENT_ASR_CMD 时工具缺席",
+        "image_gen" => "用本机图像命令生成或编辑图片（经 H_AGENT_IMAGE_CMD，支持 input 编辑与输出图片校验）；未配置 H_AGENT_IMAGE_CMD 时工具缺席",
         "data_inspect" => "描述一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：行列数、列类型、空值、数值列 IQR 异常值摘要与有界样本（只读）",
         "data_query" => "查询一张 CSV/TSV/JSON/JSONL/Markdown 表或 SQLite 表/视图：过滤、分组、聚合（count/sum/avg/min/max/median 等）、投影、排序与分页，或对 SQLite 执行单条只读 SQL（只读）",
         "chart" => "把柱状/折线/面积/饼图或流程图渲染成独立的 SVG 或 PNG 文件（纯 Rust，无浏览器、无网络）",

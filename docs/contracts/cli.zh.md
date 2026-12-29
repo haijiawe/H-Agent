@@ -369,7 +369,7 @@ stdout/stderr 的分工是契约：
 `read_image`、`read_pdf`、`read_media`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`office_merge`、`office_split`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
-加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
+加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`H_AGENT_IMAGE_CMD` 非空时 `image_gen` 加入；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
@@ -430,6 +430,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 | `browser_check`、`browser_session` | **ask** | **ask** | allow |
 | `lsp` | **ask** | **ask** | allow |
 | `transcribe` | **ask** | **ask** | allow |
+| `image_gen` | deny | **ask** | allow |
 | `pty` | deny | deny | allow |
 | `worktree` | deny | **ask** | allow |
 | `present` | allow | allow | allow |
@@ -446,7 +447,14 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 `lang` 在启动任何进程前以 `bad_args` 拒绝。缺少 OCR 命令或可执行文件返回
 `ocr_unavailable`；退出码非零、输出超限或不是 TSV 返回 `ocr_failed`。`transcribe` 启动自己的操作者提供 ASR 命令，
 两种受限模式同样变成 **ask**。它读取本地音频路径；命令来自 `H_AGENT_ASR_CMD`（模板必须含 `{input}`，可选 `{start}`/`{end}` 接收分段起止秒数）。长音频按有界上限分段，逐段带上起止范围调用，段文本合并为带每段 start/end 与全文的转写；分段临时文件调用结束即删除。非音频容器（WAV/MP3/FLAC/OGG/MP4/MOV/M4A 魔数之外）在启动引擎前以 `binary` 拒绝；缺命令或无法启动返回 `asr_unavailable`；退出码非零、超时、输出超限或无可用文本返回 `asr_failed`。全文 40000 字符封顶并标 `transcribedTruncated`，`meta` 记录段数、时长、引擎、字符数与截断标记。`H_AGENT_ASR_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。`full-access` 与
-其他命令一样保持 allow。`attach` 把整个文件（最多 8 MiB）作为 Audio/Video part 返回；
+其他命令一样保持 allow。`image_gen` 是图像对应物：它启动来自 `H_AGENT_IMAGE_CMD` 的操作者本地命令，所以
+`workspace-write` 变成 **ask**，`read-only` 因会写输出图片而拒绝。模板必须包含 `{prompt}` 与 `{path}`；
+可选 `{input}`、`{negative}`、`{width}`、`{height}`、`{seed}` 按参数或默认值（1024x1024，边长 64–4096）填入。
+编辑时传 `input`，模板必须含 `{input}`，并在启动命令前拒绝非图片源文件。引擎先写同目录临时文件，
+只有嗅探为 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO 且不超过 64 MiB 才采用；非零退出、超时、输出超限或
+非图片字节返回 `image_failed`，目标已存在且未传 `overwrite: true` 返回 `image_exists`；缺命令或模板
+不合法返回 `image_unavailable`。`H_AGENT_IMAGE_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。
+`attach` 把整个文件（最多 8 MiB）作为 Audio/Video part 返回；
 它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
 WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
 
@@ -711,8 +719,9 @@ flag：
 | 14 | `general.browser` | `browser_check`/`browser_session` 能不能找到一个 Chromium 系浏览器：找到时是 `ok`，细节是 `headless Edge/Chrome is available`；找不到时是 `skip`。 |
 | 15 | `general.search` | `web_search` 有没有 provider（`search.provider` 或 `search.endpoint`）：有则 `ok`，带上种类与 endpoint；两者都没配时是 `skip`。密钥只报告 `set`/`not-set`；不会去连 endpoint。 |
 | 16 | `general.asr` | `H_AGENT_ASR_CMD` 是否已设置且非空：是则 `ok`，否则 `skip`（`transcribe` 工具与 `read_media` 的 transcript 不可用）。 |
-| 17 | `general.ocr` | `PATH` 上有没有 `tesseract`：有则 `ok` 并给出路径（只能经 shell 调用；没有第一等 OCR 工具），否则 `skip`。 |
-| 18 | `general.data` | `PATH` 上有没有 `sqlite3`：有则 `ok` 并给出路径，否则 `skip`。两种情况下 CSV/JSON 都能经 `fs_read` 加 shell 读取；这一行报告的是 SQLite 的缺口，不是 harness 故障。 |
+| 17 | `general.image` | `H_AGENT_IMAGE_CMD` 是否已设置且非空：包含 `{prompt}` 与 `{path}` 时是 `ok`，缺其一时是 `warn`，否则是 `skip`（`image_gen` 工具不可用）。 |
+| 18 | `general.ocr` | `PATH` 上有没有 `tesseract`：有则 `ok` 并给出路径（只能经 shell 调用；没有第一等 OCR 工具），否则 `skip`。 |
+| 19 | `general.data` | `PATH` 上有没有 `sqlite3`：有则 `ok` 并给出路径，否则 `skip`。两种情况下 CSV/JSON 都能经 `fs_read` 加 shell 读取；这一行报告的是 SQLite 的缺口，不是 harness 故障。 |
 
 每项检查的状态词汇：`ok`、`warn`、`fail`、`skip`。**只有 `fail` 影响退出码**；`warn` 与
 `skip` 不影响。
@@ -744,10 +753,11 @@ OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
 SKIP  general.asr      no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable
+SKIP  general.image    no H_AGENT_IMAGE_CMD; the image_gen tool is unavailable (set a local image command that includes {prompt} and {path})
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
-18 checks in 359 ms
+19 checks in 359 ms
 ```
 
 逐行看结构：

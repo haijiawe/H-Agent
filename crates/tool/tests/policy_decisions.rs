@@ -63,6 +63,7 @@ const WORKSPACE_WRITE: &[(&str, &str)] = &[
     ("fs_read", ACTION_ALLOW),
     ("fs_write", ACTION_ALLOW),
     ("goal_end", ACTION_ALLOW),
+    ("image_gen", ACTION_ALLOW),
     ("job", ACTION_ALLOW),
     ("lsp", ACTION_ASK),
     ("office_edit", ACTION_ALLOW),

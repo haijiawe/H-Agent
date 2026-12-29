@@ -71,6 +71,8 @@ pub mod shell;
 pub mod asr;
 #[path = "media/image.rs"]
 pub mod image;
+#[path = "media/image_gen.rs"]
+pub mod image_gen;
 #[path = "media/media.rs"]
 pub mod media;
 #[path = "media/pdf.rs"]
@@ -139,6 +141,7 @@ pub use goal::{GoalEndTool, GOAL_META_KEY};
 pub use image::{
     ReadImageTool, ALLOWED_MEDIA_TYPES, CODE_OCR_FAILED, CODE_OCR_UNAVAILABLE, MAX_IMAGE_BYTES,
 };
+pub use image_gen::{ImageGenTool, CODE_IMAGE_EXISTS, CODE_IMAGE_FAILED, CODE_IMAGE_UNAVAILABLE};
 pub use job::{
     job_daemon_status, prune_jobs, serve_daemon as serve_job_daemon,
     stop_daemon as stop_job_daemon, JobDaemonPolicy, JobDaemonStatus, JobTool, PruneReport,
@@ -255,6 +258,10 @@ pub struct Options {
     /// `transcribe` registers; an unset command means the tool is absent rather
     /// than a call that always fails.
     pub asr: bool,
+    /// Whether a local image generation/editing command is configured
+    /// (`H_AGENT_IMAGE_CMD`). When set, `image_gen` registers; an unset command
+    /// means the tool is absent rather than a call that always fails.
+    pub image_gen: bool,
     /// Somewhere a human can be reached. Without it ask_user is not registered:
     /// a question nobody can answer must be a missing tool, not a failing one.
     pub asker: Option<Arc<dyn Asker>>,
@@ -517,6 +524,13 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // mode has no local audio to hand it, so it is omitted there too.
     if options.asr && options.remote_fs.is_none() {
         tools.push(Arc::new(TranscribeTool));
+    }
+
+    // The image adapter is the same shape: an operator-supplied local command
+    // with an explicit prompt and output path. Remote file mode has no local
+    // workspace to publish the image into, so it is omitted there too.
+    if options.image_gen && options.remote_fs.is_none() {
+        tools.push(Arc::new(ImageGenTool));
     }
 
     // A terminal is a real pseudoconsole, not a pipe pair. It is only offered

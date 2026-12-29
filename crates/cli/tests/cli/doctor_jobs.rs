@@ -934,7 +934,7 @@ fn bare_config_is_usage_not_a_chat_prompt() {
 }
 
 #[test]
-fn doctor_json_has_the_stable_key_set_and_eighteen_checks_in_order() {
+fn doctor_json_has_the_stable_key_set_and_nineteen_checks_in_order() {
     let dir = TempDir::new("doctor-json");
     dir.write(
         "config.json",
@@ -983,6 +983,7 @@ fn doctor_json_has_the_stable_key_set_and_eighteen_checks_in_order() {
             "general.browser",
             "general.search",
             "general.asr",
+            "general.image",
             "general.ocr",
             "general.data"
         ]
@@ -1078,6 +1079,7 @@ fn doctor_text_table_names_the_same_checks_in_the_same_order() {
             "general.browser",
             "general.search",
             "general.asr",
+            "general.image",
             "general.ocr",
             "general.data",
         ],

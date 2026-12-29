@@ -277,6 +277,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         check_general_browser(),
         check_general_search(&options),
         check_general_asr(),
+        check_general_image(),
         check_general_ocr(),
         check_general_data(),
     ];
@@ -980,6 +981,45 @@ fn check_general_asr() -> Check {
             Status::Skip,
             "no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable \
              (set a local ASR command that includes {input})",
+        ),
+    }
+}
+
+/// Whether the local image adapter can run: it needs an operator command with
+/// both required placeholders. An empty value or a malformed template is never
+/// reported as ready.
+fn check_general_image() -> Check {
+    match std::env::var("H_AGENT_IMAGE_CMD") {
+        Ok(value) if !value.trim().is_empty() => {
+            let mut missing = Vec::new();
+            if !value.contains("{prompt}") {
+                missing.push("{prompt}");
+            }
+            if !value.contains("{path}") {
+                missing.push("{path}");
+            }
+            if missing.is_empty() {
+                Check::new(
+                    "general.image",
+                    Status::Ok,
+                    "H_AGENT_IMAGE_CMD is set; the image_gen tool can run",
+                )
+            } else {
+                Check::new(
+                    "general.image",
+                    Status::Warn,
+                    format!(
+                        "H_AGENT_IMAGE_CMD is missing {}; image_gen calls will fail with image_unavailable",
+                        missing.join(" and ")
+                    ),
+                )
+            }
+        }
+        _ => Check::new(
+            "general.image",
+            Status::Skip,
+            "no H_AGENT_IMAGE_CMD; the image_gen tool is unavailable \
+             (set a local image command that includes {prompt} and {path})",
         ),
     }
 }

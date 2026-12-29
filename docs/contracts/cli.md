@@ -416,7 +416,8 @@ background command must not become a second way to run unconfined; `session_trac
 and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
 `lsp` joins when `lsp.servers` has at least one usable server; `transcribe` joins when
-`H_AGENT_ASR_CMD` is set to a non-empty local ASR command; `pty` joins only on
+`H_AGENT_ASR_CMD` is set to a non-empty local ASR command; `image_gen` joins when
+`H_AGENT_IMAGE_CMD` is set to a non-empty local image command; `pty` joins only on
 Windows and Unix under `full-access`. Under `--ssh-fs` the unconditional set has different
 membership: the five remote `fs_*` tools, remote `read_image`, remote `read_media`, `environment`,
 `verify`, `present`, `progress`, `worktree`, `shell` and `todo_write`; `verify` reads the
@@ -497,6 +498,7 @@ and `subagent` bridges.
 | `browser_check`, `browser_session` | **ask** | **ask** | allow |
 | `lsp` | **ask** | **ask** | allow |
 | `transcribe` | **ask** | **ask** | allow |
+| `image_gen` | deny | **ask** | allow |
 | `pty` | deny | deny | allow |
 | `worktree` | deny | **ask** | allow |
 | `present` | allow | allow | allow |
@@ -528,6 +530,19 @@ is capped at 40000 characters and flagged `transcribedTruncated`; `meta` records
 segment count, duration, engine, character count and the truncation flag. The
 tool is absent when `H_AGENT_ASR_CMD` is unset, and it does not register under
 `--ssh-fs`. `full-access` leaves them allowed like every other command.
+`image_gen` is the image counterpart: it starts an operator-supplied local
+command from `H_AGENT_IMAGE_CMD`, so `workspace-write` turns it into **ask**
+while `read-only` denies it because it writes an output image. The template
+must contain `{prompt}` and `{path}`; optional `{input}`, `{negative}`,
+`{width}`, `{height}` and `{seed}` are filled when supplied or defaulted
+(1024x1024, sides 64–4096). Editing passes `input`, requires the template to
+contain `{input}`, and refuses non-image sources before the command starts.
+The engine writes a temporary sibling file that is adopted only after it
+sniffs as PNG/JPEG/WebP/GIF/BMP/TIFF/ICO and is at most 64 MiB; non-zero
+exits, timeouts, oversized output and invalid bytes return `image_failed`, and
+an existing target without `overwrite: true` returns `image_exists`. Missing
+or malformed command returns `image_unavailable`. The tool is absent when
+`H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
 `attach` returns the whole file (at most 8 MiB) as an Audio/Video part; it is
 still a read, so it follows the same row. Gemini accepts audio and video
 inline; OpenAI Chat and Responses accept WAV/MP3 audio; Anthropic and the
@@ -857,8 +872,9 @@ Checks, in this order (all eighteen always run; order and names are contract):
 | 14 | `general.browser` | Whether `browser_check`/`browser_session` can find a Chromium-family browser: `ok` with `headless Edge/Chrome is available`, `skip` when none is found. |
 | 15 | `general.search` | Whether `web_search` has a provider (`search.provider` or `search.endpoint`): `ok` with the kind and endpoint, `skip` when neither is configured. The key is reported only as `set`/`not-set`; the endpoint is not contacted. |
 | 16 | `general.asr` | Whether `H_AGENT_ASR_CMD` is set and non-empty: `ok` when it is, `skip` otherwise (the `transcribe` tool and `read_media` transcript are unavailable). |
-| 17 | `general.ocr` | Whether `tesseract` is on `PATH`: `ok` with its path (reachable through the shell; there is no first-class OCR tool), `skip` otherwise. |
-| 18 | `general.data` | Whether `sqlite3` is on `PATH`: `ok` with its path, `skip` otherwise. CSV/JSON are readable through `fs_read` plus the shell in either case; this row reports the SQLite gap, it is not a harness failure. |
+| 17 | `general.image` | Whether `H_AGENT_IMAGE_CMD` is set and non-empty: `ok` when it contains `{prompt}` and `{path}`, `warn` when one is missing, `skip` otherwise (the `image_gen` tool is unavailable). |
+| 18 | `general.ocr` | Whether `tesseract` is on `PATH`: `ok` with its path (reachable through the shell; there is no first-class OCR tool), `skip` otherwise. |
+| 19 | `general.data` | Whether `sqlite3` is on `PATH`: `ok` with its path, `skip` otherwise. CSV/JSON are readable through `fs_read` plus the shell in either case; this row reports the SQLite gap, it is not a harness failure. |
 
 Per-check status vocabulary: `ok`, `warn`, `fail`, `skip`. **Only `fail` affects
 the exit code**; `warn` and `skip` do not.
@@ -890,10 +906,11 @@ OK    general.office   native docx/xlsx/pptx; convert=missing
 OK    general.browser  headless Edge/Chrome is available
 SKIP  general.search   no search.provider or search.endpoint; web_search is not registered
 SKIP  general.asr      no H_AGENT_ASR_CMD; the transcribe tool and read_media transcript are unavailable
+SKIP  general.image    no H_AGENT_IMAGE_CMD; the image_gen tool is unavailable (set a local image command that includes {prompt} and {path})
 SKIP  general.ocr      no tesseract on PATH; read_pdf extracts only the text layer, read_image attaches pixels
 SKIP  general.data     CSV/JSON via fs_read + shell; SQLite unavailable: no sqlite3 on PATH and no built-in SQLite tool
 
-18 checks in 359 ms
+19 checks in 359 ms
 ```
 
 Structure, line by line:

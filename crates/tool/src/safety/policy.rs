@@ -378,6 +378,10 @@ const DECLARED: &[(&str, Class, &str)] = &[
     // `chart` renders an SVG or PNG and writes it to a workspace path; like fs_write,
     // the sandbox and the tool's own path guard own where that write lands.
     ("chart", Class::Write, PATH_ANY),
+    // `image_gen` runs an operator-supplied local image command and publishes
+    // the output into a workspace path; the path guard owns containment and the
+    // media-engine gate below turns confined modes into an explicit ask.
+    ("image_gen", Class::Write, PATH_ANY),
     // Native OOXML read/write/edit/merge/split over local workspace files.
     // `office_read` changes nothing; the other four resolve their paths with
     // the same containment/escalation guard as `chart` and the file tools.
@@ -630,6 +634,11 @@ fn media_engine_action(call: &Call) -> Option<&'static str> {
     if call.name == "transcribe" {
         // The whole tool is an engine call: it has no plain-read mode.
         return Some("transcription");
+    }
+    if call.name == "image_gen" {
+        // The whole tool is an engine call: it always launches the configured
+        // local image command, so confined modes must ask before running it.
+        return Some("image generation/editing");
     }
     if call.name == "read_image" {
         let ocr = matches!(args.get("ocr"), Some(Value::Bool(true)));
@@ -1268,6 +1277,12 @@ mod tests {
             serde_json::json!({"path": "talk.wav"}),
             "/ws",
         );
+        let image_gen = Call::new(
+            "c",
+            "image_gen",
+            serde_json::json!({"prompt": "fox", "path": "art/fox.png"}),
+            "/ws",
+        );
         let image = Call::new(
             "c",
             "read_image",
@@ -1306,12 +1321,23 @@ mod tests {
                 Decision::Ask,
                 "{mode}: transcription is an external process"
             );
+            let expected_image = if mode == "read-only" {
+                Decision::Deny
+            } else {
+                Decision::Ask
+            };
+            assert_eq!(
+                rules.decide(&image_gen).0,
+                expected_image,
+                "{mode}: image generation runs an external process"
+            );
         }
         let full = default_rules("full-access");
         assert_eq!(full.decide(&frames).0, Decision::Allow);
         assert_eq!(full.decide(&transcript).0, Decision::Allow);
         assert_eq!(full.decide(&ocr).0, Decision::Allow);
         assert_eq!(full.decide(&transcribe).0, Decision::Allow);
+        assert_eq!(full.decide(&image_gen).0, Decision::Allow);
     }
 
     #[test]

@@ -748,6 +748,13 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
         && std::env::var("H_AGENT_ASR_CMD")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
+    // The image adapter runs an operator-supplied local command and writes the
+    // published image into the local workspace. Unset means the tool is absent;
+    // remote file mode has no local workspace to publish into.
+    tool_options.image_gen = options.remote_fs.is_none()
+        && std::env::var("H_AGENT_IMAGE_CMD")
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
 
     // Language servers are named by the operator, never discovered on the
     // model's behalf. An empty list means no `lsp` tool at all.

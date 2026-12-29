@@ -376,6 +376,16 @@ mod tests {
     }
 
     #[test]
+    fn image_gen_requires_a_configured_image_command() {
+        let mut options = Options::new(DefaultLimits);
+        assert!(!names(&options).contains(&"image_gen".to_string()));
+        options.image_gen = true;
+        let with_image = names(&options);
+        assert!(with_image.contains(&"image_gen".to_string()));
+        assert_eq!(with_image.len(), 27);
+    }
+
+    #[test]
     fn session_trace_is_absent_without_a_log_and_adds_one_with_it() {
         let options = Options::new(DefaultLimits);
         assert!(!names(&options).contains(&"session_trace".to_string()));

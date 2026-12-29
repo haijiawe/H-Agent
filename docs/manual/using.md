@@ -28,6 +28,7 @@
 | `office_merge` | 用原生 OOXML 把两个以上 DOCX 按顺序合并成一个新 DOCX：保留首个输入的完整包，把后续文档的段落与表格追加到末尾并为每个追加文档保留独立节；图片、外部超链接、批注、页眉页脚会复制部件并重绑关系，不同样式定义导入为 `MergedN_<styleId>`（一致的样式复用），批注 id 重新编号；编号/脚注尾注/书签/域/文本框/嵌入对象/修订/节内分节符仍返回 `office_unsupported`；默认拒绝覆盖已有输出（需 `overwrite:true`）；只在本地注册 |
 | `office_split` | 把一个 DOCX 拆成 `stem-01.docx`、`stem-02.docx`…：默认按标题级别（`level` 1–6，默认 1），或 `by:"blocks"` 配 `blocks:N` 按固定顶层块数切分；每卷保留原包全部样式、页眉页脚、媒体与批注；默认拒绝覆盖已有分卷（需 `overwrite:true`）；只在本地注册 |
 | `read_media` | 读音频/视频的容器、时长、编码与分辨率（WAV/MP3/FLAC/OGG/MP4/MOV/M4A）；`frames` 需操作者 ffmpeg（1–12 张，单帧 ≤8 MiB、合计 ≤16 MiB），`transcript` 需 `H_AGENT_ASR_CMD`，缺引擎时明确报不可用，受限模式下这两个动作会 ask；`attach` 把整个文件（≤8 MiB）作为 Audio/Video part 交给支持的线路 |
+| `image_gen` | 本地面且配置了 `H_AGENT_IMAGE_CMD`（远端 `--ssh-fs` 不注册）；按 `prompt` 生成或带 `input` 编辑图片，模板必填 `{prompt}`/`{path}`，可选 `{input}`/`{negative}`/`{width}`/`{height}`/`{seed}`；输出走同目录临时文件，校验为真实图片（≤64 MiB）后才发布，`.png/.jpg/.jpeg/.webp`；已有目标需 `overwrite:true`，缺命令报 `image_unavailable`、引擎或输出失败报 `image_failed`、目标已存在报 `image_exists`；受限模式下 `workspace-write` ask、`read-only` deny、`full-access` allow |
 | `shell` | 在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制 |
 | `todo_write` | 维护本轮的任务清单 |
 | `progress` | 给操作者写一行长任务进展；只进会话日志，不进下一轮的模型历史 |
@@ -113,6 +114,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `research` | 同 `web_search`（默认两轮编排：先读首轮来源，再最多 2 条后续查询补齐 `maxSources`，`rounds:1` 回退单轮；产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败；HTML 来源另列最多 5 条同站链接，只列不抓，留给 `web_fetch` 跟进） |
 | 子代理桥（`subagent` / `team`） | 注册了 runner |
 | `transcribe` | 本地面且配置了 `H_AGENT_ASR_CMD`（远端 `--ssh-fs` 不注册）；按字节 16 MiB / 时长 600s（`chunk_seconds` 10–3600）分段转写，输出每段起止秒与合并全文（40000 字符封顶并标截断），缺命令报 `asr_unavailable`、引擎失败报 `asr_failed`，受限模式下 ask / full-access allow |
+| `image_gen` | 本地面且配置了 `H_AGENT_IMAGE_CMD`（远端 `--ssh-fs` 不注册）；生成或编辑图片，模板必填 `{prompt}`/`{path}`（编辑需 `{input}`），临时文件校验通过才发布；缺命令报 `image_unavailable`、引擎/输出失败报 `image_failed`、已有目标报 `image_exists`；`workspace-write` ask、`read-only` deny、`full-access` allow |
 
 `job` 默认仍是进程内的：manifest 与日志留在 `.h-agent/jobs/`，harness 重启后只能把它们
 读成 `orphaned`。要在命令之间保住活句柄，显式启动一个工作区宿主：
