@@ -2082,13 +2082,14 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 
 `merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]` 至少需要两个 `.docx` 输入，
 把后续文档的每个顶层段落/表格块按顺序追加到基础文档最终 `w:sectPr` 之前；基础文档的完整包
-（页眉页脚、批注、图片）原样保留。每个追加文档必须是纯包：除 `[Content_Types].xml`、
-`_rels/.rels`、`word/document.xml`、`word/styles.xml`、`word/_rels/document.xml.rels`、
-`docProps/core.xml` 和 `docProps/app.xml` 外不能含其它部件；它的 `word/styles.xml` 必须与
-基础文档逐字节一致，文档关系里只能有 styles 关系，正文块不能引用其它部件或使用不支持的
-特性（drawing/图片/object/文本框、批注、页眉页脚引用、脚注尾注、超链接、书签、编号、域、
-修订、AlternateContent 或关系属性）。任何违反都是 `office_unsupported`；输出已存在是
-`office_exists`；未给 `--overwrite` 时两者都在写任何文件前失败。
+原样保留。追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：
+媒体与页眉页脚部件以新名字复制并重绑关系，冲突的样式 id 导入为 `MergedN_<styleId>`
+（一致的样式直接复用），批注 id 重新编号，每个追加文档保留自己的最终节（仅在与当前节
+不同时插入分节符）。文档关系除
+styles/comments/header/footer/image/外部 hyperlink 之外的类型、未知包部件，以及使用
+文本框、嵌入对象、脚注尾注、书签、编号、域、修订、AlternateContent 或节内分节符的
+正文块仍是 `office_unsupported`。输出已存在是 `office_exists`；未给 `--overwrite`
+时两者都在写任何文件前失败。
 
 `split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]`
 只拆分 `.docx`。默认是 `--by heading --level 1`，在每个顶层 `HeadingN` 段落前开始新部分；
@@ -2098,8 +2099,8 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 时，已存在的输出会在写任何文件前以 `office_exists` 拒绝。heading 带 `--blocks`、blocks 带
 `--level` 是用法错误（退出 `2`），`--by blocks` 缺少 `--blocks` 也是。`--json` 的合并报告
 有 `path`、`format`、`bytes`、`inputs`、`paragraphs` 和 `tables`；拆分报告有 `path`、
-`format`、`by` 和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`）。这两个命令不新增
-模型工具，只走 CLI。
+`format`、`by` 和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`）。这两个命令与
+`office_merge` / `office_split` 模型工具共用同一实现。
 
 `convert <path>... --to <format> --into <dir> [--overwrite] [--json]` 通过本机
 LibreOffice（`soffice`）批量转换。输入可以是文件或目录（目录递归扫描 Office 文档；`.txt`

@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并（重绑图片/外部链接/批注/页眉页脚并合并样式）/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -215,12 +215,12 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 - `merge` 至少需要两个 `.docx` 输入，把后续文档的顶层 `w:p`/`w:tbl` 块按顺序追加到第一个
   （基础）文档最终 `<w:sectPr>` 之前；基础文档的完整 OOXML 包（页眉页脚、批注、图片、主题等）
   原样保留。
-- 追加文档必须是纯段落/表格包：除 `[Content_Types].xml`、`_rels/.rels`、
-  `word/document.xml`、`word/styles.xml`、`word/_rels/document.xml.rels`、
-  `docProps/core.xml`、`docProps/app.xml` 外不能带其它部件（页眉页脚、图片、批注等都会被
-  拒绝）；`word/styles.xml` 必须与基础文档逐字节一致，文档关系里只能有 styles 关系；正文块
-  不能含 drawing/pict/object/文本框、批注、页眉页脚引用、脚注尾注、超链接、书签、编号、域、
-  修订、AlternateContent 或跨部件引用。任何不满足都返回 `office_unsupported` 且不写输出。
+- 追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：图片/页眉页脚
+  以新部件名复制并重绑关系，外部超链接保留目标，冲突样式 id 导入为 `MergedN_<styleId>`
+  （完全一致的样式复用），批注 id 重新编号，每个追加文档保留自己的最终节（最终节与当前节
+  不同时插入分节符段落，相同则直接沿用）。未知部件、除 styles/comments/header/footer/image/外部 hyperlink
+  之外的文档关系，以及正文块里的文本框、嵌入对象、脚注尾注、书签、编号、域、修订、
+  AlternateContent 或节内分节符仍返回 `office_unsupported` 且不写输出。
 - `split` 只支持 `.docx`；`--into <dir>` 必填；默认 `--by heading --level 1`，在每个顶层
   `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块。至少产生 2 个部分、最多
   200 个，否则 `office_spec` 且不写文件。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…，
@@ -288,7 +288,7 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
   （按列、作用于表头以下的数值与公式）；批注只支持 DOCX 段落/标题块级锚点（不能锚定到
-  表格单元格或文字范围）。其余不支持的能力——追加带富部件文档的 DOCX 合并、
-  非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的替代方案（例如先把追加文档
-  整理成纯段落/表格并统一样式后再合并）。
+  表格单元格或文字范围）。其余不支持的能力——追加文档的编号、脚注尾注、书签、域、文本框、
+  嵌入对象、修订、节内分节符，以及非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的
+  替代方案（例如先把追加文档整理成纯段落/表格再合并）。
   转换走 `h-agent office convert`，需要本机 LibreOffice。

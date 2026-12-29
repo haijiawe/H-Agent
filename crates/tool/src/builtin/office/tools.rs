@@ -410,12 +410,12 @@ impl Tool for OfficeMergeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: MERGE_NAME.into(),
-            description: "Merge two or more plain DOCX files into one new DOCX: the first input's package is the base and later documents' paragraphs and tables are appended in order. A later document that carries images, headers/footers, comments or a styles.xml differing from the base is refused with office_unsupported. Existing output is refused unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables}. Native OOXML only; no PDF/ODT. Use instead of shelling out to `h-agent office merge`.\n\nExample: {\"output\":\"out/all.docx\",\"inputs\":[\"a.docx\",\"b.docx\"]}".into(),
+            description: "Merge two or more DOCX files into one new DOCX: the first is the base and later documents' paragraphs/tables are appended in order. Later documents may carry images, external hyperlinks, comments, headers/footers and differing styles: parts are copied/re-bound, conflicting styles become `MergedN_<styleId>`, comments renumbered, final sections kept. Numbering, footnotes/endnotes, bookmarks, fields, text boxes, embedded objects, tracked changes and mid-document section breaks still return office_unsupported. Existing output is refused unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables}. Native OOXML only; no PDF/ODT. Use instead of `h-agent office merge`.\n\nExample: {\"output\":\"out/all.docx\",\"inputs\":[\"a.docx\",\"b.docx\"]}".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "output": {"type": "string", "description": "Destination .docx path, relative to the workspace unless absolute."},
-                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more plain .docx paths, in appended order."},
+                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more .docx paths, in appended order."},
                     "overwrite": {"type": "boolean", "description": "Replace an existing output file. Default false."}
                 },
                 "required": ["output", "inputs"],

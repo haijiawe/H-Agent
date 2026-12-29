@@ -1799,7 +1799,10 @@ fn docx_merge_appends_blocks_and_keeps_base_package_parts() {
     assert_eq!(merged.comments.len(), 1);
     assert_eq!(merged.comments[0].text, "Keep this note");
     let document = zip_text(&out, "word/document.xml");
-    assert_eq!(document.matches("<w:sectPr").count(), 1, "{document}");
+    // The base section keeps its header in a section break, and the appended
+    // document becomes its own final section.
+    assert_eq!(document.matches("<w:sectPr").count(), 2, "{document}");
+    assert!(document.contains(r#"<w:headerReference w:type="default" r:id="rId2"/>"#));
     assert!(
         document.find("Base body").unwrap() < document.find("Second body").unwrap(),
         "{document}"
@@ -1808,35 +1811,70 @@ fn docx_merge_appends_blocks_and_keeps_base_package_parts() {
 }
 
 #[test]
-fn docx_merge_refuses_rich_or_differently_styled_appended_docs_without_writing() {
+fn docx_merge_rebinds_images_links_comments_styles_and_sections() {
+    use std::io::Read as _;
     let dir = temp_path("dir");
     fs::create_dir_all(&dir).unwrap();
     let base = dir.join("base.docx");
     let rich = dir.join("rich.docx");
     let skewed = dir.join("skewed.docx");
+    let broken = dir.join("broken.docx");
     let out = dir.join("merged.docx");
-    write(
-        &base,
-        &simple_docx_spec(
-            vec![Block::Paragraph {
-                text: "Base".into(),
-                style: None,
-            }],
-            None,
-        ),
-    )
-    .unwrap();
-    write(
-        &rich,
-        &simple_docx_spec(
-            vec![Block::Paragraph {
+    let broken_out = dir.join("broken-merged.docx");
+    let png = dir.join("pixel.png");
+    fs::write(&png, fake_png(2, 1)).unwrap();
+
+    let mut base_spec = simple_docx_spec(
+        vec![Block::Paragraph {
+            text: "Base".into(),
+            style: None,
+        }],
+        Some("Base header"),
+    );
+    base_spec.comments = vec![DocxComment {
+        text: "Base note".into(),
+        paragraph: 0,
+        author: None,
+        initials: None,
+    }];
+    write(&base, &base_spec).unwrap();
+
+    let mut rich_spec = simple_docx_spec(
+        vec![
+            Block::Paragraph {
                 text: "Rich".into(),
                 style: None,
-            }],
-            Some("Second header"),
-        ),
-    )
-    .unwrap();
+            },
+            Block::Image {
+                path: png.display().to_string(),
+                width_cm: None,
+                alt: Some("pixel".into()),
+            },
+        ],
+        Some("Second header"),
+    );
+    rich_spec.footer = Some("Second footer".into());
+    rich_spec.comments = vec![DocxComment {
+        text: "Rich note".into(),
+        paragraph: 0,
+        author: None,
+        initials: None,
+    }];
+    write(&rich, &rich_spec).unwrap();
+    let document = zip_text(&rich, "word/document.xml");
+    let linked = document.replace(
+        r#"<w:t xml:space="preserve">Rich</w:t></w:r>"#,
+        r#"<w:t xml:space="preserve">Rich</w:t></w:r><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink>"#,
+    );
+    assert_ne!(linked, document);
+    rewrite_zip_part(&rich, "word/document.xml", linked.as_bytes());
+    let rels = zip_text(&rich, "word/_rels/document.xml.rels");
+    let with_link = rels.replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.test/rich" TargetMode="External"/></Relationships>"#,
+    );
+    rewrite_zip_part(&rich, "word/_rels/document.xml.rels", with_link.as_bytes());
+
     write(
         &skewed,
         &simple_docx_spec(
@@ -1849,48 +1887,119 @@ fn docx_merge_refuses_rich_or_differently_styled_appended_docs_without_writing()
     )
     .unwrap();
     let styles = zip_text(&skewed, "word/styles.xml");
-    rewrite_zip_part(&skewed, "word/styles.xml", format!("{styles}\n").as_bytes());
-
-    let error = merge_docx(&out, &[base.clone(), rich]).unwrap_err();
-    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
-    assert!(error.message.contains("header1.xml"), "{}", error.message);
-    assert!(!out.exists());
-
-    let error = merge_docx(&out, &[base.clone(), skewed]).unwrap_err();
-    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
-    assert!(
-        error.message.contains("different word/styles.xml"),
-        "{}",
-        error.message
+    let normal = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#;
+    assert!(styles.contains(normal), "{styles}");
+    let bold_normal = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style>"#;
+    rewrite_zip_part(
+        &skewed,
+        "word/styles.xml",
+        styles.replace(normal, bold_normal).as_bytes(),
     );
-    assert!(!out.exists());
 
-    let hyperlink = dir.join("hyperlink.docx");
+    let summary = merge_docx(&out, &[base.clone(), rich, skewed]).unwrap();
+    assert_eq!(summary.inputs, 3);
+    assert_eq!(summary.format, "docx");
+    assert_eq!(summary.paragraphs, 3);
+
+    let mut archive = open_zip(&out).unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    for index in 0..archive.len() {
+        names.insert(
+            archive
+                .by_index(index)
+                .unwrap()
+                .name()
+                .unwrap()
+                .into_owned(),
+        );
+    }
+    assert!(names.contains("word/media/merged-1.png"), "{names:?}");
+    assert!(names.contains("word/header1.xml"), "{names:?}");
+    assert!(names.contains("word/header2.xml"), "{names:?}");
+    assert!(names.contains("word/footer1.xml"), "{names:?}");
+    assert!(names.contains("word/comments.xml"), "{names:?}");
+    let mut pixel = Vec::new();
+    archive
+        .by_name("word/media/merged-1.png")
+        .unwrap()
+        .read_to_end(&mut pixel)
+        .unwrap();
+    assert_eq!(pixel, fake_png(2, 1));
+    drop(archive);
+
+    let merged = read(&out).unwrap();
+    assert_eq!(merged.paragraphs, vec!["Base", "Richlink", "Skewed"]);
+    assert_eq!(merged.header.as_deref(), Some("Base header\nSecond header"));
+    assert_eq!(merged.footer.as_deref(), Some("Second footer"));
+    assert_eq!(merged.comments.len(), 2);
+    assert_eq!(merged.comments[0].text, "Base note");
+    assert_eq!(merged.comments[1].text, "Rich note");
+
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(document.matches("<w:sectPr").count(), 3, "{document}");
+    assert!(document.contains("<w:hyperlink r:id=\""), "{document}");
+    assert!(
+        document.contains(r#"<w:commentReference w:id="1"/>"#),
+        "{document}"
+    );
+    assert!(
+        document.contains(r#"<w:pStyle w:val="Merged1_Normal"/>"#),
+        "{document}"
+    );
+    assert!(document.contains(r#"r:embed="rId"#), "{document}");
+    assert!(!document.contains("rId9"), "{document}");
+
+    let merged_rels = zip_text(&out, "word/_rels/document.xml.rels");
+    assert!(
+        merged_rels.contains("https://example.test/rich"),
+        "{merged_rels}"
+    );
+    assert!(
+        merged_rels.contains("TargetMode=\"External\""),
+        "{merged_rels}"
+    );
+    assert!(merged_rels.contains("media/merged-1.png"), "{merged_rels}");
+    assert!(merged_rels.contains("header2.xml"), "{merged_rels}");
+    assert!(merged_rels.contains("footer1.xml"), "{merged_rels}");
+    assert!(merged_rels.contains("comments.xml"), "{merged_rels}");
+
+    let merged_styles = zip_text(&out, "word/styles.xml");
+    assert!(merged_styles.contains("Merged1_Normal"), "{merged_styles}");
+    assert!(merged_styles.contains("<w:b/>"), "{merged_styles}");
+    let comments = zip_text(&out, "word/comments.xml");
+    assert!(
+        comments.contains("Base note") && comments.contains("Rich note"),
+        "{comments}"
+    );
+    assert!(comments.contains(r#"<w:comment w:id="1""#), "{comments}");
+
+    // Missing relationship targets are still refused before writing output.
     write(
-        &hyperlink,
+        &broken,
         &simple_docx_spec(
             vec![Block::Paragraph {
-                text: "Has link".into(),
+                text: "Broken".into(),
                 style: None,
             }],
             None,
         ),
     )
     .unwrap();
-    let document = zip_text(&hyperlink, "word/document.xml");
+    let document = zip_text(&broken, "word/document.xml");
     let poisoned = document.replace(
-        "<w:sectPr>",
-        r#"<w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink><w:sectPr>"#,
+        r#"<w:t xml:space="preserve">Broken</w:t></w:r>"#,
+        r#"<w:t xml:space="preserve">Broken</w:t></w:r><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink>"#,
     );
-    rewrite_zip_part(&hyperlink, "word/document.xml", poisoned.as_bytes());
-    let error = merge_docx(&out, &[base, hyperlink]).unwrap_err();
+    assert_ne!(poisoned, document);
+    rewrite_zip_part(&broken, "word/document.xml", poisoned.as_bytes());
+    let error = merge_docx(&broken_out, &[base, broken]).unwrap_err();
     assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED);
     assert!(
         error.message.contains("hyperlink") || error.message.contains("relationship"),
         "{}",
         error.message
     );
-    assert!(!out.exists());
+    assert!(!broken_out.exists());
     let _ = fs::remove_dir_all(dir);
 }
 

@@ -8,7 +8,7 @@
 //! be re-bound (images, headers/footers, comments, styles that differ) are
 //! refused before any output is written.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -64,53 +64,430 @@ pub enum SplitMode {
     Blocks(usize),
 }
 
-/// Plain appended documents are the only ones whose blocks can be lifted into
-/// another package without re-binding relationships. These are exactly the
-/// parts `fmt::write` emits for a text/table DOCX, plus optional properties.
-const PLAIN_DOCX_PARTS: &[&str] = &[
-    "[Content_Types].xml",
-    "_rels/.rels",
-    "word/document.xml",
-    "word/styles.xml",
-    "word/_rels/document.xml.rels",
-    "docProps/core.xml",
-    "docProps/app.xml",
-];
+/// Parts an appended document may carry into a merge. Everything else is
+/// refused before any output is written; relationships are re-bound below.
+fn is_supported_appended_part(name: &str) -> bool {
+    if matches!(
+        name,
+        "[Content_Types].xml"
+            | "_rels/.rels"
+            | "word/document.xml"
+            | "word/styles.xml"
+            | "word/_rels/document.xml.rels"
+            | "word/comments.xml"
+            | "docProps/core.xml"
+            | "docProps/app.xml"
+    ) {
+        return true;
+    }
+    if name.starts_with("word/media/") {
+        return true;
+    }
+    let stem = if let Some(rest) = name.strip_prefix("word/_rels/") {
+        rest.strip_suffix(".xml.rels")
+    } else if let Some(rest) = name.strip_prefix("word/") {
+        rest.strip_suffix(".xml")
+    } else {
+        None
+    };
+    let Some(stem) = stem else {
+        return false;
+    };
+    ["header", "footer"].iter().any(|kind| {
+        stem.strip_prefix(kind)
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()))
+    })
+}
 
-/// Raw body features that reference another package part or store a state we
-/// cannot safely transplant into a different document. Base documents keep
-/// their own package and may use all of them; appended ones may not.
+const REL_TYPE_STYLES: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const REL_TYPE_HEADER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+const REL_TYPE_FOOTER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const REL_TYPE_IMAGE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_TYPE_HYPERLINK: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const REL_TYPE_COMMENTS: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+
+/// Raw body features that still cannot be transplanted into another document.
+/// Images, hyperlinks, comments, headers/footers and differing styles are
+/// re-bound by `merge_docx`; these features still need a mapping or package
+/// surface it does not provide.
 const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
-    ("<w:drawing", "embedded drawings/images"),
     ("<w:pict", "legacy pictures"),
     ("<w:object", "embedded objects"),
     ("<w:txbxContent", "text boxes"),
-    ("<w:commentRangeStart", "comments"),
-    ("<w:commentRangeEnd", "comments"),
-    ("<w:commentReference", "comments"),
-    ("<w:headerReference", "headers/footers"),
-    ("<w:footerReference", "headers/footers"),
     ("<w:footnoteReference", "footnotes"),
     ("<w:endnoteReference", "endnotes"),
-    ("<w:hyperlink", "hyperlinks"),
     ("<w:bookmarkStart", "bookmarks"),
     ("<w:bookmarkEnd", "bookmarks"),
     ("<w:numPr", "numbering"),
     ("<w:fldSimple", "fields"),
     ("<w:fldChar", "fields"),
     ("<w:instrText", "fields"),
-    ("<w:sectPr", "section breaks"),
+    ("<w:sectPr", "mid-document section breaks"),
     ("<mc:AlternateContent", "alternate content"),
     ("<w:ins ", "tracked changes"),
     ("<w:del ", "tracked changes"),
-    ("r:id=", "relationship references"),
-    ("r:embed=", "relationship references"),
-    ("r:link=", "relationship references"),
     ("r:dm=", "relationship references"),
     ("r:lo=", "relationship references"),
     ("r:qs=", "relationship references"),
     ("r:cs=", "relationship references"),
 ];
+
+#[derive(Clone, Debug)]
+struct Relationship {
+    id: String,
+    rel_type: String,
+    target: String,
+    mode: Option<String>,
+}
+
+fn parse_relationships(xml: &str, label: &str) -> OfficeResult<Vec<Relationship>> {
+    let mut relationships = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find("<Relationship") {
+        let start = cursor + relative;
+        let after = xml[start + "<Relationship".len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+            cursor = start + "<Relationship".len();
+            continue;
+        }
+        let end = find_tag_end(xml, start)?;
+        let tag = &xml[start..=end];
+        let attrs = tag_attrs(tag, "<Relationship");
+        let id = attrs.get("Id").cloned().unwrap_or_default();
+        let rel_type = attrs.get("Type").cloned().unwrap_or_default();
+        let target = attrs.get("Target").cloned().unwrap_or_default();
+        if id.is_empty() || rel_type.is_empty() || target.is_empty() {
+            return Err(malformed(format!(
+                "{label}: malformed relationship entry {tag}"
+            )));
+        }
+        relationships.push(Relationship {
+            id,
+            rel_type,
+            target,
+            mode: attrs.get("TargetMode").cloned(),
+        });
+        cursor = end + 1;
+    }
+    Ok(relationships)
+}
+
+fn relationships_xml(relationships: &[Relationship]) -> String {
+    let mut out = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    );
+    for rel in relationships {
+        out.push_str(&format!(
+            r#"<Relationship Id="{}" Type="{}" Target="{}""#,
+            rel.id, rel.rel_type, rel.target
+        ));
+        if let Some(mode) = &rel.mode {
+            out.push_str(&format!(r#" TargetMode="{mode}""#));
+        }
+        out.push_str("/>");
+    }
+    out.push_str("</Relationships>");
+    out
+}
+
+fn target_path(base_dir: &str, target: &str, label: &str) -> OfficeResult<String> {
+    let raw = target.trim_start_matches('/');
+    if raw.is_empty() || raw.contains("://") {
+        return Err(unsupported(format!(
+            "{label}: relationship target {target:?} is not a package part"
+        )));
+    }
+    let mut segments: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        base_dir.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for segment in raw.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if segments.pop().is_none() {
+                    return Err(unsupported(format!(
+                        "{label}: relationship target {target:?} escapes the package"
+                    )));
+                }
+            }
+            other => segments.push(other),
+        }
+    }
+    Ok(segments.join("/"))
+}
+
+fn relative_target(from_dir: &str, path: &str) -> String {
+    path.strip_prefix(from_dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn read_attr_values(xml: &str, attr: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let needle = format!("{attr}=");
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find(&needle) {
+        let pos = cursor + relative;
+        let preceded_by_space = xml[..pos]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        if !preceded_by_space {
+            cursor = pos + needle.len();
+            continue;
+        }
+        let after = &xml[pos + needle.len()..];
+        let quote = after.chars().next().unwrap_or('"');
+        if quote != '"' && quote != '\'' {
+            cursor = pos + needle.len();
+            continue;
+        }
+        let Some(end) = after[1..].find(quote) else {
+            break;
+        };
+        values.push(after[1..1 + end].to_string());
+        cursor = pos + needle.len() + 1 + end + 1;
+    }
+    values
+}
+
+fn rewrite_attrs(xml: &str, attr: &str, map: &BTreeMap<String, String>) -> String {
+    if !map.iter().any(|(old, new)| old != new) {
+        return xml.to_string();
+    }
+    let needle = format!("{attr}=");
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find(&needle) {
+        let pos = cursor + relative;
+        let preceded_by_space = xml[..pos]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        if !preceded_by_space {
+            let next = pos + needle.len();
+            out.push_str(&xml[cursor..next]);
+            cursor = next;
+            continue;
+        }
+        let after = &xml[pos + needle.len()..];
+        let quote = after.chars().next().unwrap_or('"');
+        if quote != '"' && quote != '\'' {
+            let next = pos + needle.len();
+            out.push_str(&xml[cursor..next]);
+            cursor = next;
+            continue;
+        }
+        let Some(end) = after[1..].find(quote) else {
+            break;
+        };
+        let value = &after[1..1 + end];
+        out.push_str(&xml[cursor..pos]);
+        if let Some(new) = map.get(value).filter(|new| new.as_str() != value) {
+            out.push_str(&format!("{attr}={quote}{new}{quote}"));
+        } else {
+            out.push_str(&xml[pos..pos + needle.len() + 1 + end + 1]);
+        }
+        cursor = pos + needle.len() + 1 + end + 1;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+fn rewrite_selected_tags(
+    xml: &str,
+    tag_names: &[&str],
+    attr: &str,
+    map: &BTreeMap<String, String>,
+) -> String {
+    if !map.iter().any(|(old, new)| old != new) {
+        return xml.to_string();
+    }
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find('<') {
+        let start = cursor + relative;
+        out.push_str(&xml[cursor..start]);
+        let Some(end_rel) = xml[start..].find('>') else {
+            out.push_str(&xml[start..]);
+            return out;
+        };
+        let end = start + end_rel;
+        let tag = &xml[start..=end];
+        let name = tag
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .split(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
+            .next()
+            .unwrap_or("");
+        if tag_names.contains(&name) {
+            out.push_str(&rewrite_attrs(tag, attr, map));
+        } else {
+            out.push_str(tag);
+        }
+        cursor = end + 1;
+    }
+    out.push_str(&xml[cursor..]);
+    out
+}
+
+fn check_relationship_refs(xml: &str, known: &BTreeSet<String>, label: &str) -> OfficeResult<()> {
+    for attr in ["r:id", "r:embed", "r:link"] {
+        for value in read_attr_values(xml, attr) {
+            if !known.contains(&value) {
+                return Err(unsupported(format!(
+                    "{label}: relationship {value:?} used by {attr} is not declared in the document relationships"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn style_blocks(xml: &str, label: &str) -> OfficeResult<Vec<(String, String)>> {
+    let mut blocks = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find("<w:style") {
+        let start = cursor + relative;
+        let after = xml[start + "<w:style".len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+            cursor = start + "<w:style".len();
+            continue;
+        }
+        let tag_end = find_tag_end(xml, start)?;
+        let tag = &xml[start..=tag_end];
+        let attrs = tag_attrs(tag, "<w:style");
+        let Some(id) = attrs.get("w:styleId").cloned() else {
+            return Err(malformed(format!("{label}: <w:style> without w:styleId")));
+        };
+        let self_closing = tag.trim_end().ends_with("/>");
+        let end = if self_closing {
+            tag_end + 1
+        } else {
+            find_matching_end(xml, tag_end + 1, "w:style")?
+        };
+        blocks.push((id, xml[start..end].to_string()));
+        cursor = end;
+    }
+    Ok(blocks)
+}
+
+fn style_reference_tags() -> &'static [&'static str] {
+    &[
+        "w:basedOn",
+        "w:next",
+        "w:link",
+        "w:pStyle",
+        "w:rStyle",
+        "w:tblStyle",
+    ]
+}
+
+#[derive(Default)]
+struct StyleMerger {
+    existing: BTreeMap<String, String>,
+    new_blocks: Vec<String>,
+    counter: usize,
+}
+
+impl StyleMerger {
+    fn new(base_xml: &str) -> OfficeResult<Self> {
+        let mut existing = BTreeMap::new();
+        for (id, block) in style_blocks(base_xml, "base styles.xml")? {
+            existing.insert(id, block);
+        }
+        Ok(Self {
+            existing,
+            new_blocks: Vec::new(),
+            counter: 0,
+        })
+    }
+
+    fn unique_id(&mut self, original: &str) -> String {
+        loop {
+            self.counter += 1;
+            let candidate = format!("Merged{}_{}", self.counter, original);
+            if !self.existing.contains_key(&candidate) {
+                return candidate;
+            }
+        }
+    }
+
+    /// Add the styles of one appended document and return old-id -> output-id
+    /// for every style whose id changed.
+    fn merge(&mut self, xml: &str, label: &str) -> OfficeResult<BTreeMap<String, String>> {
+        let blocks = style_blocks(xml, label)?;
+        let mut full_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut changed: BTreeMap<String, String> = BTreeMap::new();
+        let mut plan: Vec<(String, String, String)> = Vec::new();
+        for (id, block) in blocks {
+            match self.existing.get(&id) {
+                Some(existing) if existing.trim() == block.trim() => {
+                    full_map.insert(id.clone(), id);
+                }
+                Some(_) => {
+                    let new_id = self.unique_id(&id);
+                    full_map.insert(id.clone(), new_id.clone());
+                    changed.insert(id.clone(), new_id.clone());
+                    plan.push((id, new_id, block));
+                }
+                None => {
+                    full_map.insert(id.clone(), id.clone());
+                    plan.push((id.clone(), id, block));
+                }
+            }
+        }
+        for (old_id, new_id, block) in plan {
+            let mut rewritten = block;
+            if new_id != old_id {
+                let mut rename = BTreeMap::new();
+                rename.insert(old_id.clone(), new_id.clone());
+                rewritten = rewrite_selected_tags(&rewritten, &["w:style"], "w:styleId", &rename);
+                if let Some(name_tag) = rewritten.find("<w:name").map(|start| &rewritten[start..]) {
+                    if let Some(tag_end) = name_tag.find('>') {
+                        let name_tag = &name_tag[..=tag_end];
+                        if let Some(old_name) = tag_attrs(name_tag, "<w:name").get("w:val") {
+                            let mut name_map = BTreeMap::new();
+                            name_map.insert(old_name.clone(), new_id.clone());
+                            rewritten =
+                                rewrite_selected_tags(&rewritten, &["w:name"], "w:val", &name_map);
+                        }
+                    }
+                }
+            }
+            rewritten =
+                rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", &full_map);
+            self.existing.insert(new_id, rewritten.clone());
+            self.new_blocks.push(rewritten);
+        }
+        Ok(changed)
+    }
+
+    fn render(&self, base_xml: &str) -> String {
+        if self.new_blocks.is_empty() {
+            return base_xml.to_string();
+        }
+        let Some(close) = base_xml.rfind("</w:styles>") else {
+            return base_xml.to_string();
+        };
+        let mut out = String::with_capacity(base_xml.len() + self.new_blocks.len() * 64);
+        out.push_str(&base_xml[..close]);
+        for block in &self.new_blocks {
+            out.push_str(block);
+        }
+        out.push_str(&base_xml[close..]);
+        out
+    }
+}
 
 struct DocxDocument {
     prefix: String,
@@ -402,35 +779,445 @@ fn parse_docx_document(xml: &str, label: &str) -> OfficeResult<DocxDocument> {
     })
 }
 
-fn ensure_plain_appended_parts(parts: &[(String, Vec<u8>)], path: &Path) -> OfficeResult<()> {
-    for (name, _) in parts {
-        if !PLAIN_DOCX_PARTS.contains(&name.as_str()) {
-            return Err(unsupported(format!(
-                "{} contains package part {name}; merging appended documents only supports plain DOCX packages (paragraphs/tables, no images, headers/footers, comments or custom parts)",
-                path.display()
-            )));
-        }
+fn set_part(parts: &mut Vec<(String, Vec<u8>)>, name: &str, bytes: Vec<u8>) {
+    if let Some((_, existing)) = parts.iter_mut().find(|(entry, _)| entry == name) {
+        *existing = bytes;
+    } else {
+        parts.push((name.to_string(), bytes));
     }
-    let rels = named(parts, "word/_rels/document.xml.rels").ok_or_else(|| {
-        unsupported(format!(
-            "{} has no word/_rels/document.xml.rels styles relationship",
-            path.display()
-        ))
-    })?;
-    let text = std::str::from_utf8(rels).map_err(|err| {
-        malformed(format!(
-            "{}: document relationships are not UTF-8: {err}",
-            path.display()
-        ))
-    })?;
-    let relationships = text.matches("<Relationship ").count();
-    if relationships != 1 || !text.contains("relationships/styles") {
-        return Err(unsupported(format!(
-            "{} has relationships other than styles; merging appended documents refuses to re-bind them",
-            path.display()
+}
+
+fn split_comments_root<'a>(xml: &'a str, label: &str) -> OfficeResult<(&'a str, &'a str)> {
+    let Some(start) = xml.find("<w:comments") else {
+        return Err(malformed(format!(
+            "{label}: comments part has no <w:comments> root"
+        )));
+    };
+    let after = xml[start + "<w:comments".len()..].chars().next();
+    if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+        return Err(malformed(format!(
+            "{label}: comments part has no <w:comments> root"
         )));
     }
-    Ok(())
+    let open_end = find_tag_end(xml, start)?;
+    let close = xml
+        .rfind("</w:comments>")
+        .filter(|close| *close > open_end)
+        .ok_or_else(|| malformed(format!("{label}: comments part has no </w:comments>")))?;
+    Ok((&xml[start..=open_end], &xml[open_end + 1..close]))
+}
+
+fn comment_elements(inner: &str, label: &str) -> OfficeResult<Vec<(String, String)>> {
+    let mut comments = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = inner[cursor..].find("<w:comment") {
+        let start = cursor + relative;
+        let after = inner[start + "<w:comment".len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+            cursor = start + "<w:comment".len();
+            continue;
+        }
+        let tag_end = find_tag_end(inner, start)?;
+        let tag = &inner[start..=tag_end];
+        let attrs = tag_attrs(tag, "<w:comment");
+        let Some(id) = attrs.get("w:id").cloned() else {
+            return Err(malformed(format!("{label}: <w:comment> without w:id")));
+        };
+        let self_closing = tag.trim_end().ends_with("/>");
+        let end = if self_closing {
+            tag_end + 1
+        } else {
+            find_matching_end(inner, tag_end + 1, "w:comment")?
+        };
+        comments.push((id, inner[start..end].to_string()));
+        cursor = end;
+    }
+    Ok(comments)
+}
+
+fn section_break_paragraph(section: &str) -> String {
+    format!("<w:p><w:pPr>{section}</w:pPr></w:p>")
+}
+
+fn source_content_type(
+    source_parts: &[(String, Vec<u8>)],
+    source_part: &str,
+    label: &str,
+) -> OfficeResult<(&'static str, String)> {
+    let bytes = named(source_parts, "[Content_Types].xml")
+        .ok_or_else(|| unsupported(format!("{label} has no [Content_Types].xml")))?;
+    let xml = std::str::from_utf8(bytes)
+        .map_err(|err| malformed(format!("{label}: [Content_Types].xml is not UTF-8: {err}")))?;
+    let wanted = format!("/{source_part}");
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find("<Override") {
+        let start = cursor + relative;
+        let after = xml[start + "<Override".len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+            cursor = start + "<Override".len();
+            continue;
+        }
+        let end = find_tag_end(xml, start)?;
+        let attrs = tag_attrs(&xml[start..=end], "<Override");
+        if attrs.get("PartName").is_some_and(|part| part == &wanted) {
+            let ct = attrs.get("ContentType").cloned().unwrap_or_default();
+            if !ct.is_empty() {
+                return Ok(("override", ct));
+            }
+        }
+        cursor = end + 1;
+    }
+    let extension = source_part
+        .rsplit('.')
+        .next()
+        .filter(|ext| !ext.contains('/'))
+        .unwrap_or("");
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find("<Default") {
+        let start = cursor + relative;
+        let after = xml[start + "<Default".len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+            cursor = start + "<Default".len();
+            continue;
+        }
+        let end = find_tag_end(xml, start)?;
+        let attrs = tag_attrs(&xml[start..=end], "<Default");
+        if attrs
+            .get("Extension")
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        {
+            let ct = attrs.get("ContentType").cloned().unwrap_or_default();
+            if !ct.is_empty() {
+                return Ok(("default", ct));
+            }
+        }
+        cursor = end + 1;
+    }
+    Err(unsupported(format!(
+        "{label}: [Content_Types].xml does not declare a content type for {source_part}"
+    )))
+}
+
+struct MergePackage {
+    parts: Vec<(String, Vec<u8>)>,
+    content_types: String,
+    document_rels: Vec<Relationship>,
+    next_rel_id: usize,
+    next_media: usize,
+    next_header: usize,
+    next_footer: usize,
+}
+
+impl MergePackage {
+    fn new(base_parts: Vec<(String, Vec<u8>)>, label: &str) -> OfficeResult<Self> {
+        let content_types = named(&base_parts, "[Content_Types].xml")
+            .ok_or_else(|| unsupported(format!("{label} has no [Content_Types].xml")))?;
+        let content_types = std::str::from_utf8(content_types)
+            .map_err(|err| malformed(format!("{label}: [Content_Types].xml is not UTF-8: {err}")))?
+            .to_string();
+        let document_rels = match named(&base_parts, "word/_rels/document.xml.rels") {
+            Some(bytes) => {
+                let xml = std::str::from_utf8(bytes).map_err(|err| {
+                    malformed(format!(
+                        "{label}: document relationships are not UTF-8: {err}"
+                    ))
+                })?;
+                parse_relationships(xml, label)?
+            }
+            None => Vec::new(),
+        };
+        let mut next_rel_id = 1usize;
+        for rel in &document_rels {
+            if let Some(number) = rel
+                .id
+                .strip_prefix("rId")
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                next_rel_id = next_rel_id.max(number + 1);
+            }
+        }
+        Ok(Self {
+            parts: base_parts,
+            content_types,
+            document_rels,
+            next_rel_id,
+            next_media: 1,
+            next_header: 1,
+            next_footer: 1,
+        })
+    }
+
+    fn has_part(&self, name: &str) -> bool {
+        self.parts.iter().any(|(entry, _)| entry == name)
+            || name == "[Content_Types].xml"
+            || name == "word/_rels/document.xml.rels"
+    }
+
+    fn insert_content_type_fragment(&mut self, fragment: &str) {
+        let Some(close) = self.content_types.rfind("</Types>") else {
+            return;
+        };
+        self.content_types.insert_str(close, fragment);
+    }
+
+    fn copy_content_type(
+        &mut self,
+        source_parts: &[(String, Vec<u8>)],
+        source_part: &str,
+        target_part: &str,
+        label: &str,
+    ) -> OfficeResult<()> {
+        let (kind, ct) = source_content_type(source_parts, source_part, label)?;
+        if kind == "override" {
+            let fragment = format!(r#"<Override PartName="/{target_part}" ContentType="{ct}"/>"#);
+            if !self
+                .content_types
+                .contains(&format!(r#"PartName="/{target_part}""#))
+            {
+                self.insert_content_type_fragment(&fragment);
+            }
+            return Ok(());
+        }
+        let extension = target_part
+            .rsplit('.')
+            .next()
+            .filter(|ext| !ext.contains('/'))
+            .unwrap_or("");
+        if !extension.is_empty()
+            && !self
+                .content_types
+                .contains(&format!(r#"Extension="{extension}""#))
+        {
+            let fragment = format!(r#"<Default Extension="{extension}" ContentType="{ct}"/>"#);
+            self.insert_content_type_fragment(&fragment);
+        } else {
+            let fragment = format!(r#"<Override PartName="/{target_part}" ContentType="{ct}"/>"#);
+            if !self
+                .content_types
+                .contains(&format!(r#"PartName="/{target_part}""#))
+            {
+                self.insert_content_type_fragment(&fragment);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_document_relationship(
+        &mut self,
+        rel_type: &str,
+        target: &str,
+        mode: Option<&str>,
+    ) -> String {
+        loop {
+            let id = format!("rId{}", self.next_rel_id);
+            self.next_rel_id += 1;
+            if self.document_rels.iter().all(|rel| rel.id != id) {
+                self.document_rels.push(Relationship {
+                    id: id.clone(),
+                    rel_type: rel_type.to_string(),
+                    target: target.to_string(),
+                    mode: mode.map(str::to_string),
+                });
+                return id;
+            }
+        }
+    }
+
+    fn ensure_comments_relationship(&mut self) -> String {
+        if let Some(existing) = self
+            .document_rels
+            .iter()
+            .find(|rel| rel.rel_type == REL_TYPE_COMMENTS)
+        {
+            return existing.id.clone();
+        }
+        self.add_document_relationship(REL_TYPE_COMMENTS, "comments.xml", None)
+    }
+
+    fn copy_image(
+        &mut self,
+        source_parts: &[(String, Vec<u8>)],
+        source_part: &str,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = named(source_parts, source_part)
+            .ok_or_else(|| malformed(format!("{label}: missing image part {source_part}")))?
+            .to_vec();
+        let extension = source_part
+            .rsplit('.')
+            .next()
+            .filter(|ext| {
+                !ext.contains('/')
+                    && !ext.is_empty()
+                    && ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+            })
+            .unwrap_or("bin");
+        let target = loop {
+            let candidate = format!("word/media/merged-{}.{extension}", self.next_media);
+            self.next_media += 1;
+            if !self.has_part(&candidate) {
+                break candidate;
+            }
+        };
+        self.copy_content_type(source_parts, source_part, &target, label)?;
+        self.parts.push((target.clone(), bytes));
+        Ok(target)
+    }
+
+    fn copy_header_footer(
+        &mut self,
+        source_parts: &[(String, Vec<u8>)],
+        source_part: &str,
+        kind: &str,
+        style_map: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = named(source_parts, source_part)
+            .ok_or_else(|| malformed(format!("{label}: missing part {source_part}")))?;
+        let xml = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{label}: {source_part} is not UTF-8: {err}")))?;
+        let file_name = source_part.rsplit('/').next().unwrap_or(source_part);
+        let rels_part = format!("word/_rels/{file_name}.rels");
+        let mut new_rels = Vec::new();
+        let mut known_ids = BTreeSet::new();
+        if let Some(rels_bytes) = named(source_parts, &rels_part) {
+            let rels_xml = std::str::from_utf8(rels_bytes)
+                .map_err(|err| malformed(format!("{label}: {rels_part} is not UTF-8: {err}")))?;
+            for rel in parse_relationships(rels_xml, label)? {
+                if rel.rel_type == REL_TYPE_IMAGE && rel.mode.is_none() {
+                    let image_path = target_path("word", &rel.target, label)?;
+                    let new_image = self.copy_image(source_parts, &image_path, label)?;
+                    known_ids.insert(rel.id.clone());
+                    new_rels.push(Relationship {
+                        id: rel.id,
+                        rel_type: rel.rel_type,
+                        target: relative_target("word", &new_image),
+                        mode: None,
+                    });
+                } else if rel.rel_type == REL_TYPE_HYPERLINK
+                    && rel.mode.as_deref() == Some("External")
+                {
+                    known_ids.insert(rel.id.clone());
+                    new_rels.push(rel);
+                } else {
+                    return Err(unsupported(format!(
+                        "{label}: {source_part} has relationship {:?} to {}, which merge cannot re-bind inside a header/footer",
+                        rel.rel_type, rel.target
+                    )));
+                }
+            }
+        }
+        check_relationship_refs(xml, &known_ids, &format!("{}: {source_part}", label))?;
+        let rewritten = rewrite_selected_tags(xml, style_reference_tags(), "w:val", style_map);
+        let target = loop {
+            let candidate = if kind == "header" {
+                let name = format!("word/header{}.xml", self.next_header);
+                self.next_header += 1;
+                name
+            } else {
+                let name = format!("word/footer{}.xml", self.next_footer);
+                self.next_footer += 1;
+                name
+            };
+            if !self.has_part(&candidate) {
+                break candidate;
+            }
+        };
+        self.copy_content_type(source_parts, source_part, &target, label)?;
+        self.parts.push((target.clone(), rewritten.into_bytes()));
+        if !new_rels.is_empty() {
+            let target_name = target.rsplit('/').next().unwrap_or(&target);
+            let rels_target = format!("word/_rels/{target_name}.rels");
+            self.parts
+                .push((rels_target, relationships_xml(&new_rels).into_bytes()));
+        }
+        Ok(target)
+    }
+
+    fn copy_document_relationships(
+        &mut self,
+        source_parts: &[(String, Vec<u8>)],
+        style_map: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<(BTreeMap<String, String>, BTreeSet<String>)> {
+        let Some(rels_bytes) = named(source_parts, "word/_rels/document.xml.rels") else {
+            return Ok((BTreeMap::new(), BTreeSet::new()));
+        };
+        let rels_xml = std::str::from_utf8(rels_bytes).map_err(|err| {
+            malformed(format!(
+                "{label}: document relationships are not UTF-8: {err}"
+            ))
+        })?;
+        let rels = parse_relationships(rels_xml, label)?;
+        let mut map = BTreeMap::new();
+        let mut all_ids = BTreeSet::new();
+        for rel in rels {
+            all_ids.insert(rel.id.clone());
+            if rel.rel_type == REL_TYPE_STYLES {
+                continue;
+            }
+            if rel.rel_type == REL_TYPE_COMMENTS {
+                continue;
+            }
+            let new_id = if rel.rel_type == REL_TYPE_HEADER || rel.rel_type == REL_TYPE_FOOTER {
+                if rel.mode.as_deref() == Some("External") {
+                    return Err(unsupported(format!(
+                        "{label}: external header/footer relationship is not supported"
+                    )));
+                }
+                let kind = if rel.rel_type == REL_TYPE_HEADER {
+                    "header"
+                } else {
+                    "footer"
+                };
+                let source_path = target_path("word", &rel.target, label)?;
+                let new_part =
+                    self.copy_header_footer(source_parts, &source_path, kind, style_map, label)?;
+                self.add_document_relationship(
+                    &rel.rel_type,
+                    &relative_target("word", &new_part),
+                    None,
+                )
+            } else if rel.rel_type == REL_TYPE_IMAGE {
+                if rel.mode.is_some() {
+                    return Err(unsupported(format!(
+                        "{label}: external image relationship is not supported; merge needs a package image part"
+                    )));
+                }
+                let source_path = target_path("word", &rel.target, label)?;
+                let new_part = self.copy_image(source_parts, &source_path, label)?;
+                self.add_document_relationship(
+                    &rel.rel_type,
+                    &relative_target("word", &new_part),
+                    None,
+                )
+            } else if rel.rel_type == REL_TYPE_HYPERLINK && rel.mode.as_deref() == Some("External")
+            {
+                self.add_document_relationship(&rel.rel_type, &rel.target, Some("External"))
+            } else {
+                return Err(unsupported(format!(
+                    "{label}: document relationship {:?} to {} is not supported by merge",
+                    rel.rel_type, rel.target
+                )));
+            };
+            map.insert(rel.id, new_id);
+        }
+        Ok((map, all_ids))
+    }
+
+    fn write_parts(mut self) -> Vec<(String, Vec<u8>)> {
+        set_part(
+            &mut self.parts,
+            "[Content_Types].xml",
+            self.content_types.into_bytes(),
+        );
+        set_part(
+            &mut self.parts,
+            "word/_rels/document.xml.rels",
+            relationships_xml(&self.document_rels).into_bytes(),
+        );
+        self.parts
+    }
 }
 
 fn ensure_mergeable_block(block: &str, index: usize, path: &Path) -> OfficeResult<()> {
@@ -462,10 +1249,15 @@ fn document_for_blocks(document: &DocxDocument, blocks: &[String]) -> String {
 /// Merge two or more DOCX files by appending every top-level block of each
 /// later document before the base document's final section properties.
 ///
-/// The base package is preserved (including its headers, footers, comments
-/// and media); appended documents must be plain text/table packages whose
-/// `word/styles.xml` is byte-identical to the base. Anything else is refused
-/// with `office_unsupported` before the output is written.
+/// The base package is preserved. Appended documents may carry images,
+/// hyperlinks, comments, headers/footers and their own style definitions:
+/// media and header/footer parts are copied under fresh names with their
+/// relationships re-bound, style ids that differ from the base are imported
+/// under a `MergedN_` id (or reused when identical), comment ids are renumbered
+/// and each appended section keeps its own section properties. Features that
+/// would need a mapping this function does not provide (numbering, footnotes,
+/// tracked changes, fields, text boxes, mid-document sections) are still
+/// refused with `office_unsupported` before the output is written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
         return Err(OfficeError::new(
@@ -482,11 +1274,38 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             "merge needs at least two .docx inputs".to_string(),
         ));
     }
-    let mut base_parts = read_package(&inputs[0])?;
-    let base_styles = styles_bytes(&base_parts, &inputs[0])?.to_vec();
+    let base_label = inputs[0].display().to_string();
+    let base_parts = read_package(&inputs[0])?;
+    let base_styles_bytes = styles_bytes(&base_parts, &inputs[0])?;
+    let base_styles_xml = std::str::from_utf8(base_styles_bytes)
+        .map_err(|err| malformed(format!("{base_label}: word/styles.xml is not UTF-8: {err}")))?
+        .to_string();
+    let mut style_merger = StyleMerger::new(&base_styles_xml)?;
     let base_xml = document_xml(&base_parts, &inputs[0])?.to_string();
-    let base_document = parse_docx_document(&base_xml, &inputs[0].display().to_string())?;
-    let mut merged = base_document.blocks.clone();
+    let base_document = parse_docx_document(&base_xml, &base_label)?;
+
+    let base_had_comments = named(&base_parts, "word/comments.xml").is_some();
+    let mut comments_open: Option<String> = None;
+    let mut comments_inner = String::new();
+    let mut next_comment_id = 0usize;
+    if let Some(bytes) = named(&base_parts, "word/comments.xml") {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{base_label}: comments are not UTF-8: {err}")))?;
+        let (open, inner) = split_comments_root(text, &base_label)?;
+        comments_open = Some(open.to_string());
+        comments_inner.push_str(inner);
+        for (id, _) in comment_elements(inner, &base_label)? {
+            if let Ok(number) = id.parse::<usize>() {
+                next_comment_id = next_comment_id.max(number + 1);
+            }
+        }
+    }
+    let mut comments_added = false;
+    let mut comments_typed = base_had_comments;
+
+    let mut package = MergePackage::new(base_parts, &base_label)?;
+    let mut merged_blocks = base_document.blocks.clone();
+    let mut current_section = base_document.section.clone();
 
     for path in inputs.iter().skip(1) {
         if format_from_path(path)? != "docx" {
@@ -495,39 +1314,139 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 format!("merge inputs must be .docx paths, got {}", path.display()),
             ));
         }
+        let label = path.display().to_string();
         let parts = read_package(path)?;
-        ensure_plain_appended_parts(&parts, path)?;
-        if styles_bytes(&parts, path)? != base_styles.as_slice() {
-            return Err(unsupported(format!(
-                "{} has a different word/styles.xml from {}; merge refuses to guess a style mapping",
-                path.display(),
-                inputs[0].display()
-            )));
+        for (name, _) in &parts {
+            if !is_supported_appended_part(name) {
+                return Err(unsupported(format!(
+                    "{label} contains package part {name}; merge supports text/table DOCX with images, hyperlinks, comments, headers/footers and styles, not this part"
+                )));
+            }
         }
+        let source_styles = styles_bytes(&parts, path)?;
+        let source_styles_xml = std::str::from_utf8(source_styles)
+            .map_err(|err| malformed(format!("{label}: word/styles.xml is not UTF-8: {err}")))?;
+        let style_changes = style_merger.merge(source_styles_xml, &label)?;
+        let (rel_map, rel_ids) =
+            package.copy_document_relationships(&parts, &style_changes, &label)?;
+
+        let mut comment_map: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(bytes) = named(&parts, "word/comments.xml") {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|err| malformed(format!("{label}: comments are not UTF-8: {err}")))?;
+            let (open, source_inner) = split_comments_root(text, &label)?;
+            if comments_open.is_none() {
+                comments_open = Some(open.to_string());
+            }
+            for (old_id, element) in comment_elements(source_inner, &label)? {
+                if comment_map.contains_key(&old_id) {
+                    return Err(malformed(format!(
+                        "{label}: duplicate comment id {old_id:?}"
+                    )));
+                }
+                let new_id = next_comment_id;
+                next_comment_id += 1;
+                let mut id_map = BTreeMap::new();
+                id_map.insert(old_id.clone(), new_id.to_string());
+                let mut rewritten =
+                    rewrite_selected_tags(&element, &["w:comment"], "w:id", &id_map);
+                for attr in ["r:id", "r:embed", "r:link"] {
+                    rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
+                }
+                rewritten = rewrite_selected_tags(
+                    &rewritten,
+                    style_reference_tags(),
+                    "w:val",
+                    &style_changes,
+                );
+                comment_map.insert(old_id, new_id.to_string());
+                comments_inner.push_str(&rewritten);
+                comments_added = true;
+            }
+            if comments_added && !comments_typed {
+                package.copy_content_type(
+                    &parts,
+                    "word/comments.xml",
+                    "word/comments.xml",
+                    &label,
+                )?;
+                comments_typed = true;
+            }
+            package.ensure_comments_relationship();
+        }
+
         let xml = document_xml(&parts, path)?.to_string();
-        let document = parse_docx_document(&xml, &path.display().to_string())?;
+        let document = parse_docx_document(&xml, &label)?;
+        let mut appended_blocks = Vec::with_capacity(document.blocks.len());
         for (index, block) in document.blocks.iter().enumerate() {
             ensure_mergeable_block(block, index, path)?;
-            merged.push(block.clone());
+            check_relationship_refs(block, &rel_ids, &format!("{label}: block {}", index + 1))?;
+            let mut rewritten = block.clone();
+            for attr in ["r:id", "r:embed", "r:link"] {
+                rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
+            }
+            rewritten = rewrite_attrs(&rewritten, "w:id", &comment_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", &style_changes);
+            appended_blocks.push(rewritten);
+        }
+        let rewritten_section = if let Some(section) = document.section {
+            check_relationship_refs(&section, &rel_ids, &format!("{label}: section"))?;
+            let mut rewritten = section;
+            for attr in ["r:id", "r:embed", "r:link"] {
+                rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
+            }
+            Some(rewritten)
+        } else {
+            None
+        };
+        if let Some(section) = rewritten_section {
+            if current_section.as_deref() != Some(section.as_str()) {
+                let prior = current_section
+                    .clone()
+                    .unwrap_or_else(|| "<w:sectPr/>".to_string());
+                merged_blocks.push(section_break_paragraph(&prior));
+                current_section = Some(section);
+            }
+            merged_blocks.extend(appended_blocks);
+        } else {
+            merged_blocks.extend(appended_blocks);
         }
     }
 
-    let document = document_for_blocks(&base_document, &merged);
-    let mut replaced = false;
-    for (name, bytes) in &mut base_parts {
-        if name == "word/document.xml" {
-            *bytes = document.as_bytes().to_vec();
-            replaced = true;
-            break;
+    if comments_added || base_had_comments {
+        package.ensure_comments_relationship();
+        if let Some(open) = comments_open {
+            set_part(
+                &mut package.parts,
+                "word/comments.xml",
+                format!("{open}{comments_inner}</w:comments>").into_bytes(),
+            );
         }
     }
-    if !replaced {
-        return Err(malformed(format!(
-            "{} is missing word/document.xml",
-            inputs[0].display()
-        )));
+    let updated_styles = style_merger.render(&base_styles_xml);
+    set_part(
+        &mut package.parts,
+        "word/styles.xml",
+        updated_styles.into_bytes(),
+    );
+
+    let mut document = String::new();
+    document.push_str(&base_document.prefix);
+    for block in &merged_blocks {
+        document.push_str(block);
     }
-    write_zip_bytes(output, base_parts)?;
+    if let Some(section) = &current_section {
+        document.push_str(section);
+    }
+    document.push_str(&base_document.suffix);
+    set_part(
+        &mut package.parts,
+        "word/document.xml",
+        document.into_bytes(),
+    );
+    let parts = package.write_parts();
+    write_zip_bytes(output, parts)?;
     let summary = read(output)?;
     let bytes = fs::metadata(output)
         .map_err(|err| {

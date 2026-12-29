@@ -19,7 +19,7 @@ commands:
   edit <path> --find <text> --replace <text>
                               replace text in place inside an existing package
   merge <out.docx> <in.docx> <in.docx>...
-                              append plain DOCX inputs into a new document
+                              append DOCX inputs; rebind images, links, comments, headers/footers and styles
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
                               split a DOCX into stem-01.docx, stem-02.docx, ...
   convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir>

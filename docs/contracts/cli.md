@@ -2513,17 +2513,17 @@ over 64 MiB, or XML parts over 128 MiB in total are `office_malformed`.
 `merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]` needs at
 least two `.docx` inputs and appends every top-level paragraph/table block of
 the later documents before the base document's final `w:sectPr`; the base
-package is preserved (headers/footers, comments, media). Each appended document
-must be a plain package whose only parts are `[Content_Types].xml`,
-`_rels/.rels`, `word/document.xml`, `word/styles.xml`,
-`word/_rels/document.xml.rels`, `docProps/core.xml` and `docProps/app.xml`; its
-`word/styles.xml` must be byte-identical to the base, its document
-relationships may contain only the styles relationship, and its blocks must not
-reference other parts or use unsupported features (drawings/pictures/objects/
-text boxes, comments, header/footer references, footnotes/endnotes, hyperlinks,
-bookmarks, numbering, fields, tracked changes, AlternateContent or relationship
-attributes). Any violation is `office_unsupported`; an existing output is
-`office_exists`; both fail before anything is written unless `--overwrite`.
+package is preserved. Appended documents may carry images, external hyperlinks,
+comments, headers/footers and differing `word/styles.xml` definitions: media and
+header/footer parts are copied under fresh names with relationships re-bound,
+conflicting style ids are imported as `MergedN_<styleId>` (identical styles are
+reused), comment ids are renumbered and each appended document keeps its own
+final section (a section break is inserted only when it differs from the current one). Document relationships other than styles/comments/header/footer/
+image/external-hyperlink, unknown package parts, and blocks using text boxes,
+embedded objects, footnotes/endnotes, bookmarks, numbering, fields, tracked
+changes, AlternateContent or mid-document section breaks are still
+`office_unsupported`. An existing output is `office_exists`; both fail before
+anything is written unless `--overwrite`.
 
 `split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
 [--overwrite] [--json]` splits only `.docx`. The default is
@@ -2537,7 +2537,8 @@ written unless `--overwrite`. `--blocks` with heading or `--level` with blocks
 is a usage error (exit `2`), as is `--by blocks` without `--blocks`. The
 `--json` merge report has `path`, `format`, `bytes`, `inputs`, `paragraphs` and
 `tables`; the split report has `path`, `format`, `by` and `parts[]` (`path`,
-`bytes`, `paragraphs`, `tables`). Neither command adds a model tool; they are
+`bytes`, `paragraphs`, `tables`). Both commands share one implementation with the
+`office_merge` / `office_split` model tools. Neither command adds a model tool; they are
 CLI-only.
 
 `convert <path>... --to <format> --into <dir> [--overwrite] [--json]` batch
