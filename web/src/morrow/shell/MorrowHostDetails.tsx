@@ -4,9 +4,9 @@
 // 与输入区；这里用同一批展示组件、同一批 GET 路由，自己读一份只读数据。
 // 两边回答的是同一个问题（这个会话发生了什么），但互不依赖对方的生命周期。
 //
-// 写动作（发子代理 prompt、创建 PR、团队派工）在这里一律不接：宿主详情页
-// 先做观察面；要改，去会话页或对应的宿主面板。少画一个按钮，好过画一个
-// 点了只会报「未接线」的按钮。
+// 团队分面在数据源提供写方法时会接线派工、停止、重跑、重试任务、入队与重新打开；
+// 只注入读方法的测试/只读挂载不传写回调，TeamBoards 因而不画写控件。其他分面
+// （发子代理 prompt、创建 PR）仍是纯观察面，写动作去会话页或宿主团队面板。
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { AgentClient, captureToken } from '../../api/core/client';
@@ -28,11 +28,24 @@ export interface MorrowHostDetailsProps {
   toolNames: readonly string[];
 }
 
-/** 只读数据源；测试可以注入一份，不碰网络。 */
+/** 数据源；测试可以只注入读方法，不碰网络。写方法省略时团队分面不画写控件。 */
 export type HostDetailsSource = Pick<
   AgentClient,
   'capabilities' | 'subagents' | 'delivery' | 'usage' | 'teams'
->;
+> &
+  Partial<
+    Pick<
+      AgentClient,
+      | 'teamRoster'
+      | 'dispatchTeam'
+      | 'teamLog'
+      | 'stopTeam'
+      | 'retryTeam'
+      | 'enqueueTask'
+      | 'retryTeamTask'
+      | 'reopenTeamTask'
+    >
+  >;
 
 let sharedClient: AgentClient | null = null;
 function defaultSource(): HostDetailsSource {
@@ -124,7 +137,29 @@ export function MorrowHostDetails({
       />
     ),
     usage: <UsagePanel session={sessionId} load={(id) => api.usage(id)} />,
-    teams: <TeamBoards load={() => api.teams()} />,
+    teams: (
+      <TeamBoards
+        load={() => api.teams()}
+        {...(api.teamRoster === undefined ? {} : { roster: () => api.teamRoster!() })}
+        {...(api.dispatchTeam === undefined
+          ? {}
+          : { dispatch: (team: string, maxParallel?: number) => api.dispatchTeam!(team, maxParallel) })}
+        {...(api.teamLog === undefined ? {} : { log: (board: string) => api.teamLog!(board) })}
+        {...(api.stopTeam === undefined ? {} : { stop: (board: string) => api.stopTeam!(board) })}
+        {...(api.retryTeam === undefined
+          ? {}
+          : { retry: (board: string, team: string) => api.retryTeam!(board, team) })}
+        {...(api.enqueueTask === undefined
+          ? {}
+          : { enqueue: (board: string, request: Parameters<AgentClient['enqueueTask']>[1]) => api.enqueueTask!(board, request) })}
+        {...(api.retryTeamTask === undefined
+          ? {}
+          : { retryTask: (board: string, id: string) => api.retryTeamTask!(board, id) })}
+        {...(api.reopenTeamTask === undefined
+          ? {}
+          : { reopenTask: (board: string, id: string) => api.reopenTeamTask!(board, id) })}
+      />
+    ),
   };
 
   return (

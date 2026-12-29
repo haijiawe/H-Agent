@@ -71,7 +71,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
 | 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`）、项目知识索引（模型工具 `knowledge_search` 检索工作区文档、技能说明与历史会话，每条带来源/引用/行号/片段/命中词，不把整库塞进 system prompt） | 检索默认词法打分（向量检索是 `memory.embedding` 可选项），没有内置向量索引 |
-| 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可新建子代理（one-shot/continuable，可选工具/交接单）、对 `continuable` 追加一轮、写取消标记、对已结束子代理一键重试（新子代理复用原指令/标签/模式/工具，2026-12-29），可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件；子代理面板显示逐行计时与累计工时/轮数/进行中汇总；团队板对重启/崩溃后卡在 `in_progress` 的任务提供操作者「重新打开」（清空认领回 pending，2026-12-29）；服务端派工/重试团队默认带 5 分钟租约，runner 心跳续租、重跑自动回收过期认领，并先自动重新打开旧运行器留下的无租约 `in_progress` 认领（`Board::recover_unleased_claims`，记 `lastError`、推进 revision 使旧 owner 无法覆盖，2026-12-30） | Morrow 只读详情挂载不显示团队板写控件 |
+| 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可新建子代理（one-shot/continuable，可选工具/交接单）、对 `continuable` 追加一轮、写取消标记、对已结束子代理一键重试（新子代理复用原指令/标签/模式/工具，2026-12-29），可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件；子代理面板显示逐行计时与累计工时/轮数/进行中汇总；团队板对重启/崩溃后卡在 `in_progress` 的任务提供操作者「重新打开」（清空认领回 pending，2026-12-29）；服务端派工/重试团队默认带 5 分钟租约，runner 心跳续租、重跑自动回收过期认领，并先自动重新打开旧运行器留下的无租约 `in_progress` 认领（`Board::recover_unleased_claims`，记 `lastError`、推进 revision 使旧 owner 无法覆盖，2026-12-30） | Morrow 详情挂载按数据源提供的方法接线团队板写控件（派工/停止/重跑/入队/重试/重新打开），只注入读方法时不画写控件 |
 | 扩展管理 | CLI 有插件脚手架/启停与 market 安装、校验、卸载、回滚；设置页把「能力总览、技能、MCP、插件市场」拆成独立节。技能可新建、删除（二次确认与根内校验）、在系统里打开文件/目录、启停、安装、编辑名称/说明/正文/高级 frontmatter 与扫描根，并显示扫描告警和跳过项；MCP 可启停、添加、编辑（含条目 ID 迁移）、删除、真实连接探测并列出工具、查询令牌状态并在后台启动/退出 OAuth；配置变更后下一回合重建宿主工具表，正在执行的回合保留旧工具。MCP 条目支持 `allowedTools`/`deniedTools` 单工具白黑名单（2026-12-29，Deny 优先，首轮注册与桥刷新都过滤，CLI 用 `--allow-tool`/`--deny-tool`），运行时装配与探测的每次连接尝试写入 `<dataDir>/mcp/connections.jsonl` 持久日志（最多 200 条，含状态/失败原因/隐藏工具数，不含密钥），设置页可编辑两份列表、标记被隐藏工具并按需读取连接日志，CLI 有 `h-agent mcp log`，服务端有 `GET /api/mcp/log`。市场有已安装列表、索引搜索、安装与卸载，2026-12-29 起在浏览器展示作者/主页/来源/短摘要/类型/签名状态，升级按二次确认强制替换并在失败时保留旧版本、重读安装列表显示错误，成功替换保留最多 5 个版本快照（`<market>/.previous/<name>/snapshots/<id>`），`POST /api/market/rollback` 可回滚到最新或指定 `snapshotId`，CLI 支持 `--snapshot <id>`，面板列出多个历史版本逐个二次确认；回滚不重置插件配置。设置页插件节也接了 `POST /api/plugins/import`（2026-12-29）：可填服务端本地目录/压缩包或远程 npm/git/tarball 规格先检查再安装，检查结果展示名称/版本/描述、规范化权限声明、包内文件清单（不含 `.git`，最多 500 项并标记截断）、上下文/技能/命令/专家提示词预览（最多 12 项、每项 4000 字符并标记截断）、技能/专家/MCP 服务、兼容缺口、告警与跳过项；原生 UI 插件必须单独勾选信任确认后才允许安装，安装后重扫目录并通知面板刷新。 | 提示词预览只覆盖上下文、技能、命令与导入专家（不展开脚本/运行时源码）；生成适配器与兼容 shim 属于兼容报告范畴，文件清单只列包内文件；签名依赖操作者本地可信密钥环 |
 | PR/CI | CLI 能 verify、生成/发布 PR，并可用 `h-agent github ci status|rerun|review|comment|merge` 读取 PR/评审/check-run/工作流运行，在显式 `--yes` 后重跑工作流、提交评审、发表评论或合并 PR（`--event` / `--body` 或 `--body-file` / `--method`，2026-12-29）；`verify`/`pr` 的结果写到 `<dataDir>/reports/sessions/<id>/`；会话页与团队面板的交付面板已有 verify/PR 草稿/发布表单（两步确认）与「CI 与评审」分区（状态、评审队列、check-run、工作流运行，重跑需内联二次确认；评审、评论与合并也各需内联二次确认）；服务端有 `GET /api/sessions/{id}/ci`、`POST /api/sessions/{id}/ci/rerun`、`POST /api/sessions/{id}/ci/review`、`POST /api/sessions/{id}/ci/comment`、`POST /api/sessions/{id}/ci/merge` | 真实 GitHub 网络调用未做集成联调（仅纯函数单测与 mock 路由测试）；PR 写操作只支持已保存凭据，Draft PR、冲突分支与仓库规则由 GitHub API 拒绝；只读的 Morrow 详情面不显示写控件；发布仍由本机 CLI 进程执行 |
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
@@ -715,7 +715,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   2026-12-29 增补：重启或崩溃后旧板中卡在 `in_progress` 的任务，面板提供「重新打开」按钮，
   经 `POST /api/teams/{board}/tasks/{id}/reopen` 调 `Board::reopen` 清空 owner/lease 并退回
   `pending`（保留 `attempts`，下次认领仍受 `maxAttempts` 约束；非 `in_progress` 返回 409），
-  操作者随后点「重试待办」或直接重跑同一队伍即可接管；Morrow 只读详情挂载仍不显示写控件。
+  操作者随后点「重试待办」或直接重跑同一队伍即可接管；Morrow 详情挂载在数据源提供写方法时显示同一套团队板写控件，只读注入仍不画写按钮。
   同日补：服务端 `launch_team` 固定传 `--lease-ms 300000`，runner 心跳续租；崩溃后新一轮
   重试先 `recover_unleased_claims` 再 `recover_expired_leases` 再认领，旧的无租约认领会被自动重新打开并记 `lastError`，不再依赖人工点按；仅启用租约的运行会走该接管路径，旧 owner 之后完成/重开因 revision 过期被拒。
 - 子代理：面板早已支持新建子代理（one-shot/continuable，`POST /api/sessions/{id}/subagents`）与
@@ -755,7 +755,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
     的「评审与合并」区提供评审结论、正文、评论与合并方式控件，每个动作先展开内联确认，
     确认后才提交，成功回执后刷新状态，失败时保留确认框与错误。边界：真实 GitHub 调用只做了
     纯函数单测与 mock 路由测试，未做真实网络联调；Draft PR、合并冲突与仓库规则由 GitHub API
-    拒绝并表现为 `500`；写操作只支持已保存的 GitHub token；只读的 Morrow 详情面不显示写
+    拒绝并表现为 `500`；写操作只支持已保存的 GitHub token；Morrow 详情面的团队分面在数据源提供写方法时显示团队板写控件（只读注入不画写按钮），其他只读分面不显示写
     控件；重跑返回 `202` 仅表示 GitHub 已接收请求，新运行的结果需刷新查看，合并不可撤销。
 - 成本/观测：按会话/线路/工具聚合 token，配置价格表后按消息估算费用；trace 面板能跳到原始事件。
   - 当前状态（2026-12-28，用量总览与费用估算）：单会话已有 `GET /api/sessions/{id}/usage` 与
