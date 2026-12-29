@@ -1,12 +1,14 @@
 #!/usr/bin/env pwsh
-# Install a built `h-agent.exe` into a directory on your PATH.
-#
-# This copies a binary you already have; it does not download anything. Run it
-# after `cargo build --release` (or point -Source at a release artifact).
+# Install `h-agent.exe` into a directory on your PATH from a local file or an
+# http(s) release artifact.
 #
 #   pwsh scripts/install/install.ps1                      # copy target/release/h-agent.exe
 #   pwsh scripts/install/install.ps1 -Source bin\h-agent.exe
+#   pwsh scripts/install/install.ps1 -Url https://example/h-agent-windows-amd64.exe -Sha256 <hex>
 #   pwsh scripts/install/install.ps1 -AddToPath           # also edit the user PATH
+#
+# -Url requires -Sha256 (64 hex characters) and verifies the download before
+# touching the install prefix. -Source and -Url are mutually exclusive.
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
 # is idempotent: running it twice replaces the binary and touches PATH once.
@@ -14,12 +16,47 @@
 [CmdletBinding()]
 param(
     [string]$Source = "",
+    [string]$Url = "",
+    [string]$Sha256 = "",
     [string]$Prefix = "",
     [switch]$AddToPath,
     [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Source -and $Url) {
+    throw "pass either -Source or -Url, not both"
+}
+$downloadPath = ""
+$downloaded = $false
+if ($Url) {
+    if ($Url -notmatch '^(?i)https?://') {
+        throw "-Url must be an http:// or https:// URL"
+    }
+    if (-not $Sha256) {
+        throw "-Url requires -Sha256 <64 hex characters> so the download can be verified"
+    }
+    $expected = $Sha256.Trim().ToLowerInvariant()
+    if ($expected -notmatch '^[0-9a-f]{64}$') {
+        throw "-Sha256 must be 64 hex characters"
+    }
+    $downloadPath = Join-Path ([System.IO.Path]::GetTempPath()) ("h-agent-install-" + [guid]::NewGuid().ToString("N") + ".exe")
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $downloadPath -UseBasicParsing
+        $actual = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+            throw "SHA-256 mismatch for $Url (expected $expected, got $actual)"
+        }
+    } catch {
+        if (Test-Path -LiteralPath $downloadPath) {
+            Remove-Item -LiteralPath $downloadPath -Force
+        }
+        throw
+    }
+    $Source = $downloadPath
+    $downloaded = $true
+}
 
 function Resolve-HAgentSource {
     param([string]$explicit)
@@ -52,6 +89,7 @@ function Get-HAgentVersion {
     return $line
 }
 
+try {
 $sourceFull = Resolve-HAgentSource -explicit $Source
 $sourceVersion = Get-HAgentVersion -binary $sourceFull
 Write-Host "source:  $sourceFull"
@@ -103,3 +141,8 @@ if ($AddToPath -and -not $inUserPath) {
 
 Write-Host ""
 Write-Host "next: h-agent doctor"
+} finally {
+    if ($downloaded -and (Test-Path -LiteralPath $downloadPath)) {
+        Remove-Item -LiteralPath $downloadPath -Force
+    }
+}

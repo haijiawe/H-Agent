@@ -137,9 +137,21 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 
 ## 6. 安装与升级
 
-仓库里有 `scripts/install/install.ps1` 和 `scripts/install/install.sh`，只负责把一个已经构建好的二进制复制到
-PATH（不会下载）；没有打包好的图形安装器、签名安装包，也没有 `self-update` 命令。下载你平台的产物、
-校验它（§5）、放进 `PATH`，然后（在 Unix 上）给它可执行权限：
+仓库里有 `scripts/install/install.ps1` 和 `scripts/install/install.sh`，可以把本地二进制复制到 PATH，
+也可以用 `-Url` / `--url` 直接下载发布产物到临时文件，核对必填的 `-Sha256` / `--sha256` 后再写入安装前缀
+（只接受 http/https，校验失败不会创建或覆盖目标）。没有自动解析最新版本、打包好的图形安装器、签名安装包，
+也没有 `self-update` 命令。也可以手动下载你平台的产物、校验它（§5）、放进 `PATH`，然后（在 Unix 上）给它
+可执行权限：
+
+```powershell
+pwsh scripts/install/install.ps1 -Url https://github.com/haijiawe/H-Agent/releases/download/v1.2.3/h-agent-windows-amd64.exe -Sha256 <64-hex>
+```
+
+```sh
+sh scripts/install/install.sh --url https://github.com/haijiawe/H-Agent/releases/download/v1.2.3/h-agent-linux-amd64 --sha256 <64-hex>
+```
+
+或者手动：
 
 ```sh
 chmod +x h-agent-linux-amd64     # 或者 h-agent-darwin-arm64
