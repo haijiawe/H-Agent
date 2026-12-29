@@ -35,6 +35,11 @@ pub const ENV_SHA256: &str = "H_AGENT_UPDATE_SHA256";
 /// Optional Ed25519 public key (64 hex characters) that requires a detached
 /// release signature; `--pubkey` takes precedence.
 pub const ENV_PUBKEY: &str = "H_AGENT_UPDATE_PUBKEY";
+
+/// A comma/semicolon/whitespace-separated list of trusted 64-hex Ed25519 public
+/// keys. Used during key rotation, when a release may be signed by any listed
+/// key; `--pubkey` and `H_AGENT_UPDATE_PUBKEY` take precedence.
+pub const ENV_PUBKEYS: &str = "H_AGENT_UPDATE_PUBKEYS";
 /// Optional path to a detached signature file; `--signature` takes precedence.
 pub const ENV_SIGNATURE: &str = "H_AGENT_UPDATE_SIGNATURE";
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -68,7 +73,8 @@ Flags:
                        release asset digest, checksum asset, or
                        H_AGENT_UPDATE_SHA256)
   --pubkey <hex>       require a detached Ed25519 signature from this 64-hex
-                       public key (environment H_AGENT_UPDATE_PUBKEY)
+                       public key (environment H_AGENT_UPDATE_PUBKEY, or a
+                       rotation list in H_AGENT_UPDATE_PUBKEYS)
   --signature <path>   detached signature file, hex/base64/raw 64 bytes
                        (default: H_AGENT_UPDATE_SIGNATURE, then <asset>.sig)
   --target <path>      binary path to replace (default: the running h-agent;
@@ -840,18 +846,56 @@ fn parse_ed25519_signature(bytes: &[u8]) -> Option<[u8; 64]> {
     decode_base64_signature(text)
 }
 
-fn resolve_public_key(flag: Option<&str>) -> Result<Option<String>, String> {
+fn parse_public_keys(raw: &str) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    for token in raw.split(|ch: char| matches!(ch, ',' | ';') || ch.is_whitespace()) {
+        if token.is_empty() {
+            continue;
+        }
+        let key = normalize_hex_key(token).ok_or_else(|| {
+            format!("{ENV_PUBKEYS} contains {token:?}; each key must be 64 hex characters")
+        })?;
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        return Err(format!(
+            "{ENV_PUBKEYS} must list at least one 64 hex character public key"
+        ));
+    }
+    Ok(keys)
+}
+
+fn resolve_public_keys(
+    flag: Option<&str>,
+    single: Option<&str>,
+    multiple: Option<&str>,
+) -> Result<Vec<String>, String> {
     if let Some(value) = flag {
         return normalize_hex_key(value)
-            .map(Some)
+            .map(|key| vec![key])
             .ok_or_else(|| "--pubkey must be 64 hex characters".to_string());
     }
-    match std::env::var(ENV_PUBKEY) {
-        Ok(value) if !value.trim().is_empty() => normalize_hex_key(&value)
-            .map(Some)
-            .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters")),
-        _ => Ok(None),
+    if let Some(value) = single {
+        if !value.trim().is_empty() {
+            return normalize_hex_key(value)
+                .map(|key| vec![key])
+                .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters"));
+        }
     }
+    if let Some(value) = multiple {
+        if !value.trim().is_empty() {
+            return parse_public_keys(value);
+        }
+    }
+    Ok(Vec::new())
+}
+
+fn resolve_public_key(flag: Option<&str>) -> Result<Vec<String>, String> {
+    let single = std::env::var(ENV_PUBKEY).ok();
+    let multiple = std::env::var(ENV_PUBKEYS).ok();
+    resolve_public_keys(flag, single.as_deref(), multiple.as_deref())
 }
 
 fn read_signature_file(path: &str) -> Result<(Vec<u8>, String), String> {
@@ -923,6 +967,32 @@ fn verify_ed25519(
                 public_key_hex
             )
         })
+}
+
+fn verify_ed25519_any(
+    bytes: &[u8],
+    signature_bytes: &[u8],
+    public_keys: &[String],
+) -> Result<String, String> {
+    if public_keys.is_empty() {
+        return Err("no trusted release public key is configured".to_string());
+    }
+    if public_keys.len() == 1 {
+        verify_ed25519(bytes, signature_bytes, &public_keys[0])?;
+        return Ok(public_keys[0].clone());
+    }
+    let mut failures = Vec::new();
+    for key in public_keys {
+        match verify_ed25519(bytes, signature_bytes, key) {
+            Ok(()) => return Ok(key.clone()),
+            Err(err) => failures.push(err),
+        }
+    }
+    Err(format!(
+        "release signature did not verify against any of {} trusted update keys ({})",
+        public_keys.len(),
+        failures.join("; ")
+    ))
 }
 
 fn archive_binary_member(name: &str) -> bool {
@@ -1295,7 +1365,7 @@ fn install_release(
             ));
         }
     }
-    let public_key = resolve_public_key(options.pubkey.as_deref())?;
+    let public_keys = resolve_public_key(options.pubkey.as_deref())?;
     let expected = resolve_checksum(options.sha256.as_deref(), assets, &asset, timeout_secs)?;
     let bytes = download_bytes(&asset_url, timeout_secs, MAX_ASSET_BYTES)?;
     if let Some(size) = asset.size {
@@ -1307,19 +1377,17 @@ fn install_release(
             ));
         }
     }
-    let signature = match public_key.as_deref() {
-        Some(key) => {
-            let (signature_bytes, source) =
-                resolve_signature(options, assets, &asset, timeout_secs)?;
-            verify_ed25519(&bytes, &signature_bytes, key)?;
-            Some(SignatureReport {
-                verified: true,
-                algorithm: "ed25519".to_string(),
-                public_key: key.to_string(),
-                source: clip(&source, NAME_CHARS),
-            })
-        }
-        None => None,
+    let signature = if public_keys.is_empty() {
+        None
+    } else {
+        let (signature_bytes, source) = resolve_signature(options, assets, &asset, timeout_secs)?;
+        let matched = verify_ed25519_any(&bytes, &signature_bytes, &public_keys)?;
+        Some(SignatureReport {
+            verified: true,
+            algorithm: "ed25519".to_string(),
+            public_key: matched,
+            source: clip(&source, NAME_CHARS),
+        })
     };
     let actual = sha256_hex(&bytes);
     if actual != expected {
@@ -2057,6 +2125,45 @@ mod tests {
             run(&strings(&["--target", "some-file"]), &mut out, &mut err),
             EXIT_USAGE
         );
+    }
+
+    #[test]
+    fn trusted_update_keys_accept_a_rotation_list_and_reject_bad_entries() {
+        let (first, _) = ed25519_key_and_signature(b"one");
+        let (second, _) = ed25519_key_and_signature(b"two");
+        let parsed =
+            parse_public_keys(&format!("{first}, {second};\n{first}")).expect("rotation list");
+        assert_eq!(parsed, vec![first.clone(), second.clone()]);
+        assert!(parse_public_keys("   ,;\n ").is_err());
+        assert!(parse_public_keys(&format!("{first}, not-hex")).is_err());
+        assert_eq!(
+            resolve_public_keys(None, None, Some(&first)).expect("single env list"),
+            vec![first.clone()]
+        );
+        assert_eq!(
+            resolve_public_keys(Some(&second), Some(&first), Some(&second)).expect("flag wins"),
+            vec![second.clone()]
+        );
+        assert_eq!(
+            resolve_public_keys(None, Some("  "), None).expect("empty single"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn verify_ed25519_any_matches_the_second_key_during_rotation() {
+        let (signer, signature) = ed25519_key_and_signature(b"release bytes");
+        let (other, _) = ed25519_key_and_signature(b"other");
+        let keys = vec![other.clone(), signer.clone()];
+        assert_eq!(
+            verify_ed25519_any(b"release bytes", &signature, &keys).expect("second key"),
+            signer
+        );
+        let wrong = vec![other.clone(), other];
+        let err = verify_ed25519_any(b"release bytes", &signature, &wrong)
+            .expect_err("no trusted key signed it");
+        assert!(err.contains("2 trusted update keys"), "{err}");
+        assert!(verify_ed25519_any(b"release bytes", &signature, &[]).is_err());
     }
 
     #[test]

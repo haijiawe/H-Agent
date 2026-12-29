@@ -2949,11 +2949,15 @@ roll back a release binary.
   `H_AGENT_UPDATE_SHA256` > asset `digest` > a `sha256` checksum asset, rejects
   empty/oversized files and size mismatches, writes a sibling temporary file,
   copies the current target to `<target>.bak`, swaps the binary and removes the
-  temporary old path. With `--pubkey <64 hex>` or `H_AGENT_UPDATE_PUBKEY`, it
-  also requires a detached Ed25519 signature over the asset bytes, read from
-  `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE` (a file path) > a
-  `<asset>.sig` or `<asset>.ed25519` release asset (up to 4 KiB; hex, base64 or
-  raw 64 bytes), and refuses to install on a missing or invalid signature.
+  temporary old path. With `--pubkey <64 hex>`, `H_AGENT_UPDATE_PUBKEY` or a
+  rotation list in `H_AGENT_UPDATE_PUBKEYS` (64-hex keys separated by commas,
+  semicolons or whitespace; duplicates are dropped; the flag wins over either
+  environment variable), it also requires a detached Ed25519 signature over the
+  asset bytes, read from `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE` (a
+  file path) > a `<asset>.sig` or `<asset>.ed25519` release asset (up to 4 KiB;
+  hex, base64 or raw 64 bytes), and refuses to install on a missing or invalid
+  signature. With a rotation list, a signature from any listed key verifies and
+  `install.signature.publicKey` reports the matching key.
   Already up to date or ahead is a successful no-op. No installer, script or
   shell is executed and no token is sent.
 - **Rollback**: `--rollback` restores `<target>.bak` over `<target>` without any
@@ -2966,7 +2970,8 @@ roll back a release binary.
 - **Boundary**: release tags must be semantic versions (`v1.2.3` or
   `1.2.3-rc.1`); GitHub API error `message` is surfaced clipped and no token is
   sent. Signature verification only runs when the operator supplies a public
-  key; there is no embedded release key, key rotation or minisign format.
+  key; there is no embedded release key, revocations, key-expiry policy or
+  minisign format (rotation is operator-managed via `H_AGENT_UPDATE_PUBKEYS`).
   Checksums remain integrity checks, not publisher authentication. There is no
   delta update, MSI/DMG/installer-script packaging or automatic background
   updater; archive assets must contain a plain host binary, not nested packages
