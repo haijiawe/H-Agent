@@ -2237,6 +2237,11 @@ key、端点凭据或上游响应正文。没有 CLI admin 的服务回答 `501 
 worker 被跳过，`pending` 或 `failed` 的行重新认领。往 worker 收件箱里写消息是
 调用方的事，不是这条路由的事。
 
+服务端派工和重试团队时固定带上 300000 毫秒任务租约（`--lease-ms 300000`）。
+runner 运行期间每 `lease / 3` 续租一次；如果 runner 崩溃或机器重启，之后的
+重试会先回收过期认领（回 `pending`，尝试预算耗尽则落 `failed`）再重新认领。
+没有写租约的旧认领不会被自动回收，仍需 `POST /api/teams/{board}/tasks/{id}/reopen`。
+
 `404` 表示板名不是一段或该板没有 `board.json`。`422` 表示 slug 或
 `maxParallel` 非法。`501` 表示服务端没有进程运行器。重跑进行中再发一次不会被
 这条路由串行化；挡住两个 worker 抢同一行的是 CLI 的认领。

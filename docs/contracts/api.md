@@ -2741,6 +2741,13 @@ recreated: workers whose task row is already `completed` are skipped, and
 `pending` or `failed` rows are claimed again. A message written into the
 worker's inbox is the caller's job, not this route's.
 
+The server starts every dispatched or retried team with a 300000 ms task lease
+(`--lease-ms 300000`). The runner renews live claims every `lease / 3`; if the
+runner crashes or the machine restarts, a later retry first recovers expired
+claims back to `pending` (or `failed` when the attempt budget is spent) before
+claiming. Claims written without a lease are never recovered automatically and
+still need `POST /api/teams/{board}/tasks/{id}/reopen`.
+
 `404` means the board name is not one segment or the board has no
 `board.json`. `422` means the slug or `maxParallel` is invalid. `501` means the
 server has no process runner. A second retry while one is running is not
