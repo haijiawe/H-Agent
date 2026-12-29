@@ -71,7 +71,7 @@ impl Tool for VideoUnderstandTool {
                 defaults to 4 (0 skips extraction, max 12). Omit `transcript` to include it when \
                 an audio track and ASR command exist; `transcript:true` requires ASR \
                 (asr_unavailable when unset) and `transcript:false` skips it. Missing ffmpeg \
-                fails with media_decoder_unavailable. Recognized containers: MP4/MOV. Paths are \
+                fails with media_decoder_unavailable. Recognized containers: MP4/MOV, MKV/WebM, AVI. Paths are \
                 workspace-relative; a path outside the workspace needs \"escalate\":true. \
                 Example: {\"path\":\"clips/demo.mp4\",\"question\":\"what changed on screen?\"}"
                 .into(),
@@ -375,7 +375,7 @@ mod tests {
     use super::*;
     use crate::builtin::asr::with_test_asr;
     use crate::builtin::media::{
-        test_mp4_bytes, test_wav_bytes, with_test_ffmpeg, with_test_frames,
+        test_mkv_bytes, test_mp4_bytes, test_wav_bytes, with_test_ffmpeg, with_test_frames,
     };
     use serde_json::Value;
     use std::path::{Path, PathBuf};
@@ -601,5 +601,33 @@ mod tests {
             unconfigured.output
         );
         assert!(unconfigured.meta.get("transcriptChars").is_none());
+    }
+
+    #[test]
+    fn understands_matroska_with_timestamped_frames() {
+        let scratch = Scratch::new("mkv");
+        fs::write(scratch.path.join("clip.mkv"), test_mkv_bytes()).expect("write mkv");
+        let png = b"\x89PNG\r\n\x1a\nfake-frame".to_vec();
+        let result = with_test_asr(Some(""), None, || {
+            with_test_frames(Some(&png), || {
+                VideoUnderstandTool.call(call(&scratch.path, json!({"path": "clip.mkv"})))
+            })
+        });
+        assert!(!result.is_error, "{}", result.output);
+        assert_eq!(result.meta.get("container"), Some(&json!("mkv")));
+        assert_eq!(result.meta.get("width"), Some(&json!(640)));
+        assert_eq!(result.meta.get("height"), Some(&json!(360)));
+        assert_eq!(result.meta.get("videoCodec"), Some(&json!("vp9")));
+        assert_eq!(result.meta.get("audioCodec"), Some(&json!("opus")));
+        assert_eq!(result.meta.get("frames"), Some(&json!(4)));
+        assert_eq!(
+            result.meta.get("frameTimesSec"),
+            Some(&json!([0.25, 0.75, 1.25, 1.75]))
+        );
+        assert!(result.parts.iter().all(|part| matches!(
+            part,
+            h_agent_llm::ContentPart::Image { media_type, data }
+                if media_type == "image/png" && data.as_slice() == png.as_slice()
+        )));
     }
 }

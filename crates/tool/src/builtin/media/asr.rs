@@ -164,7 +164,7 @@ impl Tool for TranscribeTool {
                 return Result::error(
                     CODE_BINARY,
                     format!(
-                        "transcribe: {:?} does not look like an audio file (want WAV/MP3/FLAC/OGG/MP4/MOV/M4A); use read_media for container metadata",
+                        "transcribe: {:?} does not look like an audio file (want WAV/MP3/FLAC/OGG/MP4/MOV/M4A/AVI/MKV/WebM); use read_media for container metadata",
                         args.path
                     ),
                 )
@@ -539,6 +539,8 @@ fn asr_template() -> std::result::Result<String, Result> {
 fn sniff_audio(bytes: &[u8]) -> Option<&'static str> {
     Some(match bytes {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => "audio/wav",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'A', b'V', b'I', b' ', ..] => "video/x-msvideo",
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => "video/x-matroska",
         [b'f', b'L', b'a', b'C', ..] => "audio/flac",
         [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
         [b'I', b'D', b'3', ..] => "audio/mpeg",
@@ -972,6 +974,15 @@ mod tests {
         assert_eq!(sniff_audio(b"fLaC"), Some("audio/flac"));
         assert_eq!(sniff_audio(b"OggS"), Some("audio/ogg"));
         assert_eq!(sniff_audio(b"ID3\x00"), Some("audio/mpeg"));
+        assert_eq!(sniff_audio(b"RIFF\x00\x00\x00\x00WAVE"), Some("audio/wav"));
+        assert_eq!(
+            sniff_audio(b"RIFF\x00\x00\x00\x00AVI "),
+            Some("video/x-msvideo")
+        );
+        assert_eq!(
+            sniff_audio(b"\x1A\x45\xDF\xA3rest"),
+            Some("video/x-matroska")
+        );
         assert_eq!(sniff_audio(b"\x00ftypM4A "), Some("audio/mp4"));
         assert_eq!(sniff_audio(&[0xFF, 0xFB, 0x10]), Some("audio/mpeg"));
         assert_eq!(sniff_audio(b"hello world"), None);

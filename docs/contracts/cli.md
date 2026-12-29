@@ -524,8 +524,7 @@ path; the command comes from `H_AGENT_ASR_CMD` (template must contain `{input}`;
 optional `{start}`/`{end}` receive the segment range in seconds). Long audio is
 split into bounded segments, each invoked with its range, and the segment texts
 are merged into a full transcript with per-segment start/end; temporary segment
-files are removed after the call. A non-audio container (outside WAV/MP3/FLAC/
-OGG/MP4/MOV/M4A magic) is refused with `binary` before the engine starts; a
+files are removed after the call. A non-audio container (outside WAV/MP3/FLAC/OGG/MP4/MOV/M4A/AVI/MKV/WebM magic) is refused with `binary` before the engine starts; a
 missing or unstartable command returns `asr_unavailable`; a non-zero exit,
 timeout, oversized output or no usable text returns `asr_failed`. The transcript
 is capped at 40000 characters and flagged `transcribedTruncated`; `meta` records
@@ -545,8 +544,8 @@ exits, timeouts, oversized output and invalid bytes return `image_failed`, and
 an existing target without `overwrite: true` returns `image_exists`. Missing
 or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
-`video_understand` is the first-class video-evidence reader: it inspects a local MP4/MOV
-container through the same parser as `read_media`, extracts up to 12 timestamped still
+`video_understand` is the first-class video-evidence reader: it inspects a local
+MP4/MOV, MKV/WebM or AVI container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them
 as image parts, and optionally attaches the audio transcript through the same
 `transcribe` engine. `transcript` defaults to on when the video has an audio track and

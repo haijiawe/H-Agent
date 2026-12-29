@@ -448,7 +448,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 两种受限模式都变成 **ask**，因为它启动操作者提供的 OCR 命令（默认 Tesseract）；非法
 `lang` 在启动任何进程前以 `bad_args` 拒绝。缺少 OCR 命令或可执行文件返回
 `ocr_unavailable`；退出码非零、输出超限或不是 TSV 返回 `ocr_failed`。`transcribe` 启动自己的操作者提供 ASR 命令，
-两种受限模式同样变成 **ask**。它读取本地音频路径；命令来自 `H_AGENT_ASR_CMD`（模板必须含 `{input}`，可选 `{start}`/`{end}` 接收分段起止秒数）。长音频按有界上限分段，逐段带上起止范围调用，段文本合并为带每段 start/end 与全文的转写；分段临时文件调用结束即删除。非音频容器（WAV/MP3/FLAC/OGG/MP4/MOV/M4A 魔数之外）在启动引擎前以 `binary` 拒绝；缺命令或无法启动返回 `asr_unavailable`；退出码非零、超时、输出超限或无可用文本返回 `asr_failed`。全文 40000 字符封顶并标 `transcribedTruncated`，`meta` 记录段数、时长、引擎、字符数与截断标记。`H_AGENT_ASR_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。`full-access` 与
+两种受限模式同样变成 **ask**。它读取本地音频路径；命令来自 `H_AGENT_ASR_CMD`（模板必须含 `{input}`，可选 `{start}`/`{end}` 接收分段起止秒数）。长音频按有界上限分段，逐段带上起止范围调用，段文本合并为带每段 start/end 与全文的转写；分段临时文件调用结束即删除。非音频容器（WAV/MP3/FLAC/OGG/MP4/MOV/M4A/AVI/MKV/WebM 魔数之外）在启动引擎前以 `binary` 拒绝；缺命令或无法启动返回 `asr_unavailable`；退出码非零、超时、输出超限或无可用文本返回 `asr_failed`。全文 40000 字符封顶并标 `transcribedTruncated`，`meta` 记录段数、时长、引擎、字符数与截断标记。`H_AGENT_ASR_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。`full-access` 与
 其他命令一样保持 allow。`image_gen` 是图像对应物：它启动来自 `H_AGENT_IMAGE_CMD` 的操作者本地命令，所以
 `workspace-write` 变成 **ask**，`read-only` 因会写输出图片而拒绝。模板必须包含 `{prompt}` 与 `{path}`；
 可选 `{input}`、`{negative}`、`{width}`、`{height}`、`{seed}` 按参数或默认值（1024x1024，边长 64–4096）填入。
@@ -456,7 +456,7 @@ M5 桥接与已配置的平台能力所贡献的东西。stderr 上的 `tools={n
 只有嗅探为 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO 且不超过 64 MiB 才采用；非零退出、超时、输出超限或
 非图片字节返回 `image_failed`，目标已存在且未传 `overwrite: true` 返回 `image_exists`；缺命令或模板
 不合法返回 `image_unavailable`。`H_AGENT_IMAGE_CMD` 未设置时工具缺席，`--ssh-fs` 下不注册。
-`video_understand` 是一等视频证据读取工具：用与 `read_media` 相同的解析器检查本地 MP4/MOV 容器，
+`video_understand` 是一等视频证据读取工具：用与 `read_media` 相同的解析器检查本地 MP4/MOV、MKV/WebM、AVI 容器，
 经操作者提供的 ffmpeg 按时间点抽最多 12 帧静帧（默认 4 帧，`frames: 0` 跳过抽帧）作为 image part 返回，
 并在音频轨与 `H_AGENT_ASR_CMD` 可用时经同一 `transcribe` 引擎附上转写。`transcript` 在视频有音轨且
 ASR 已配置时默认开启；显式 `transcript: true` 但无音轨返回 `bad_args`，缺引擎返回 `asr_unavailable`；

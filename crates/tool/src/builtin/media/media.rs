@@ -14,6 +14,8 @@
 //! * FLAC: STREAMINFO.
 //! * OGG: Vorbis/Opus identification header and the last granule position.
 //! * MP4/MOV/M4A: ISO BMFF `moov` / `mvhd` / track boxes.
+//! * MKV/WebM: EBML `Info` duration and `Tracks` codec/resolution/channels.
+//! * AVI: RIFF `hdrl` / `avih` / `strl` (`strh` + `strf`) headers.
 //!
 //! A file outside these subsets is refused with `media_unsupported`, naming the
 //! containers that are understood, rather than being treated as text.
@@ -432,12 +434,18 @@ fn inspect_bytes(
     if head.len() >= 12 && &head[4..8] == b"ftyp" {
         return parse_mp4(head, tail);
     }
+    if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return parse_matroska(head);
+    }
+    if head.starts_with(b"RIFF") && &head[8..12] == b"AVI " {
+        return parse_avi(head);
+    }
     if head.starts_with(b"ID3") || looks_like_mp3(head) {
         return parse_mp3(head, size);
     }
     Err(MediaError::Unsupported(
-        "not a recognized audio/video container (understood: WAV, MP3, FLAC, OGG, MP4/MOV/M4A); \
-         read_media does not decode raw streams"
+        "not a recognized audio/video container (understood: WAV, MP3, FLAC, OGG, MP4/MOV/M4A, \
+         MKV/WebM, AVI); read_media does not decode raw streams"
             .to_string(),
     ))
 }
@@ -499,6 +507,9 @@ fn attach_media_type(name: &str, media: &MediaInfo, kind: MediaKind) -> Option<&
         (Some("mp4"), MediaKind::Audio) => Some("audio/mp4"),
         (Some("mp4"), MediaKind::Video) if extension == "mov" => Some("video/quicktime"),
         (Some("mp4"), MediaKind::Video) => Some("video/mp4"),
+        (Some("mkv"), MediaKind::Video) => Some("video/x-matroska"),
+        (Some("webm"), MediaKind::Video) => Some("video/webm"),
+        (Some("avi"), MediaKind::Video) => Some("video/x-msvideo"),
         _ => None,
     }
 }
@@ -1003,6 +1014,655 @@ fn mp3_bitrate(version: u8, index: u8) -> u32 {
     table.get(usize::from(index)).copied().unwrap_or(0)
 }
 
+// ---- MKV / WebM ----------------------------------------------------------
+
+const EBML_ID: u64 = 0x1A45_DFA3;
+const EBML_DOCTYPE: u64 = 0x4282;
+const EBML_SEGMENT: u64 = 0x1853_8067;
+const EBML_INFO: u64 = 0x1549_A966;
+const EBML_TIMESTAMP_SCALE: u64 = 0x2AD7B1;
+const EBML_DURATION: u64 = 0x4489;
+const EBML_TRACKS: u64 = 0x1654_AE6B;
+const EBML_TRACK_ENTRY: u64 = 0xAE;
+const EBML_TRACK_TYPE: u64 = 0x83;
+const EBML_CODEC_ID: u64 = 0x86;
+const EBML_VIDEO: u64 = 0xE0;
+const EBML_PIXEL_WIDTH: u64 = 0xB0;
+const EBML_PIXEL_HEIGHT: u64 = 0xBA;
+const EBML_AUDIO: u64 = 0xE1;
+const EBML_SAMPLING_FREQUENCY: u64 = 0xB5;
+const EBML_CHANNELS: u64 = 0x9F;
+const EBML_CLUSTER: u64 = 0x1F43_B675;
+
+#[derive(Default)]
+struct MkvTrack {
+    kind: u64,
+    codec: String,
+    width: u32,
+    height: u32,
+    sample_rate: f64,
+    channels: u64,
+}
+
+struct MkvState {
+    doctype: String,
+    scale: u64,
+    duration: Option<f64>,
+    tracks: Vec<MkvTrack>,
+    stopped: bool,
+}
+
+fn read_ebml_id(data: &[u8], pos: usize) -> Option<(u64, usize)> {
+    let first = *data.get(pos)?;
+    if first == 0 {
+        return None;
+    }
+    let len = first.leading_zeros() as usize + 1;
+    if len > 4 || pos + len > data.len() {
+        return None;
+    }
+    let mut value = 0u64;
+    for byte in &data[pos..pos + len] {
+        value = (value << 8) | u64::from(*byte);
+    }
+    Some((value, len))
+}
+
+/// Returns `(Some(size), len)` for known sizes and `(None, len)` for the
+/// all-ones "unknown size" marker used by streaming Segment elements.
+fn read_ebml_size(data: &[u8], pos: usize) -> Option<(Option<u64>, usize)> {
+    let first = *data.get(pos)?;
+    if first == 0 {
+        return None;
+    }
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 || pos + len > data.len() {
+        return None;
+    }
+    let mut value = u64::from(first) & ((1u64 << (8 - len)) - 1);
+    for byte in &data[pos + 1..pos + len] {
+        value = (value << 8) | u64::from(*byte);
+    }
+    let unknown = value == (1u64 << (7 * len)) - 1;
+    Some((if unknown { None } else { Some(value) }, len))
+}
+
+fn mkv_uint(data: &[u8]) -> Option<u64> {
+    if data.is_empty() || data.len() > 8 {
+        return None;
+    }
+    Some(
+        data.iter()
+            .fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte)),
+    )
+}
+
+fn mkv_float(data: &[u8]) -> Option<f64> {
+    match data.len() {
+        4 => Some(f64::from(f32::from_be_bytes(data.try_into().ok()?))),
+        8 => Some(f64::from_be_bytes(data.try_into().ok()?)),
+        _ => None,
+    }
+}
+
+fn mkv_string(data: &[u8]) -> String {
+    let end = data
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(data.len());
+    String::from_utf8_lossy(&data[..end]).trim().to_string()
+}
+
+fn mkv_video_codec(id: &str) -> String {
+    let upper = id.to_ascii_uppercase();
+    if upper.contains("AVC") || upper.contains("H264") {
+        "h264".into()
+    } else if upper.contains("HEVC") || upper.contains("H265") {
+        "h265".into()
+    } else {
+        match id {
+            "V_VP8" => "vp8".into(),
+            "V_VP9" => "vp9".into(),
+            "V_AV1" => "av1".into(),
+            "V_MPEG2" => "mpeg2video".into(),
+            "V_MPEG4/ISO/ASP" | "V_MPEG4/ISO/SP" => "mpeg4".into(),
+            "V_MJPEG" => "mjpeg".into(),
+            other => other.to_ascii_lowercase(),
+        }
+    }
+}
+
+fn mkv_audio_codec(id: &str) -> String {
+    let upper = id.to_ascii_uppercase();
+    if upper.starts_with("A_AAC") {
+        "aac".into()
+    } else if upper.starts_with("A_PCM") {
+        "pcm".into()
+    } else {
+        match id {
+            "A_OPUS" => "opus".into(),
+            "A_VORBIS" => "vorbis".into(),
+            "A_FLAC" => "flac".into(),
+            "A_AC3" => "ac3".into(),
+            "A_EAC3" => "eac3".into(),
+            "A_DTS" => "dts".into(),
+            "A_MPEG/L3" => "mp3".into(),
+            other => other.to_ascii_lowercase(),
+        }
+    }
+}
+
+fn parse_mkv_header(data: &[u8], mut pos: usize, end: usize, state: &mut MkvState) {
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        if id == EBML_DOCTYPE {
+            state.doctype = mkv_string(&data[start..finish]);
+        }
+        pos = finish;
+    }
+}
+
+fn parse_mkv_info(data: &[u8], mut pos: usize, end: usize, state: &mut MkvState) {
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        match id {
+            EBML_TIMESTAMP_SCALE => {
+                if let Some(scale) = mkv_uint(&data[start..finish]).filter(|scale| *scale > 0) {
+                    state.scale = scale;
+                }
+            }
+            EBML_DURATION => {
+                if let Some(duration) = mkv_float(&data[start..finish]) {
+                    state.duration = Some(duration);
+                }
+            }
+            _ => {}
+        }
+        pos = finish;
+    }
+}
+
+fn parse_mkv_video(data: &[u8], mut pos: usize, end: usize, track: &mut MkvTrack) {
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        match id {
+            EBML_PIXEL_WIDTH => {
+                if let Some(width) = mkv_uint(&data[start..finish]) {
+                    track.width = width.try_into().unwrap_or(u32::MAX);
+                }
+            }
+            EBML_PIXEL_HEIGHT => {
+                if let Some(height) = mkv_uint(&data[start..finish]) {
+                    track.height = height.try_into().unwrap_or(u32::MAX);
+                }
+            }
+            _ => {}
+        }
+        pos = finish;
+    }
+}
+
+fn parse_mkv_audio(data: &[u8], mut pos: usize, end: usize, track: &mut MkvTrack) {
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        match id {
+            EBML_SAMPLING_FREQUENCY => {
+                if let Some(rate) = mkv_float(&data[start..finish]) {
+                    track.sample_rate = rate;
+                }
+            }
+            EBML_CHANNELS => {
+                if let Some(channels) = mkv_uint(&data[start..finish]) {
+                    track.channels = channels;
+                }
+            }
+            _ => {}
+        }
+        pos = finish;
+    }
+}
+
+fn parse_mkv_track_entry(data: &[u8], mut pos: usize, end: usize) -> MkvTrack {
+    let mut track = MkvTrack::default();
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        match id {
+            EBML_TRACK_TYPE => {
+                if let Some(kind) = mkv_uint(&data[start..finish]) {
+                    track.kind = kind;
+                }
+            }
+            EBML_CODEC_ID => track.codec = mkv_string(&data[start..finish]),
+            EBML_VIDEO => parse_mkv_video(data, start, finish, &mut track),
+            EBML_AUDIO => parse_mkv_audio(data, start, finish, &mut track),
+            _ => {}
+        }
+        pos = finish;
+    }
+    track
+}
+
+fn parse_mkv_tracks(data: &[u8], mut pos: usize, end: usize, state: &mut MkvState) {
+    while pos + 2 <= end {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let finish = start.saturating_add(size as usize);
+        if finish > end {
+            break;
+        }
+        if id == EBML_TRACK_ENTRY {
+            state
+                .tracks
+                .push(parse_mkv_track_entry(data, start, finish));
+        }
+        pos = finish;
+    }
+}
+
+fn walk_mkv(data: &[u8], mut pos: usize, end: usize, state: &mut MkvState, depth: u8) {
+    if depth > 8 {
+        return;
+    }
+    while pos + 2 <= end && !state.stopped {
+        let Some((id, id_len)) = read_ebml_id(data, pos) else {
+            break;
+        };
+        let Some((size, size_len)) = read_ebml_size(data, pos + id_len) else {
+            break;
+        };
+        let start = pos + id_len + size_len;
+        if start > end {
+            break;
+        }
+        let child_end = match size {
+            Some(size) => start.saturating_add(size as usize).min(end),
+            None => end,
+        };
+        match id {
+            EBML_ID => parse_mkv_header(data, start, child_end, state),
+            EBML_SEGMENT => walk_mkv(data, start, child_end, state, depth + 1),
+            EBML_INFO => parse_mkv_info(data, start, child_end, state),
+            EBML_TRACKS => parse_mkv_tracks(data, start, child_end, state),
+            EBML_CLUSTER => {
+                state.stopped = true;
+                return;
+            }
+            _ => {}
+        }
+        let Some(size) = size else {
+            break;
+        };
+        let next = start.saturating_add(size as usize);
+        if next > end || next <= pos {
+            break;
+        }
+        pos = next;
+    }
+}
+
+fn parse_matroska(head: &[u8]) -> std::result::Result<MediaInfo, MediaError> {
+    let mut state = MkvState {
+        doctype: String::new(),
+        scale: 1_000_000,
+        duration: None,
+        tracks: Vec::new(),
+        stopped: false,
+    };
+    walk_mkv(head, 0, head.len(), &mut state, 0);
+    let container = if state.doctype.eq_ignore_ascii_case("webm") {
+        "webm"
+    } else {
+        "mkv"
+    };
+    let video = state
+        .tracks
+        .iter()
+        .find(|track| track.kind == 1 && track.width > 0 && track.height > 0)
+        .map(|track| VideoTrack {
+            codec: if track.codec.is_empty() {
+                "unknown".into()
+            } else {
+                mkv_video_codec(&track.codec)
+            },
+            width: track.width,
+            height: track.height,
+        });
+    let audio = state
+        .tracks
+        .iter()
+        .find(|track| track.kind == 2 && track.sample_rate > 0.0)
+        .map(|track| AudioTrack {
+            codec: if track.codec.is_empty() {
+                "unknown".into()
+            } else {
+                mkv_audio_codec(&track.codec)
+            },
+            sample_rate: track.sample_rate.round().clamp(0.0, u32::MAX as f64) as u32,
+            channels: track.channels.min(u64::from(u16::MAX)) as u16,
+        });
+    if video.is_none() && audio.is_none() {
+        return Err(MediaError::Malformed(
+            "MKV/WebM contains neither a video nor an audio track this parser understands".into(),
+        ));
+    }
+    let duration_seconds = state
+        .duration
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .map(|duration| duration * state.scale as f64 / 1e9);
+    Ok(MediaInfo {
+        kind: if video.is_some() {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        },
+        container: Some(container.into()),
+        duration_seconds,
+        duration_estimated: false,
+        video,
+        audio,
+    })
+}
+
+// ---- AVI -----------------------------------------------------------------
+
+#[derive(Default)]
+struct AviState {
+    micro_per_frame: u32,
+    total_frames: u32,
+    width: u32,
+    height: u32,
+    video: Option<VideoTrack>,
+    audio: Option<AudioTrack>,
+}
+
+fn avi_le_u32(data: &[u8], offset: usize) -> Option<u32> {
+    data.get(offset..offset + 4)
+        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn avi_le_i32(data: &[u8], offset: usize) -> Option<i32> {
+    data.get(offset..offset + 4)
+        .map(|bytes| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn avi_le_u16(data: &[u8], offset: usize) -> Option<u16> {
+    data.get(offset..offset + 2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+fn avi_fourcc(data: &[u8]) -> String {
+    let end = data
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(data.len());
+    String::from_utf8_lossy(&data[..end]).trim().to_string()
+}
+
+fn avi_video_codec(handler: &str, compression: &str) -> String {
+    let raw = if compression.is_empty() {
+        handler
+    } else {
+        compression
+    };
+    let upper = raw.to_ascii_uppercase();
+    match upper.as_str() {
+        "H264" | "X264" | "AVC1" | "DAVC" => "h264".into(),
+        "HEVC" | "H265" | "HVC1" => "h265".into(),
+        "MJPG" => "mjpeg".into(),
+        "MPG2" | "MPEG" => "mpeg2video".into(),
+        "DIVX" | "DX50" | "MP4V" => "mpeg4".into(),
+        "WMV3" => "wmv3".into(),
+        "VP80" => "vp8".into(),
+        "VP90" => "vp9".into(),
+        _ => raw.to_ascii_lowercase(),
+    }
+}
+
+fn avi_audio_codec(format_tag: u16) -> String {
+    match format_tag {
+        0x0001 | 0x0003 => "pcm".into(),
+        0x0055 => "mp3".into(),
+        0x00ff | 0x1600 | 0x1601 | 0x1602 => "aac".into(),
+        0x2000 => "ac3".into(),
+        0xf1ac => "flac".into(),
+        0x704f => "opus".into(),
+        other => format!("0x{other:04x}"),
+    }
+}
+
+fn parse_avi_strl(data: &[u8], mut pos: usize, end: usize, state: &mut AviState) {
+    let mut strh: Option<&[u8]> = None;
+    let mut strf: Option<&[u8]> = None;
+    while pos + 8 <= end {
+        let Some(header) = data.get(pos..pos + 8) else {
+            break;
+        };
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        let start = pos + 8;
+        let finish = start.saturating_add(size).min(end);
+        match &header[0..4] {
+            b"strh" => strh = Some(&data[start..finish]),
+            b"strf" => strf = Some(&data[start..finish]),
+            _ => {}
+        }
+        let next = finish.saturating_add(size & 1);
+        if next <= pos || next > end {
+            break;
+        }
+        pos = next;
+    }
+    let (Some(strh), Some(strf)) = (strh, strf) else {
+        return;
+    };
+    if strh.len() < 32 {
+        return;
+    }
+    let kind = &strh[0..4];
+    let handler = avi_fourcc(&strh[4..8]);
+    let scale = avi_le_u32(strh, 20).unwrap_or(0);
+    let rate = avi_le_u32(strh, 24).unwrap_or(0);
+    let length = avi_le_u32(strh, 32).unwrap_or(0);
+    match kind {
+        b"vids" if state.video.is_none() => {
+            let width = avi_le_i32(strf, 4).map(i32::unsigned_abs).unwrap_or(0);
+            let height = avi_le_i32(strf, 8).map(i32::unsigned_abs).unwrap_or(0);
+            let compression = strf.get(16..20).map(avi_fourcc).unwrap_or_default();
+            let (width, height) = if width > 0 && height > 0 {
+                (width, height)
+            } else {
+                (state.width, state.height)
+            };
+            if width > 0 && height > 0 {
+                state.video = Some(VideoTrack {
+                    codec: avi_video_codec(&handler, &compression),
+                    width,
+                    height,
+                });
+            }
+            if state.total_frames == 0 && rate > 0 && length > 0 {
+                state.total_frames = length;
+                state.micro_per_frame = scale.saturating_mul(1_000_000) / rate;
+            }
+        }
+        b"auds" if state.audio.is_none() => {
+            let format_tag = avi_le_u16(strf, 0).unwrap_or(0);
+            let channels = avi_le_u16(strf, 2).unwrap_or(0);
+            let sample_rate = avi_le_u32(strf, 4).unwrap_or(0);
+            if sample_rate > 0 {
+                state.audio = Some(AudioTrack {
+                    codec: avi_audio_codec(format_tag),
+                    sample_rate,
+                    channels,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn walk_avi(data: &[u8], mut pos: usize, end: usize, state: &mut AviState, depth: u8) {
+    if depth > 4 {
+        return;
+    }
+    while pos + 8 <= end {
+        let Some(header) = data.get(pos..pos + 8) else {
+            break;
+        };
+        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        let start = pos + 8;
+        let finish = start.saturating_add(size).min(end);
+        match &header[0..4] {
+            b"LIST" if start + 4 <= finish => {
+                let kind = &data[start..start + 4];
+                if kind == b"strl" {
+                    parse_avi_strl(data, start + 4, finish, state);
+                } else {
+                    walk_avi(data, start + 4, finish, state, depth + 1);
+                }
+            }
+            b"avih" => {
+                let header = &data[start..finish];
+                if let Some(value) = avi_le_u32(header, 0) {
+                    state.micro_per_frame = value;
+                }
+                if let Some(value) = avi_le_u32(header, 16) {
+                    state.total_frames = value;
+                }
+                if let Some(value) = avi_le_u32(header, 32) {
+                    state.width = value;
+                }
+                if let Some(value) = avi_le_u32(header, 36) {
+                    state.height = value;
+                }
+            }
+            _ => {}
+        }
+        let next = finish.saturating_add(size & 1);
+        if next <= pos || next > end {
+            break;
+        }
+        pos = next;
+    }
+}
+
+fn parse_avi(head: &[u8]) -> std::result::Result<MediaInfo, MediaError> {
+    let mut state = AviState::default();
+    walk_avi(head, 12, head.len(), &mut state, 0);
+    if state.video.is_none() && state.audio.is_none() {
+        return Err(MediaError::Malformed(
+            "AVI contains neither a video nor an audio track this parser understands".into(),
+        ));
+    }
+    let duration_seconds = if state.micro_per_frame > 0 && state.total_frames > 0 {
+        Some(f64::from(state.total_frames) * f64::from(state.micro_per_frame) / 1_000_000.0)
+    } else {
+        None
+    };
+    Ok(MediaInfo {
+        kind: if state.video.is_some() {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        },
+        container: Some("avi".into()),
+        duration_seconds,
+        duration_estimated: false,
+        video: state.video,
+        audio: state.audio,
+    })
+}
+
 // ---- MP4 / MOV / M4A -----------------------------------------------------
 
 #[derive(Default)]
@@ -1358,6 +2018,11 @@ pub(crate) fn test_mp4_bytes() -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn test_wav_bytes() -> Vec<u8> {
     tests::wav_bytes(1, 8_000, 16, 8_000)
+}
+
+#[cfg(test)]
+pub(crate) fn test_mkv_bytes() -> Vec<u8> {
+    tests::matroska_bytes("matroska", 2.0, 640, 360)
 }
 
 fn ffmpeg_program() -> String {
@@ -1743,6 +2408,55 @@ mod tests {
     }
 
     #[test]
+    fn matroska_webm_and_avi_headers_are_read() {
+        let root = scratch("mkv-avi");
+        fs::write(
+            root.join("clip.mkv"),
+            matroska_bytes("matroska", 2.5, 640, 360),
+        )
+        .expect("write mkv");
+        let result = run(&root, "clip.mkv");
+        assert!(!result.is_error, "{}", result.output);
+        assert!(result.output.contains("mkv"), "{}", result.output);
+        assert!(result.output.contains("2.50 s"), "{}", result.output);
+        assert!(result.output.contains("640x360"), "{}", result.output);
+        assert!(result.output.contains("vp9"), "{}", result.output);
+        assert!(result.output.contains("opus"), "{}", result.output);
+        assert!(result.output.contains("48000 Hz 2 ch"), "{}", result.output);
+
+        fs::write(
+            root.join("clip.webm"),
+            matroska_bytes("webm", 1.25, 1280, 720),
+        )
+        .expect("write webm");
+        let result = run(&root, "clip.webm");
+        assert!(!result.is_error, "{}", result.output);
+        assert!(result.output.contains("webm"), "{}", result.output);
+        assert!(result.output.contains("1.25 s"), "{}", result.output);
+        assert!(result.output.contains("1280x720"), "{}", result.output);
+
+        fs::write(root.join("clip.avi"), avi_bytes()).expect("write avi");
+        let result = run(&root, "clip.avi");
+        assert!(!result.is_error, "{}", result.output);
+        assert!(result.output.contains("avi"), "{}", result.output);
+        assert!(result.output.contains("2.00 s"), "{}", result.output);
+        assert!(result.output.contains("640x360"), "{}", result.output);
+        assert!(result.output.contains("h264"), "{}", result.output);
+        assert!(result.output.contains("mp3"), "{}", result.output);
+        assert!(result.output.contains("44100 Hz 2 ch"), "{}", result.output);
+    }
+
+    #[test]
+    fn a_truncated_or_trackless_matroska_is_malformed_not_accepted() {
+        let headless = ebml_elem(
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            ebml_elem(&[0x42, 0x82], b"webm".to_vec()),
+        );
+        assert!(parse_matroska(&headless).is_err());
+        assert!(parse_avi(b"RIFF\x00\x00\x00\x00AVI ").is_err());
+    }
+
+    #[test]
     fn an_unknown_binary_is_refused_by_name() {
         let root = scratch("binary");
         let path = root.join("blob.bin");
@@ -2067,6 +2781,150 @@ mod tests {
         let mut out = Vec::new();
         out.extend(boxed(b"ftyp", ftyp));
         out.extend(moov);
+        out
+    }
+
+    fn ebml_elem(id: &[u8], body: Vec<u8>) -> Vec<u8> {
+        assert!(body.len() < (1 << 28));
+        let len = body.len();
+        let mut out = id.to_vec();
+        out.push(0x10 | ((len >> 24) as u8 & 0x0F));
+        out.push((len >> 16) as u8);
+        out.push((len >> 8) as u8);
+        out.push(len as u8);
+        out.extend(body);
+        out
+    }
+
+    fn ebml_uint_body(value: u64) -> Vec<u8> {
+        value.to_be_bytes().to_vec()
+    }
+
+    fn ebml_f64_body(value: f64) -> Vec<u8> {
+        value.to_be_bytes().to_vec()
+    }
+
+    pub(super) fn matroska_bytes(
+        doctype: &str,
+        duration_seconds: f64,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
+        let header = ebml_elem(
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            ebml_elem(&[0x42, 0x82], doctype.as_bytes().to_vec()),
+        );
+        let info = ebml_elem(
+            &[0x15, 0x49, 0xA9, 0x66],
+            [
+                ebml_elem(&[0x2A, 0xD7, 0xB1], ebml_uint_body(1_000_000)),
+                // Duration is expressed in TimestampScale ticks (1 ms each).
+                ebml_elem(&[0x44, 0x89], ebml_f64_body(duration_seconds * 1000.0)),
+            ]
+            .concat(),
+        );
+        let video_entry = ebml_elem(
+            &[0xAE],
+            [
+                ebml_elem(&[0x83], ebml_uint_body(1)),
+                ebml_elem(&[0x86], b"V_VP9".to_vec()),
+                ebml_elem(
+                    &[0xE0],
+                    [
+                        ebml_elem(&[0xB0], ebml_uint_body(u64::from(width))),
+                        ebml_elem(&[0xBA], ebml_uint_body(u64::from(height))),
+                    ]
+                    .concat(),
+                ),
+            ]
+            .concat(),
+        );
+        let audio_entry = ebml_elem(
+            &[0xAE],
+            [
+                ebml_elem(&[0x83], ebml_uint_body(2)),
+                ebml_elem(&[0x86], b"A_OPUS".to_vec()),
+                ebml_elem(
+                    &[0xE1],
+                    [
+                        ebml_elem(&[0xB5], ebml_f64_body(48_000.0)),
+                        ebml_elem(&[0x9F], ebml_uint_body(2)),
+                    ]
+                    .concat(),
+                ),
+            ]
+            .concat(),
+        );
+        let tracks = ebml_elem(
+            &[0x16, 0x54, 0xAE, 0x6B],
+            [video_entry, audio_entry].concat(),
+        );
+        let segment = ebml_elem(&[0x18, 0x53, 0x80, 0x67], [info, tracks].concat());
+        [header, segment].concat()
+    }
+
+    pub(super) fn avi_bytes() -> Vec<u8> {
+        fn chunk(id: &[u8; 4], body: Vec<u8>) -> Vec<u8> {
+            let mut out = Vec::new();
+            let pad = body.len() % 2 == 1;
+            out.extend_from_slice(id);
+            out.extend((body.len() as u32).to_le_bytes());
+            out.extend(body);
+            if pad {
+                out.push(0);
+            }
+            out
+        }
+        fn list(kind: &[u8; 4], children: Vec<u8>) -> Vec<u8> {
+            let mut body = kind.to_vec();
+            body.extend(children);
+            chunk(b"LIST", body)
+        }
+        let mut avih = vec![0u8; 56];
+        avih[0..4].copy_from_slice(&40_000u32.to_le_bytes());
+        avih[16..20].copy_from_slice(&50u32.to_le_bytes());
+        avih[32..36].copy_from_slice(&640u32.to_le_bytes());
+        avih[36..40].copy_from_slice(&360u32.to_le_bytes());
+        let mut video_strh = vec![0u8; 56];
+        video_strh[0..4].copy_from_slice(b"vids");
+        video_strh[4..8].copy_from_slice(b"H264");
+        video_strh[20..24].copy_from_slice(&1u32.to_le_bytes());
+        video_strh[24..28].copy_from_slice(&25u32.to_le_bytes());
+        video_strh[32..36].copy_from_slice(&50u32.to_le_bytes());
+        let mut video_strf = vec![0u8; 40];
+        video_strf[0..4].copy_from_slice(&40u32.to_le_bytes());
+        video_strf[4..8].copy_from_slice(&640i32.to_le_bytes());
+        video_strf[8..12].copy_from_slice(&360i32.to_le_bytes());
+        video_strf[14..16].copy_from_slice(&24u16.to_le_bytes());
+        video_strf[16..20].copy_from_slice(b"H264");
+        let video_strl = list(
+            b"strl",
+            [chunk(b"strh", video_strh), chunk(b"strf", video_strf)].concat(),
+        );
+        let mut audio_strh = vec![0u8; 56];
+        audio_strh[0..4].copy_from_slice(b"auds");
+        audio_strh[20..24].copy_from_slice(&1u32.to_le_bytes());
+        audio_strh[24..28].copy_from_slice(&44_100u32.to_le_bytes());
+        audio_strh[32..36].copy_from_slice(&44_100u32.to_le_bytes());
+        let mut audio_strf = vec![0u8; 18];
+        audio_strf[0..2].copy_from_slice(&0x0055u16.to_le_bytes());
+        audio_strf[2..4].copy_from_slice(&2u16.to_le_bytes());
+        audio_strf[4..8].copy_from_slice(&44_100u32.to_le_bytes());
+        audio_strf[8..12].copy_from_slice(&16_000u32.to_le_bytes());
+        audio_strf[12..14].copy_from_slice(&1u16.to_le_bytes());
+        let audio_strl = list(
+            b"strl",
+            [chunk(b"strh", audio_strh), chunk(b"strf", audio_strf)].concat(),
+        );
+        let hdrl = list(
+            b"hdrl",
+            [chunk(b"avih", avih), [video_strl, audio_strl].concat()].concat(),
+        );
+        let mut body = b"AVI ".to_vec();
+        body.extend(hdrl);
+        let mut out = b"RIFF".to_vec();
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
         out
     }
 }
