@@ -6,8 +6,10 @@
 // 它们；文件修改后下一轮对话自动生效，也可以在这里点一次重新扫描。
 import { useEffect, useRef, useState } from 'react';
 import type { PluginCatalog, PluginInfo } from '../../api/core/types';
+import type { PluginImportReply } from '../../api/core/client';
 import {
   callPluginTool,
+  importPlugin,
   pluginCatalog,
   reloadPluginCatalog,
   setPluginEnabled,
@@ -71,6 +73,15 @@ export function PluginCatalogSection({
   const [error, setError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [openPlugin, setOpenPlugin] = useState<PluginInfo | null>(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [installPath, setInstallPath] = useState('');
+  const [installName, setInstallName] = useState('');
+  const [installForce, setInstallForce] = useState(false);
+  const [installTrust, setInstallTrust] = useState(false);
+  const [installPreview, setInstallPreview] = useState<PluginImportReply | null>(null);
+  const [installBusy, setInstallBusy] = useState<'preview' | 'install' | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const [installNotice, setInstallNotice] = useState<string | null>(null);
   // Native UI runs inside the host page instead of the iframe sandbox, so
   // enabling one starts a separate explicit high-trust confirmation.
   const [confirmNativePlugin, setConfirmNativePlugin] = useState<PluginInfo | null>(null);
@@ -296,6 +307,60 @@ export function PluginCatalogSection({
     await togglePlugin(plugin, true, true);
   };
 
+  const pluginImportFields = () => ({
+    path: installPath.trim(),
+    ...(installName.trim() === '' ? {} : { name: installName.trim() }),
+    force: installForce,
+  });
+
+  const previewPlugin = async (): Promise<void> => {
+    if (installPath.trim() === '') return;
+    setInstallBusy('preview');
+    setInstallError(null);
+    setInstallNotice(null);
+    setInstallPreview(null);
+    try {
+      const reply = await importPlugin({ ...pluginImportFields(), dryRun: true });
+      setInstallPreview(reply);
+      setInstallTrust(false);
+    } catch (failure) {
+      setInstallError(t('检查插件失败：{v1}', { v1: errorText(failure) }));
+    } finally {
+      setInstallBusy(null);
+    }
+  };
+
+  const installPlugin = async (): Promise<void> => {
+    if (installPath.trim() === '' || installPreview === null) return;
+    if (installPreview.nativeUi && !installTrust) {
+      setInstallError(t('此插件包含原生 UI，请先勾选信任确认'));
+      return;
+    }
+    setInstallBusy('install');
+    setInstallError(null);
+    setInstallNotice(null);
+    try {
+      const reply = await importPlugin({
+        ...pluginImportFields(),
+        dryRun: false,
+        trustNativeUi: installTrust,
+      });
+      setCatalog(await pluginCatalog());
+      window.dispatchEvent(new Event('h-agent:plugins-changed'));
+      setInstallNotice(t('已安装插件：{v1} {v2}', { v1: reply.name, v2: reply.version }));
+      setInstallPreview(null);
+      setInstallPath('');
+      setInstallName('');
+      setInstallForce(false);
+      setInstallTrust(false);
+      setInstallOpen(false);
+    } catch (failure) {
+      setInstallError(t('安装插件失败：{v1}', { v1: errorText(failure) }));
+    } finally {
+      setInstallBusy(null);
+    }
+  };
+
   const plugins: PluginInfo[] = catalog?.plugins ?? [];
   const errors = catalog?.errors ?? [];
   const notes = catalog?.notes ?? [];
@@ -346,7 +411,162 @@ export function PluginCatalogSection({
         >
           {reloading ? t('扫描中…') : t('重新扫描插件')}
         </button>
+        <button
+          type="button"
+          className="button"
+          data-testid="settings-plugin-install-toggle"
+          aria-expanded={installOpen}
+          onClick={() => {
+            setInstallOpen((current) => !current);
+            setInstallError(null);
+          }}
+          disabled={loading}
+        >
+          {installOpen ? t('收起安装') : t('安装本地插件')}
+        </button>
       </div>
+      {installNotice !== null && (
+        <p className="settings-note" role="status" data-testid="settings-plugin-install-notice">
+          {installNotice}
+        </p>
+      )}
+      {installOpen && (
+        <form
+          className="settings-form-grid settings-form-grid-single settings-plugin-install"
+          data-testid="settings-plugin-install"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void previewPlugin();
+          }}
+        >
+          <label className="settings-field">
+            {t('本地插件路径')}
+            <input
+              className="settings-input"
+              data-testid="settings-plugin-install-path"
+              value={installPath}
+              placeholder={t('服务端机器上的目录、压缩包、npm 包名或 git 地址')}
+              onChange={(event) => {
+                setInstallPath(event.target.value);
+                setInstallPreview(null);
+                setInstallTrust(false);
+                setInstallError(null);
+              }}
+              autoComplete="off"
+            />
+          </label>
+          <label className="settings-field">
+            {t('安装为名称（可选）')}
+            <input
+              className="settings-input"
+              data-testid="settings-plugin-install-name"
+              value={installName}
+              onChange={(event) => {
+                setInstallName(event.target.value);
+                setInstallPreview(null);
+              }}
+              autoComplete="off"
+            />
+          </label>
+          <label className="settings-check settings-check-wide">
+            <input
+              type="checkbox"
+              data-testid="settings-plugin-install-force"
+              checked={installForce}
+              onChange={(event) => setInstallForce(event.target.checked)}
+            />
+            <span>{t('覆盖已有导入')}</span>
+          </label>
+          <div className="settings-actions">
+            <button
+              type="submit"
+              className="button"
+              data-testid="settings-plugin-install-preview"
+              disabled={installBusy !== null || installPath.trim() === ''}
+            >
+              {installBusy === 'preview' ? t('检查中…') : t('检查插件')}
+            </button>
+            <button
+              type="button"
+              className="button button-primary"
+              data-testid="settings-plugin-install-submit"
+              disabled={
+                installBusy !== null ||
+                installPath.trim() === '' ||
+                installPreview === null ||
+                (installPreview.nativeUi && !installTrust)
+              }
+              onClick={() => void installPlugin()}
+            >
+              {installBusy === 'install' ? t('安装中…') : t('安装插件')}
+            </button>
+          </div>
+          {installError !== null && (
+            <p className="settings-error" role="alert" data-testid="settings-plugin-install-error">
+              {installError}
+            </p>
+          )}
+          {installPreview !== null && (
+            <div
+              className="settings-note settings-plugin-install-preview"
+              data-testid="settings-plugin-install-preview-result"
+            >
+              <p>
+                <strong>{installPreview.name}</strong>
+                {installPreview.version === '' ? null : ` v${installPreview.version}`}
+                {installPreview.description === '' ? null : ` — ${installPreview.description}`}
+              </p>
+              <p data-testid="settings-plugin-install-permissions">
+                {installPreview.permissions.length === 0
+                  ? t('未声明权限')
+                  : t('权限声明：{v1}', { v1: installPreview.permissions.join(', ') })}
+              </p>
+              {installPreview.nativeUi && (
+                <>
+                  <p>
+                    {t('此插件包含原生 UI 模块，会直接运行在宿主页面中，需要显式信任后才能安装。')}
+                  </p>
+                  <label className="settings-check settings-check-wide">
+                    <input
+                      type="checkbox"
+                      data-testid="settings-plugin-install-trust"
+                      checked={installTrust}
+                      onChange={(event) => setInstallTrust(event.target.checked)}
+                    />
+                    <span>{t('我信任此插件的原生 UI')}</span>
+                  </label>
+                </>
+              )}
+              {installPreview.skills.length > 0 && (
+                <p>{t('技能：{v1}', { v1: installPreview.skills.join(', ') })}</p>
+              )}
+              {installPreview.experts.length > 0 && (
+                <p>{t('专家：{v1}', { v1: installPreview.experts.join(', ') })}</p>
+              )}
+              {installPreview.mcpServers.length > 0 && (
+                <p>{t('MCP 服务：{v1}', { v1: installPreview.mcpServers.join(', ') })}</p>
+              )}
+              {installPreview.compatibility !== undefined && installPreview.compatibility.gaps.length > 0 && (
+                <p>{t('兼容缺口：{v1}', { v1: installPreview.compatibility.gaps.join('；') })}</p>
+              )}
+              {installPreview.warnings.length > 0 && (
+                <ul>
+                  {installPreview.warnings.map((item) => (
+                    <li key={item}>{t('警告：{v1}', { v1: item })}</li>
+                  ))}
+                </ul>
+              )}
+              {installPreview.skipped.length > 0 && (
+                <ul>
+                  {installPreview.skipped.map((item) => (
+                    <li key={item}>{t('跳过：{v1}', { v1: item })}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </form>
+      )}
       {error !== null && (
         <p className="settings-error" role="alert" data-testid="settings-plugin-error">
           {error}

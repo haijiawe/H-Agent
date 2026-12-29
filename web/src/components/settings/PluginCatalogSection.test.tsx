@@ -1,6 +1,6 @@
 // 插件停用对齐 DSH 卸载语义：旧 contributes.ui 静态面板入口和已打开层都要一起撤销。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flush, interact, mount, waitFor } from '../../test/render';
+import { flush, interact, mount, typeInto, waitFor } from '../../test/render';
 import type { PluginInfo } from '../../api/core/types';
 
 async function settle(predicate: () => boolean): Promise<void> {
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   reloadPluginCatalog: vi.fn(),
   setPluginEnabled: vi.fn(),
   callPluginTool: vi.fn(),
+  importPlugin: vi.fn(),
 }));
 
 vi.mock('../../api/workspace/workbenches', () => ({
@@ -23,6 +24,7 @@ vi.mock('../../api/workspace/workbenches', () => ({
   reloadPluginCatalog: mocks.reloadPluginCatalog,
   setPluginEnabled: mocks.setPluginEnabled,
   callPluginTool: mocks.callPluginTool,
+  importPlugin: mocks.importPlugin,
 }));
 
 import { PluginCatalogSection } from './PluginCatalogSection';
@@ -44,6 +46,7 @@ describe('PluginCatalogSection 停用清理', () => {
     mocks.setPluginEnabled.mockReset();
     mocks.reloadPluginCatalog.mockReset();
     mocks.callPluginTool.mockReset();
+    mocks.importPlugin.mockReset();
   });
 
   it('removes the legacy ui entry and closes an open panel after disabling the plugin', async () => {
@@ -103,6 +106,64 @@ describe('PluginCatalogSection 停用清理', () => {
     view.unmount();
   });
 
+  it('inspects a local plugin package, shows declared permissions, and requires native UI trust before installing', async () => {
+    mocks.pluginCatalog.mockResolvedValue({ plugins: [enabledPlugin] });
+    const preview = {
+      name: 'local-native',
+      version: '1.2.3',
+      description: 'native panel package',
+      pluginDir: 'C:/plugins/local-native',
+      dryRun: true,
+      partial: false,
+      nativeUi: true,
+      permissions: ['read_prompt', 'network'],
+      skills: ['demo-skill'],
+      experts: [],
+      mcpServers: [],
+      warnings: ['local file copied'],
+      skipped: [],
+    };
+    mocks.importPlugin
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({ ...preview, dryRun: false });
+
+    const view = mount(<PluginCatalogSection />);
+    const toggle = () => view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-install-toggle"]');
+    await settle(() => toggle() !== null);
+    interact(() => toggle()?.click());
+    const pathInput = view.container.querySelector<HTMLInputElement>('[data-testid="settings-plugin-install-path"]');
+    if (pathInput === null) throw new Error('missing install path input');
+    typeInto(pathInput, 'C:/src/local-native');
+    const previewButton = view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-install-preview"]');
+    if (previewButton === null) throw new Error('missing preview button');
+    interact(() => previewButton.click());
+    await settle(() => view.container.querySelector('[data-testid="settings-plugin-install-preview-result"]') !== null);
+    expect(mocks.importPlugin).toHaveBeenNthCalledWith(1, {
+      path: 'C:/src/local-native',
+      force: false,
+      dryRun: true,
+    });
+    expect(view.container.querySelector('[data-testid="settings-plugin-install-permissions"]')?.textContent)
+      .toContain('read_prompt, network');
+
+    const submit = () => view.container.querySelector<HTMLButtonElement>('[data-testid="settings-plugin-install-submit"]');
+    expect(submit()?.disabled).toBe(true);
+    const trust = view.container.querySelector<HTMLInputElement>('[data-testid="settings-plugin-install-trust"]');
+    if (trust === null) throw new Error('missing native UI trust checkbox');
+    interact(() => trust.click());
+    expect(submit()?.disabled).toBe(false);
+    interact(() => submit()?.click());
+    await settle(() => view.container.querySelector('[data-testid="settings-plugin-install-notice"]') !== null);
+    expect(mocks.importPlugin).toHaveBeenNthCalledWith(2, {
+      path: 'C:/src/local-native',
+      force: false,
+      dryRun: false,
+      trustNativeUi: true,
+    });
+    expect(view.container.textContent).toContain('已安装插件：local-native 1.2.3');
+    view.unmount();
+  });
+
   it('never exposes the legacy ui entry for a plugin that is already disabled', async () => {
     mocks.pluginCatalog.mockResolvedValue({ plugins: [{ ...enabledPlugin, enabled: false }] });
     const view = mount(<PluginCatalogSection />);
@@ -133,6 +194,7 @@ describe('PluginCatalogSection 原生 UI 高信任确认', () => {
     mocks.setPluginEnabled.mockReset();
     mocks.reloadPluginCatalog.mockReset();
     mocks.callPluginTool.mockReset();
+    mocks.importPlugin.mockReset();
   });
 
   it('shows the native UI trust badge and requires explicit confirmation before enabling', async () => {

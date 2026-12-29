@@ -79,6 +79,10 @@ pub(super) fn import_plugin_from(
         dry_run: options.dry_run,
         partial: plan.partial,
         native_ui: plan.native_ui,
+        permissions: generated_permissions(&plan)
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
         skills: report_skills.clone(),
         experts: report_experts.clone(),
         mcp_servers: report_mcp.clone(),

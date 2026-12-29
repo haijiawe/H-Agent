@@ -1319,6 +1319,7 @@ impl Admin for Control {
             dry_run: report.dry_run,
             partial: report.partial,
             native_ui: report.native_ui,
+            permissions: report.permissions,
             skills: report.skills,
             experts: report.experts,
             mcp_servers: report.mcp_servers,

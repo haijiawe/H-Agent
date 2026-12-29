@@ -286,6 +286,83 @@ export function isTransientFailure(error: unknown): boolean {
   return error.status >= 500 || error.status === 429 || error.status === 408;
 }
 
+export interface PluginImportRequest {
+  path: string;
+  name?: string;
+  force?: boolean;
+  dryRun?: boolean;
+  trustNativeUi?: boolean;
+}
+
+export interface PluginImportCompatibility {
+  level: string;
+  evidence: string[];
+  gaps: string[];
+  versionSource: string;
+  partial: boolean;
+}
+
+export interface PluginImportReply {
+  name: string;
+  version: string;
+  description: string;
+  pluginDir: string;
+  dryRun: boolean;
+  partial: boolean;
+  nativeUi: boolean;
+  permissions: string[];
+  skills: string[];
+  experts: string[];
+  mcpServers: string[];
+  warnings: string[];
+  skipped: string[];
+  compatibility?: PluginImportCompatibility;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string');
+}
+
+function parsePluginImportReply(value: unknown): PluginImportReply {
+  const record = typeof value === 'object' && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+  if (record === null || typeof record.name !== 'string') {
+    throw new ApiError('bad_plugin_import_reply', '服务端返回了无法识别的插件导入结果', 200);
+  }
+  const compatibilityRaw = typeof record.compatibility === 'object' && record.compatibility !== null
+    ? (record.compatibility as Record<string, unknown>)
+    : null;
+  const compatibility = compatibilityRaw === null
+    ? undefined
+    : {
+        level: typeof compatibilityRaw.level === 'string' ? compatibilityRaw.level : '',
+        evidence: stringList(compatibilityRaw.evidence),
+        gaps: stringList(compatibilityRaw.gaps),
+        versionSource: typeof compatibilityRaw.versionSource === 'string'
+          ? compatibilityRaw.versionSource
+          : '',
+        partial: compatibilityRaw.partial === true,
+      };
+  return {
+    name: record.name,
+    version: typeof record.version === 'string' ? record.version : '',
+    description: typeof record.description === 'string' ? record.description : '',
+    pluginDir: typeof record.pluginDir === 'string' ? record.pluginDir : '',
+    dryRun: record.dryRun === true,
+    partial: record.partial === true,
+    nativeUi: record.nativeUi === true,
+    permissions: stringList(record.permissions),
+    skills: stringList(record.skills),
+    experts: stringList(record.experts),
+    mcpServers: stringList(record.mcpServers),
+    warnings: stringList(record.warnings),
+    skipped: stringList(record.skipped),
+    ...(compatibility === undefined ? {} : { compatibility }),
+  };
+}
+
 export interface ClientOptions {
   /** Origin the API lives on; '' means same origin (the shipped UI). */
   baseUrl?: string;
@@ -914,6 +991,8 @@ export interface AgentApi {
   plugins?(): Promise<PluginCatalog>;
   /** Rescan modes and plugins; the next turn rebuilds its capability surface. */
   reloadPlugins?(): Promise<PluginCatalog>;
+  /** Inspect or install one local plugin package on the server machine. */
+  importPlugin?(request: PluginImportRequest): Promise<PluginImportReply>;
   /** Toggle a process/market plugin in `config.json` `plugins.enabled`. */
   setPluginEnabled?(name: string, enabled: boolean, trustNativeUi?: boolean): Promise<MutationReply>;
   /** Call one tool on an installed process plugin for its own UI panel. */
@@ -2286,6 +2365,13 @@ export class AgentClient implements AgentApi {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  }
+
+  importPlugin(request: PluginImportRequest): Promise<PluginImportReply> {
+    return this.request<unknown>('/api/plugins/import', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    }).then(parsePluginImportReply);
   }
 
   setPluginEnabled(name: string, enabled: boolean, trustNativeUi = false): Promise<MutationReply> {

@@ -28,6 +28,7 @@
 //     read the instructions the model will be given.
 
 import { captureToken, AgentClient } from '../core/client';
+import type { PluginImportReply, PluginImportRequest } from '../core/client';
 import type {
   CreateSessionRequest,
   CreateSessionResponse,
@@ -242,6 +243,15 @@ export async function reloadPluginCatalog(): Promise<PluginCatalog> {
     throw new Error('plugin reload is not available in this client');
   }
   return api.reloadPlugins();
+}
+
+/** Preview or install a local plugin package through `/api/plugins/import`. */
+export async function importPlugin(request: PluginImportRequest): Promise<PluginImportReply> {
+  const api = http();
+  if (!api.importPlugin) {
+    throw new Error('plugin import is not available in this client');
+  }
+  return api.importPlugin(request);
 }
 
 /** Toggle one process/market plugin in `config.json` `plugins.enabled`. */

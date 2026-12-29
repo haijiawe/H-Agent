@@ -217,6 +217,8 @@ pub struct PluginImportReply {
     #[serde(default)]
     pub native_ui: bool,
     #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
     pub experts: Vec<String>,

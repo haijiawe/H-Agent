@@ -206,6 +206,7 @@ impl Admin for FakeAdmin {
             dry_run: request.dry_run,
             partial: false,
             native_ui: false,
+            permissions: vec!["read_tool".into()],
             skills: vec!["demo-skill".into()],
             experts: Vec::new(),
             mcp_servers: Vec::new(),
@@ -1178,6 +1179,7 @@ fn plugin_catalog_route_lists_every_source_and_reload_is_a_guarded_post() {
     assert_eq!(value["name"], json!("imported-demo"));
     assert_eq!(value["dryRun"], json!(true));
     assert_eq!(value["skills"], json!(["demo-skill"]));
+    assert_eq!(value["permissions"], json!(["read_tool"]));
     {
         let imports = fixture.admin.plugin_imports.lock().expect("plugin imports");
         assert_eq!(imports.len(), 1);

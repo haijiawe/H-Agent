@@ -1688,7 +1688,10 @@ same namespace.
   `h-agent plugin import` (the path may be a plugin directory, a local
   `.tar` / `.tar.gz` / `.tgz` archive, or a remote npm/git/tarball URL spec;
   remote specs are fetched and verified during import) and answers `PluginImportReply`
-  (`{name,version,description,pluginDir,dryRun,partial,nativeUi,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  (`{name,version,description,pluginDir,dryRun,partial,nativeUi,permissions,skills,experts,mcpServers,warnings,skipped,compatibility}`).
+  `permissions` lists the normalized permission declarations generated into the
+  staged plugin manifest (for example `read_prompt`, `filesystem`, `network`),
+  so a client can show them before a real import.
   `nativeUi` reports whether the package contributes a native same-origin UI
   module (`contributes.client`, including the generated adapter for DSH client
   bundles). Such modules run inside the host page with built-in UI privileges,

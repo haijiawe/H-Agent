@@ -203,6 +203,8 @@ pub struct ImportReport {
     /// (`contributes.client`) that runs in the host page rather than in a
     /// sandboxed iframe.
     pub native_ui: bool,
+    /// Permissions the staged plugin manifest declares, in manifest order.
+    pub permissions: Vec<String>,
     pub skills: Vec<String>,
     pub experts: Vec<String>,
     pub mcp_servers: Vec<String>,
