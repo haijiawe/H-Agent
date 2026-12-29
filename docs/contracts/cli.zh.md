@@ -122,7 +122,7 @@ agent <command> [flags]
 | `h-agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
 | `h-agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
 | `h-agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
-| `h-agent update [flags]` | `--json`、`--url`、`--timeout` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；只读 | `0`、`1` 或 `2` |
+| `h-agent update [flags]` | `--json`、`--url`、`--timeout`、`--install`、`--asset`、`--sha256`、`--target`、`--rollback` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；默认只读，`--install`/`--rollback` 除外 | `0`、`1` 或 `2` |
 
 `h-agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
 `archive`。`resume` 不是子命令，恢复是 `h-agent chat --resume <id>`（§2.3），因为在
@@ -191,7 +191,7 @@ usage:
   h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
-  h-agent update [flags]         check for a newer release without installing it
+  h-agent update [flags]         check, install or roll back a release
   h-agent help                   this message
 
 docs: docs/README.md
@@ -2393,23 +2393,35 @@ stdout 只输出协议帧，诊断信息写到 stderr。
 
 ### 2.24 `h-agent update [flags]`
 
-检查是否有更新的 H-Agent 发布版本。只读：从不下载、安装或替换当前二进制。
+检查是否有更新的 H-Agent 发布版本，并可显式安装或回滚发布二进制。
 
 - **参数**：`--json`、`--url <url>`、`--timeout <seconds>`（1–120，默认 15）、
-  `--help`。优先级为 `--url` 高于 `H_AGENT_UPDATE_URL`，环境变量高于默认的
+  `--install`、`--asset <name>`、`--sha256 <hex>`、`--target <path>`、
+  `--rollback`、`--help`。优先级为 `--url` 高于 `H_AGENT_UPDATE_URL`，环境变量高于默认的
   GitHub latest release 端点
   （`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`）。非 HTTPS
-  端点会被拒绝，loopback 除外。未知参数以 `2` 退出。
+  端点会被拒绝，loopback 除外。未知参数与冲突模式（`--install --rollback`、缺少
+  `--install` 的 `--asset`/`--sha256`、缺少模式参数的 `--target`）以 `2` 退出。
 - **输出**：一行人类可读状态（`up to date: …`、`update available: …` 或
   `ahead of latest release: …`），或一个 JSON 对象，字段包括 `current`、`latest`、
   `latestTag`、`status`（`up_to_date`、`update_available`、`ahead`）、
   `updateAvailable`、`prerelease`、`releaseName`、`releaseUrl`、`publishedAt`
-  与 `endpoint`。
-- **退出码**：检查完成即 `0`（有更新也是 `0`）；网络、HTTP、JSON 或非 semver
-  发布数据失败为 `1`（诊断写 stderr，stdout 保持为空）；用法错误为 `2`。
+  与 `endpoint`。带 `--install` 且有更新时 JSON 另含 `install`（`installed`、`asset`、
+  `assetUrl`、`sha256`、`target`、`backup`），人类可读行追加 `; installed …`。
+  `--rollback --json` 输出 `rolledBack`、`target`、`backup` 与 `restoredSha256`。
+- **安装**：`--install` 经 HTTPS 下载匹配当前平台的资产（或 `--asset` 指定的精确名称），
+  校验 SHA-256 的来源优先级为 `--sha256` > `H_AGENT_UPDATE_SHA256` > 资产 `digest` >
+  含 sha256 的校验和资产；拒绝空文件、超限文件与大小不符，先写同目录临时文件，再把当前目标
+  备份为 `<target>.bak`，原子换入新二进制并清理旧临时路径。已是最新或领先时为成功空操作。
+  不执行安装器、脚本或 shell，也不发送令牌。
+- **回滚**：`--rollback` 不访问网络，将 `<target>.bak` 恢复到 `<target>`；先把当前二进制
+  挪开，若重命名失败则恢复原状。
+- **退出码**：检查、安装或回滚完成即 `0`（有更新也是 `0`）；网络、HTTP、JSON、非 semver、
+  缺校验和、校验和不匹配或文件系统失败为 `1`（诊断写 stderr，stdout 保持为空）；用法错误为 `2`。
 - **边界**：发布标签必须是语义化版本（`v1.2.3` 或 `1.2.3-rc.1`）；GitHub API 的
-  错误 `message` 会裁剪后展示，且不发送令牌。下载、签名校验与安装仍由操作者完成，
-  没有自动更新器。
+  错误 `message` 会裁剪后展示，且不发送令牌。没有发布签名校验、增量更新或后台自动更新器；
+  校验和只保证完整性，不代表发布者认证；Windows 上运行中的二进制通过重命名替换，可能留下
+  `.old-<pid>` 文件直到下次重启。
 
 ---
 

@@ -77,7 +77,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | 浏览器/桌面 | Chromium、Windows full-access 可用 | Firefox/Safari 未实现；桌面仅主屏、仅 Windows |
 | 多模态 | 能读图（`read_image` 可选本机 OCR：Tesseract TSV 或 `H_AGENT_OCR_CMD`，输出逐行文本、坐标框与置信度）、PDF 文本、媒体元数据/抽帧/ASR 接线；`transcribe` 一等转写工具已落地（2026-12-29，经 `H_AGENT_ASR_CMD`，长音频分段 + 时间戳，`asr_unavailable`/`asr_failed`）；`image_gen` 本机图像生成/编辑已落地（2026-12-29，经 `H_AGENT_IMAGE_CMD`，临时文件校验真实图片后发布，`image_unavailable`/`image_failed`/`image_exists`）；`video_understand` 一等视频理解工具已落地（2026-12-29，读 MP4/MOV 容器信息，经本机 ffmpeg 按时间点抽最多 12 帧作为图片 part 交给模型，音频轨 + ASR 可用时自动附转写，只读证据不编造描述） | 图像生成/编辑仍是操作者本机命令适配器，不内置模型；OCR 需本机 Tesseract 或操作者命令；视频理解不内置视频模型、依赖本机 ffmpeg（可选 ASR），容器仅 MP4/MOV |
 | 评测/观测 | `h-agent eval`、trace、可选 OTel 文件 | 评测偏编码；缺通用任务基准、成本面板、回归门禁 |
-| 安装/更新 | `doctor`、单二进制、Web 首次运行向导（2026-12-29：provider → 工作区 → smoke → 结果与可执行修复建议）、`h-agent update` 版本检查（2026-12-29：查 GitHub latest release 或 `--url`/`H_AGENT_UPDATE_URL`，semver 比较，`--json`，只读提示） | 缺自动更新（下载/签名/回滚）与跨平台安装包 |
+| 安装/更新 | `doctor`、单二进制、Web 首次运行向导（2026-12-29：provider → 工作区 → smoke → 结果与可执行修复建议）、`h-agent update` 版本检查与显式安装/回滚（2026-12-30：查 GitHub latest release 或 `--url`/`H_AGENT_UPDATE_URL`，semver 比较，`--json`；`--install` 下载匹配平台或 `--asset` 资产并校验 SHA-256（`--sha256`/`H_AGENT_UPDATE_SHA256`/资产 `digest`/校验和资产），备份 `<target>.bak` 后原子替换；`--rollback` 离线恢复备份） | 缺发布签名校验、增量更新与后台自动更新；缺跨平台安装包 |
 
 ### 1.3 改造前的 Office 技能是什么（2026-12-02 之前）
 

@@ -1,14 +1,20 @@
-//! `h-agent update` — check whether a newer H-Agent release exists.
+//! `h-agent update` — check, install or roll back an H-Agent release.
 //!
-//! The check is read-only: it asks a release endpoint (GitHub's latest release
-//! by default), parses the tag as a semantic version and compares it with the
-//! running binary's version. It never downloads, replaces or executes an
-//! installer; installing a new binary stays an explicit operator action.
+//! The default check is read-only: it asks a release endpoint (GitHub's latest
+//! release by default), parses the tag as a semantic version and compares it
+//! with the running binary's version. `--install` explicitly downloads a
+//! matching release asset, verifies its SHA-256, keeps the previous binary as
+//! `<target>.bak` and swaps the new bytes in atomically; `--rollback` restores
+//! that backup. Neither path runs an installer or a shell.
 
 use std::cmp::Ordering;
+use std::ffi::OsString;
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use h_agent_core::sha256_hex;
 use h_agent_net::{Client, ClientOptions, Response};
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +25,13 @@ use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 pub const DEFAULT_URL: &str = "https://api.github.com/repos/haijiawe/H-Agent/releases/latest";
 /// Environment override for operators who mirror releases internally.
 pub const ENV_URL: &str = "H_AGENT_UPDATE_URL";
+/// Optional expected checksum for `--install`; `--sha256` takes precedence.
+pub const ENV_SHA256: &str = "H_AGENT_UPDATE_SHA256";
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 const MAX_TIMEOUT_SECS: u64 = 120;
 const MAX_BODY_BYTES: usize = 512 << 10;
+const MAX_ASSET_BYTES: usize = 256 << 20;
+const MAX_CHECKSUM_BYTES: usize = 1 << 20;
 const ERROR_CHARS: usize = 240;
 const TAG_CHARS: usize = 120;
 const NAME_CHARS: usize = 200;
@@ -29,18 +39,28 @@ const URL_CHARS: usize = 500;
 
 pub const USAGE: &str = "usage: h-agent update [flags]
 
-Check whether a newer H-Agent release exists. Read-only: never downloads,
-installs or replaces the running binary.
+Check whether a newer H-Agent release exists. By default this is read-only:
+it never downloads, installs or replaces the running binary.
 
 Flags:
   --json               print one JSON object instead of the human line
   --url <url>          releases endpoint to query (default: GitHub latest release;
                        environment H_AGENT_UPDATE_URL overrides the default)
   --timeout <seconds>  network timeout, 1-120 (default: 15)
+  --install            with a newer release, download a matching asset, verify
+                       its SHA-256, back up the target and replace it
+  --asset <name>       release asset name to install instead of matching the
+                       current platform automatically
+  --sha256 <hex>       expected SHA-256 of the downloaded asset (default:
+                       release asset digest, checksum asset, or
+                       H_AGENT_UPDATE_SHA256)
+  --target <path>      binary path to replace (default: the running h-agent;
+                       a backup is kept at <path>.bak)
+  --rollback           restore <target>.bak over <target> without using the network
   --help               show this message
 
-exit: 0 check completed (even when an update is available), 1 network or
-release payload failure, 2 usage error
+exit: 0 check or install/rollback completed (even when an update is available),
+1 network, payload or install failure, 2 usage error
 ";
 
 #[derive(Debug, Default)]
@@ -48,6 +68,11 @@ struct Options {
     json: bool,
     url: Option<String>,
     timeout_secs: u64,
+    install: bool,
+    rollback: bool,
+    asset: Option<String>,
+    sha256: Option<String>,
+    target: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +203,40 @@ struct Report {
     release_url: String,
     published_at: String,
     endpoint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install: Option<InstallReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallReport {
+    installed: bool,
+    asset: String,
+    asset_url: String,
+    sha256: String,
+    target: String,
+    backup: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RollbackReport {
+    rolled_back: bool,
+    target: String,
+    backup: String,
+    restored_sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct ReleaseAsset {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -194,6 +253,13 @@ struct ReleasePayload {
     prerelease: bool,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+struct Checked {
+    report: Report,
+    assets: Vec<ReleaseAsset>,
 }
 
 fn usage_error<T>(stderr: &mut dyn Write, message: &str) -> Result<T, i32> {
@@ -212,6 +278,43 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         index += 1;
         match arg {
             "--json" => options.json = true,
+            "--install" => options.install = true,
+            "--rollback" => options.rollback = true,
+            "--asset" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --asset needs a value");
+                };
+                if value.trim().is_empty() {
+                    return usage_error(stderr, "h-agent update: --asset must not be empty");
+                }
+                options.asset = Some(value.clone());
+                index += 1;
+            }
+            "--sha256" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --sha256 needs a value");
+                };
+                let Some(normalized) = normalize_sha256(value) else {
+                    return usage_error(
+                        stderr,
+                        &format!(
+                            "h-agent update: --sha256 must be 64 hex characters, got {value:?}"
+                        ),
+                    );
+                };
+                options.sha256 = Some(normalized);
+                index += 1;
+            }
+            "--target" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --target needs a value");
+                };
+                if value.trim().is_empty() {
+                    return usage_error(stderr, "h-agent update: --target must not be empty");
+                }
+                options.target = Some(value.clone());
+                index += 1;
+            }
             "--url" => {
                 let Some(value) = args.get(index) else {
                     return usage_error(stderr, "h-agent update: --url needs a value");
@@ -250,6 +353,43 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
         }
     }
     Ok(options)
+}
+
+fn normalize_sha256(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.len() == 64 && trimmed.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn validate_options(options: &Options, stderr: &mut dyn Write) -> Result<(), i32> {
+    if options.install && options.rollback {
+        return usage_error(
+            stderr,
+            "h-agent update: --install and --rollback cannot be combined",
+        );
+    }
+    if options.rollback && (options.asset.is_some() || options.sha256.is_some()) {
+        return usage_error(
+            stderr,
+            "h-agent update: --rollback does not take --asset or --sha256",
+        );
+    }
+    if !options.install && (options.asset.is_some() || options.sha256.is_some()) {
+        return usage_error(
+            stderr,
+            "h-agent update: --asset and --sha256 require --install",
+        );
+    }
+    if !options.install && !options.rollback && options.target.is_some() {
+        return usage_error(
+            stderr,
+            "h-agent update: --target requires --install or --rollback",
+        );
+    }
+    Ok(())
 }
 
 fn resolve_endpoint(flag: Option<&str>, env_value: Option<&str>) -> String {
@@ -298,7 +438,7 @@ fn remote_error(response: &Response) -> String {
     }
 }
 
-fn check_endpoint(endpoint: &str, timeout_secs: u64) -> Result<Report, String> {
+fn check_endpoint(endpoint: &str, timeout_secs: u64) -> Result<Checked, String> {
     let endpoint = crate::github_ci::validate_api(endpoint)?;
     let client = Client::new(ClientOptions {
         timeout: Duration::from_secs(timeout_secs),
@@ -348,7 +488,7 @@ fn check_endpoint(endpoint: &str, timeout_secs: u64) -> Result<Report, String> {
         )
     })?;
     let status = Status::from_versions(&current, &latest);
-    Ok(Report {
+    let report = Report {
         current: current.display(),
         latest: latest.display(),
         latest_tag: tag,
@@ -367,11 +507,380 @@ fn check_endpoint(endpoint: &str, timeout_secs: u64) -> Result<Report, String> {
             .map(|when| clip(when, 80))
             .unwrap_or_default(),
         endpoint,
+        install: None,
+    };
+    Ok(Checked {
+        report,
+        assets: payload.assets,
+    })
+}
+
+fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut raw: OsString = path.as_os_str().to_os_string();
+    raw.push(suffix);
+    PathBuf::from(raw)
+}
+
+fn is_checksum_sidecar(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".sha256")
+        || lower.ends_with(".sha256sum")
+        || lower.contains("sha256sums")
+        || lower.contains("checksums")
+        || lower.ends_with(".sig")
+        || lower.ends_with(".asc")
+}
+
+fn has_any_token(lower: &str, tokens: &[&str]) -> bool {
+    tokens.iter().any(|token| lower.contains(token))
+}
+
+fn matches_host_asset(name: &str, os: &str, arch: &str) -> bool {
+    if is_checksum_sidecar(name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".zip") {
+        return false;
+    }
+    let named = lower.contains("h-agent") || lower.contains("h_agent");
+    if !named {
+        return false;
+    }
+    let os_ok = match os {
+        "windows" => has_any_token(&lower, &["windows", "win64", "win32"]),
+        "darwin" => has_any_token(&lower, &["darwin", "macos", "apple"]),
+        _ => lower.contains("linux"),
+    };
+    if !os_ok {
+        return false;
+    }
+    if os == "windows" && !lower.ends_with(".exe") {
+        return false;
+    }
+    match arch {
+        "x86_64" => has_any_token(&lower, &["x86_64", "amd64", "x64"]),
+        "aarch64" => has_any_token(&lower, &["aarch64", "arm64"]),
+        other => lower.contains(other),
+    }
+}
+
+fn select_asset<'a>(
+    assets: &'a [ReleaseAsset],
+    requested: Option<&str>,
+    os: &str,
+    arch: &str,
+) -> Result<&'a ReleaseAsset, String> {
+    if let Some(name) = requested {
+        return assets
+            .iter()
+            .find(|asset| asset.name == name && !asset.browser_download_url.trim().is_empty())
+            .ok_or_else(|| format!("release has no downloadable asset named {name:?}"));
+    }
+    assets
+        .iter()
+        .find(|asset| {
+            !asset.browser_download_url.trim().is_empty()
+                && matches_host_asset(&asset.name, os, arch)
+        })
+        .ok_or_else(|| {
+            let names: Vec<&str> = assets
+                .iter()
+                .map(|asset| asset.name.as_str())
+                .filter(|name| !name.is_empty())
+                .take(12)
+                .collect();
+            format!(
+                "no release asset matches {os}/{arch}; pass --asset <name> (available: {})",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            )
+        })
+}
+
+fn digest_sha256(asset: &ReleaseAsset) -> Option<String> {
+    let raw = asset.digest.as_deref()?;
+    let trimmed = raw.trim();
+    let without_prefix = trimmed.strip_prefix("sha256:").unwrap_or(trimmed);
+    normalize_sha256(without_prefix)
+}
+
+fn checksum_from_text(text: &str, filename: &str) -> Option<String> {
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let name = name.trim_start_matches('*');
+        let base = name.rsplit('/').next().unwrap_or(name);
+        if base == filename {
+            if let Some(normalized) = normalize_sha256(hash) {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+fn download_bytes(url: &str, timeout_secs: u64, cap: usize) -> Result<Vec<u8>, String> {
+    let url = crate::github_ci::validate_api(url)?;
+    let client = Client::new(ClientOptions {
+        timeout: Duration::from_secs(timeout_secs),
+        max_bytes: cap,
+        ..Default::default()
+    })
+    .map_err(|err| format!("download client: {}", clip(err.message(), ERROR_CHARS)))?;
+    let headers = vec![
+        (
+            "User-Agent".to_string(),
+            format!("h-agent/{}", crate::VERSION),
+        ),
+        ("Accept".to_string(), "application/octet-stream".to_string()),
+    ];
+    let response = client
+        .get_with_headers(&url, &headers)
+        .map_err(|err| format!("download {url}: {}", clip(err.message(), ERROR_CHARS)))?;
+    if !response.is_success() {
+        return Err(format!("download {url}: {}", response.error_summary()));
+    }
+    if response.body.is_empty() {
+        return Err(format!("download {url}: empty response body"));
+    }
+    if response.body.len() > cap {
+        return Err(format!(
+            "download {url}: {} bytes exceeds the {} byte limit",
+            response.body.len(),
+            cap
+        ));
+    }
+    Ok(response.body)
+}
+
+fn resolve_checksum(
+    explicit: Option<&str>,
+    assets: &[ReleaseAsset],
+    asset: &ReleaseAsset,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    if let Some(value) = explicit {
+        return normalize_sha256(value)
+            .ok_or_else(|| "expected checksum is not 64 hex characters".to_string());
+    }
+    if let Ok(value) = std::env::var(ENV_SHA256) {
+        if !value.trim().is_empty() {
+            return normalize_sha256(&value)
+                .ok_or_else(|| format!("{ENV_SHA256} must be 64 hex characters"));
+        }
+    }
+    if let Some(digest) = digest_sha256(asset) {
+        return Ok(digest);
+    }
+    for sidecar in assets.iter().filter(|candidate| {
+        !candidate.browser_download_url.trim().is_empty()
+            && is_checksum_sidecar(&candidate.name)
+            && candidate.name.to_ascii_lowercase().contains("sha256")
+    }) {
+        if let Ok(bytes) = download_bytes(
+            &sidecar.browser_download_url,
+            timeout_secs,
+            MAX_CHECKSUM_BYTES,
+        ) {
+            if let Ok(text) = String::from_utf8(bytes) {
+                if let Some(hash) = checksum_from_text(&text, &asset.name) {
+                    return Ok(hash);
+                }
+            }
+        }
+    }
+    Err(
+        "refusing to install without a SHA-256 checksum; pass --sha256 <hex>, set \
+         H_AGENT_UPDATE_SHA256, or publish a SHA256SUMS asset"
+            .to_string(),
+    )
+}
+
+fn resolve_target(explicit: Option<&str>) -> Result<PathBuf, String> {
+    let target = match explicit {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()
+            .map_err(|err| format!("cannot locate the running h-agent binary: {err}"))?,
+    };
+    if target.as_os_str().is_empty() || target.file_name().is_none() {
+        return Err("update target must name a file".to_string());
+    }
+    let parent = target
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "update target directory {} does not exist",
+            parent.display()
+        ));
+    }
+    Ok(target)
+}
+
+fn backup_binary(target: &Path, backup: &Path) -> Result<(), String> {
+    let temp = sibling_with_suffix(backup, &format!(".tmp-{}", std::process::id()));
+    fs::copy(target, &temp).map_err(|err| format!("back up {}: {err}", target.display()))?;
+    if backup.exists() {
+        fs::remove_file(backup)
+            .map_err(|err| format!("replace backup {}: {err}", backup.display()))?;
+    }
+    fs::rename(&temp, backup).map_err(|err| {
+        let _ = fs::remove_file(&temp);
+        format!("move backup into {}: {err}", backup.display())
+    })
+}
+
+fn mark_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn install_binary_at(
+    target: &Path,
+    backup: &Path,
+    bytes: &[u8],
+    expected_sha256: &str,
+) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("downloaded asset is empty".to_string());
+    }
+    let actual = sha256_hex(bytes);
+    if actual != expected_sha256 {
+        return Err(format!(
+            "checksum mismatch: expected {expected_sha256}, got {actual}"
+        ));
+    }
+    let parent = target
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "update target directory {} does not exist",
+            parent.display()
+        ));
+    }
+    let temp = sibling_with_suffix(target, &format!(".download-{}", std::process::id()));
+    fs::write(&temp, bytes).map_err(|err| format!("write {}: {err}", temp.display()))?;
+    mark_executable(&temp);
+    let had_target = target.exists();
+    if had_target {
+        if let Err(error) = backup_binary(target, backup) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+    }
+    let old = sibling_with_suffix(target, &format!(".old-{}", std::process::id()));
+    if had_target {
+        if let Err(error) = fs::rename(target, &old) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("move current binary aside: {error}"));
+        }
+    }
+    if let Err(error) = fs::rename(&temp, target) {
+        let _ = fs::remove_file(&temp);
+        if had_target {
+            let _ = fs::rename(&old, target);
+        }
+        return Err(format!("install {}: {error}", target.display()));
+    }
+    if had_target {
+        let _ = fs::remove_file(&old);
+    }
+    Ok(())
+}
+
+fn rollback_binary(target: &Path, backup: &Path) -> Result<String, String> {
+    if !backup.is_file() {
+        return Err(format!("no backup found at {}", backup.display()));
+    }
+    let bytes =
+        fs::read(backup).map_err(|err| format!("read backup {}: {err}", backup.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("backup {} is empty", backup.display()));
+    }
+    let restored = sha256_hex(&bytes);
+    let old = sibling_with_suffix(target, &format!(".rollback-{}", std::process::id()));
+    let had_target = target.exists();
+    if had_target {
+        fs::rename(target, &old).map_err(|err| format!("move current binary aside: {err}"))?;
+    }
+    if let Err(error) = fs::rename(backup, target) {
+        if had_target {
+            let _ = fs::rename(&old, target);
+        }
+        return Err(format!("restore {}: {error}", target.display()));
+    }
+    if had_target {
+        let _ = fs::remove_file(&old);
+    }
+    mark_executable(target);
+    Ok(restored)
+}
+
+fn install_release(
+    options: &Options,
+    assets: &[ReleaseAsset],
+    timeout_secs: u64,
+) -> Result<InstallReport, String> {
+    let asset = select_asset(
+        assets,
+        options.asset.as_deref(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )?
+    .clone();
+    let asset_url = crate::github_ci::validate_api(&asset.browser_download_url)
+        .map_err(|err| format!("asset {}: {err}", asset.name))?;
+    if let Some(size) = asset.size {
+        if size == 0 || size as usize > MAX_ASSET_BYTES {
+            return Err(format!(
+                "asset {} is {size} bytes; allowed range is 1-{MAX_ASSET_BYTES}",
+                asset.name
+            ));
+        }
+    }
+    let expected = resolve_checksum(options.sha256.as_deref(), assets, &asset, timeout_secs)?;
+    let bytes = download_bytes(&asset_url, timeout_secs, MAX_ASSET_BYTES)?;
+    if let Some(size) = asset.size {
+        if bytes.len() as u64 != size {
+            return Err(format!(
+                "asset {} size mismatch: release says {size} bytes, downloaded {}",
+                asset.name,
+                bytes.len()
+            ));
+        }
+    }
+    let target = resolve_target(options.target.as_deref())?;
+    let backup = sibling_with_suffix(&target, ".bak");
+    install_binary_at(&target, &backup, &bytes, &expected)?;
+    Ok(InstallReport {
+        installed: true,
+        asset: clip(&asset.name, NAME_CHARS),
+        asset_url,
+        sha256: expected,
+        target: target.display().to_string(),
+        backup: backup.display().to_string(),
     })
 }
 
 fn render_human(report: &Report) -> String {
-    match report.status {
+    let mut line = match report.status {
         Status::UpdateAvailable => {
             let mut line = format!("update available: {} -> {}", report.current, report.latest);
             if report.prerelease {
@@ -390,7 +899,14 @@ fn render_human(report: &Report) -> String {
             "ahead of latest release: current {}, latest {}",
             report.current, report.latest
         ),
+    };
+    if let Some(install) = &report.install {
+        line.push_str(&format!(
+            "; installed {} to {} (backup {}, sha256 {})",
+            install.asset, install.target, install.backup, install.sha256
+        ));
     }
+    line
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -402,15 +918,65 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         Ok(options) => options,
         Err(code) => return code,
     };
+    if let Err(code) = validate_options(&options, stderr) {
+        return code;
+    }
+    if options.rollback {
+        let target = match resolve_target(options.target.as_deref()) {
+            Ok(target) => target,
+            Err(error) => {
+                let _ = writeln!(stderr, "h-agent update: {error}");
+                return EXIT_FAILURE;
+            }
+        };
+        let backup = sibling_with_suffix(&target, ".bak");
+        let restored = match rollback_binary(&target, &backup) {
+            Ok(restored) => restored,
+            Err(error) => {
+                let _ = writeln!(stderr, "h-agent update: {error}");
+                return EXIT_FAILURE;
+            }
+        };
+        let report = RollbackReport {
+            rolled_back: true,
+            target: target.display().to_string(),
+            backup: backup.display().to_string(),
+            restored_sha256: restored.clone(),
+        };
+        if options.json {
+            return if write_json(stdout, stderr, "update", &report) == EXIT_OK {
+                EXIT_OK
+            } else {
+                EXIT_FAILURE
+            };
+        }
+        let _ = writeln!(
+            stdout,
+            "rolled back: {} restored from {} (sha256 {restored})",
+            target.display(),
+            backup.display()
+        );
+        return EXIT_OK;
+    }
     let env_value = std::env::var(ENV_URL).ok();
     let endpoint = resolve_endpoint(options.url.as_deref(), env_value.as_deref());
-    let report = match check_endpoint(&endpoint, options.timeout_secs) {
-        Ok(report) => report,
+    let checked = match check_endpoint(&endpoint, options.timeout_secs) {
+        Ok(checked) => checked,
         Err(error) => {
             let _ = writeln!(stderr, "h-agent update: {error}");
             return EXIT_FAILURE;
         }
     };
+    let mut report = checked.report;
+    if options.install && report.update_available {
+        match install_release(&options, &checked.assets, options.timeout_secs) {
+            Ok(install) => report.install = Some(install),
+            Err(error) => {
+                let _ = writeln!(stderr, "h-agent update: {error}");
+                return EXIT_FAILURE;
+            }
+        }
+    }
     if options.json {
         let code = write_json(stdout, stderr, "update", &report);
         return if code == EXIT_OK {
@@ -428,7 +994,55 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
     use std::thread;
+
+    static SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_target(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-update-{}-{tag}-{}",
+            std::process::id(),
+            SCRATCH.fetch_add(1, AtomicOrdering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir.join("h-agent.exe")
+    }
+
+    fn serve_sequence(
+        listener: TcpListener,
+        bodies: Vec<Vec<u8>>,
+    ) -> thread::JoinHandle<Vec<String>> {
+        thread::spawn(move || {
+            let mut requests = Vec::new();
+            for body in bodies {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            request.extend_from_slice(&chunk[..read]);
+                            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&request).to_string());
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+            requests
+        })
+    }
 
     fn serve(status: u16, body: &str) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
@@ -677,5 +1291,209 @@ mod tests {
             EXIT_OK
         );
         assert!(String::from_utf8_lossy(&help).contains("usage: h-agent update"));
+    }
+
+    #[test]
+    fn selects_host_asset_and_parses_checksums() {
+        let asset = |name: &str| ReleaseAsset {
+            name: name.to_string(),
+            browser_download_url: format!("https://example.test/{name}"),
+            size: None,
+            digest: None,
+        };
+        let assets = vec![
+            asset("h-agent-x86_64-unknown-linux-gnu"),
+            asset("h-agent-x86_64-unknown-linux-gnu.tar.gz"),
+            asset("h-agent-x86_64-pc-windows-msvc.exe"),
+            asset("h-agent-x86_64-unknown-linux-gnu.sha256"),
+            asset("SHA256SUMS.txt"),
+        ];
+        assert_eq!(
+            select_asset(&assets, None, "linux", "x86_64")
+                .expect("linux asset")
+                .name,
+            "h-agent-x86_64-unknown-linux-gnu"
+        );
+        assert_eq!(
+            select_asset(&assets, None, "windows", "x86_64")
+                .expect("windows asset")
+                .name,
+            "h-agent-x86_64-pc-windows-msvc.exe"
+        );
+        assert_eq!(
+            select_asset(&assets, Some("SHA256SUMS.txt"), "linux", "x86_64")
+                .expect("explicit asset")
+                .name,
+            "SHA256SUMS.txt"
+        );
+        assert!(select_asset(&assets, Some("missing"), "linux", "x86_64").is_err());
+        assert!(select_asset(&assets, None, "macos", "aarch64").is_err());
+
+        let hash = "a".repeat(64);
+        let text = format!(
+            "{}  h-agent-x86_64-unknown-linux-gnu\n{hash} *h-agent-windows.exe\n",
+            "b".repeat(64)
+        );
+        assert_eq!(
+            checksum_from_text(&text, "h-agent-windows.exe"),
+            Some(hash.clone())
+        );
+        assert_eq!(checksum_from_text(&text, "other.bin"), None);
+        assert_eq!(
+            digest_sha256(&ReleaseAsset {
+                digest: Some(format!("sha256:{hash}")),
+                ..ReleaseAsset::default()
+            }),
+            Some(hash)
+        );
+        assert!(normalize_sha256("not-a-digest").is_none());
+    }
+
+    #[test]
+    fn install_verifies_backup_and_rolls_back() {
+        let target = scratch_target("install");
+        let backup = sibling_with_suffix(&target, ".bak");
+        fs::write(&target, b"old binary").expect("write old");
+        let new_bytes = b"new binary";
+        let expected = sha256_hex(new_bytes);
+        assert!(install_binary_at(&target, &backup, new_bytes, &"0".repeat(64)).is_err());
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
+        assert!(!backup.exists());
+
+        install_binary_at(&target, &backup, new_bytes, &expected).expect("install");
+        assert_eq!(fs::read(&target).expect("target"), new_bytes);
+        assert_eq!(fs::read(&backup).expect("backup"), b"old binary");
+
+        assert!(rollback_binary(&target, &backup).is_ok());
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
+        assert!(!backup.exists());
+        assert!(rollback_binary(&target, &backup).is_err());
+    }
+
+    #[test]
+    fn install_cli_downloads_verifies_and_reports_json() {
+        let target = scratch_target("cli-install");
+        fs::write(&target, b"old binary").expect("write old");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let asset_bytes = b"fresh h-agent binary bytes";
+        let sha = sha256_hex(asset_bytes);
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}}]}}"#,
+            asset_bytes.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes(), asset_bytes.to_vec()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--json",
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let requests = handle.join().expect("server");
+        assert_eq!(code, EXIT_OK, "stderr: {}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["install"]["installed"], true);
+        assert_eq!(json["install"]["asset"], "h-agent-test");
+        assert_eq!(json["install"]["sha256"], sha);
+        assert_eq!(fs::read(&target).expect("target"), asset_bytes);
+        assert_eq!(
+            fs::read(sibling_with_suffix(&target, ".bak")).expect("backup"),
+            b"old binary"
+        );
+        assert!(requests.len() == 2, "requests: {requests:?}");
+        assert!(requests[1].starts_with("GET /asset "), "{requests:?}");
+    }
+
+    #[test]
+    fn install_refuses_missing_checksum_and_bad_usage() {
+        let target = scratch_target("no-checksum");
+        fs::write(&target, b"old binary").expect("write old");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset"}}]}}"#
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join();
+        assert_eq!(code, EXIT_FAILURE);
+        let text = String::from_utf8_lossy(&err);
+        assert!(text.contains("SHA-256"), "stderr: {text}");
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(
+            run(&strings(&["--install", "--rollback"]), &mut out, &mut err),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(&strings(&["--asset", "x"]), &mut out, &mut err),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(
+                &strings(&["--install", "--sha256", "abc"]),
+                &mut out,
+                &mut err
+            ),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run(&strings(&["--target", "some-file"]), &mut out, &mut err),
+            EXIT_USAGE
+        );
+    }
+
+    #[test]
+    fn rollback_cli_restores_backup_and_prints_json() {
+        let target = scratch_target("rollback");
+        fs::write(&target, b"new binary").expect("write new");
+        fs::write(sibling_with_suffix(&target, ".bak"), b"old binary").expect("write backup");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&["--rollback", "--target", &target_text, "--json"]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_OK, "stderr: {}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["rolledBack"], true);
+        assert_eq!(json["restoredSha256"], sha256_hex(b"old binary"));
+        assert_eq!(fs::read(&target).expect("target"), b"old binary");
     }
 }

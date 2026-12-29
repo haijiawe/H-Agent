@@ -449,7 +449,7 @@ usage:
   h-agent voice <command> [flags]  transcribe, inspect or synthesize speech
   h-agent sdk [flags]            serve the stdio JSON-RPC 2.0 embedding API
   h-agent doctor [flags]         check the environment
-  h-agent update [flags]         check for a newer release without installing it
+  h-agent update [flags]         check, install or roll back a release
   h-agent help                   this message
 
 docs: docs/README.md

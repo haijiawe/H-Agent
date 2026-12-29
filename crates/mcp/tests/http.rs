@@ -436,13 +436,22 @@ fn a_declared_change_surface_opens_a_long_lived_get_stream() {
 fn a_rejected_get_stream_is_not_retried() {
     let (fake, mut client) = connect(Mode::GetRejected, 3_000);
     client.initialize().expect("initialize");
-    thread::sleep(Duration::from_millis(200));
+    // Wait for the rejected GET to arrive instead of assuming a fixed delay:
+    // under a loaded test runner the listener thread can lag past 200 ms.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while fake.state.count.load(Ordering::Acquire) < 3 && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        fake.state.count.load(Ordering::Acquire),
+        3,
+        "expected initialize, initialized notification and one rejected GET"
+    );
     assert!(client.notifications().is_empty());
-    let before = fake.state.count.load(Ordering::Acquire);
     thread::sleep(Duration::from_millis(400));
     assert_eq!(
         fake.state.count.load(Ordering::Acquire),
-        before,
+        3,
         "405 must stop the listener instead of reconnecting"
     );
     let _ = client.close();
