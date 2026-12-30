@@ -2978,7 +2978,8 @@ flags:
 
 索引 URL 由操作者提供。没有账号或托管商店；签名校验通过 `--require-signature` 与
 `--trusted-keys` 显式开启（默认 `<market root>/trusted-keys.json`；该文件缺席时带签名的
-bundle 不受信任，未签名的 bundle 可以安装）。安装只写文件，从不执行 bundle
+bundle 不受信任，未签名的 bundle 可以安装）。可信公钥可带可选 `expiresAt`（`YYYY-MM-DD`，
+UTC，到期当日及之后失效）与 `revoked`（`true` 即使旧 bundle 也拒绝）；日期格式非法会拒绝整个密钥环。安装只写文件，从不执行 bundle
 里的代码。插件宿主只在 `plugin start`、`call` 或 `dev` 要求时才启动插件。
 
 ### `pack`

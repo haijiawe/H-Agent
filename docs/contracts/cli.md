@@ -3676,7 +3676,10 @@ Because older versions also stay in the index, `install <name>@<older-version>
 The index URL is operator-supplied. There is no account or hosted store;
 signature checking is opt-in through `--require-signature` and
 `--trusted-keys` (default `<market root>/trusted-keys.json`; its absence makes
-signed bundles untrusted and unsigned bundles installable). Installation writes
+signed bundles untrusted and unsigned bundles installable). Each trusted key may
+carry optional `expiresAt` (`YYYY-MM-DD`, UTC; inactive on and after that day)
+and `revoked` (`true` refuses old bundles too); malformed dates refuse the
+whole keyring. Installation writes
 files only and never executes bundle code. The plugin host starts a plugin only
 when `plugin start`, `call` or `dev` asks for it.
 

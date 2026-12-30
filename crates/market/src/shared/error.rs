@@ -117,6 +117,8 @@ pub const ERR_SIGNATURE_SHAPE: &str =
     "market: the signature is not a hybrid Ed25519 + ML-DSA-65 signature";
 /// The signature is well-formed and does not verify.
 pub const ERR_SIGNATURE_INVALID: &str = "market: the signature does not verify";
+/// The signing key is trusted but its revocation flag or expiry date refuses it.
+pub const ERR_SIGNATURE_KEY_INACTIVE: &str = "market: the signing key is expired or revoked";
 /// The keyring is unreadable, of another generation, or malformed.
 pub const ERR_TRUSTED_KEYS: &str = "market: trusted-keys.json is not usable";
 

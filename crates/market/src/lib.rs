@@ -91,9 +91,9 @@ pub use install::{
 };
 pub use pack::{pack_dir, Packed};
 pub use signature::{
-    encode_keys, encode_signature, enforce, signed_message, verify, Signature, SignaturePolicy,
-    SigningKeyFile, TrustedKey, TrustedKeys, SIGNED_PREFIX, SIGNING_KEY_VERSION, TRUSTED_KEYS_NAME,
-    TRUSTED_KEYS_VERSION,
+    encode_keys, encode_signature, enforce, signed_message, verify, verify_at, Signature,
+    SignaturePolicy, SigningKeyFile, TrustedKey, TrustedKeys, SIGNED_PREFIX, SIGNING_KEY_VERSION,
+    TRUSTED_KEYS_NAME, TRUSTED_KEYS_VERSION,
 };
 pub use store::{
     InstalledFile, InstalledRecord, InstalledSet, Store, BUNDLES_DIR, PREVIOUS_DIR, RECORD_NAME,

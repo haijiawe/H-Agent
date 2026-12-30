@@ -56,6 +56,8 @@ impl Key {
             id: self.id.clone(),
             ed25519: h_agent_core::codec::base64_encode_padded(self.pair.public_key().as_ref()),
             ml_dsa65: h_agent_core::codec::base64_encode_padded(pq_public.as_ref()),
+            expires_at: None,
+            revoked: false,
         }
     }
 
@@ -414,4 +416,88 @@ fn the_keyring_on_disk_is_what_install_reads() {
     )
     .expect("installs with the keyring it read from disk");
     assert_eq!(installed.signed_by.as_deref(), Some("acme-2026"));
+}
+
+#[test]
+fn expired_and_revoked_keys_fail_closed() {
+    let key = Key::generate("acme-2026");
+    let mut published = bundle("signed-plugin", "1.0.0");
+    published.signature =
+        Some(key.signature_over(&published.name, &published.version, &published.sha256));
+    let before = h_agent_market::verify_at(
+        &published,
+        &TrustedKeys {
+            version: 2,
+            keys: vec![TrustedKey {
+                expires_at: Some("2026-12-30".to_string()),
+                ..key.trusted()
+            }],
+        },
+        20816,
+    )
+    .expect("day before expiry verifies");
+    assert_eq!(before, "acme-2026");
+    let error = h_agent_market::verify_at(
+        &published,
+        &TrustedKeys {
+            version: 2,
+            keys: vec![TrustedKey {
+                expires_at: Some("2026-12-30".to_string()),
+                ..key.trusted()
+            }],
+        },
+        20817,
+    )
+    .expect_err("expiry day refuses the key");
+    assert!(
+        error
+            .message()
+            .contains(h_agent_market::ERR_SIGNATURE_KEY_INACTIVE),
+        "{}",
+        error.message()
+    );
+
+    let error = h_agent_market::verify_at(
+        &published,
+        &TrustedKeys {
+            version: 2,
+            keys: vec![TrustedKey {
+                revoked: true,
+                ..key.trusted()
+            }],
+        },
+        20816,
+    )
+    .expect_err("revoked key refuses the bundle");
+    assert!(
+        error
+            .message()
+            .contains(h_agent_market::ERR_SIGNATURE_KEY_INACTIVE),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
+fn keyring_parses_optional_policy_and_rejects_bad_dates() {
+    let key = TrustedKey {
+        id: "acme-2026".to_string(),
+        ed25519: h_agent_core::codec::base64_encode_padded(&[0u8; 32]),
+        ml_dsa65: h_agent_core::codec::base64_encode_padded(&[0u8; 1952]),
+        expires_at: Some("2026-12-30".to_string()),
+        revoked: false,
+    };
+    let encoded = h_agent_market::encode_keys(&TrustedKeys {
+        version: 2,
+        keys: vec![key.clone()],
+    });
+    let parsed = TrustedKeys::parse(encoded.as_bytes()).expect("parse policy fields");
+    assert_eq!(parsed.keys[0], key);
+    let bad = encoded.replace("2026-12-30", "2026-02-30");
+    let error = TrustedKeys::parse(bad.as_bytes()).expect_err("invalid date refused");
+    assert!(
+        error.message().contains(ERR_TRUSTED_KEYS),
+        "{}",
+        error.message()
+    );
 }

@@ -1805,6 +1805,8 @@ mod tests {
                 id: id.to_string(),
                 ed25519: h_agent_core::codec::base64_encode_padded(&[0u8; 32]),
                 ml_dsa65: h_agent_core::codec::base64_encode_padded(&[0u8; 1952]),
+                expires_at: None,
+                revoked: false,
             }],
         };
         let signed = |key_id: &str| Bundle {
