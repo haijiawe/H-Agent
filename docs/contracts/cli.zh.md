@@ -2108,7 +2108,7 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 `w:anchor` 同步改写，脚注/尾注部件会合并、正 id 重编号（特殊分隔符/延续分隔符 `-1`/`0`
 只保留一份，缺失部件/关系会补建，正文引用同步改写），域（`w:fldSimple`/`w:fldChar`/
 `w:instrText`）原样保留，正文块自带的节内 `w:pPr/w:sectPr` 分节符也原样保留（页眉页脚关系
-继续重绑），修订标记 `w:ins`/`w:del` 保留且 `w:id` 从基础文档最大 id 起递增重编号，编号部件 `word/numbering.xml` 会合并并重编号（`w:abstractNum`/`w:num` 递增，正文 `w:numId`
+继续重绑），修订标记 `w:ins`/`w:del` 保留且正文、批注、脚注/尾注与页眉页脚内部修订的 `w:id` 从基础文档最大 id 起递增统一重编号，编号部件 `word/numbering.xml` 会合并并重编号（`w:abstractNum`/`w:num` 递增，正文 `w:numId`
 同步改写，图片项目符号 `w:numPicBullet` 重编号并复制图片、重绑编号关系），文本框/VML `w:pict`/`mc:AlternateContent` 保留并补齐基础文档根缺失的
 `xmlns:*` 声明（同前缀不同 URI 报 `office_unsupported`），嵌入对象复制 `word/embeddings/*`
 部件并重绑 `oleObject`/`package` 关系，每个追加文档保留自己的最终节（仅在与当前节不同时插入分节符）。文档关系除

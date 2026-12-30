@@ -1107,6 +1107,7 @@ impl MergePackage {
         source_part: &str,
         kind: &str,
         style_map: &BTreeMap<String, String>,
+        revision_map: &BTreeMap<String, String>,
         label: &str,
     ) -> OfficeResult<String> {
         let bytes = named(source_parts, source_part)
@@ -1145,7 +1146,8 @@ impl MergePackage {
             }
         }
         check_relationship_refs(xml, &known_ids, &format!("{}: {source_part}", label))?;
-        let rewritten = rewrite_selected_tags(xml, style_reference_tags(), "w:val", style_map);
+        let mut rewritten = rewrite_selected_tags(xml, style_reference_tags(), "w:val", style_map);
+        rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", revision_map);
         let target = loop {
             let candidate = if kind == "header" {
                 let name = format!("word/header{}.xml", self.next_header);
@@ -1175,6 +1177,7 @@ impl MergePackage {
         &mut self,
         source_parts: &[(String, Vec<u8>)],
         style_map: &BTreeMap<String, String>,
+        revision_map: &BTreeMap<String, String>,
         label: &str,
     ) -> OfficeResult<(BTreeMap<String, String>, BTreeSet<String>)> {
         let Some(rels_bytes) = named(source_parts, "word/_rels/document.xml.rels") else {
@@ -1212,8 +1215,14 @@ impl MergePackage {
                     "footer"
                 };
                 let source_path = target_path("word", &rel.target, label)?;
-                let new_part =
-                    self.copy_header_footer(source_parts, &source_path, kind, style_map, label)?;
+                let new_part = self.copy_header_footer(
+                    source_parts,
+                    &source_path,
+                    kind,
+                    style_map,
+                    revision_map,
+                    label,
+                )?;
                 self.add_document_relationship(
                     &rel.rel_type,
                     &relative_target("word", &new_part),
@@ -1280,25 +1289,42 @@ impl MergePackage {
 /// Collect `(w:id, w:name)` from every `<w:bookmarkStart>` tag in these blocks.
 const REVISION_TAGS: &[&str] = &["w:ins", "w:del"];
 
-fn collect_revision_ids(blocks: &[String], label: &str) -> OfficeResult<BTreeSet<i64>> {
+fn revision_bearing_part(name: &str) -> bool {
+    matches!(
+        name,
+        "word/document.xml" | "word/comments.xml" | "word/footnotes.xml" | "word/endnotes.xml"
+    ) || ((name.starts_with("word/header") || name.starts_with("word/footer"))
+        && name.ends_with(".xml"))
+}
+
+/// Revision ids from the document, comments, notes and headers/footers.
+fn collect_revision_ids_from_parts(
+    parts: &[(String, Vec<u8>)],
+    label: &str,
+) -> OfficeResult<BTreeSet<i64>> {
     let mut ids = BTreeSet::new();
-    for block in blocks {
+    for (name, bytes) in parts {
+        if !revision_bearing_part(name) {
+            continue;
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{label}: {name} is not UTF-8: {err}")))?;
         let mut cursor = 0usize;
-        while let Some(relative) = block[cursor..].find('<') {
+        while let Some(relative) = text[cursor..].find('<') {
             let start = cursor + relative;
-            let Some(relative_end) = block[start..].find('>') else {
+            let Some(relative_end) = text[start..].find('>') else {
                 break;
             };
             let end = start + relative_end;
-            let tag = &block[start..=end];
-            if let Some(name) = REVISION_TAGS.iter().find(|name| {
+            let tag = &text[start..=end];
+            if let Some(tag_name) = REVISION_TAGS.iter().find(|tag_name| {
                 tag.strip_prefix('<')
-                    .and_then(|rest| rest.strip_prefix(*name))
+                    .and_then(|rest| rest.strip_prefix(*tag_name))
                     .is_some_and(|rest| {
                         rest.starts_with(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
                     })
             }) {
-                if let Some(id) = tag_attrs(tag, &format!("<{name}")).get("w:id") {
+                if let Some(id) = tag_attrs(tag, &format!("<{tag_name}")).get("w:id") {
                     let number = id
                         .parse::<i64>()
                         .map_err(|_| malformed(format!("{label}: invalid revision id {id:?}")))?;
@@ -1504,6 +1530,7 @@ impl NoteMerger {
         rel_map: &BTreeMap<String, String>,
         style_changes: &BTreeMap<String, String>,
         rel_ids: &BTreeSet<String>,
+        revision_map: &BTreeMap<String, String>,
     ) -> OfficeResult<BTreeMap<String, String>> {
         let Some(bytes) = named(source_parts, self.part) else {
             return Ok(BTreeMap::new());
@@ -1529,6 +1556,7 @@ impl NoteMerger {
                 }
                 self.seen_ids.insert(id);
                 let mut rewritten = element;
+                rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", revision_map);
                 for attr in ["r:id", "r:embed", "r:link"] {
                     rewritten = rewrite_attrs(&rewritten, attr, rel_map);
                 }
@@ -1554,6 +1582,7 @@ impl NoteMerger {
             let mut id_map = BTreeMap::new();
             id_map.insert(old_id.clone(), new_id.to_string());
             let mut rewritten = rewrite_selected_tags(&element, &[self.child], "w:id", &id_map);
+            rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", revision_map);
             check_relationship_refs(
                 &rewritten,
                 rel_ids,
@@ -2025,8 +2054,9 @@ fn add_document_namespaces(
 /// definitions (including picture bullets and their images) get fresh ids with
 /// body `w:numId` references following,
 /// mid-document section breaks keep their `w:pPr/w:sectPr` (header/footer
-/// relations rebound), tracked `w:ins`/`w:del` revisions are preserved with
-/// their `w:id` values renumbered, text boxes / VML pict / `mc:AlternateContent`
+/// relations rebound), tracked `w:ins`/`w:del` revisions in the document,
+/// comments, notes and headers/footers are preserved with their
+/// `w:id` values renumbered, text boxes / VML pict / `mc:AlternateContent`
 /// keep their markup and any namespace declarations missing from the base root
 /// are added (conflicting prefix bindings are refused), OLE/embedded object
 /// parts (`word/embeddings/*`) are copied under fresh names with their
@@ -2066,7 +2096,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
     let mut base_document = parse_docx_document(&base_xml, &base_label)?;
     let base_namespaces = document_namespaces(&base_document.prefix, &base_label)?;
     let mut merged_namespaces = base_namespaces.clone();
-    let base_revisions = collect_revision_ids(&base_document.blocks, &base_label)?;
+    let base_revisions = collect_revision_ids_from_parts(&base_parts, &base_label)?;
     let mut next_revision_id = base_revisions
         .iter()
         .filter(|id| **id >= 0)
@@ -2144,8 +2174,15 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         let source_styles_xml = std::str::from_utf8(source_styles)
             .map_err(|err| malformed(format!("{label}: word/styles.xml is not UTF-8: {err}")))?;
         let style_changes = style_merger.merge(source_styles_xml, &label)?;
+        let source_revisions = collect_revision_ids_from_parts(&parts, &label)?;
+        let mut revision_map: BTreeMap<String, String> = BTreeMap::new();
+        for id in source_revisions {
+            let new_id = next_revision_id;
+            next_revision_id += 1;
+            revision_map.insert(id.to_string(), new_id.to_string());
+        }
         let (rel_map, rel_ids) =
-            package.copy_document_relationships(&parts, &style_changes, &label)?;
+            package.copy_document_relationships(&parts, &style_changes, &revision_map, &label)?;
         let numbering_map = numbering.append(&mut package, &parts, &label, &style_changes)?;
 
         let mut comment_map: BTreeMap<String, String> = BTreeMap::new();
@@ -2168,6 +2205,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 id_map.insert(old_id.clone(), new_id.to_string());
                 let mut rewritten =
                     rewrite_selected_tags(&element, &["w:comment"], "w:id", &id_map);
+                rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", &revision_map);
                 for attr in ["r:id", "r:embed", "r:link"] {
                     rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
                 }
@@ -2213,6 +2251,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             &rel_map,
             &style_changes,
             &rel_ids,
+            &revision_map,
         )?;
         let endnote_map = endnotes.append(
             &mut package,
@@ -2221,14 +2260,8 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             &rel_map,
             &style_changes,
             &rel_ids,
+            &revision_map,
         )?;
-        let source_revisions = collect_revision_ids(&document.blocks, &label)?;
-        let mut revision_map: BTreeMap<String, String> = BTreeMap::new();
-        for id in source_revisions {
-            let new_id = next_revision_id;
-            next_revision_id += 1;
-            revision_map.insert(id.to_string(), new_id.to_string());
-        }
         let mut bookmark_id_map: BTreeMap<String, String> = BTreeMap::new();
         let mut bookmark_name_map: BTreeMap<String, String> = BTreeMap::new();
         let mut source_bookmark_ids: BTreeSet<String> = BTreeSet::new();

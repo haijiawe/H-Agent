@@ -2057,6 +2057,147 @@ fn docx_merge_keeps_tracked_changes_with_fresh_revision_ids() {
     assert_eq!(read_back.paragraphs, vec!["Base kept", "Rich added"]);
 }
 
+fn docx_with_internal_revisions(label: &str, ids: (i64, i64, i64, i64, i64, i64)) -> PathBuf {
+    let (body, comment, footnote, endnote, header, footer) = ids;
+    let path = temp_path("docx");
+    let content_types = content_types_docx(false, false, false, false, false).replace(
+        "</Types>",
+        r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/></Types>"#,
+    );
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>{label}</w:t></w:r><w:ins w:id="{body}" w:author="{label}Body" w:date="2026-01-02T00:00:00Z"><w:r><w:t> added</w:t></w:r></w:ins><w:commentRangeStart w:id="0"/><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/></w:sectPr></w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/><Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let comments = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Reviewer"><w:p><w:ins w:id="{comment}" w:author="{label}Comment" w:date="2026-01-02T00:00:00Z"><w:r><w:t>{label} comment</w:t></w:r></w:ins></w:p></w:comment></w:comments>"#
+    );
+    let footnotes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:ins w:id="{footnote}" w:author="{label}Footnote" w:date="2026-01-02T00:00:00Z"><w:r><w:t>{label} footnote</w:t></w:r></w:ins></w:p></w:footnote></w:footnotes>"#
+    );
+    let endnotes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote><w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote><w:endnote w:id="1"><w:p><w:ins w:id="{endnote}" w:author="{label}Endnote" w:date="2026-01-02T00:00:00Z"><w:r><w:t>{label} endnote</w:t></w:r></w:ins></w:p></w:endnote></w:endnotes>"#
+    );
+    let header = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:ins w:id="{header}" w:author="{label}Header" w:date="2026-01-02T00:00:00Z"><w:r><w:t>{label} header</w:t></w:r></w:ins></w:p></w:hdr>"#
+    );
+    let footer = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:ins w:id="{footer}" w:author="{label}Footer" w:date="2026-01-02T00:00:00Z"><w:r><w:t>{label} footer</w:t></w:r></w:ins></w:p></w:ftr>"#
+    );
+    write_zip(
+        &path,
+        vec![
+            ("[Content_Types].xml".into(), content_types),
+            ("_rels/.rels".into(), root_rels_docx().to_string()),
+            ("word/document.xml".into(), document),
+            ("word/styles.xml".into(), docx_styles().to_string()),
+            ("word/_rels/document.xml.rels".into(), rels.to_string()),
+            ("word/comments.xml".into(), comments),
+            ("word/footnotes.xml".into(), footnotes),
+            ("word/endnotes.xml".into(), endnotes),
+            ("word/header1.xml".into(), header),
+            ("word/footer1.xml".into(), footer),
+        ],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn docx_merge_renumbers_revisions_inside_comments_notes_and_headers() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let second = dir.join("second.docx");
+    let out = dir.join("merged.docx");
+    fs::rename(
+        docx_with_internal_revisions("Base", (9, 7, 8, 5, 6, 4)),
+        &base,
+    )
+    .unwrap();
+    fs::rename(
+        docx_with_internal_revisions("Second", (1, 2, 3, 4, 5, 6)),
+        &second,
+    )
+    .unwrap();
+    merge_docx(&out, &[base, second]).unwrap();
+
+    let document = zip_text(&out, "word/document.xml");
+    assert!(
+        document.contains(r#"w:id="9" w:author="BaseBody""#),
+        "{document}"
+    );
+    assert!(
+        document.contains(r#"w:id="10" w:author="SecondBody""#),
+        "{document}"
+    );
+    assert!(
+        !document.contains(r#"w:id="1" w:author="SecondBody""#),
+        "{document}"
+    );
+    let comments = zip_text(&out, "word/comments.xml");
+    assert!(
+        comments.contains(r#"w:id="7" w:author="BaseComment""#),
+        "{comments}"
+    );
+    assert!(
+        comments.contains(r#"w:id="11" w:author="SecondComment""#),
+        "{comments}"
+    );
+    assert!(
+        !comments.contains(r#"w:id="2" w:author="SecondComment""#),
+        "{comments}"
+    );
+    let footnotes = zip_text(&out, "word/footnotes.xml");
+    assert!(
+        footnotes.contains(r#"w:id="8" w:author="BaseFootnote""#),
+        "{footnotes}"
+    );
+    assert!(
+        footnotes.contains(r#"w:id="12" w:author="SecondFootnote""#),
+        "{footnotes}"
+    );
+    assert!(
+        !footnotes.contains(r#"w:id="3" w:author="SecondFootnote""#),
+        "{footnotes}"
+    );
+    let endnotes = zip_text(&out, "word/endnotes.xml");
+    assert!(
+        endnotes.contains(r#"w:id="5" w:author="BaseEndnote""#),
+        "{endnotes}"
+    );
+    assert!(
+        endnotes.contains(r#"w:id="13" w:author="SecondEndnote""#),
+        "{endnotes}"
+    );
+    assert!(
+        !endnotes.contains(r#"w:id="4" w:author="SecondEndnote""#),
+        "{endnotes}"
+    );
+    let header1 = zip_text(&out, "word/header1.xml");
+    assert!(
+        header1.contains(r#"w:id="6" w:author="BaseHeader""#),
+        "{header1}"
+    );
+    let header2 = zip_text(&out, "word/header2.xml");
+    assert!(
+        header2.contains(r#"w:id="14" w:author="SecondHeader""#),
+        "{header2}"
+    );
+    assert!(!header2.contains(r#"w:id="5""#), "{header2}");
+    let footer1 = zip_text(&out, "word/footer1.xml");
+    assert!(
+        footer1.contains(r#"w:id="4" w:author="BaseFooter""#),
+        "{footer1}"
+    );
+    let footer2 = zip_text(&out, "word/footer2.xml");
+    assert!(
+        footer2.contains(r#"w:id="15" w:author="SecondFooter""#),
+        "{footer2}"
+    );
+    assert!(!footer2.contains(r#"w:id="6""#), "{footer2}");
+    let _ = fs::remove_dir_all(dir);
+}
+
 fn docx_with_numbering(body: &str, numbering: &str) -> PathBuf {
     let path = temp_path("docx");
     let content_types = content_types_docx(false, false, false, false, false).replace(

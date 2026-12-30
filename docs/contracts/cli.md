@@ -2555,8 +2555,8 @@ parts merged with positive ids renumbered (special separator/continuation ids
 `-1`/`0` kept once, missing parts/relationships created, body references
 rewritten), fields (`w:fldSimple`/`w:fldChar`/`w:instrText`) preserved,
 blocks keep their own mid-document `w:pPr/w:sectPr` breaks (header/footer
-relations rebound), tracked `w:ins`/`w:del` revisions are kept with `w:id`
-renumbered from the base maximum, numbering picture bullets (`w:numPicBullet`)
+relations rebound), tracked `w:ins`/`w:del` revisions in the document, comments, notes and
+headers/footers are kept with `w:id` renumbered from the base maximum, numbering picture bullets (`w:numPicBullet`)
 and their images are copied and renumbered, text boxes/VML `w:pict`/`mc:AlternateContent`
 are preserved with missing root `xmlns:*` declarations added (conflicting
 prefix bindings are refused), embedded `word/embeddings/*` parts are copied
