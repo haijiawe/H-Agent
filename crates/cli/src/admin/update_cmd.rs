@@ -80,10 +80,14 @@ Flags:
                        release asset digest, checksum asset, or
                        H_AGENT_UPDATE_SHA256)
   --pubkey <hex|token> require a detached Ed25519 signature from this 64-hex
-                       public key or minisign public-key token (environment H_AGENT_UPDATE_PUBKEY, or a
-                       rotation list in H_AGENT_UPDATE_PUBKEYS; builds may embed
-                       a default list with H_AGENT_EMBEDDED_UPDATE_PUBKEYS and
-                       withdraw keys via H_AGENT_UPDATE_REVOKED_KEYS)
+                       public key or minisign public-key token (environment
+                       H_AGENT_UPDATE_PUBKEY, or a rotation list in
+                       H_AGENT_UPDATE_PUBKEYS; builds may embed a default list
+                       with H_AGENT_EMBEDDED_UPDATE_PUBKEYS and withdraw keys
+                       via H_AGENT_UPDATE_REVOKED_KEYS). When trusted keys are
+                       configured, a release may also publish revoked-keys.txt
+                       with a detached .sig/.ed25519/.minisig asset; it is
+                       verified before narrowing the trusted list
   --signature <path>   detached signature file, hex/base64/raw 64 bytes, or a
                        minisign .minisig file (primary signature)
                        (default: H_AGENT_UPDATE_SIGNATURE, then <asset>.sig)
@@ -1484,6 +1488,99 @@ fn rollback_binary(target: &Path, backup: &Path) -> Result<String, String> {
     Ok(restored)
 }
 
+const REVOCATION_ASSET: &str = "revoked-keys.txt";
+const REVOCATION_MAX_BYTES: usize = 64 << 10;
+
+/// Parse a release-published revocation list: one key per line or token,
+/// supporting 64-hex keys and minisign public-key tokens; `#` starts a comment.
+fn parse_revocation_asset(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "release revocation list is not UTF-8".to_string())?;
+    let mut revoked = Vec::new();
+    for line in text.lines() {
+        let body = line.split('#').next().unwrap_or("").trim();
+        if body.is_empty() {
+            continue;
+        }
+        for token in body.split(|ch: char| matches!(ch, ',' | ';') || ch.is_whitespace()) {
+            if token.is_empty() {
+                continue;
+            }
+            let key = normalize_key_token(token).ok_or_else(|| {
+                format!("release revocation list contains {token:?}; expected 64 hex characters or a minisign public key")
+            })?;
+            if !revoked.contains(&key) {
+                revoked.push(key);
+            }
+        }
+    }
+    Ok(revoked)
+}
+
+/// Remove revoked keys from the trusted set. An empty result fails closed so a
+/// release cannot quietly turn signature checking off by revoking every key.
+fn apply_revocation_asset(public_keys: &[String], bytes: &[u8]) -> Result<Vec<String>, String> {
+    let revoked = parse_revocation_asset(bytes)?;
+    let keys: Vec<String> = public_keys
+        .iter()
+        .filter(|key| !revoked.contains(key))
+        .cloned()
+        .collect();
+    if !public_keys.is_empty() && keys.is_empty() {
+        return Err(
+            "all trusted update public keys are revoked by the release revocation list".to_string(),
+        );
+    }
+    Ok(keys)
+}
+
+/// Download and verify a release-published `revoked-keys.txt` with its detached
+/// signature before it can narrow the trusted key set. A list without a
+/// signature, or with a bad signature, fails before the release is installed.
+fn resolve_release_revocations(
+    options: &Options,
+    assets: &[ReleaseAsset],
+    public_keys: Vec<String>,
+    timeout_secs: u64,
+) -> Result<Vec<String>, String> {
+    if public_keys.is_empty() {
+        return Ok(public_keys);
+    }
+    let Some(list) = assets.iter().find(|candidate| {
+        candidate.name.eq_ignore_ascii_case(REVOCATION_ASSET)
+            && !candidate.browser_download_url.trim().is_empty()
+    }) else {
+        return Ok(public_keys);
+    };
+    let signature = assets
+        .iter()
+        .find(|candidate| {
+            let name = candidate.name.to_ascii_lowercase();
+            (name == format!("{REVOCATION_ASSET}.sig")
+                || name == format!("{REVOCATION_ASSET}.ed25519")
+                || name == format!("{REVOCATION_ASSET}.minisig"))
+                && !candidate.browser_download_url.trim().is_empty()
+        })
+        .ok_or_else(|| {
+            format!("release publishes {REVOCATION_ASSET} without a detached .sig asset; refusing unsigned revocation")
+        })?;
+    let list_bytes = download_bytes(
+        &list.browser_download_url,
+        timeout_secs,
+        REVOCATION_MAX_BYTES,
+        options.proxy.as_ref(),
+    )?;
+    let signature_bytes = download_bytes(
+        &signature.browser_download_url,
+        timeout_secs,
+        MAX_SIGNATURE_BYTES,
+        options.proxy.as_ref(),
+    )?;
+    verify_ed25519_any(&list_bytes, &signature_bytes, &public_keys)
+        .map_err(|err| format!("release revocation list signature: {err}"))?;
+    apply_revocation_asset(&public_keys, &list_bytes)
+}
+
 fn install_release(
     options: &Options,
     assets: &[ReleaseAsset],
@@ -1507,6 +1604,7 @@ fn install_release(
         }
     }
     let public_keys = resolve_public_key(options.pubkey.as_deref())?;
+    let public_keys = resolve_release_revocations(options, assets, public_keys, timeout_secs)?;
     let expected = resolve_checksum(
         options.sha256.as_deref(),
         assets,
@@ -1799,13 +1897,25 @@ mod tests {
         out
     }
 
-    fn ed25519_key_and_signature(message: &[u8]) -> (String, Vec<u8>) {
+    fn ed25519_keypair() -> (String, Vec<u8>) {
         use ring::signature::KeyPair;
         let rng = ring::rand::SystemRandom::new();
         let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("keypair");
         let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8 key");
-        let public_key = hex_encode(pair.public_key().as_ref());
-        let signature = pair.sign(message).as_ref().to_vec();
+        (
+            hex_encode(pair.public_key().as_ref()),
+            pkcs8.as_ref().to_vec(),
+        )
+    }
+
+    fn ed25519_sign(pkcs8: &[u8], message: &[u8]) -> Vec<u8> {
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8).expect("pkcs8 key");
+        pair.sign(message).as_ref().to_vec()
+    }
+
+    fn ed25519_key_and_signature(message: &[u8]) -> (String, Vec<u8>) {
+        let (public_key, pkcs8) = ed25519_keypair();
+        let signature = ed25519_sign(&pkcs8, message);
         (public_key, signature)
     }
 
@@ -2388,6 +2498,128 @@ mod tests {
         assert_eq!(
             resolve_public_keys(None, Some(&key_token), None).expect("minisign key"),
             vec![public_key]
+        );
+    }
+
+    #[test]
+    fn release_revocation_list_removes_keys_and_fails_closed() {
+        let (first, _) = ed25519_key_and_signature(b"one");
+        let (second, _) = ed25519_key_and_signature(b"two");
+        let keys = vec![first.clone(), second.clone()];
+        let list = format!("# rotated keys\n{first}  # old key\n");
+        assert_eq!(
+            apply_revocation_asset(&keys, list.as_bytes()).expect("first revoked"),
+            vec![second.clone()]
+        );
+        let both = format!("{first}\n{second}\n");
+        let err = apply_revocation_asset(&keys, both.as_bytes()).expect_err("all revoked");
+        assert!(err.contains("revoked"), "{err}");
+        assert!(apply_revocation_asset(&keys, b"not-a-key\n").is_err());
+        assert!(apply_revocation_asset(&keys, &[0xff, 0xfe]).is_err());
+        assert_eq!(
+            apply_revocation_asset(&keys, b"# only comments\n\n").expect("empty list"),
+            keys
+        );
+    }
+
+    #[test]
+    fn release_revocation_asset_is_verified_before_it_narrows_trusted_keys() {
+        let (signer, signer_key) = ed25519_keypair();
+        let (other, _) = ed25519_keypair();
+        let keys = vec![signer.clone(), other.clone()];
+        let list = format!("{other}\n");
+        let signature = ed25519_sign(&signer_key, list.as_bytes());
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let assets = vec![
+            ReleaseAsset {
+                name: REVOCATION_ASSET.to_string(),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt"),
+                ..ReleaseAsset::default()
+            },
+            ReleaseAsset {
+                name: format!("{REVOCATION_ASSET}.sig"),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt.sig"),
+                ..ReleaseAsset::default()
+            },
+        ];
+        let handle = serve_sequence(
+            listener,
+            vec![
+                list.clone().into_bytes(),
+                base64_encode(&signature).into_bytes(),
+            ],
+        );
+        let kept = resolve_release_revocations(&Options::default(), &assets, keys.clone(), 5)
+            .expect("signed revocation list");
+        handle.join().expect("server");
+        assert_eq!(kept, vec![signer.clone()]);
+
+        let unsigned = vec![ReleaseAsset {
+            name: REVOCATION_ASSET.to_string(),
+            browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt"),
+            ..ReleaseAsset::default()
+        }];
+        let err = resolve_release_revocations(&Options::default(), &unsigned, keys.clone(), 5)
+            .expect_err("unsigned revocation list");
+        assert!(err.contains("without a detached"), "{err}");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let assets = vec![
+            ReleaseAsset {
+                name: REVOCATION_ASSET.to_string(),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt"),
+                ..ReleaseAsset::default()
+            },
+            ReleaseAsset {
+                name: format!("{REVOCATION_ASSET}.sig"),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt.sig"),
+                ..ReleaseAsset::default()
+            },
+        ];
+        let wrong_signature = ed25519_sign(&signer_key, b"different list");
+        let handle = serve_sequence(
+            listener,
+            vec![
+                list.into_bytes(),
+                base64_encode(&wrong_signature).into_bytes(),
+            ],
+        );
+        let err = resolve_release_revocations(&Options::default(), &assets, keys.clone(), 5)
+            .expect_err("bad revocation signature");
+        handle.join().expect("server");
+        assert!(err.contains("revocation list signature"), "{err}");
+
+        let all_list = format!("{signer}\n{other}\n");
+        let all_signature = ed25519_sign(&signer_key, all_list.as_bytes());
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let assets = vec![
+            ReleaseAsset {
+                name: REVOCATION_ASSET.to_string(),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt"),
+                ..ReleaseAsset::default()
+            },
+            ReleaseAsset {
+                name: format!("{REVOCATION_ASSET}.sig"),
+                browser_download_url: format!("http://127.0.0.1:{port}/revoked-keys.txt.sig"),
+                ..ReleaseAsset::default()
+            },
+        ];
+        let handle = serve_sequence(
+            listener,
+            vec![
+                all_list.into_bytes(),
+                base64_encode(&all_signature).into_bytes(),
+            ],
+        );
+        let err = resolve_release_revocations(&Options::default(), &assets, keys.clone(), 5)
+            .expect_err("all keys revoked");
+        handle.join().expect("server");
+        assert!(
+            err.contains("all trusted update public keys are revoked"),
+            "{err}"
         );
     }
 
