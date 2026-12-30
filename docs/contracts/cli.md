@@ -2559,8 +2559,8 @@ relations rebound), tracked `w:ins`/`w:del` revisions are kept with `w:id`
 renumbered from the base maximum, and each appended document keeps its own
 final section (a section break is inserted only when it differs from the
 current one). Document relationships other than styles/comments/header/footer/
-footnotes/endnotes/image/external-hyperlink, unknown package parts, and blocks
-using text boxes, embedded objects, numbering or AlternateContent are still
+footnotes/endnotes/numbering/image/external-hyperlink, unknown package parts,
+and blocks using text boxes, embedded objects or AlternateContent are still
 `office_unsupported`. An existing output is `office_exists`; both fail before
 anything is written unless `--overwrite`.
 

@@ -77,6 +77,7 @@ fn is_supported_appended_part(name: &str) -> bool {
             | "word/comments.xml"
             | "word/footnotes.xml"
             | "word/endnotes.xml"
+            | "word/numbering.xml"
             | "docProps/core.xml"
             | "docProps/app.xml"
     ) {
@@ -117,6 +118,8 @@ const REL_TYPE_FOOTNOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
 const REL_TYPE_ENDNOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
+const REL_TYPE_NUMBERING: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 
 /// Raw body features that still cannot be transplanted into another document.
 /// Images, hyperlinks, comments, headers/footers and differing styles are
@@ -126,7 +129,6 @@ const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
     ("<w:pict", "legacy pictures"),
     ("<w:object", "embedded objects"),
     ("<w:txbxContent", "text boxes"),
-    ("<w:numPr", "numbering"),
     ("<mc:AlternateContent", "alternate content"),
     ("r:dm=", "relationship references"),
     ("r:lo=", "relationship references"),
@@ -385,6 +387,8 @@ fn style_reference_tags() -> &'static [&'static str] {
         "w:pStyle",
         "w:rStyle",
         "w:tblStyle",
+        "w:numStyleLink",
+        "w:styleLink",
     ]
 }
 
@@ -1159,6 +1163,7 @@ impl MergePackage {
             if rel.rel_type == REL_TYPE_COMMENTS
                 || rel.rel_type == REL_TYPE_FOOTNOTES
                 || rel.rel_type == REL_TYPE_ENDNOTES
+                || rel.rel_type == REL_TYPE_NUMBERING
             {
                 continue;
             }
@@ -1539,22 +1544,267 @@ impl NoteMerger {
     }
 }
 
+fn split_numbering_root<'a>(xml: &'a str, label: &str) -> OfficeResult<(&'a str, &'a str)> {
+    let Some(start) = xml.find("<w:numbering") else {
+        return Err(malformed(format!(
+            "{label}: numbering part has no <w:numbering> root"
+        )));
+    };
+    let after = xml[start + "<w:numbering".len()..].chars().next();
+    if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+        return Err(malformed(format!(
+            "{label}: numbering part has no <w:numbering> root"
+        )));
+    }
+    let open_end = find_tag_end(xml, start)?;
+    let close = xml
+        .rfind("</w:numbering>")
+        .filter(|close| *close > open_end)
+        .ok_or_else(|| malformed(format!("{label}: numbering part has no </w:numbering>")))?;
+    Ok((&xml[start..=open_end], &xml[open_end + 1..close]))
+}
+
+fn numbering_elements(inner: &str, tag: &str, label: &str) -> OfficeResult<Vec<(String, String)>> {
+    let needle = format!("<{tag}");
+    let id_attr = if tag == "w:num" {
+        "w:numId"
+    } else {
+        "w:abstractNumId"
+    };
+    let mut elements = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = inner[cursor..].find(&needle) {
+        let start = cursor + relative;
+        let after = inner[start + needle.len()..].chars().next();
+        if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>' || ch == '/') {
+            cursor = start + needle.len();
+            continue;
+        }
+        let tag_end = find_tag_end(inner, start)?;
+        let open = &inner[start..=tag_end];
+        let attrs = tag_attrs(open, &needle);
+        let Some(id) = attrs.get(id_attr).cloned() else {
+            return Err(malformed(format!("{label}: <{tag}> without {id_attr}")));
+        };
+        let self_closing = open.trim_end().ends_with("/>");
+        let end = if self_closing {
+            tag_end + 1
+        } else {
+            find_matching_end(inner, tag_end + 1, tag)?
+        };
+        elements.push((id, inner[start..end].to_string()));
+        cursor = end;
+    }
+    Ok(elements)
+}
+
+fn numbering_abstract_refs(xml: &str, label: &str) -> OfficeResult<Vec<String>> {
+    let mut refs = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = xml[cursor..].find("<w:abstractNumId") {
+        let start = cursor + relative;
+        let after = xml[start + "<w:abstractNumId".len()..].chars().next();
+        if !after.is_some_and(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/') {
+            cursor = start + "<w:abstractNumId".len();
+            continue;
+        }
+        let end = find_tag_end(xml, start)?;
+        let attrs = tag_attrs(&xml[start..=end], "<w:abstractNumId");
+        let Some(value) = attrs.get("w:val").cloned() else {
+            return Err(malformed(format!(
+                "{label}: <w:abstractNumId> without w:val"
+            )));
+        };
+        refs.push(value);
+        cursor = end + 1;
+    }
+    Ok(refs)
+}
+
+/// Merges `word/numbering.xml`: appended abstract definitions and numbering
+/// instances get fresh ids, and body `w:numId` references follow the instance map.
+struct NumberingMerger {
+    open: Option<String>,
+    base_inner: String,
+    abstract_added: String,
+    num_added: String,
+    next_abstract: usize,
+    next_num: usize,
+    typed: bool,
+    added: bool,
+}
+
+impl NumberingMerger {
+    fn from_base(base_parts: &[(String, Vec<u8>)], label: &str) -> OfficeResult<NumberingMerger> {
+        let mut merger = NumberingMerger {
+            open: None,
+            base_inner: String::new(),
+            abstract_added: String::new(),
+            num_added: String::new(),
+            next_abstract: 1,
+            next_num: 1,
+            typed: false,
+            added: false,
+        };
+        if let Some(bytes) = named(base_parts, "word/numbering.xml") {
+            let text = std::str::from_utf8(bytes).map_err(|err| {
+                malformed(format!("{label}: word/numbering.xml is not UTF-8: {err}"))
+            })?;
+            let (open, inner) = split_numbering_root(text, label)?;
+            merger.open = Some(open.to_string());
+            merger.base_inner.push_str(inner);
+            merger.typed = true;
+            for (id, _) in numbering_elements(inner, "w:abstractNum", label)? {
+                let number = id
+                    .parse::<usize>()
+                    .map_err(|_| malformed(format!("{label}: invalid w:abstractNumId {id:?}")))?;
+                merger.next_abstract = merger.next_abstract.max(number + 1);
+            }
+            for (id, _) in numbering_elements(inner, "w:num", label)? {
+                let number = id
+                    .parse::<usize>()
+                    .map_err(|_| malformed(format!("{label}: invalid w:numId {id:?}")))?;
+                merger.next_num = merger.next_num.max(number + 1);
+            }
+        }
+        Ok(merger)
+    }
+
+    fn append(
+        &mut self,
+        package: &mut MergePackage,
+        source_parts: &[(String, Vec<u8>)],
+        label: &str,
+        style_changes: &BTreeMap<String, String>,
+    ) -> OfficeResult<BTreeMap<String, String>> {
+        let Some(bytes) = named(source_parts, "word/numbering.xml") else {
+            return Ok(BTreeMap::new());
+        };
+        let text = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{label}: word/numbering.xml is not UTF-8: {err}")))?;
+        let (open, source_inner) = split_numbering_root(text, label)?;
+        if source_inner.contains("<w:numPicBullet") {
+            return Err(unsupported(format!(
+                "{label}: picture bullet numbering is not supported by merge"
+            )));
+        }
+        if self.open.is_none() {
+            self.open = Some(open.to_string());
+        }
+        let abstracts = numbering_elements(source_inner, "w:abstractNum", label)?;
+        let nums = numbering_elements(source_inner, "w:num", label)?;
+        let mut abstract_map: BTreeMap<String, String> = BTreeMap::new();
+        for (old_id, element) in abstracts {
+            if abstract_map.contains_key(&old_id) {
+                return Err(malformed(format!(
+                    "{label}: duplicate abstractNumId {old_id:?}"
+                )));
+            }
+            let new_id = self.next_abstract;
+            self.next_abstract += 1;
+            let mut id_map = BTreeMap::new();
+            id_map.insert(old_id.clone(), new_id.to_string());
+            let mut rewritten =
+                rewrite_selected_tags(&element, &["w:abstractNum"], "w:abstractNumId", &id_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", style_changes);
+            self.abstract_added.push_str(&rewritten);
+            abstract_map.insert(old_id, new_id.to_string());
+            self.added = true;
+        }
+        let mut num_map: BTreeMap<String, String> = BTreeMap::new();
+        for (old_id, element) in nums {
+            if num_map.contains_key(&old_id) {
+                return Err(malformed(format!("{label}: duplicate numId {old_id:?}")));
+            }
+            let refs = numbering_abstract_refs(&element, label)?;
+            if refs.is_empty() {
+                return Err(malformed(format!(
+                    "{label}: <w:num w:numId={old_id:?}> has no w:abstractNumId"
+                )));
+            }
+            for reference in &refs {
+                if !abstract_map.contains_key(reference) {
+                    return Err(malformed(format!(
+                        "{label}: <w:num w:numId={old_id:?}> references missing abstractNumId {reference:?}"
+                    )));
+                }
+            }
+            let new_id = self.next_num;
+            self.next_num += 1;
+            let mut id_map = BTreeMap::new();
+            id_map.insert(old_id.clone(), new_id.to_string());
+            let mut rewritten = rewrite_selected_tags(&element, &["w:num"], "w:numId", &id_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, &["w:abstractNumId"], "w:val", &abstract_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", style_changes);
+            self.num_added.push_str(&rewritten);
+            num_map.insert(old_id, new_id.to_string());
+            self.added = true;
+        }
+        if self.added && !self.typed {
+            package.copy_content_type(
+                source_parts,
+                "word/numbering.xml",
+                "word/numbering.xml",
+                label,
+            )?;
+            self.typed = true;
+        }
+        Ok(num_map)
+    }
+
+    fn finish(self, package: &mut MergePackage) {
+        if !self.added {
+            return;
+        }
+        let mut inner = if let Some(position) = self.base_inner.find("<w:num ") {
+            let mut assembled = String::new();
+            assembled.push_str(&self.base_inner[..position]);
+            assembled.push_str(&self.abstract_added);
+            assembled.push_str(&self.base_inner[position..]);
+            assembled
+        } else {
+            let mut assembled = self.base_inner;
+            assembled.push_str(&self.abstract_added);
+            assembled
+        };
+        if let Some(position) = inner.find("<w:numIdMacAtCleanup") {
+            inner.insert_str(position, &self.num_added);
+        } else {
+            inner.push_str(&self.num_added);
+        }
+        if let Some(open) = &self.open {
+            set_part(
+                &mut package.parts,
+                "word/numbering.xml",
+                format!("{open}{inner}</w:numbering>").into_bytes(),
+            );
+        }
+        package.ensure_relationship(REL_TYPE_NUMBERING, "numbering.xml");
+    }
+}
+
 /// Merge two or more DOCX files by appending every top-level block of each
 /// later document before the base document's final section properties.
 ///
 /// The base package is preserved. Appended documents may carry images,
-/// hyperlinks, comments, footnotes/endnotes, fields, headers/footers and their
-/// own style definitions: media, header/footer and note parts are copied under
-/// fresh names with their relationships re-bound, mid-document section breaks
-/// keep their `w:pPr/w:sectPr` (header/footer relations rebound), tracked
-/// `w:ins`/`w:del` revisions are preserved with their `w:id` values renumbered,
+/// hyperlinks, comments, footnotes/endnotes, numbering, fields, headers/footers
+/// and their own style definitions: media, header/footer and note parts are
+/// copied under fresh names with their relationships re-bound, numbering
+/// definitions get fresh ids with body `w:numId` references following,
+/// mid-document section breaks keep their `w:pPr/w:sectPr` (header/footer
+/// relations rebound), tracked `w:ins`/`w:del` revisions are preserved with
+/// their `w:id` values renumbered,
 /// style ids that differ from
 /// the base are imported under a `MergedN_` id (or reused when identical),
 /// comment and footnote/endnote ids are renumbered with body references
 /// following, appended bookmark ids/names are remapped (internal hyperlink
 /// anchors follow renamed bookmarks) and each appended section keeps its own
 /// section properties. Features that would need a mapping this function does
-/// not provide (numbering, text boxes) are still refused with `office_unsupported` before the output is
+/// not provide (text boxes, embedded objects, alternate content) are still
+/// refused with `office_unsupported` before the output is
 /// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
@@ -1615,6 +1865,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         &base_parts,
         &base_label,
     )?;
+    let mut numbering = NumberingMerger::from_base(&base_parts, &base_label)?;
     let base_had_comments = named(&base_parts, "word/comments.xml").is_some();
     let mut comments_open: Option<String> = None;
     let mut comments_inner = String::new();
@@ -1660,6 +1911,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         let style_changes = style_merger.merge(source_styles_xml, &label)?;
         let (rel_map, rel_ids) =
             package.copy_document_relationships(&parts, &style_changes, &label)?;
+        let numbering_map = numbering.append(&mut package, &parts, &label, &style_changes)?;
 
         let mut comment_map: BTreeMap<String, String> = BTreeMap::new();
         if let Some(bytes) = named(&parts, "word/comments.xml") {
@@ -1787,6 +2039,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             );
             rewritten = rewrite_attrs(&rewritten, "w:anchor", &bookmark_name_map);
             rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", &revision_map);
+            rewritten = rewrite_selected_tags(&rewritten, &["w:numId"], "w:val", &numbering_map);
             rewritten =
                 rewrite_selected_tags(&rewritten, &["w:footnoteReference"], "w:id", &footnote_map);
             rewritten =
@@ -1819,6 +2072,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         }
     }
 
+    numbering.finish(&mut package);
     footnotes.finish(&mut package);
     endnotes.finish(&mut package);
     if comments_added || base_had_comments {

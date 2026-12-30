@@ -218,8 +218,8 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 - 追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：图片/页眉页脚
   以新部件名复制并重绑关系，外部超链接保留目标，冲突样式 id 导入为 `MergedN_<styleId>`
   （完全一致的样式复用），批注 id 重新编号，每个追加文档保留自己的最终节（最终节与当前节
-  不同时插入分节符段落，相同则直接沿用）。追加文档的书签 id 会重新编号、重名书签以 `mN_<原名>` 重命名并同步改写内部超链接 `w:anchor`。追加文档的脚注/尾注会并入 `word/footnotes.xml` / `word/endnotes.xml`：正 id 递增重编号（特殊分隔符 `-1`/`0` 只保留一份），正文 `w:footnoteReference`/`w:endnoteReference` 跟随改写，基础文档没有该部件时补建 Content Type 与关系。域（`w:fldSimple`、`w:fldChar`、`w:instrText`）原样保留，外链关系仍会重绑。追加文档正文里已有的节内分节符（段落 `w:pPr/w:sectPr`）原样保留，其页眉页脚引用继续随关系重绑。修订标记 `w:ins`/`w:del` 原样保留，修订 `w:id` 从基础文档最大 id 起递增重编号。未知部件、除 styles/comments/header/footer/footnotes/endnotes/image/外部 hyperlink
-  之外的文档关系，以及正文块里的文本框、嵌入对象、编号、
+  不同时插入分节符段落，相同则直接沿用）。追加文档的书签 id 会重新编号、重名书签以 `mN_<原名>` 重命名并同步改写内部超链接 `w:anchor`。追加文档的脚注/尾注会并入 `word/footnotes.xml` / `word/endnotes.xml`：正 id 递增重编号（特殊分隔符 `-1`/`0` 只保留一份），正文 `w:footnoteReference`/`w:endnoteReference` 跟随改写，基础文档没有该部件时补建 Content Type 与关系。域（`w:fldSimple`、`w:fldChar`、`w:instrText`）原样保留，外链关系仍会重绑。追加文档正文里已有的节内分节符（段落 `w:pPr/w:sectPr`）原样保留，其页眉页脚引用继续随关系重绑。修订标记 `w:ins`/`w:del` 原样保留，修订 `w:id` 从基础文档最大 id 起递增重编号。追加文档的编号（`word/numbering.xml`）会并入基础包：`w:abstractNum` 与 `w:num` 递增重编号，`w:num` 内 `w:abstractNumId` 与正文 `w:numId` 同步改写；基础文档没有该部件时复制 Content Type 并补建关系；图片项目符号（`w:numPicBullet`）仍不支持。未知部件、除 styles/comments/header/footer/footnotes/endnotes/numbering/image/外部 hyperlink
+  之外的文档关系，以及正文块里的文本框、嵌入对象、
   AlternateContent 仍返回 `office_unsupported` 且不写输出。
 - `split` 只支持 `.docx`；`--into <dir>` 必填；默认 `--by heading --level 1`，在每个顶层
   `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块。至少产生 2 个部分、最多
@@ -288,7 +288,7 @@ LibreOffice 是转换器，不是生成器：用它改格式，不要用它造�
 - 写入会覆盖同路径文件；不要覆盖用户没同意覆盖的既有文档。需要保留时先换输出名。
 - 模板填充只替换 `{{key}}` 占位符；图片只支持 PNG/JPEG；数字格式只认 XLSX 的 `numberFormats`
   （按列、作用于表头以下的数值与公式）；批注只支持 DOCX 段落/标题块级锚点（不能锚定到
-  表格单元格或文字范围）。其余不支持的能力——追加文档的编号、文本框、
+  表格单元格或文字范围）。其余不支持的能力——追加文档的文本框、
   嵌入对象，以及非 DOCX 的合并/拆分——遇到时先说明不支持，再给可验收的
   替代方案（例如先把追加文档整理成纯段落/表格再合并）。
   转换走 `h-agent office convert`，需要本机 LibreOffice。

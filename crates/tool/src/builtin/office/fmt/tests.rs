@@ -2057,6 +2057,105 @@ fn docx_merge_keeps_tracked_changes_with_fresh_revision_ids() {
     assert_eq!(read_back.paragraphs, vec!["Base kept", "Rich added"]);
 }
 
+fn docx_with_numbering(body: &str, numbering: &str) -> PathBuf {
+    let path = temp_path("docx");
+    let content_types = content_types_docx(false, false, false, false, false).replace(
+        "</Types>",
+        r#"<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#,
+    );
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#;
+    write_zip(
+        &path,
+        vec![
+            ("[Content_Types].xml".into(), content_types),
+            ("_rels/.rels".into(), root_rels_docx().to_string()),
+            ("word/document.xml".into(), document),
+            ("word/styles.xml".into(), docx_styles().to_string()),
+            ("word/_rels/document.xml.rels".into(), rels.to_string()),
+            ("word/numbering.xml".into(), numbering.to_string()),
+        ],
+    )
+    .unwrap();
+    path
+}
+
+fn numbered_paragraph(text: &str, num_id: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+fn numbering_part(abstract_id: &str, num_id: &str, lvl_text: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="{abstract_id}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="{lvl_text}"/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum><w:num w:numId="{num_id}"><w:abstractNumId w:val="{abstract_id}"/></w:num></w:numbering>"#
+    )
+}
+
+#[test]
+fn docx_merge_remaps_numbering_definitions_and_references() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_path = docx_with_numbering(
+        &numbered_paragraph("Base", "1"),
+        &numbering_part("0", "1", "%1."),
+    );
+    let rich_path = docx_with_numbering(
+        &numbered_paragraph("Rich", "7"),
+        &numbering_part("5", "7", "%1)"),
+    );
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let numbering = zip_text(&out, "word/numbering.xml");
+    assert!(
+        numbering.contains(r#"<w:abstractNum w:abstractNumId="0">"#),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(r#"<w:abstractNum w:abstractNumId="1">"#),
+        "{numbering}"
+    );
+    assert!(numbering.contains(r#"<w:num w:numId="1">"#), "{numbering}");
+    assert!(
+        numbering.contains(r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/>"#),
+        "{numbering}"
+    );
+    assert_eq!(numbering.matches("%1)").count(), 1, "{numbering}");
+    let abstract_base = numbering.find(r#"w:abstractNumId="0""#).unwrap();
+    let abstract_added = numbering.find(r#"w:abstractNumId="1""#).unwrap();
+    let num_base = numbering.find(r#"<w:num w:numId="1">"#).unwrap();
+    let num_added = numbering.find(r#"<w:num w:numId="2">"#).unwrap();
+    assert!(
+        abstract_base < abstract_added && abstract_added < num_base && num_base < num_added,
+        "{numbering}"
+    );
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(
+        document.matches(r#"<w:numId w:val="1"/>"#).count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(
+        document.matches(r#"<w:numId w:val="2"/>"#).count(),
+        1,
+        "{document}"
+    );
+    let rels = zip_text(&out, "word/_rels/document.xml.rels");
+    assert_eq!(
+        rels.matches("/relationships/numbering").count(),
+        1,
+        "{rels}"
+    );
+    assert_eq!(read(&out).unwrap().paragraphs, vec!["Base", "Rich"]);
+}
+
 #[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
