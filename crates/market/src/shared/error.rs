@@ -120,6 +120,10 @@ pub const ERR_SIGNATURE_INVALID: &str = "market: the signature does not verify";
 /// The keyring is unreadable, of another generation, or malformed.
 pub const ERR_TRUSTED_KEYS: &str = "market: trusted-keys.json is not usable";
 
+/// The publisher signing-key file is malformed, the wrong version, or its
+/// secret half cannot derive the public key.
+pub const ERR_SIGNING_KEY: &str = "market: signing key file is not usable";
+
 /// The body of a refusal, with the concrete value appended.
 pub(crate) fn refuse_with(reason: &str, detail: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Refused, format!("{reason}: {detail}"))

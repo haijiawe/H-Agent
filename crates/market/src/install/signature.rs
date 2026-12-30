@@ -56,13 +56,16 @@
 
 use h_agent_core::codec::{base64_decode, base64_encode_padded};
 use ml_dsa::{
-    EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature, Verifier,
+    EncodedSignature, EncodedVerifyingKey, Generate, Keypair as MlDsaKeypair, MlDsa65,
+    Signature as MlDsaSignature, Signer, SigningKey as MlDsaSigningKey, Verifier,
 };
+use ring::signature::KeyPair as _;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
     invalid_with, not_found_with, refuse_with, unsupported_with, ERR_SIGNATURE_INVALID,
-    ERR_SIGNATURE_MISSING, ERR_SIGNATURE_SHAPE, ERR_SIGNATURE_UNKNOWN_KEY, ERR_TRUSTED_KEYS,
+    ERR_SIGNATURE_MISSING, ERR_SIGNATURE_SHAPE, ERR_SIGNATURE_UNKNOWN_KEY, ERR_SIGNING_KEY,
+    ERR_TRUSTED_KEYS,
 };
 use crate::index::{is_safe_name, Bundle};
 use crate::store::Store;
@@ -436,4 +439,138 @@ pub fn encode_keys(keys: &TrustedKeys) -> String {
     // Pretty-printed because this file is edited by a human, and a one-line JSON
     // blob is a file people edit wrongly.
     serde_json::to_string_pretty(keys).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Version of the publisher signing-key document this build produces and reads.
+pub const SIGNING_KEY_VERSION: u32 = 1;
+
+/// A publisher's hybrid signing key: Ed25519 PKCS#8 plus the 32-byte ML-DSA-65
+/// seed. This file is secret; keep it out of bundles and repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SigningKeyFile {
+    pub version: u32,
+    pub id: String,
+    /// Standard base64 of the Ed25519 PKCS#8 document.
+    pub ed25519: String,
+    /// Standard base64 of the 32-byte ML-DSA-65 seed.
+    pub ml_dsa_65: String,
+}
+
+impl SigningKeyFile {
+    /// Generate a fresh key pair for `id`; returns the secret document and the
+    /// public half to place in `trusted-keys.json`.
+    pub fn generate(id: &str) -> h_agent_core::Result<(SigningKeyFile, TrustedKey)> {
+        if !is_safe_name(id) {
+            return Err(invalid_with(
+                ERR_SIGNING_KEY,
+                format!("signing key id {id:?} is not a plain key id"),
+            ));
+        }
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng)
+            .map_err(|_| invalid_with(ERR_SIGNING_KEY, "could not generate Ed25519 key pair"))?;
+        let ed_pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+            .map_err(|_| invalid_with(ERR_SIGNING_KEY, "could not load generated Ed25519 key"))?;
+        let ed25519_public = ed_pair.public_key().as_ref().to_vec();
+        let pq_signing = MlDsaSigningKey::<MlDsa65>::generate();
+        let pq_seed = pq_signing.to_seed();
+        let pq_public = pq_signing.verifying_key().encode();
+        let key = SigningKeyFile {
+            version: SIGNING_KEY_VERSION,
+            id: id.to_string(),
+            ed25519: base64_encode_padded(pkcs8.as_ref()),
+            ml_dsa_65: base64_encode_padded(pq_seed.as_slice()),
+        };
+        let public = TrustedKey {
+            id: id.to_string(),
+            ed25519: base64_encode_padded(&ed25519_public),
+            ml_dsa65: base64_encode_padded(pq_public.as_slice()),
+        };
+        Ok((key, public))
+    }
+
+    /// Parse and validate a signing-key document, deriving both public keys so a
+    /// mismatched or corrupt secret half is refused when it is loaded.
+    pub fn parse(bytes: &[u8]) -> h_agent_core::Result<SigningKeyFile> {
+        let key: SigningKeyFile = serde_json::from_slice(bytes).map_err(|error| {
+            invalid_with(
+                ERR_SIGNING_KEY,
+                format!("not a signing-key document: {error}"),
+            )
+        })?;
+        if key.version != SIGNING_KEY_VERSION {
+            return Err(unsupported_with(
+                ERR_SIGNING_KEY,
+                format!(
+                    "signing-key document version {} is not {SIGNING_KEY_VERSION}",
+                    key.version
+                ),
+            ));
+        }
+        if !is_safe_name(&key.id) {
+            return Err(invalid_with(
+                ERR_SIGNING_KEY,
+                format!("signing key id {:?} is not a plain key id", key.id),
+            ));
+        }
+        key.ed25519_keypair()?;
+        key.pq_signing_key()?;
+        Ok(key)
+    }
+
+    /// Public half of this key, ready to write into `trusted-keys.json`.
+    pub fn trusted_key(&self) -> h_agent_core::Result<TrustedKey> {
+        let ed_pair = self.ed25519_keypair()?;
+        let pq = self.pq_signing_key()?;
+        Ok(TrustedKey {
+            id: self.id.clone(),
+            ed25519: base64_encode_padded(ed_pair.public_key().as_ref()),
+            ml_dsa65: base64_encode_padded(pq.verifying_key().encode().as_slice()),
+        })
+    }
+
+    /// Sign the canonical bundle message; both halves must verify under
+    /// [`SigningKeyFile::trusted_key`].
+    pub fn sign(&self, name: &str, version: &str, sha256: &str) -> h_agent_core::Result<Signature> {
+        let message = signed_message(name, version, sha256);
+        let ed_pair = self.ed25519_keypair()?;
+        let ed_signature = ed_pair.sign(message.as_bytes()).as_ref().to_vec();
+        let pq = self.pq_signing_key()?;
+        let pq_signature = pq.sign(message.as_bytes()).encode();
+        let (ed25519, ml_dsa65) = encode_signature(&ed_signature, pq_signature.as_slice());
+        Ok(Signature {
+            key_id: self.id.clone(),
+            ed25519,
+            ml_dsa65,
+        })
+    }
+
+    fn ed25519_keypair(&self) -> h_agent_core::Result<ring::signature::Ed25519KeyPair> {
+        let pkcs8 = base64_decode(&self.ed25519).ok_or_else(|| {
+            invalid_with(
+                ERR_SIGNING_KEY,
+                "Ed25519 private key is not standard base64",
+            )
+        })?;
+        ring::signature::Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| {
+            invalid_with(
+                ERR_SIGNING_KEY,
+                "Ed25519 private key is not a valid PKCS#8 document",
+            )
+        })
+    }
+
+    fn pq_signing_key(&self) -> h_agent_core::Result<MlDsaSigningKey<MlDsa65>> {
+        let seed_bytes = base64_decode(&self.ml_dsa_65).ok_or_else(|| {
+            invalid_with(ERR_SIGNING_KEY, "ML-DSA-65 seed is not standard base64")
+        })?;
+        let seed = ml_dsa::Seed::try_from(seed_bytes.as_slice()).map_err(|_| {
+            invalid_with(
+                ERR_SIGNING_KEY,
+                format!("ML-DSA-65 seed is {} bytes; expected 32", seed_bytes.len()),
+            )
+        })?;
+        Ok(MlDsaSigningKey::<MlDsa65>::from_seed(&seed))
+    }
 }

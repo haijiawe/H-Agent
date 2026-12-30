@@ -40,6 +40,10 @@ commands:
                        `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
+  keygen <id>          generate a hybrid Ed25519 + ML-DSA-65 publisher key pair;
+                       writes signing-key.json (secret) and trusted-keys.json
+  sign <index.json>    add or replace the hybrid signature on every bundle in an
+                       index using --key (the file written by `keygen`)
 
 flags:
   --json               machine-readable output
@@ -52,7 +56,9 @@ flags:
   --snapshot <id>      `rollback`: restore this kept snapshot id instead of the newest
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
-  --out <dir>          where `pack` writes the tarball (default: .)
+  --out <dir>          where `pack` writes the tarball or `keygen` writes the
+                       key files (default: .)
+  --key <file>         `sign`: publisher signing-key file from `keygen`
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
@@ -80,6 +86,7 @@ const VALUE_FLAGS: &[&str] = &[
     "arch",
     "trusted-keys",
     "snapshot",
+    "key",
 ];
 
 #[derive(Debug, Default)]
@@ -98,6 +105,7 @@ struct Options {
     require_signature: bool,
     trusted_keys: String,
     snapshot: String,
+    key: String,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -128,6 +136,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "rollback" => rollback(&store, &opt, &positional, stdout, stderr),
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
+        "keygen" => keygen(&opt, &positional, stdout, stderr),
+        "sign" => sign_index(&opt, &positional, stdout, stderr),
         other => {
             let _ = writeln!(
                 stderr,
@@ -157,6 +167,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "require-signature" if flag.inline.is_none() => opt.require_signature = true,
             "trusted-keys" => opt.trusted_keys = parser.value(&flag)?,
             "snapshot" => opt.snapshot = parser.value(&flag)?,
+            "key" => opt.key = parser.value(&flag)?,
             "" => {}
             other => {
                 parser.unknown(other);
@@ -1084,6 +1095,237 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
     EXIT_OK
 }
 
+/// Generate a hybrid publisher key pair. The secret document is written first
+/// with owner-only permissions where the platform supports them; the public
+/// `trusted-keys.json` is ready to hand to `install --trusted-keys`.
+fn keygen(
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(id) = positional.first() else {
+        let _ = writeln!(stderr, "h-agent market: keygen needs a key id");
+        return EXIT_USAGE;
+    };
+    let (secret, public) = match h_agent_market::SigningKeyFile::generate(id) {
+        Ok(pair) => pair,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    let out = if opt.out.trim().is_empty() {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(opt.out.trim())
+    };
+    if let Err(err) = std::fs::create_dir_all(&out) {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: cannot create {}: {err}",
+            out.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let key_path = out.join("signing-key.json");
+    let keys_path = out.join("trusted-keys.json");
+    if key_path.exists() || keys_path.exists() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: {} or {} already exists; choose another --out instead of overwriting a signing key",
+            key_path.display(),
+            keys_path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let secret_text = match serde_json::to_string_pretty(&secret) {
+        Ok(text) => text,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent market: cannot encode signing key: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    if let Err(err) = write_secret_file(&key_path, secret_text.as_bytes()) {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: cannot write {}: {err}",
+            key_path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let keys = h_agent_market::TrustedKeys {
+        version: h_agent_market::TRUSTED_KEYS_VERSION,
+        keys: vec![public],
+    };
+    let keys_text = h_agent_market::encode_keys(&keys);
+    if let Err(err) = std::fs::write(&keys_path, keys_text) {
+        let _ = std::fs::remove_file(&key_path);
+        let _ = writeln!(
+            stderr,
+            "h-agent market: cannot write {}: {err}",
+            keys_path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({
+                "id": id,
+                "signingKey": key_path.display().to_string(),
+                "trustedKeys": keys_path.display().to_string(),
+            }),
+        );
+    }
+    let _ = writeln!(
+        stdout,
+        "generated hybrid signing key {id:?} (Ed25519 + ML-DSA-65)"
+    );
+    let _ = writeln!(stdout, "  secret  {}", key_path.display());
+    let _ = writeln!(stdout, "  public  {}", keys_path.display());
+    let _ = writeln!(
+        stderr,
+        "h-agent market: keep {} secret; distribute {} to installers",
+        key_path.display(),
+        keys_path.display()
+    );
+    EXIT_OK
+}
+
+/// Create a secret key file without overwriting an existing one; on Unix the
+/// file is created with mode 0600.
+fn write_secret_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)
+}
+
+/// Sign every bundle in an index with the publisher key. The index is parsed
+/// and each resulting signature is verified with the same code installs use
+/// before the updated document is written back.
+fn sign_index(
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(index_arg) = positional.first() else {
+        let _ = writeln!(stderr, "h-agent market: sign needs an index.json path");
+        return EXIT_USAGE;
+    };
+    if opt.key.trim().is_empty() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: sign needs --key <signing-key.json>"
+        );
+        return EXIT_USAGE;
+    }
+    let key_bytes = match std::fs::read(opt.key.trim()) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "h-agent market: cannot read signing key {}: {err}",
+                opt.key.trim()
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let key = match h_agent_market::SigningKeyFile::parse(&key_bytes) {
+        Ok(key) => key,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    let public = match key.trusted_key() {
+        Ok(public) => public,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    let path = PathBuf::from(index_arg);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "h-agent market: cannot read {}: {err}",
+                path.display()
+            );
+            return EXIT_FAILURE;
+        }
+    };
+    let mut index = match h_agent_market::Index::parse(&bytes) {
+        Ok(index) => index,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    if index.bundles.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: {} publishes no bundles to sign",
+            path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let keyring = h_agent_market::TrustedKeys {
+        version: h_agent_market::TRUSTED_KEYS_VERSION,
+        keys: vec![public],
+    };
+    let mut signed = Vec::new();
+    for bundle in &mut index.bundles {
+        match key.sign(&bundle.name, &bundle.version, &bundle.sha256) {
+            Ok(signature) => bundle.signature = Some(signature),
+            Err(err) => return fail(stderr, "h-agent market", &err),
+        }
+        if let Err(err) = h_agent_market::verify(bundle, &keyring) {
+            return fail(stderr, "h-agent market", &err);
+        }
+        signed.push(format!("{}@{}", bundle.name, bundle.version));
+    }
+    let doc = serde_json::json!({
+        "version": h_agent_market::INDEX_VERSION,
+        "bundles": index.bundles,
+    });
+    let text = match serde_json::to_string_pretty(&doc) {
+        Ok(text) => text,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent market: cannot encode index: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    if let Err(err) = std::fs::write(&path, text) {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: cannot write {}: {err}",
+            path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({
+                "index": path.display().to_string(),
+                "keyId": key.id,
+                "signed": signed,
+            }),
+        );
+    }
+    let _ = writeln!(
+        stdout,
+        "signed {} bundle(s) with {:?}: {}",
+        signed.len(),
+        key.id,
+        signed.join(", ")
+    );
+    EXIT_OK
+}
+
 /// Add or replace one bundle in `<out>/index.json`, keeping the other entries.
 ///
 /// The merged document is re-validated before it is written, so a pack cannot
@@ -1222,7 +1464,7 @@ mod tests {
     #[test]
     fn the_usage_names_every_command() {
         for command in [
-            "list", "search", "install", "remove", "rollback", "verify", "pack",
+            "list", "search", "install", "remove", "rollback", "verify", "pack", "keygen", "sign",
         ] {
             assert!(
                 USAGE.contains(&format!("  {command}")),
@@ -1283,6 +1525,66 @@ mod tests {
         assert!(installed.files.iter().any(|f| f == "plugin.json"));
         assert!(installed.files.iter().any(|f| f == "index.js"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keygen_and_sign_produce_an_index_the_consumer_verifies() {
+        let root = scratch("keygen-sign");
+        let keys_out = root.join("keys");
+        let (code, stdout, stderr) =
+            run_market(&["keygen", "acme", "--out", &keys_out.display().to_string()]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.contains("generated hybrid signing key \"acme\""));
+        let key_path = keys_out.join("signing-key.json");
+        let keys_path = keys_out.join("trusted-keys.json");
+        assert!(key_path.is_file() && keys_path.is_file());
+
+        // Refuses to overwrite an existing signing key directory.
+        let (code, _, stderr) =
+            run_market(&["keygen", "acme", "--out", &keys_out.display().to_string()]);
+        assert_eq!(code, 1);
+        assert!(stderr.contains("already exists"), "{stderr}");
+
+        let plugin = plugin_dir(&root, "hello");
+        let dist = root.join("dist");
+        let (code, _, stderr) = run_market(&[
+            "pack",
+            &plugin.display().to_string(),
+            "--out",
+            &dist.display().to_string(),
+            "--base-url",
+            "https://example.invalid/plugins",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        let index_path = dist.join("index.json");
+        let (code, stdout, stderr) = run_market(&[
+            "sign",
+            &index_path.display().to_string(),
+            "--key",
+            &key_path.display().to_string(),
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            stdout.contains("signed 1 bundle(s) with \"acme\""),
+            "{stdout}"
+        );
+
+        let keys = h_agent_market::TrustedKeys::parse(
+            &std::fs::read(&keys_path).expect("trusted keys readable"),
+        )
+        .expect("trusted keys parse");
+        let index =
+            h_agent_market::Index::parse(&std::fs::read(&index_path).expect("index readable"))
+                .expect("index parses");
+        let bundle = index.resolve("hello", "1.0.0").expect("resolve");
+        assert_eq!(
+            h_agent_market::verify(bundle, &keys).expect("hybrid signature verifies"),
+            "acme"
+        );
+
+        let (code, _, stderr) = run_market(&["sign", &index_path.display().to_string()]);
+        assert_eq!(code, 2);
+        assert!(stderr.contains("--key"), "{stderr}");
     }
 
     #[test]
