@@ -7,12 +7,15 @@
 #   pwsh scripts/install/install.ps1 -Url https://example/h-agent-windows-amd64.exe -Sha256 <hex>
 #   pwsh scripts/install/install.ps1 -Version latest      # resolve tag + SHA256SUMS from GitHub
 #   pwsh scripts/install/install.ps1 -Version v1.2.3
+#   pwsh scripts/install/install.ps1 -Version latest -Proxy http://127.0.0.1:7890
 #   pwsh scripts/install/install.ps1 -AddToPath           # also edit the user PATH
 #
 # -Url requires -Sha256 (64 hex characters) and verifies the download before
 # touching the install prefix. -Version resolves the tag (or "latest" via the
 # releases API), fetches SHA256SUMS for the Windows asset and verifies it.
-# -Source, -Url and -Version are mutually exclusive.
+# -Source, -Url and -Version are mutually exclusive. -Proxy sets an explicit
+# http(s) proxy for all release API/checksum/asset requests; without it the
+# system proxy settings apply.
 #
 # Exits 0 when the installed copy answers `--version`, 1 otherwise. Every step
 # is idempotent: running it twice replaces the binary and touches PATH once.
@@ -24,11 +27,20 @@ param(
     [string]$Version = "",
     [string]$Sha256 = "",
     [string]$Prefix = "",
+    [string]$Proxy = "",
     [switch]$AddToPath,
     [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Proxy -and $Proxy -notmatch '^(?i)https?://') {
+    throw "-Proxy must be an http:// or https:// URL"
+}
+$webArgs = @{ UseBasicParsing = $true }
+if ($Proxy) {
+    $webArgs.Proxy = $Proxy
+}
 
 if ($Source -and $Url) {
     throw "pass either -Source or -Url, not both"
@@ -44,7 +56,7 @@ if ($Version) {
     if ($versionArg -eq "latest") {
         $latestUrl = "$apiBase/releases/latest"
         try {
-            $latest = Invoke-RestMethod -Uri $latestUrl -Headers $headers -UseBasicParsing
+            $latest = Invoke-RestMethod -Uri $latestUrl -Headers $headers @webArgs
         } catch {
             throw "could not resolve latest release from ${latestUrl}: $($_.Exception.Message)"
         }
@@ -56,7 +68,7 @@ if ($Version) {
     $asset = "h-agent-windows-amd64.exe"
     $checksumUrl = "$releaseBase/download/$versionArg/SHA256SUMS"
     try {
-        $checksumText = (Invoke-WebRequest -Uri $checksumUrl -Headers $headers -UseBasicParsing).Content
+        $checksumText = (Invoke-WebRequest -Uri $checksumUrl -Headers $headers @webArgs).Content
         if ($checksumText -is [byte[]]) {
             $checksumText = [System.Text.Encoding]::UTF8.GetString($checksumText)
         }
@@ -92,7 +104,7 @@ if ($Url) {
     }
     $downloadPath = Join-Path ([System.IO.Path]::GetTempPath()) ("h-agent-install-" + [guid]::NewGuid().ToString("N") + ".exe")
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $downloadPath -UseBasicParsing
+        Invoke-WebRequest -Uri $Url -OutFile $downloadPath @webArgs
         $actual = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -ne $expected) {
             throw "SHA-256 mismatch for $Url (expected $expected, got $actual)"

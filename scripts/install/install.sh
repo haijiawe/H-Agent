@@ -7,13 +7,16 @@
 #   sh scripts/install/install.sh --url https://example/h-agent-linux-amd64 --sha256 <hex>
 #   sh scripts/install/install.sh --version latest          # resolve tag + SHA256SUMS from GitHub
 #   sh scripts/install/install.sh --version v1.2.3
+#   sh scripts/install/install.sh --version latest --proxy http://127.0.0.1:7890
 #   sh scripts/install/install.sh --add-to-path             # append to ~/.profile once
 #
 # --url requires --sha256 (64 hex characters) and verifies the download with
 # curl or wget before touching the install prefix. --version resolves the tag
 # (or "latest" via the releases API), picks the Linux amd64 / macOS arm64
-# asset, fetches SHA256SUMS and verifies it. --source, --url and --version are
-# mutually exclusive. Exits 0 when the installed copy answers --version, 1 otherwise.
+# asset, fetches SHA256SUMS and verifies it. --proxy sets an explicit http(s)
+# proxy for all release API/checksum/asset requests (curl/wget still honor
+# https_proxy/http_proxy when --proxy is omitted). --source, --url and --version
+# are mutually exclusive. Exits 0 when the installed copy answers --version, 1 otherwise.
 
 set -eu
 
@@ -22,6 +25,7 @@ url=""
 version=""
 sha256=""
 prefix=""
+proxy=""
 add_to_path=0
 force=0
 temp_file=""
@@ -36,9 +40,17 @@ trap cleanup EXIT HUP INT TERM
 
 fetch() {
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL -A h-agent-install "$1" -o "$2"
+        if [ -n "$proxy" ]; then
+            curl -fsSL -A h-agent-install --proxy "$proxy" "$1" -o "$2"
+        else
+            curl -fsSL -A h-agent-install "$1" -o "$2"
+        fi
     elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$2" "$1"
+        if [ -n "$proxy" ]; then
+            wget -q -e use_proxy=yes -e "https_proxy=$proxy" -e "http_proxy=$proxy" -O "$2" "$1"
+        else
+            wget -q -O "$2" "$1"
+        fi
     else
         echo "install: downloading needs curl or wget" >&2
         return 1
@@ -52,12 +64,18 @@ while [ $# -gt 0 ]; do
         --version) version="${2:?--version needs a tag or latest}"; shift 2 ;;
         --sha256) sha256="${2:?--sha256 needs 64 hex characters}"; shift 2 ;;
         --prefix) prefix="${2:?--prefix needs a path}"; shift 2 ;;
+        --proxy) proxy="${2:?--proxy needs an http(s) URL}"; shift 2 ;;
         --add-to-path) add_to_path=1; shift ;;
         --force) force=1; shift ;;
-        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install: unknown argument $1" >&2; exit 2 ;;
     esac
 done
+
+case "$proxy" in
+    ""|http://*|https://*) ;;
+    *) echo "install: --proxy must be an http:// or https:// URL" >&2; exit 2 ;;
+esac
 
 if [ -n "$source_path" ] && [ -n "$url" ]; then
     echo "install: pass either --source or --url, not both" >&2
