@@ -306,6 +306,14 @@ Content Type；`office_merge` 描述与上述文档同步。
 `docx_merge_renumbers_revisions_inside_comments_notes_and_headers` 覆盖六类部件的重编号与旧 id 清除；
 `office_merge` 描述与上述文档同步。
 
+**2026-12-30 增补（PPTX 按页拆分）**：`office split`/`office_split` 支持 `.pptx`：默认按
+`p:sldIdLst` 演示顺序每页一个输出，`--by blocks --blocks N`/`by:"blocks"` 每 N 页一个输出；
+每个输出复制完整包，仅把 `ppt/presentation.xml` 的 `p:sldIdLst` 收窄为所选页并重写
+`docProps/app.xml` 的 `Slides` 计数；2–200 个部分限制、已有输出默认 `office_exists`、
+`--overwrite` 与单部分 `office_spec` 同 DOCX；PPTX 传 `--level` 为用法错误。测试
+`pptx_split_tests` 覆盖演示顺序、每部分页数与冲突/单部分/非 PPTX 拒绝，CLI 测试覆盖
+`--json` 的 `by:"slides"` 与每部分 `slides` 计数；`office_split` 描述、CLI 契约与文档同步。
+
 **2026-12-28 增补（office convert 批量与 PDF/ODT 转换，仅 CLI）**：新增
 `crates/cli/src/office/office_convert.rs` 与 `h-agent office convert <path>... --to <format> --into <dir> [--overwrite] [--json]`，通过本机 LibreOffice（`soffice`）批量转换。输入可以是文件或目录（目录递归扫描 Office 文档：docx/odt/rtf/doc、xlsx/ods/xls、pptx/odp/ppt，`.txt`/`.csv` 仅显式指定时转换），输出按相对目录镜像到 `--into` 下；目标为 `pdf`、`png`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp`，Writer/Calc/Impress 目标只接受同家族输入，`pdf`/`png` 接受全部。转换前统一预检：未知/不兼容/不支持的输入、目标冲突、输入等于输出返回 `office_unsupported` 或 `office_exists`，已有输出未带 `--overwrite` 返回 `office_exists` 且不启动转换；输出目录内的文件不会被目录扫描再次读入。每个文件在独立临时目录转换，转换器退出码非零、未生成目标扩展名或输入文件哈希变化都记为该文件失败，不复制输出；单个失败不中断其余文件，有失败退出 `1`。缺少 LibreOffice 返回 `office_converter_missing`（退出 `1`）。`--json` 报告 `to`、`into`、`converter`、`total`、`converted[]`、`failed[]`、`missingFonts[]`。复用 `office_external.rs` 的 `run_soffice`/输出枚举/缺失字体诊断/哈希/临时目录逻辑并公开为 `pub(crate)`。测试（`office_convert` 单测 7 个）：目标与格式家族映射、目录递归与相对路径镜像、冲突/已有输出/不兼容目标/同文件拒绝、输出目录跳过、伪转换器执行成功与失败续跑/输入不可变/缺失字体收集、输入被改动拒绝复制、CLI 非法参数退出码。`skills/office/SKILL.md`、`docs/contracts/cli.md`/`cli.zh.md`、`docs/manual/reference.md` 同步。仍未做：跨 run 文本替换、带富部件追加文档的合并；真实 LibreOffice 转换需要本机安装后验收。
 

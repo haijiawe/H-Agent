@@ -39,6 +39,14 @@ pub const CODE_OFFICE_EXISTS: &str = "office_exists";
 mod ops;
 pub use ops::{merge_docx, split_docx, MergeSummary, SplitMode, SplitPart, SplitSummary};
 
+#[path = "fmt/pptx_split.rs"]
+mod pptx_split;
+pub use pptx_split::split_pptx;
+
+#[cfg(test)]
+#[path = "fmt/pptx_split_test.rs"]
+mod pptx_split_tests;
+
 #[path = "fmt/replace.rs"]
 mod replace;
 pub(crate) use replace::replace_in_grouped_elements;

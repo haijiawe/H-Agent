@@ -21,7 +21,8 @@ commands:
   merge <out.docx> <in.docx> <in.docx>...
                               append DOCX inputs; rebind images, links, comments, headers/footers and styles
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
-                              split a DOCX into stem-01.docx, stem-02.docx, ...
+                              split a DOCX (by heading/blocks) or PPTX (default one
+                              slide per part; --by blocks --blocks N groups slides)
   convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir>
                               batch convert documents through local LibreOffice
 
@@ -34,9 +35,9 @@ flags:
   --overwrite                 merge/split/convert: replace existing output files
   --into <dir>                split/convert: destination directory
   --to <format>               convert: target format
-  --by <heading|blocks>       split: boundary mode (default heading)
-  --level <1-6>               split --by heading: heading level (default 1)
-  --blocks <N>                split --by blocks: max blocks per part
+  --by <heading|blocks>       split: boundary mode (default heading; PPTX defaults to slides)
+  --level <1-6>               split --by heading (DOCX only): heading level (default 1)
+  --blocks <N>                split --by blocks: blocks (DOCX) or slides (PPTX) per part
 ";
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -383,6 +384,42 @@ fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     let (Some(path), Some(into)) = (path, into) else {
         return usage_error(stderr, "split needs a path and --into <dir>");
     };
+    let input = Path::new(&path);
+    let is_pptx = input
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"));
+    if is_pptx {
+        if level.is_some() {
+            return usage_error(stderr, "--level only applies to DOCX heading splits");
+        }
+        let per_part = match by.as_str() {
+            "heading" => {
+                if blocks.is_some() {
+                    return usage_error(stderr, "--blocks only applies to --by blocks");
+                }
+                1
+            }
+            "blocks" => {
+                let Some(size) = blocks else {
+                    return usage_error(stderr, "--by blocks needs --blocks N");
+                };
+                size
+            }
+            other => {
+                return usage_error(
+                    stderr,
+                    &format!("--by must be heading or blocks, got {other:?}"),
+                );
+            }
+        };
+        return report_split(
+            officefmt::split_pptx(input, Path::new(&into), per_part, overwrite),
+            json,
+            stdout,
+            stderr,
+        );
+    }
     let mode = match by.as_str() {
         "heading" => {
             if blocks.is_some() {
@@ -406,7 +443,21 @@ fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
             );
         }
     };
-    match officefmt::split_docx(Path::new(&path), Path::new(&into), mode, overwrite) {
+    report_split(
+        officefmt::split_docx(input, Path::new(&into), mode, overwrite),
+        json,
+        stdout,
+        stderr,
+    )
+}
+
+fn report_split(
+    result: officefmt::OfficeResult<officefmt::SplitSummary>,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match result {
         Ok(summary) => {
             if json {
                 print_any_json(stdout, stderr, &summary)
@@ -418,11 +469,19 @@ fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
                     summary.parts.len()
                 );
                 for part in &summary.parts {
-                    let _ = writeln!(
-                        stdout,
-                        "  {} ({} bytes, {} paragraph(s), {} table(s))",
-                        part.path, part.bytes, part.paragraphs, part.tables
-                    );
+                    if summary.format == "pptx" {
+                        let _ = writeln!(
+                            stdout,
+                            "  {} ({} bytes, {} slide(s))",
+                            part.path, part.bytes, part.slides
+                        );
+                    } else {
+                        let _ = writeln!(
+                            stdout,
+                            "  {} ({} bytes, {} paragraph(s), {} table(s))",
+                            part.path, part.bytes, part.paragraphs, part.tables
+                        );
+                    }
                 }
                 0
             }
@@ -1114,6 +1173,72 @@ mod tests {
         }
         assert!(!into.exists());
         let _ = fs::remove_file(&docx);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn split_pptx_defaults_to_one_slide_per_part_and_json_counts() {
+        let deck = temp_xlsx().with_extension("pptx");
+        let spec = deck.with_extension("json");
+        let into = deck.with_extension("parts");
+        let _ = fs::remove_dir_all(&into);
+        fs::write(
+            &spec,
+            r#"{"format":"pptx","slides":[{"title":"One"},{"title":"Two"},{"title":"Three"}]}"#,
+        )
+        .expect("write pptx spec");
+        let deck_text = deck.to_string_lossy().into_owned();
+        let spec_text = spec.to_string_lossy().into_owned();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                deck_text.clone(),
+                "--spec".into(),
+                spec_text.clone(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write pptx: {}", String::from_utf8_lossy(&err));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                deck_text.clone(),
+                "--into".into(),
+                into.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "split pptx: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("split json");
+        assert_eq!(report["format"], "pptx");
+        assert_eq!(report["by"], "slides");
+        assert_eq!(report["parts"].as_array().map(Vec::len), Some(3));
+        assert_eq!(report["parts"][0]["slides"], 1);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                deck_text.clone(),
+                "--into".into(),
+                into.to_string_lossy().into_owned(),
+                "--level".into(),
+                "1".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 2, "level on pptx should be usage error");
+        let _ = fs::remove_dir_all(&into);
+        let _ = fs::remove_file(&deck);
         let _ = fs::remove_file(&spec);
     }
 }

@@ -504,15 +504,15 @@ impl Tool for OfficeSplitTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: SPLIT_NAME.into(),
-            description: "Split one DOCX into stem-01.docx, stem-02.docx, ... under `into` (created if missing), keeping a full copy of styles, headers/footers, media and comments in every part. `by` defaults to heading with `level` 1-6 (default 1); `by:\"blocks\"` requires `blocks` N and puts at most N top-level blocks per part. Refuses existing outputs unless overwrite:true, single-part splits, and non-DOCX input. Returns JSON {path, format, by, parts:[{path, bytes, paragraphs, tables}]}. Use instead of shelling out to `h-agent office split`.\n\nExample: {\"path\":\"report.docx\",\"into\":\"parts\",\"by\":\"heading\",\"level\":1}".into(),
+            description: "Split one DOCX or PPTX into stem-01.<ext>, stem-02.<ext>, ... under `into` (created if missing), keeping a full package copy in every part. DOCX: `by` heading (default) with `level` 1-6, or `by:\"blocks\"` plus `blocks` N top-level blocks per part. PPTX: default one slide per part (presentation order); `by:\"blocks\"` plus `blocks` N groups slides. Refuses existing outputs unless overwrite:true, single-part splits and other formats. Returns JSON {path, format, by, parts:[{path, bytes, paragraphs, tables, slides}]}. Use instead of shelling out to `h-agent office split`.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Existing .docx file to split, relative to the workspace unless absolute."},
+                    "path": {"type": "string", "description": "Existing .docx or .pptx file to split, relative to the workspace unless absolute."},
                     "into": {"type": "string", "description": "Destination directory for the part files, relative to the workspace unless absolute."},
                     "by": {"type": "string", "enum": ["heading", "blocks"], "description": "Boundary mode: heading (default) or blocks."},
-                    "level": {"type": "integer", "minimum": 1, "maximum": 6, "description": "by heading: heading level 1-6 to break on. Default 1; not valid with by blocks."},
-                    "blocks": {"type": "integer", "minimum": 1, "description": "by blocks: maximum top-level blocks per part (required with by blocks)."},
+                    "level": {"type": "integer", "minimum": 1, "maximum": 6, "description": "DOCX by heading: heading level 1-6 (default 1); not valid with by blocks or PPTX."},
+                    "blocks": {"type": "integer", "minimum": 1, "description": "by blocks: DOCX top-level blocks or PPTX slides per part (required with by blocks)."},
                     "overwrite": {"type": "boolean", "description": "Replace existing part files. Default false."}
                 },
                 "required": ["path", "into"],
@@ -546,6 +546,56 @@ impl Tool for OfficeSplitTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or("heading");
+        let is_pptx = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"));
+        if is_pptx {
+            if args.level.is_some() {
+                return ToolResult::error(
+                    crate::ERR_BAD_ARGS,
+                    format!("{SPLIT_NAME}: level only applies to DOCX heading splits"),
+                );
+            }
+            let per_part = match by {
+                "heading" => {
+                    if let Some(blocks) = args.blocks {
+                        return ToolResult::error(
+                            crate::ERR_BAD_ARGS,
+                            format!("{SPLIT_NAME}: blocks={blocks} only applies to by: \"blocks\""),
+                        );
+                    }
+                    1
+                }
+                "blocks" => {
+                    let Some(size) = args.blocks else {
+                        return ToolResult::error(
+                            crate::ERR_BAD_ARGS,
+                            format!("{SPLIT_NAME}: by: \"blocks\" needs a positive `blocks` count"),
+                        );
+                    };
+                    size
+                }
+                other => {
+                    return ToolResult::error(
+                        crate::ERR_BAD_ARGS,
+                        format!(
+                            "{SPLIT_NAME}: by must be \"heading\" or \"blocks\", got {other:?}"
+                        ),
+                    );
+                }
+            };
+            return match officefmt::split_pptx(&path, &into, per_part, args.overwrite) {
+                Ok(summary) => match serde_json::to_string(&summary) {
+                    Ok(text) => ToolResult::ok(text),
+                    Err(error) => ToolResult::error(
+                        CODE_IO_ERROR,
+                        format!("{SPLIT_NAME}: could not encode the summary: {error}"),
+                    ),
+                },
+                Err(error) => office_failure(SPLIT_NAME, error),
+            };
+        }
         let mode = match by {
             "heading" => {
                 if let Some(blocks) = args.blocks {

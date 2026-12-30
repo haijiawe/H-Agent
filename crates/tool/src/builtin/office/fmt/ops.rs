@@ -43,6 +43,8 @@ pub struct SplitPart {
     pub bytes: u64,
     pub paragraphs: usize,
     pub tables: usize,
+    #[serde(default)]
+    pub slides: usize,
 }
 
 /// Report from `split_docx`.
@@ -507,7 +509,7 @@ fn unsupported(message: impl Into<String>) -> OfficeError {
 
 /// Read every zip entry as bytes, preserving package order, under the same
 /// per-part and total memory bounds as the reader.
-fn read_package(path: &Path) -> OfficeResult<Vec<(String, Vec<u8>)>> {
+pub(super) fn read_package(path: &Path) -> OfficeResult<Vec<(String, Vec<u8>)>> {
     let mut archive = open_zip(path)?;
     let mut total = 0u64;
     let mut seen = BTreeSet::new();
@@ -2582,6 +2584,7 @@ pub fn split_docx(
             bytes,
             paragraphs: summary.paragraphs.len(),
             tables: summary.tables.len(),
+            slides: 0,
         });
     }
     let by = match mode {

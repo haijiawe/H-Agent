@@ -2117,14 +2117,17 @@ styles/comments/header/footer/footnotes/endnotes/numbering/numbering-rels/image/
 时两者都在写任何文件前失败。
 
 `split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]`
-只拆分 `.docx`。默认是 `--by heading --level 1`，在每个顶层 `HeadingN` 段落前开始新部分；
-`--by blocks --blocks N` 按顶层块数固定分块。拆分必须产生 2–200 个部分，否则是
-`office_spec`。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…；每个部分复制输入的完整包
-部件，只把 `word/document.xml` 替换成对应块加基础文档最终 `w:sectPr`。未给 `--overwrite`
-时，已存在的输出会在写任何文件前以 `office_exists` 拒绝。heading 带 `--blocks`、blocks 带
-`--level` 是用法错误（退出 `2`），`--by blocks` 缺少 `--blocks` 也是。`--json` 的合并报告
-有 `path`、`format`、`bytes`、`inputs`、`paragraphs` 和 `tables`；拆分报告有 `path`、
-`format`、`by` 和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`）。这两个命令与
+拆分 `.docx` 或 `.pptx`。DOCX 默认 `--by heading --level 1`，在每个顶层 `HeadingN` 段落前
+开始新部分；`--by blocks --blocks N` 按顶层块数固定分块，每个部分只把 `word/document.xml`
+替换成对应块加基础文档最终 `w:sectPr`。PPTX 默认按演示顺序 `p:sldIdLst` 每页一个部分；
+`--by blocks --blocks N` 每部分 N 页，每个部分复制完整包，只重写 `ppt/presentation.xml`
+的幻灯片 id 列表与 `docProps/app.xml` 的 `Slides` 计数；PPTX 传 `--level` 是用法错误。
+拆分必须产生 2–200 个部分，否则是 `office_spec`。输出名为 `{stem}-01.docx`/`{stem}-01.pptx`、
+`{stem}-02…`；未给 `--overwrite` 时，已存在的输出会在写任何文件前以 `office_exists` 拒绝。
+heading 带 `--blocks`、blocks 带 `--level` 是用法错误（退出 `2`），`--by blocks` 缺少
+`--blocks` 也是。`--json` 的合并报告有 `path`、`format`、`bytes`、`inputs`、`paragraphs`
+和 `tables`；拆分报告有 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为
+`slides`）和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`、`slides`）。这两个命令与
 `office_merge` / `office_split` 模型工具共用同一实现。
 
 `convert <path>... --to <format> --into <dir> [--overwrite] [--json]` 通过本机

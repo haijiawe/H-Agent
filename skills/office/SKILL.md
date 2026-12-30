@@ -27,7 +27,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
   PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
-  空白版式，不写主题字体。
+  空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）。
 - **原地文本编辑**：`edit`（CLI）或 `office_edit`（工具）在现有包里把一段纯文本换成另一段，
   其它部件（样式、图片、主题、无关备注）逐字节保留。
 - **PDF/ODT/旧格式转换**：不在 `h-agent office` 里。只有 `h-agent doctor` 报告
@@ -202,11 +202,13 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `replacements: 0`，文件字节不变；读回确认后再决定是否要换写法重试。
 - 与所有编辑一样，先确认要改的是既有文件，不要用它去“创造”新文件（用 `office_write`）。
 
-## 7. 合并与拆分（DOCX，CLI 与模型工具）
+## 7. 合并与拆分（DOCX/PPTX，CLI 与模型工具）
 
     h-agent office merge out.docx base.docx extra.docx [--overwrite] [--json]
     h-agent office split report.docx --into parts/ [--by heading] [--level 1] [--json]
     h-agent office split report.docx --into parts/ --by blocks --blocks 20 [--overwrite] [--json]
+    h-agent office split deck.pptx --into parts/ [--json]
+    h-agent office split deck.pptx --into parts/ --by blocks --blocks 4 [--overwrite] [--json]
 
 模型工具：`office_merge({output, inputs:[...], overwrite?})` 与
 `office_split({path, into, by?, level?, blocks?, overwrite?})`，返回与 CLI `--json` 同构的摘要。
@@ -220,17 +222,19 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   （完全一致的样式复用），批注 id 重新编号，每个追加文档保留自己的最终节（最终节与当前节
   不同时插入分节符段落，相同则直接沿用）。追加文档的书签 id 会重新编号、重名书签以 `mN_<原名>` 重命名并同步改写内部超链接 `w:anchor`。追加文档的脚注/尾注会并入 `word/footnotes.xml` / `word/endnotes.xml`：正 id 递增重编号（特殊分隔符 `-1`/`0` 只保留一份），正文 `w:footnoteReference`/`w:endnoteReference` 跟随改写，基础文档没有该部件时补建 Content Type 与关系。域（`w:fldSimple`、`w:fldChar`、`w:instrText`）原样保留，外链关系仍会重绑。追加文档正文里已有的节内分节符（段落 `w:pPr/w:sectPr`）原样保留，其页眉页脚引用继续随关系重绑。修订标记 `w:ins`/`w:del` 原样保留，正文、批注、脚注/尾注与页眉页脚内部的修订 `w:id` 从基础文档最大 id 起递增统一重编号。追加文档的编号（`word/numbering.xml`）会并入基础包：`w:abstractNum` 与 `w:num` 递增重编号，`w:num` 内 `w:abstractNumId` 与正文 `w:numId` 同步改写；基础文档没有该部件时复制 Content Type 并补建关系。图片项目符号（`w:numPicBullet`）会重新编号 `w:numPicBulletId` 并同步 `w:lvlPicBulletId`，其图片经 `word/_rels/numbering.xml.rels` 复制到 `word/media/merged-N.<ext>`、重绑 `r:id` 并复制 Content Type，基础编号根缺失的 `xmlns:*` 声明也会补齐。文本框（`w:txbxContent`）、VML `w:pict` 与 `mc:AlternateContent` 原样保留，基础文档根缺少的 `xmlns:*` 声明会自动补齐（同前缀不同 URI 明确报 `office_unsupported`）。嵌入对象（`w:object`，含 OLE 的 `oleObject`/`package` 关系）会复制 `word/embeddings/*` 部件并重绑 `r:id`，预览图关系同样重绑；不在 `word/embeddings/` 下的 package 目标仍报 `office_unsupported`。未知部件、除 styles/comments/header/footer/footnotes/endnotes/numbering/numbering-rels/image/embeddings/外部 hyperlink
   之外的文档关系仍返回 `office_unsupported` 且不写输出。
-- `split` 只支持 `.docx`；`--into <dir>` 必填；默认 `--by heading --level 1`，在每个顶层
-  `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块。至少产生 2 个部分、最多
-  200 个，否则 `office_spec` 且不写文件。输出名为 `{stem}-01.docx`、`{stem}-02.docx`…，
-  每个输出复制输入完整包部件（样式/页眉页脚/图片/批注/关系）并只把 `word/document.xml`
-  改写为对应块加基础文档最终 `<w:sectPr>`。
+- `split` 支持 `.docx` 与 `.pptx`；`--into <dir>` 必填。DOCX 默认 `--by heading --level 1`，
+  在每个顶层 `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块，每个输出复制
+  输入完整包部件并只把 `word/document.xml` 改写为对应块加基础文档最终 `<w:sectPr>`。
+  PPTX 默认按演示顺序 `p:sldIdLst` 每页一个部分；`--by blocks --blocks N` 每部分 N 页，
+  每个输出复制完整包并只重写 `ppt/presentation.xml` 的幻灯片 id 列表与 `docProps/app.xml`
+  的 `Slides` 计数；PPTX 不能带 `--level`。至少产生 2 个部分、最多 200 个，否则
+  `office_spec` 且不写文件。输出名为 `{stem}-01.docx`/`{stem}-01.pptx`、`{stem}-02…`。
 - 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 或工具
   `overwrite: true` 才覆盖。`--by heading` / `by:"heading"` 不能带 `--blocks`/`blocks`，
   `--by blocks` 必须带 `--blocks N` 且不能带 `--level`；CLI 非法组合退出 `2`，工具返回 `bad_args`。
 - `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`；
-  拆分为 `path`、`format`、`by`（`heading`/`blocks`）、`parts[]`（每项 `path`、`bytes`、
-  `paragraphs`、`tables`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
+  拆分为 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为 `slides`）、
+  `parts[]`（每项 `path`、`bytes`、`paragraphs`、`tables`、`slides`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
 
 ## 8. 转换（PDF、ODT、Office 格式与旧格式）
 
