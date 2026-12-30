@@ -1923,6 +1923,67 @@ fn docx_merge_rebinds_footnotes_and_endnotes() {
 }
 
 #[test]
+fn docx_merge_keeps_simple_and_complex_fields() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    write(
+        &base,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Base".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    write(
+        &rich,
+        &simple_docx_spec(
+            vec![Block::Paragraph {
+                text: "Rich".into(),
+                style: None,
+            }],
+            None,
+        ),
+    )
+    .unwrap();
+    let document = zip_text(&rich, "word/document.xml");
+    let fields = r#"<w:t xml:space="preserve">Rich</w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/field" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>field</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let target = r#"<w:t xml:space="preserve">Rich</w:t></w:r>"#;
+    assert!(document.contains(target));
+    let with_fields = document.replace(target, fields);
+    rewrite_zip_part(&rich, "word/document.xml", with_fields.as_bytes());
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let merged = zip_text(&out, "word/document.xml");
+    assert!(
+        merged.contains(r#"<w:fldSimple w:instr=" PAGE ">"#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"<w:fldChar w:fldCharType="begin"/>"#),
+        "{merged}"
+    );
+    assert!(merged.contains(r#"<w:instrText xml:space="preserve"> HYPERLINK "https://example.test/field" </w:instrText>"#), "{merged}");
+    assert!(
+        merged.contains(r#"<w:fldChar w:fldCharType="end"/>"#),
+        "{merged}"
+    );
+    assert!(
+        read(&out)
+            .unwrap()
+            .paragraphs
+            .iter()
+            .any(|p| p.contains("1field")),
+        "{merged}"
+    );
+}
+
+#[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Base</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump base</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,
