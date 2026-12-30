@@ -21,6 +21,7 @@
 - 上面三个二进制在各自的 runner 上能编译、链接、**运行**（`--version`），并在输出里报出正确的操作系统与架构。
 - `web/dist/` 是在 `cargo build` **之前**用 `npm ci && npm run build` 从 `web/` 构建出来的，所以 `crates/server/build.rs` 内嵌的是真 UI，而不是它自带的占位页面。`web/dist/index.html` 非空，`web/dist/assets/` 至少含一个 JS bundle，且链出的二进制里含 `assets/index-` 标记（Vite 带哈希的入口 bundle）。
 - `SHA256SUMS` 与上传的文件一致；在发布任何东西之前，校验那一步会用 `sha256sum --check` 再验一遍。
+- 打标签发布时，每个构建作业会在上一版 release 存在同平台资产的情况下运行 `h-agent update patch` 生成 `<asset>.patch` 并上传；它与二进制一起进入 `SHA256SUMS` 和 release 资产，供 `h-agent update --install` 自动增量安装（补丁下载/解码失败会回退完整资产）。首次发布或上一版缺少该资产时跳过补丁步骤。
 - release 里带着 `LICENSE` 全文与 `NOTICE`，下载者能读到非商业许可条款、版权与商业授权联系方式。
 - `h-agent-windows-amd64.exe` 在 `Verify binary (Windows)` 通过后，由 `Sign binary (Windows)` 用作者自签名证书（`CN=HAIJIAWE`）做 SHA-256 代码签名（带 RFC 3161 时间戳）；CI 断言签名者证书主体为 `CN=HAIJIAWE*`，并确认签名后的二进制仍能跑出预期 `--version`。仓库 secret 缺失时该步骤硬失败，不会静默发布未签名的 Windows 二进制。
 - 发布只用内置的 `GITHUB_TOKEN`，只有 `push` 事件且 `ref_type == 'tag'` 时才可发布，并保留版本匹配校验；写权限仅授予 `release` 作业，构建作业只有只读权限。`scripts/checks/check-quality.cjs` 会对该发布条件跑离线事件真值表（push/tag、手动 tag、push 分支、手动分支），手动 tag 若会发布则门禁失败。

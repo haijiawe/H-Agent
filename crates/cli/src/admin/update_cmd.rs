@@ -275,8 +275,17 @@ struct InstallReport {
     sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     signature: Option<SignatureReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    patch: Option<PatchReport>,
     target: String,
     backup: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchReport {
+    source: String,
+    patch_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1381,12 +1390,51 @@ fn install_release(
         options.proxy.as_ref(),
     )?;
     let target = resolve_target(options.target.as_deref())?;
+    let mut patch_report = None;
     let bytes = if let Some(patch_path) = options.patch.as_deref() {
         let patch =
             fs::read(patch_path).map_err(|err| format!("cannot read patch {patch_path}: {err}"))?;
         let old = fs::read(&target)
             .map_err(|err| format!("cannot read current target {}: {err}", target.display()))?;
-        update_patch::apply_patch(&old, &patch)?
+        let rebuilt = update_patch::apply_patch(&old, &patch)?;
+        patch_report = Some(PatchReport {
+            source: patch_path.to_string(),
+            patch_bytes: patch.len(),
+        });
+        rebuilt
+    } else if let Some(patch_asset) = assets
+        .iter()
+        .find(|candidate| candidate.name == format!("{}.patch", asset.name))
+    {
+        let auto = (|| -> Result<Vec<u8>, String> {
+            let patch_url = crate::github_ci::validate_api(&patch_asset.browser_download_url)
+                .map_err(|err| format!("patch asset {}: {err}", patch_asset.name))?;
+            let patch = download_bytes(
+                &patch_url,
+                timeout_secs,
+                MAX_ASSET_BYTES,
+                options.proxy.as_ref(),
+            )?;
+            let old = fs::read(&target)
+                .map_err(|err| format!("cannot read current target {}: {err}", target.display()))?;
+            patch_report = Some(PatchReport {
+                source: patch_asset.name.clone(),
+                patch_bytes: patch.len(),
+            });
+            update_patch::apply_patch(&old, &patch)
+        })();
+        match auto {
+            Ok(rebuilt) => rebuilt,
+            Err(_) => {
+                patch_report = None;
+                download_bytes(
+                    &asset_url,
+                    timeout_secs,
+                    MAX_ASSET_BYTES,
+                    options.proxy.as_ref(),
+                )?
+            }
+        }
     } else {
         download_bytes(
             &asset_url,
@@ -1431,6 +1479,7 @@ fn install_release(
         asset_url,
         sha256: expected,
         signature,
+        patch: patch_report,
         target: target.display().to_string(),
         backup: backup.display().to_string(),
     })
@@ -1468,6 +1517,9 @@ fn render_human(report: &Report) -> String {
                 signature.algorithm, signature.source
             ));
         }
+        if let Some(patch) = &install.patch {
+            line.push_str(&format!(", delta patch {}", patch.source));
+        }
         line.push(')');
     }
     line
@@ -1479,7 +1531,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         return EXIT_OK;
     }
     if args.first().map(String::as_str) == Some("patch") {
-        return run_patch_command(&args[1..], stdout, stderr);
+        return update_patch::run_patch_command(&args[1..], stdout, stderr);
     }
     let options = match parse(args, stderr) {
         Ok(options) => options,
@@ -1553,66 +1605,6 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         };
     }
     let _ = writeln!(stdout, "{}", render_human(&report));
-    EXIT_OK
-}
-
-fn run_patch_command(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
-    let (Some(old_path), Some(new_path), Some(out_path)) = (args.first(), args.get(1), args.get(2))
-    else {
-        let _ = writeln!(stderr, "h-agent update: patch needs <old> <new> <out>");
-        return EXIT_USAGE;
-    };
-    if args.len() != 3 {
-        let _ = writeln!(
-            stderr,
-            "h-agent update: patch takes exactly <old> <new> <out>"
-        );
-        return EXIT_USAGE;
-    }
-    let old = match fs::read(old_path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = writeln!(stderr, "h-agent update: cannot read {old_path}: {error}");
-            return EXIT_FAILURE;
-        }
-    };
-    let new = match fs::read(new_path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = writeln!(stderr, "h-agent update: cannot read {new_path}: {error}");
-            return EXIT_FAILURE;
-        }
-    };
-    let patch = match update_patch::create_patch(&old, &new) {
-        Ok(patch) => patch,
-        Err(error) => {
-            let _ = writeln!(stderr, "h-agent update: {error}");
-            return EXIT_FAILURE;
-        }
-    };
-    if let Some(parent) = Path::new(out_path).parent() {
-        if !parent.as_os_str().is_empty() {
-            if let Err(error) = fs::create_dir_all(parent) {
-                let _ = writeln!(
-                    stderr,
-                    "h-agent update: cannot create {}: {error}",
-                    parent.display()
-                );
-                return EXIT_FAILURE;
-            }
-        }
-    }
-    if let Err(error) = fs::write(out_path, &patch) {
-        let _ = writeln!(stderr, "h-agent update: cannot write {out_path}: {error}");
-        return EXIT_FAILURE;
-    }
-    let _ = writeln!(
-        stdout,
-        "patch: {old_path} -> {new_path}: {} bytes (old {}, new {})",
-        patch.len(),
-        old.len(),
-        new.len()
-    );
     EXIT_OK
 }
 
@@ -2935,5 +2927,68 @@ mod tests {
         let _ = fs::remove_file(&patch_path);
         let _ = fs::remove_file(&target);
         let _ = fs::remove_file(sibling_with_suffix(&target, ".bak"));
+    }
+
+    #[test]
+    fn install_cli_auto_uses_release_patch_and_falls_back_to_full_asset() {
+        let target = scratch_target("auto-patch");
+        let old: Vec<u8> = (0..30_000).map(|index| (index % 251) as u8).collect();
+        let mut new = old.clone();
+        new.extend_from_slice(b"inserted new release bytes");
+        let patch = update_patch::create_patch(&old, &new).expect("patch");
+        let sha = sha256_hex(&new);
+        let target_text = target.display().to_string();
+        let run_case = |patch_bytes: Vec<u8>, with_full: bool| {
+            fs::write(&target, &old).expect("reset target");
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let release = format!(
+                r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}},{{"name":"h-agent-test.patch","browser_download_url":"http://127.0.0.1:{port}/asset.patch"}}]}}"#,
+                new.len()
+            );
+            let mut bodies = vec![release.into_bytes(), patch_bytes];
+            if with_full {
+                bodies.push(new.clone());
+            }
+            let handle = serve_sequence(listener, bodies);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run(
+                &strings(&[
+                    "--json",
+                    "--install",
+                    "--asset",
+                    "h-agent-test",
+                    "--target",
+                    &target_text,
+                    "--url",
+                    &format!("http://127.0.0.1:{port}/releases/latest"),
+                    "--timeout",
+                    "5",
+                ]),
+                &mut out,
+                &mut err,
+            );
+            let requests = handle.join().expect("server");
+            (code, out, err, requests)
+        };
+        let (code, out, err, requests) = run_case(patch.clone(), false);
+        assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["install"]["patch"]["source"], "h-agent-test.patch");
+        assert_eq!(fs::read(&target).expect("target"), new);
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert!(requests[1].starts_with("GET /asset.patch "), "{requests:?}");
+
+        let (code, out, err, requests) = run_case(b"bad patch".to_vec(), true);
+        assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert!(json["install"].get("patch").is_none());
+        assert_eq!(fs::read(&target).expect("target"), new);
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(requests[2].starts_with("GET /asset "), "{requests:?}");
+        let _ = fs::remove_file(&target);
+        let _ = fs::remove_file(sibling_with_suffix(&target, ".bak"));
+        let _ = fs::remove_file(sibling_with_suffix(&target, ".old"));
     }
 }

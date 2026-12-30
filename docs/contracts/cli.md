@@ -2988,11 +2988,15 @@ roll back a release binary.
   literals, content-defined chunking to resynchronise after shifts) to the
   current target, then requires the reconstructed bytes to match the release
   size, SHA-256 and (when configured) detached Ed25519 signature before archive
-  extraction and replacement. Malformed, truncated, out-of-range or trailing
-  patch operations and size/checksum/signature mismatches fail without touching
-  the target. `h-agent update patch <old> <new> <out>` creates such a patch
-  offline. Already up to date or ahead is a successful no-op. No installer,
-  script or shell is executed and no token is sent.
+  extraction and replacement. Without `--patch`, a release asset named
+  `<asset>.patch` is discovered automatically and applied the same way; if the
+  patch download or decode fails, the installer falls back to the full asset.
+  `install.patch` reports `{source, patchBytes}` when a delta was used.
+  Malformed, truncated, out-of-range or trailing patch operations and
+  size/checksum/signature mismatches fail without touching the target.
+  `h-agent update patch <old> <new> <out>` creates such a patch offline.
+  Already up to date or ahead is a successful no-op. No installer, script or
+  shell is executed and no token is sent.
 - **Rollback**: `--rollback` restores `<target>.bak` over `<target>` without any
   network call, moving the current binary aside first and restoring it if the
   rename fails.
@@ -3010,9 +3014,10 @@ roll back a release binary.
   `H_AGENT_UPDATE_KEY_EXPIRY`, `key@YYYY-MM-DD` in UTC; rotation is operator-managed
   via `H_AGENT_UPDATE_PUBKEYS`).
   Checksums remain integrity checks, not publisher authentication. Delta
-  updates use an operator-supplied local patch file (`update patch` creates
-  it); the patch itself is not separately signed, but the reconstructed bytes
-  must match release checksum/signature before touching the target. There is no
+  updates use a local or release-published `<asset>.patch` file (`update patch`
+  creates it; release tags build patches against the previous release); the
+  patch itself is not separately signed, but the reconstructed bytes must match
+  release checksum/signature before touching the target. There is no
   MSI/DMG/installer-script packaging or automatic background updater; archive
   assets must contain a plain host binary, not nested packages
   or installer scripts, and a running Windows binary is replaced by rename and

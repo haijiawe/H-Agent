@@ -8,8 +8,13 @@
 //! checksum (and release signature when configured) before installing.
 
 use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
 
 use h_agent_core::sha256_hex;
+
+use crate::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
 const MAGIC: &[u8; 8] = b"HPATCH1\n";
 const TAG_END: u8 = 0;
@@ -221,6 +226,66 @@ pub fn apply_patch(old: &[u8], patch: &[u8]) -> Result<Vec<u8>, String> {
             other => return Err(malformed(&format!("unknown opcode {other}"))),
         }
     }
+}
+
+pub fn run_patch_command(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let (Some(old_path), Some(new_path), Some(out_path)) = (args.first(), args.get(1), args.get(2))
+    else {
+        let _ = writeln!(stderr, "h-agent update: patch needs <old> <new> <out>");
+        return EXIT_USAGE;
+    };
+    if args.len() != 3 {
+        let _ = writeln!(
+            stderr,
+            "h-agent update: patch takes exactly <old> <new> <out>"
+        );
+        return EXIT_USAGE;
+    }
+    let old = match fs::read(old_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: cannot read {old_path}: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    let new = match fs::read(new_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: cannot read {new_path}: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    let patch = match create_patch(&old, &new) {
+        Ok(patch) => patch,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    if let Some(parent) = Path::new(out_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent update: cannot create {}: {error}",
+                    parent.display()
+                );
+                return EXIT_FAILURE;
+            }
+        }
+    }
+    if let Err(error) = fs::write(out_path, &patch) {
+        let _ = writeln!(stderr, "h-agent update: cannot write {out_path}: {error}");
+        return EXIT_FAILURE;
+    }
+    let _ = writeln!(
+        stdout,
+        "patch: {old_path} -> {new_path}: {} bytes (old {}, new {})",
+        patch.len(),
+        old.len(),
+        new.len()
+    );
+    EXIT_OK
 }
 
 #[cfg(test)]

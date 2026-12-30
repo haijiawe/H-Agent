@@ -249,12 +249,45 @@ jobs:
             exit 1
           }
 
+      - name: Build delta patch from previous release
+        # Tags publish incremental patches named <asset>.patch so `h-agent update
+        # --install` can fetch a small delta instead of the whole binary. A first
+        # release, a missing previous asset, or a dry run simply skips this step.
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          asset="${{ matrix.artifact }}"
+          current="target/release/${asset}"
+          previous="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          if [ -z "${previous}" ] || [ "${previous}" = "${GITHUB_REF_NAME}" ]; then
+            echo "no previous release; skipping delta patch"
+            exit 0
+          fi
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${previous}/${asset}"
+          previous_file="target/release/previous-${asset}"
+          if ! curl -fsSL "${url}" -o "${previous_file}"; then
+            echo "previous release ${previous} has no ${asset}; skipping delta patch"
+            exit 0
+          fi
+          "${current}" update patch "${previous_file}" "${current}" "${current}.patch"
+          ls -l "${current}.patch"
+
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: target/release/${{ matrix.artifact }}
           if-no-files-found: error
+
+      - name: Upload delta patch artifact
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}.patch
+          path: target/release/${{ matrix.artifact }}.patch
+          if-no-files-found: ignore
 
   # -------------------------------------------------------------------------
   # Assemble, checksum, and (on tags only) publish. Runs on ubuntu-latest
