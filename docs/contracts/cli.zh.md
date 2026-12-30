@@ -2927,6 +2927,8 @@ commands:
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
   publish <dir>        pack every bundle directory under <dir>, write index.json and sign
                        it with --key (needs --base-url and --key; refuses an existing index)
+  keyexpire <id> <date> set a trusted key's UTC YYYY-MM-DD expiry in trusted-keys.json
+  keyrevoke <id>       mark a trusted key revoked in trusted-keys.json
 
 flags:
   --json               machine-readable output
@@ -2940,7 +2942,7 @@ flags:
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack`/`publish` writes outputs (default: .)
-  --expires <date>     `keygen`: optional UTC YYYY-MM-DD key expiry recorded in trusted-keys.json
+  --expires <date>     `keygen`/`keyexpire`: optional UTC YYYY-MM-DD key expiry recorded in trusted-keys.json
   --base-url <url>     `pack`/`publish`: URL prefix for tarballs; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
@@ -2982,7 +2984,8 @@ flags:
 索引 URL 由操作者提供。没有账号或托管商店；签名校验通过 `--require-signature` 与
 `--trusted-keys` 显式开启（默认 `<market root>/trusted-keys.json`；该文件缺席时带签名的
 bundle 不受信任，未签名的 bundle 可以安装）。可信公钥可带可选 `expiresAt`（`YYYY-MM-DD`，
-UTC，到期当日及之后失效）与 `revoked`（`true` 即使旧 bundle 也拒绝）；日期格式非法会拒绝整个密钥环。安装只写文件，从不执行 bundle
+UTC，到期当日及之后失效）与 `revoked`（`true` 即使旧 bundle 也拒绝）；日期格式非法会拒绝整个密钥环。`keyexpire <id> <date>` 与 `keyrevoke <id>` 原地更新已有密钥环
+（先校验再原子替换；未知 id 或非法日期失败且不触碰文件）。安装只写文件，从不执行 bundle
 里的代码。插件宿主只在 `plugin start`、`call` 或 `dev` 要求时才启动插件。
 
 ### `pack`

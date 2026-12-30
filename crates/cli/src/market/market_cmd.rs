@@ -42,6 +42,8 @@ commands:
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
   publish <dir>        pack every bundle directory under <dir>, build index.json
                        and sign it with --key (needs --base-url and --key)
+  keyexpire <id> <date> set a trusted key's UTC YYYY-MM-DD expiry in trusted-keys.json
+  keyrevoke <id>       mark a trusted key revoked in trusted-keys.json
   keygen <id>          generate a hybrid Ed25519 + ML-DSA-65 publisher key pair;
                        writes signing-key.json (secret) and trusted-keys.json;
                        --expires YYYY-MM-DD records a UTC expiry in the keyring
@@ -62,7 +64,7 @@ flags:
   --out <dir>          where `pack` writes the tarball or `keygen` writes the
                        key files (default: .)
   --key <file>         `sign`: publisher signing-key file from `keygen`
-  --expires <date>     `keygen`: optional UTC YYYY-MM-DD key expiry date
+  --expires <date>     `keygen`/`keyexpire`: optional UTC YYYY-MM-DD key expiry date
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
@@ -143,6 +145,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
         "publish" => publish(&opt, &positional, stdout, stderr),
+        "keyexpire" => keyexpire(&opt, &positional, stdout, stderr),
+        "keyrevoke" => keyrevoke(&opt, &positional, stdout, stderr),
         "keygen" => keygen(&opt, &positional, stdout, stderr),
         "sign" => sign_index(&opt, &positional, stdout, stderr),
         other => {
@@ -1244,6 +1248,132 @@ fn publish(
     EXIT_OK
 }
 
+fn keyring_path(opt: &Options, store: &Store) -> PathBuf {
+    if opt.trusted_keys.trim().is_empty() {
+        store.root().join(h_agent_market::TRUSTED_KEYS_NAME)
+    } else {
+        PathBuf::from(opt.trusted_keys.trim())
+    }
+}
+
+fn load_keyring(path: &Path) -> Result<h_agent_market::TrustedKeys, String> {
+    let bytes =
+        std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    h_agent_market::TrustedKeys::parse(&bytes).map_err(|err| err.message().to_string())
+}
+
+fn write_keyring(path: &Path, keys: &h_agent_market::TrustedKeys) -> Result<(), String> {
+    let bytes = h_agent_market::encode_keys(keys);
+    // Validate before touching the operator's keyring.
+    h_agent_market::TrustedKeys::parse(bytes.as_bytes())
+        .map_err(|err| err.message().to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot replace {}: {err}", path.display()));
+    }
+    Ok(())
+}
+
+fn keyexpire(
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let (Some(id), Some(date)) = (positional.first(), positional.get(1)) else {
+        let _ = writeln!(stderr, "h-agent market: keyexpire needs <id> <YYYY-MM-DD>");
+        return EXIT_USAGE;
+    };
+    let store = match store_of(opt) {
+        Ok(store) => store,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    let path = keyring_path(opt, &store);
+    let mut keys = match load_keyring(&path) {
+        Ok(keys) => keys,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent market: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    let Some(key) = keys.keys.iter_mut().find(|key| key.id == *id) else {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: key {id:?} is not in {}",
+            path.display()
+        );
+        return EXIT_FAILURE;
+    };
+    key.expires_at = Some(date.trim().to_string());
+    if let Err(err) = write_keyring(&path, &keys) {
+        let _ = writeln!(stderr, "h-agent market: {err}");
+        return EXIT_FAILURE;
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({"id": id, "expiresAt": date.trim(), "trustedKeys": path.display().to_string()}),
+        );
+    }
+    let _ = writeln!(stdout, "key {id:?} expires at {} (UTC)", date.trim());
+    EXIT_OK
+}
+
+fn keyrevoke(
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(id) = positional.first() else {
+        let _ = writeln!(stderr, "h-agent market: keyrevoke needs a key id");
+        return EXIT_USAGE;
+    };
+    let store = match store_of(opt) {
+        Ok(store) => store,
+        Err(err) => return fail(stderr, "h-agent market", &err),
+    };
+    let path = keyring_path(opt, &store);
+    let mut keys = match load_keyring(&path) {
+        Ok(keys) => keys,
+        Err(err) => {
+            let _ = writeln!(stderr, "h-agent market: {err}");
+            return EXIT_FAILURE;
+        }
+    };
+    let Some(key) = keys.keys.iter_mut().find(|key| key.id == *id) else {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: key {id:?} is not in {}",
+            path.display()
+        );
+        return EXIT_FAILURE;
+    };
+    key.revoked = true;
+    if let Err(err) = write_keyring(&path, &keys) {
+        let _ = writeln!(stderr, "h-agent market: {err}");
+        return EXIT_FAILURE;
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({"id": id, "revoked": true, "trustedKeys": path.display().to_string()}),
+        );
+    }
+    let _ = writeln!(stdout, "key {id:?} marked revoked");
+    EXIT_OK
+}
+
 /// Generate a hybrid publisher key pair. The secret document is written first
 /// with owner-only permissions where the platform supports them; the public
 /// `trusted-keys.json` is ready to hand to `install --trusted-keys`.
@@ -2046,6 +2176,50 @@ mod tests {
         ]);
         assert_eq!(code, 1);
         assert!(stderr.contains("already exists"), "{stderr}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keyexpire_and_keyrevoke_update_the_keyring_safely() {
+        let root = scratch("key-policy");
+        let keys_out = root.join("keys");
+        let (code, _, stderr) =
+            run_market(&["keygen", "acme", "--out", &keys_out.display().to_string()]);
+        assert_eq!(code, 0, "{stderr}");
+        let keys_path = keys_out.join("trusted-keys.json");
+        let keys_arg = keys_path.display().to_string();
+        let load = || {
+            h_agent_market::TrustedKeys::parse(&std::fs::read(&keys_path).expect("keyring"))
+                .expect("keyring parses")
+        };
+        let (code, stdout, stderr) = run_market(&[
+            "keyexpire",
+            "acme",
+            "2027-01-01",
+            "--trusted-keys",
+            &keys_arg,
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.contains("2027-01-01"), "{stdout}");
+        assert_eq!(load().keys[0].expires_at.as_deref(), Some("2027-01-01"));
+        let before = std::fs::read(&keys_path).expect("keyring");
+        let (code, _, stderr) = run_market(&[
+            "keyexpire",
+            "acme",
+            "2026-02-30",
+            "--trusted-keys",
+            &keys_arg,
+        ]);
+        assert_eq!(code, 1);
+        assert!(stderr.contains("expiresAt"), "{stderr}");
+        assert_eq!(std::fs::read(&keys_path).expect("keyring"), before);
+        let (code, _, stderr) = run_market(&["keyrevoke", "acme", "--trusted-keys", &keys_arg]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(load().keys[0].revoked);
+        let (code, _, stderr) = run_market(&["keyrevoke", "missing", "--trusted-keys", &keys_arg]);
+        assert_eq!(code, 1);
+        assert!(stderr.contains("not in"), "{stderr}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

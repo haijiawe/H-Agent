@@ -3613,6 +3613,8 @@ commands:
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
   publish <dir>        pack every bundle directory under <dir>, write index.json and sign
                        it with --key (needs --base-url and --key; refuses an existing index)
+  keyexpire <id> <date> set a trusted key's UTC YYYY-MM-DD expiry in trusted-keys.json
+  keyrevoke <id>       mark a trusted key revoked in trusted-keys.json
 
 flags:
   --json               machine-readable output
@@ -3626,7 +3628,7 @@ flags:
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
   --out <dir>          where `pack`/`publish` writes outputs (default: .)
-  --expires <date>     `keygen`: optional UTC YYYY-MM-DD key expiry recorded in trusted-keys.json
+  --expires <date>     `keygen`/`keyexpire`: optional UTC YYYY-MM-DD key expiry recorded in trusted-keys.json
   --base-url <url>     `pack`/`publish`: URL prefix for tarballs; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
@@ -3682,7 +3684,9 @@ signature checking is opt-in through `--require-signature` and
 signed bundles untrusted and unsigned bundles installable). Each trusted key may
 carry optional `expiresAt` (`YYYY-MM-DD`, UTC; inactive on and after that day)
 and `revoked` (`true` refuses old bundles too); malformed dates refuse the
-whole keyring. Installation writes
+whole keyring. `keyexpire <id> <date>` and `keyrevoke <id>` update an existing
+keyring in place (validated before an atomic replace; an unknown id or malformed
+date fails without touching the file). Installation writes
 files only and never executes bundle code. The plugin host starts a plugin only
 when `plugin start`, `call` or `dev` asks for it.
 

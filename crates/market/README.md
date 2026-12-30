@@ -38,7 +38,7 @@ gate: cargo test -p h-agent-market --offline
 
 ## 目录
 
-可信密钥环的 `TrustedKey` 支持可选 `expiresAt`（UTC `YYYY-MM-DD`，到期当日及之后失效）与 `revoked`（`true` 立即拒绝旧 bundle），`verify_at` 接受显式 UTC 天数便于测试；非法日期整环拒绝。
+可信密钥环的 `TrustedKey` 支持可选 `expiresAt`（UTC `YYYY-MM-DD`，到期当日及之后失效）与 `revoked`（`true` 立即拒绝旧 bundle），`verify_at` 接受显式 UTC 天数便于测试；非法日期整环拒绝。CLI 的 `market keyexpire <id> <date>` / `market keyrevoke <id>` 可在校验后原子改写已有密钥环。
 
 `src/lib.rs` 保留模块清单和公开 re-export；实现按“包格式、安装流程、共用错误”分目录，`shared/error.rs` 是两个流程共用的拒绝词表。
 
