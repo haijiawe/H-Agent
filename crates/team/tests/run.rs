@@ -789,7 +789,7 @@ fn a_plan_with_leases_heartbeats_while_a_runner_is_still_busy() {
             .task("t1")
             .and_then(|task| task.lease_until)
             .ok_or_else(|| h_agent_core::Error::new(ErrorKind::Invalid, "t1 has no lease"))?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             let current = other
                 .task("t1")

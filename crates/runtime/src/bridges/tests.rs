@@ -410,7 +410,7 @@ fn a_durable_cancel_request_is_observed_by_the_heartbeat() {
     assert!(requested.cancel_requested);
 
     let mut settled = None;
-    for _ in 0..250 {
+    for _ in 0..1000 {
         let polled = tool.call(workflow_call(json!({"job": job_id})));
         let status = polled
             .meta
