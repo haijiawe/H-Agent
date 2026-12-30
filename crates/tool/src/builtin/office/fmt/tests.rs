@@ -2200,6 +2200,68 @@ fn docx_merge_keeps_text_boxes_alternate_content_and_adds_namespaces() {
     assert!(read(&out).unwrap().paragraphs.iter().any(|p| p == "Base"));
 }
 
+fn docx_with_ole_object() -> PathBuf {
+    let path = temp_path("docx");
+    let content_types = content_types_docx(false, false, false, false, false).replace(
+        "</Types>",
+        r#"<Override PartName="/word/media/ole-preview.png" ContentType="image/png"/><Override PartName="/word/embeddings/oleObject1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/></Types>"#,
+    );
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body><w:p><w:r><w:object w:dxaOrig="1440" w:dyaOrig="1440"><v:shape id="_x0000_i1025"><v:imagedata r:id="rId1"/></v:shape><o:OLEObject Type="Embed" ProgID="Package" ShapeID="_x0000_i1025" DrawAspect="Content" ObjectID="_1" r:id="rId2"/></w:object></w:r></w:p></w:body></w:document>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ole-preview.png"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/oleObject1.bin"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    write_zip(
+        &path,
+        vec![
+            ("[Content_Types].xml".into(), content_types),
+            ("_rels/.rels".into(), root_rels_docx().to_string()),
+            ("word/document.xml".into(), document.to_string()),
+            ("word/styles.xml".into(), docx_styles().to_string()),
+            ("word/_rels/document.xml.rels".into(), rels.to_string()),
+            ("word/media/ole-preview.png".into(), "fake-png".to_string()),
+            (
+                "word/embeddings/oleObject1.bin".into(),
+                "fake-ole-object".to_string(),
+            ),
+        ],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn docx_merge_copies_ole_objects_and_their_parts() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Base</w:t></w:r></w:p></w:body></w:document>"#;
+    let base_path = docx_package(base_xml);
+    let rich_path = docx_with_ole_object();
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let merged = zip_text(&out, "word/document.xml");
+    assert!(merged.contains("<w:object "), "{merged}");
+    assert!(merged.contains(r#"<v:imagedata r:id="rId1"/>"#), "{merged}");
+    assert!(merged.contains(r#"<o:OLEObject Type="Embed""#), "{merged}");
+    assert!(
+        merged.contains(r#"ObjectID="_1" r:id="rId2"/>"#),
+        "{merged}"
+    );
+    let rels = zip_text(&out, "word/_rels/document.xml.rels");
+    assert!(rels.contains(r#"Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/merged-1.png""#), "{rels}");
+    assert!(rels.contains(r#"Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/merged-1.bin""#), "{rels}");
+    assert_eq!(zip_text(&out, "word/media/merged-1.png"), "fake-png");
+    assert_eq!(
+        zip_text(&out, "word/embeddings/merged-1.bin"),
+        "fake-ole-object"
+    );
+    let types = zip_text(&out, "[Content_Types].xml");
+    assert!(types.contains(r#"PartName="/word/embeddings/merged-1.bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject""#), "{types}");
+    assert!(read(&out).unwrap().paragraphs.iter().any(|p| p == "Base"));
+}
+
 #[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(

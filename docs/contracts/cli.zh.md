@@ -2110,9 +2110,10 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 `w:instrText`）原样保留，正文块自带的节内 `w:pPr/w:sectPr` 分节符也原样保留（页眉页脚关系
 继续重绑），修订标记 `w:ins`/`w:del` 保留且 `w:id` 从基础文档最大 id 起递增重编号，编号部件 `word/numbering.xml` 会合并并重编号（`w:abstractNum`/`w:num` 递增，正文 `w:numId`
 同步改写），文本框/VML `w:pict`/`mc:AlternateContent` 保留并补齐基础文档根缺失的
-`xmlns:*` 声明（同前缀不同 URI 报 `office_unsupported`），每个追加文档保留自己的最终节（仅在与当前节不同时插入分节符）。文档关系除
+`xmlns:*` 声明（同前缀不同 URI 报 `office_unsupported`），嵌入对象复制 `word/embeddings/*`
+部件并重绑 `oleObject`/`package` 关系，每个追加文档保留自己的最终节（仅在与当前节不同时插入分节符）。文档关系除
 styles/comments/header/footer/footnotes/endnotes/numbering/image/外部 hyperlink 之外的类型、
-未知包部件，以及使用嵌入对象（`w:object`）的正文块仍是 `office_unsupported`。输出已存在是 `office_exists`；未给 `--overwrite`
+未知包部件，以及嵌入对象关系目标不在 `word/embeddings/` 下的仍是 `office_unsupported`。输出已存在是 `office_exists`；未给 `--overwrite`
 时两者都在写任何文件前失败。
 
 `split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]`

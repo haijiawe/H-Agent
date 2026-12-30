@@ -83,7 +83,7 @@ fn is_supported_appended_part(name: &str) -> bool {
     ) {
         return true;
     }
-    if name.starts_with("word/media/") {
+    if name.starts_with("word/media/") || name.starts_with("word/embeddings/") {
         return true;
     }
     let stem = if let Some(rest) = name.strip_prefix("word/_rels/") {
@@ -120,13 +120,16 @@ const REL_TYPE_ENDNOTES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
 const REL_TYPE_NUMBERING: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+const REL_TYPE_OLE_OBJECT: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject";
+const REL_TYPE_PACKAGE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package";
 
 /// Raw body features that still cannot be transplanted into another document.
 /// Images, hyperlinks, comments, headers/footers and differing styles are
 /// re-bound by `merge_docx`; these features still need a mapping or package
 /// surface it does not provide.
 const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
-    ("<w:object", "embedded objects"),
     ("r:dm=", "relationship references"),
     ("r:lo=", "relationship references"),
     ("r:qs=", "relationship references"),
@@ -901,6 +904,7 @@ struct MergePackage {
     document_rels: Vec<Relationship>,
     next_rel_id: usize,
     next_media: usize,
+    next_embedding: usize,
     next_header: usize,
     next_footer: usize,
 }
@@ -939,6 +943,7 @@ impl MergePackage {
             document_rels,
             next_rel_id,
             next_media: 1,
+            next_embedding: 1,
             next_header: 1,
             next_footer: 1,
         })
@@ -1056,6 +1061,36 @@ impl MergePackage {
         let target = loop {
             let candidate = format!("word/media/merged-{}.{extension}", self.next_media);
             self.next_media += 1;
+            if !self.has_part(&candidate) {
+                break candidate;
+            }
+        };
+        self.copy_content_type(source_parts, source_part, &target, label)?;
+        self.parts.push((target.clone(), bytes));
+        Ok(target)
+    }
+
+    fn copy_embedded(
+        &mut self,
+        source_parts: &[(String, Vec<u8>)],
+        source_part: &str,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = named(source_parts, source_part)
+            .ok_or_else(|| malformed(format!("{label}: missing embedded part {source_part}")))?
+            .to_vec();
+        let extension = source_part
+            .rsplit('.')
+            .next()
+            .filter(|ext| {
+                !ext.contains('/')
+                    && !ext.is_empty()
+                    && ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+            })
+            .unwrap_or("bin");
+        let target = loop {
+            let candidate = format!("word/embeddings/merged-{}.{extension}", self.next_embedding);
+            self.next_embedding += 1;
             if !self.has_part(&candidate) {
                 break candidate;
             }
@@ -1191,6 +1226,22 @@ impl MergePackage {
                 }
                 let source_path = target_path("word", &rel.target, label)?;
                 let new_part = self.copy_image(source_parts, &source_path, label)?;
+                self.add_document_relationship(
+                    &rel.rel_type,
+                    &relative_target("word", &new_part),
+                    None,
+                )
+            } else if (rel.rel_type == REL_TYPE_OLE_OBJECT || rel.rel_type == REL_TYPE_PACKAGE)
+                && rel.mode.as_deref() != Some("External")
+            {
+                let source_path = target_path("word", &rel.target, label)?;
+                if !source_path.starts_with("word/embeddings/") {
+                    return Err(unsupported(format!(
+                        "{label}: embedded relationship target {:?} is outside word/embeddings",
+                        rel.target
+                    )));
+                }
+                let new_part = self.copy_embedded(source_parts, &source_path, label)?;
                 self.add_document_relationship(
                     &rel.rel_type,
                     &relative_target("word", &new_part),
@@ -1840,14 +1891,16 @@ fn add_document_namespaces(
 /// relations rebound), tracked `w:ins`/`w:del` revisions are preserved with
 /// their `w:id` values renumbered, text boxes / VML pict / `mc:AlternateContent`
 /// keep their markup and any namespace declarations missing from the base root
-/// are added (conflicting prefix bindings are refused),
+/// are added (conflicting prefix bindings are refused), OLE/embedded object
+/// parts (`word/embeddings/*`) are copied under fresh names with their
+/// document relationships re-bound,
 /// style ids that differ from
 /// the base are imported under a `MergedN_` id (or reused when identical),
 /// comment and footnote/endnote ids are renumbered with body references
 /// following, appended bookmark ids/names are remapped (internal hyperlink
 /// anchors follow renamed bookmarks) and each appended section keeps its own
 /// section properties. Features that would need a mapping this function does
-/// not provide (embedded objects) are still refused with `office_unsupported` before the output is
+/// not provide (e.g. unrecognized package parts) are still refused with `office_unsupported` before the output is
 /// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
