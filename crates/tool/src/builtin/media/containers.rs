@@ -646,7 +646,7 @@ struct TsState {
     pmt_done: bool,
 }
 
-/// A bounded MSB-first reader for H.264 RBSP fields.
+/// A bounded MSB-first reader for media RBSP / bitstream fields.
 struct BitReader<'a> {
     data: &'a [u8],
     bit: usize,
@@ -831,6 +831,9 @@ fn scan_h264_sps(data: &[u8]) -> Option<(u32, u32)> {
                 }
                 end += 1;
             }
+            if end + 2 >= data.len() {
+                end = data.len();
+            }
             if nal_type == 7 {
                 if let Some(size) = parse_h264_sps(&data[nal_start..end]) {
                     return Some(size);
@@ -840,6 +843,174 @@ fn scan_h264_sps(data: &[u8]) -> Option<(u32, u32)> {
         } else {
             i += 1;
         }
+    }
+    None
+}
+
+/// Parse an HEVC SPS NAL (two-byte NAL header included) for cropped display
+/// dimensions. Only the leading sequence-parameter fields are read.
+fn parse_hevc_sps(nal: &[u8]) -> Option<(u32, u32)> {
+    if nal.len() < 3 || (nal[0] >> 1) & 0x3F != 33 {
+        return None;
+    }
+    let rbsp = remove_emulation_prevention(&nal[2..]);
+    let mut r = BitReader::new(&rbsp);
+    let _vps_id = r.bits(4)?;
+    let max_sub_layers_minus1 = r.bits(3)?;
+    if max_sub_layers_minus1 > 6 {
+        return None;
+    }
+    let _temporal_nesting = r.bit()?;
+    let _profile_space = r.bits(2)?;
+    let _tier = r.bit()?;
+    let _profile_idc = r.bits(5)?;
+    let _compat = r.bits(32)?;
+    let _source_flags = r.bits(4)?;
+    let _reserved = r.bits(44)?;
+    let _level_idc = r.bits(8)?;
+    let mut profile_present = [false; 7];
+    let mut level_present = [false; 7];
+    for index in 0..max_sub_layers_minus1 as usize {
+        profile_present[index] = r.bit()? == 1;
+        level_present[index] = r.bit()? == 1;
+    }
+    for _ in max_sub_layers_minus1..8 {
+        let _reserved_zero_2bits = r.bits(2)?;
+    }
+    for index in 0..max_sub_layers_minus1 as usize {
+        if profile_present[index] {
+            let _sub_profile = r.bits(88)?;
+        }
+        if level_present[index] {
+            let _sub_level = r.bits(8)?;
+        }
+    }
+    let _sps_id = r.ue()?;
+    let chroma_format_idc = r.ue()?;
+    if chroma_format_idc > 3 {
+        return None;
+    }
+    let separate_colour_plane = if chroma_format_idc == 3 {
+        r.bit()? == 1
+    } else {
+        false
+    };
+    let pic_width = u64::from(r.ue()?);
+    let pic_height = u64::from(r.ue()?);
+    let (mut crop_left, mut crop_right, mut crop_top, mut crop_bottom) = (0u64, 0, 0, 0);
+    if r.bit()? == 1 {
+        crop_left = u64::from(r.ue()?);
+        crop_right = u64::from(r.ue()?);
+        crop_top = u64::from(r.ue()?);
+        crop_bottom = u64::from(r.ue()?);
+    }
+    let chroma = if separate_colour_plane {
+        0
+    } else {
+        chroma_format_idc
+    };
+    let sub_width = if matches!(chroma, 1 | 2) { 2u64 } else { 1u64 };
+    let sub_height = if chroma == 1 { 2u64 } else { 1u64 };
+    let width = pic_width.saturating_sub((crop_left + crop_right).saturating_mul(sub_width));
+    let height = pic_height.saturating_sub((crop_top + crop_bottom).saturating_mul(sub_height));
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some((width as u32, height as u32))
+}
+
+/// Scan an Annex-B byte stream for the first HEVC SPS and return its size.
+fn scan_hevc_sps(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 0usize;
+    while i + 4 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 && i + 3 < data.len() {
+            let nal_start = i + 3;
+            let mut end = nal_start + 1;
+            while end + 2 < data.len() {
+                if data[end] == 0
+                    && data[end + 1] == 0
+                    && (data[end + 2] == 1 || (data[end + 2] == 0 && data.get(end + 3) == Some(&1)))
+                {
+                    break;
+                }
+                end += 1;
+            }
+            if end + 2 >= data.len() {
+                end = data.len();
+            }
+            if data.len() > nal_start && (data[nal_start] >> 1) & 0x3F == 33 {
+                if let Some(size) = parse_hevc_sps(&data[nal_start..end]) {
+                    return Some(size);
+                }
+            }
+            i = end.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Parse an MPEG-2 video sequence header payload (after the `00 00 01 B3`
+/// start code) plus an optional following sequence extension. Returns the
+/// display dimensions encoded by the header and its 2-bit extensions.
+fn parse_mpeg2_sequence(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 8 {
+        return None;
+    }
+    let mut r = BitReader::new(data);
+    let base_width = r.bits(12)?;
+    let base_height = r.bits(12)?;
+    let aspect = r.bits(4)?;
+    if !(1..=4).contains(&aspect) {
+        return None;
+    }
+    let frame_rate = r.bits(4)?;
+    if !(1..=8).contains(&frame_rate) {
+        return None;
+    }
+    let _bitrate = r.bits(18)?;
+    if r.bit()? != 1 {
+        return None;
+    }
+    let _vbv = r.bits(10)?;
+    let _flags = r.bits(3)?;
+    let mut width = base_width;
+    let mut height = base_height;
+    let lookahead_end = data.len().min(8 + 64);
+    let mut pos = 8usize;
+    while pos + 4 <= lookahead_end {
+        if data[pos] == 0 && data[pos + 1] == 0 && data[pos + 2] == 1 && data[pos + 3] == 0xB5 {
+            let mut ext = BitReader::new(&data[pos + 4..]);
+            if ext.bits(4)? == 1 {
+                let _profile_level = ext.bits(8)?;
+                let _progressive = ext.bit()?;
+                let _chroma = ext.bits(2)?;
+                let width_ext = ext.bits(2)?;
+                let height_ext = ext.bits(2)?;
+                width |= width_ext << 12;
+                height |= height_ext << 12;
+            }
+            break;
+        }
+        pos += 1;
+    }
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some((width, height))
+}
+
+/// Scan an MPEG-1/2 elementary stream for its sequence header.
+fn scan_mpeg2_sequence(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 0usize;
+    while i + 8 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 && data[i + 3] == 0xB3 {
+            if let Some(size) = parse_mpeg2_sequence(&data[i + 4..]) {
+                return Some(size);
+            }
+        }
+        i += 1;
     }
     None
 }
@@ -984,7 +1155,13 @@ fn walk_ts(data: &[u8], state: &mut TsState) {
         pos += TS_PACKET;
     }
     if state.video_width == 0 && !state.video_bytes.is_empty() {
-        if let Some((width, height)) = scan_h264_sps(&state.video_bytes) {
+        let size = match state.video_codec.as_deref() {
+            Some("h264") => scan_h264_sps(&state.video_bytes),
+            Some("hevc") => scan_hevc_sps(&state.video_bytes),
+            Some("mpeg1" | "mpeg2") => scan_mpeg2_sequence(&state.video_bytes),
+            _ => None,
+        };
+        if let Some((width, height)) = size {
             state.video_width = width;
             state.video_height = height;
         }
@@ -1238,6 +1415,26 @@ mod tests {
         out
     }
 
+    fn mpegts_video_with(stream_type: u8, elementary: &[u8]) -> Vec<u8> {
+        let mut pat = vec![0x00, 0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00];
+        pat.extend_from_slice(&[0x00, 0x01, 0xE1, 0x00]);
+        pat.extend_from_slice(&[0; 4]);
+        let mut pmt = vec![
+            0x00, 0x02, 0xB0, 0x18, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x01, 0xF0, 0x00,
+        ];
+        pmt.extend_from_slice(&[stream_type, 0xE1, 0x01, 0xF0, 0x00]);
+        pmt.extend_from_slice(&[0x0F, 0xE1, 0x02, 0xF0, 0x00]);
+        pmt.extend_from_slice(&[0; 4]);
+        let mut video = vec![0x00, 0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00];
+        video.extend_from_slice(elementary);
+        let mut out = Vec::new();
+        out.extend_from_slice(&ts_packet(0, true, &pat));
+        out.extend_from_slice(&ts_packet(0x100, true, &pmt));
+        out.extend_from_slice(&pcr_packet(0x101, 0));
+        out.extend_from_slice(&ts_packet(0x101, true, &video));
+        out
+    }
+
     #[test]
     fn reads_flv_metadata_and_tags() {
         let info = parse_flv(&flv_bytes()).expect("flv");
@@ -1264,6 +1461,57 @@ mod tests {
         assert_eq!(parse_h264_sps(&sps), Some((640, 360)));
         assert_eq!(parse_h264_sps(&[0x65, 0x42, 0x00, 0x1F, 0xF4]), None);
         assert_eq!(parse_h264_sps(&[0x67, 0x42]), None);
+    }
+
+    #[test]
+    fn hevc_sps_and_mpeg2_sequence_report_dimensions() {
+        let hevc_sps = [
+            0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00,
+            0x00, 0x03, 0x00, 0x5D, 0x00, 0x00, 0xA0, 0x02, 0x80, 0x80, 0x2D, 0x10,
+        ];
+        assert_eq!(parse_hevc_sps(&hevc_sps), Some((1280, 720)));
+        let cropped_hevc_sps = [
+            0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00, 0x00, 0x03, 0x00,
+            0x00, 0x03, 0x00, 0x5D, 0x00, 0x00, 0xA0, 0x03, 0xC0, 0x80, 0x11, 0x07, 0xCA,
+        ];
+        assert_eq!(parse_hevc_sps(&cropped_hevc_sps), Some((1920, 1080)));
+        assert_eq!(parse_hevc_sps(&[0x40, 0x01, 0x01, 0x01]), None);
+        assert_eq!(parse_hevc_sps(&hevc_sps[..2]), None);
+        let mut annex_b = vec![0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x01, 0x00, 0x00, 0x01];
+        annex_b.extend_from_slice(&hevc_sps);
+        assert_eq!(scan_hevc_sps(&annex_b), Some((1280, 720)));
+
+        let mpeg2_720 = [
+            0x00, 0x00, 0x01, 0xB3, 0x2D, 0x02, 0x40, 0x13, 0xFF, 0xFF, 0xFF, 0xF8,
+        ];
+        assert_eq!(parse_mpeg2_sequence(&mpeg2_720[4..]), Some((720, 576)));
+        let mpeg2_1080 = [
+            0x00, 0x00, 0x01, 0xB3, 0x78, 0x04, 0x38, 0x13, 0xFF, 0xFF, 0xFF, 0xF8, 0x00, 0x00,
+            0x01, 0xB5, 0x14, 0x4A, 0x00, 0x01, 0x00, 0x00,
+        ];
+        assert_eq!(parse_mpeg2_sequence(&mpeg2_1080[4..]), Some((1920, 1080)));
+        assert_eq!(parse_mpeg2_sequence(&[0u8; 8]), None);
+
+        let hevc = parse_mpegts(
+            &mpegts_video_with(0x24, &annex_b[4..]),
+            &mpegts_video_with(0x24, &annex_b[4..]),
+        )
+        .expect("hevc ts");
+        let video = hevc.video.expect("video");
+        assert_eq!(
+            (video.codec.as_str(), video.width, video.height),
+            ("hevc", 1280, 720)
+        );
+        let mpeg2 = parse_mpegts(
+            &mpegts_video_with(0x02, &mpeg2_720),
+            &mpegts_video_with(0x02, &mpeg2_720),
+        )
+        .expect("mpeg2 ts");
+        let video = mpeg2.video.expect("video");
+        assert_eq!(
+            (video.codec.as_str(), video.width, video.height),
+            ("mpeg2", 720, 576)
+        );
     }
 
     #[test]
