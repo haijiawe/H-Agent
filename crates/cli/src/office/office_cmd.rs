@@ -21,8 +21,8 @@ commands:
   merge <out.docx> <in.docx> <in.docx>...
                               append DOCX inputs; rebind images, links, comments, headers/footers and styles
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
-                              split a DOCX (by heading/blocks) or PPTX (default one
-                              slide per part; --by blocks --blocks N groups slides)
+                              split DOCX (heading/blocks), PPTX (slides) or XLSX
+                              (sheets) with one unit per part by default
   convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir>
                               batch convert documents through local LibreOffice
 
@@ -35,9 +35,9 @@ flags:
   --overwrite                 merge/split/convert: replace existing output files
   --into <dir>                split/convert: destination directory
   --to <format>               convert: target format
-  --by <heading|blocks>       split: boundary mode (default heading; PPTX defaults to slides)
+  --by <heading|blocks>       split: boundary mode (default heading; PPTX/XLSX use one slide/sheet)
   --level <1-6>               split --by heading (DOCX only): heading level (default 1)
-  --blocks <N>                split --by blocks: blocks (DOCX) or slides (PPTX) per part
+  --blocks <N>                split --by blocks: DOCX blocks or PPTX slides / XLSX sheets per part
 ";
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -385,11 +385,13 @@ fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         return usage_error(stderr, "split needs a path and --into <dir>");
     };
     let input = Path::new(&path);
-    let is_pptx = input
+    let extension = input
         .extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"));
-    if is_pptx {
+        .map(str::to_ascii_lowercase);
+    let is_pptx = extension.as_deref() == Some("pptx");
+    let is_xlsx = extension.as_deref() == Some("xlsx");
+    if is_pptx || is_xlsx {
         if level.is_some() {
             return usage_error(stderr, "--level only applies to DOCX heading splits");
         }
@@ -413,12 +415,12 @@ fn split(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
                 );
             }
         };
-        return report_split(
-            officefmt::split_pptx(input, Path::new(&into), per_part, overwrite),
-            json,
-            stdout,
-            stderr,
-        );
+        let result = if is_pptx {
+            officefmt::split_pptx(input, Path::new(&into), per_part, overwrite)
+        } else {
+            officefmt::split_xlsx(input, Path::new(&into), per_part, overwrite)
+        };
+        return report_split(result, json, stdout, stderr);
     }
     let mode = match by.as_str() {
         "heading" => {
@@ -474,6 +476,12 @@ fn report_split(
                             stdout,
                             "  {} ({} bytes, {} slide(s))",
                             part.path, part.bytes, part.slides
+                        );
+                    } else if summary.format == "xlsx" {
+                        let _ = writeln!(
+                            stdout,
+                            "  {} ({} bytes, {} sheet(s))",
+                            part.path, part.bytes, part.sheets
                         );
                     } else {
                         let _ = writeln!(
@@ -1239,6 +1247,72 @@ mod tests {
         assert_eq!(code, 2, "level on pptx should be usage error");
         let _ = fs::remove_dir_all(&into);
         let _ = fs::remove_file(&deck);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn split_xlsx_defaults_to_one_sheet_per_part_and_json_counts() {
+        let book = temp_xlsx();
+        let spec = book.with_extension("json");
+        let into = book.with_extension("parts");
+        let _ = fs::remove_dir_all(&into);
+        fs::write(
+            &spec,
+            r#"{"format":"xlsx","sheets":[{"name":"Budget","rows":[["x"]]},{"name":"Notes","rows":[["y"]]},{"name":"Extra","rows":[["z"]]}]}"#,
+        )
+        .expect("write xlsx spec");
+        let book_text = book.to_string_lossy().into_owned();
+        let spec_text = spec.to_string_lossy().into_owned();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "write".into(),
+                book_text.clone(),
+                "--spec".into(),
+                spec_text,
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "write xlsx: {}", String::from_utf8_lossy(&err));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                book_text.clone(),
+                "--into".into(),
+                into.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "split xlsx: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("split json");
+        assert_eq!(report["format"], "xlsx");
+        assert_eq!(report["by"], "sheets");
+        assert_eq!(report["parts"].as_array().map(Vec::len), Some(3));
+        assert_eq!(report["parts"][0]["sheets"], 1);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "split".into(),
+                book_text,
+                "--into".into(),
+                into.to_string_lossy().into_owned(),
+                "--level".into(),
+                "1".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 2, "level on xlsx should be usage error");
+        let _ = fs::remove_dir_all(&into);
+        let _ = fs::remove_file(&book);
         let _ = fs::remove_file(&spec);
     }
 }

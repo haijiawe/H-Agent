@@ -504,15 +504,15 @@ impl Tool for OfficeSplitTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: SPLIT_NAME.into(),
-            description: "Split one DOCX or PPTX into stem-01.<ext>, stem-02.<ext>, ... under `into` (created if missing), keeping a full package copy in every part. DOCX: `by` heading (default) with `level` 1-6, or `by:\"blocks\"` plus `blocks` N top-level blocks per part. PPTX: default one slide per part (presentation order); `by:\"blocks\"` plus `blocks` N groups slides. Refuses existing outputs unless overwrite:true, single-part splits and other formats. Returns JSON {path, format, by, parts:[{path, bytes, paragraphs, tables, slides}]}. Use instead of shelling out to `h-agent office split`.".into(),
+            description: "Split one DOCX, PPTX or XLSX into stem-01.<ext>, stem-02.<ext>, ... under `into` (created if missing), keeping a full package copy per part. DOCX: `by` heading (default, `level` 1-6) or `by:\"blocks\"` with `blocks` N top-level blocks. PPTX/XLSX: default one slide/sheet per part in order; `by:\"blocks\"` plus `blocks` N groups them. Refuses existing outputs unless overwrite:true, single-part splits and other formats. Returns JSON {path, format, by, parts:[{path, bytes, paragraphs, tables, slides, sheets}]}. Use instead of shelling out to `h-agent office split`.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Existing .docx or .pptx file to split, relative to the workspace unless absolute."},
+                    "path": {"type": "string", "description": "Existing .docx, .pptx or .xlsx file to split, relative to the workspace unless absolute."},
                     "into": {"type": "string", "description": "Destination directory for the part files, relative to the workspace unless absolute."},
                     "by": {"type": "string", "enum": ["heading", "blocks"], "description": "Boundary mode: heading (default) or blocks."},
-                    "level": {"type": "integer", "minimum": 1, "maximum": 6, "description": "DOCX by heading: heading level 1-6 (default 1); not valid with by blocks or PPTX."},
-                    "blocks": {"type": "integer", "minimum": 1, "description": "by blocks: DOCX top-level blocks or PPTX slides per part (required with by blocks)."},
+                    "level": {"type": "integer", "minimum": 1, "maximum": 6, "description": "DOCX by heading: heading level 1-6 (default 1); not valid with by blocks or PPTX/XLSX."},
+                    "blocks": {"type": "integer", "minimum": 1, "description": "by blocks: DOCX blocks or PPTX slides / XLSX sheets per part (required with by blocks)."},
                     "overwrite": {"type": "boolean", "description": "Replace existing part files. Default false."}
                 },
                 "required": ["path", "into"],
@@ -546,11 +546,13 @@ impl Tool for OfficeSplitTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or("heading");
-        let is_pptx = path
+        let extension = path
             .extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"));
-        if is_pptx {
+            .map(str::to_ascii_lowercase);
+        let is_pptx = extension.as_deref() == Some("pptx");
+        let is_xlsx = extension.as_deref() == Some("xlsx");
+        if is_pptx || is_xlsx {
             if args.level.is_some() {
                 return ToolResult::error(
                     crate::ERR_BAD_ARGS,
@@ -585,7 +587,12 @@ impl Tool for OfficeSplitTool {
                     );
                 }
             };
-            return match officefmt::split_pptx(&path, &into, per_part, args.overwrite) {
+            let result = if is_pptx {
+                officefmt::split_pptx(&path, &into, per_part, args.overwrite)
+            } else {
+                officefmt::split_xlsx(&path, &into, per_part, args.overwrite)
+            };
+            return match result {
                 Ok(summary) => match serde_json::to_string(&summary) {
                     Ok(text) => ToolResult::ok(text),
                     Err(error) => ToolResult::error(

@@ -2570,22 +2570,26 @@ package parts, and embedded object relationships targeting outside
 anything is written unless `--overwrite`.
 
 `split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
-[--overwrite] [--json]` splits `.docx` or `.pptx`. For DOCX the default is
+[--overwrite] [--json]` splits `.docx`, `.pptx` or `.xlsx`. For DOCX the default is
 `--by heading --level 1`, starting a part at each top-level `HeadingN`
 paragraph; `--by blocks --blocks N` groups top-level blocks in fixed chunks, and
 each part replaces only `word/document.xml` with its blocks plus the base final
 `w:sectPr`. For PPTX the default is one slide per part in presentation
 `p:sldIdLst` order; `--by blocks --blocks N` groups N slides per part, each
 part copies the complete package and rewrites only `ppt/presentation.xml`'s
-slide-id list and the `Slides` count in `docProps/app.xml`; `--level` is a
-usage error for PPTX. A split must yield 2–200 parts or it is `office_spec`.
-Outputs are `{stem}-01.docx`/`{stem}-01.pptx`, `{stem}-02...`; existing outputs
+slide-id list and the `Slides` count in `docProps/app.xml`. For XLSX the default
+is one worksheet per part in workbook order; `--by blocks --blocks N` groups N
+sheets per part, each part copies the complete package and rewrites only
+`xl/workbook.xml`'s `<sheets>` list; `--level` is a usage error for PPTX/XLSX.
+A split must yield 2–200 parts or it is `office_spec`. Outputs are
+`{stem}-01.docx`/`{stem}-01.pptx`/`{stem}-01.xlsx`, `{stem}-02...`; existing outputs
 are `office_exists` before any file is written unless `--overwrite`.
 `--blocks` with heading or `--level` with blocks is a usage error (exit `2`), as
 is `--by blocks` without `--blocks`. The `--json` merge report has `path`,
 `format`, `bytes`, `inputs`, `paragraphs` and `tables`; the split report has
-`path`, `format`, `by` (`heading`/`blocks` for DOCX, `slides` for PPTX) and
-`parts[]` (`path`, `bytes`, `paragraphs`, `tables`, `slides`). Both commands
+`path`, `format`, `by` (`heading`/`blocks` for DOCX, `slides` for PPTX,
+`sheets` for XLSX) and `parts[]` (`path`, `bytes`, `paragraphs`, `tables`,
+`slides`, `sheets`). Both commands
 share one implementation with the `office_merge` / `office_split` model tools.
 
 `convert <path>... --to <format> --into <dir> [--overwrite] [--json]` batch

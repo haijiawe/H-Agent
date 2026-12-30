@@ -47,6 +47,14 @@ pub use pptx_split::split_pptx;
 #[path = "fmt/pptx_split_test.rs"]
 mod pptx_split_tests;
 
+#[path = "fmt/xlsx_split.rs"]
+mod xlsx_split;
+pub use xlsx_split::split_xlsx;
+
+#[cfg(test)]
+#[path = "fmt/xlsx_split_test.rs"]
+mod xlsx_split_tests;
+
 #[path = "fmt/replace.rs"]
 mod replace;
 pub(crate) use replace::replace_in_grouped_elements;

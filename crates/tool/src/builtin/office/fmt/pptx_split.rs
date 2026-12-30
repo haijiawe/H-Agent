@@ -244,6 +244,7 @@ pub fn split_pptx(
             paragraphs: 0,
             tables: 0,
             slides: summary.slides.len(),
+            sheets: 0,
         });
     }
     Ok(SplitSummary {

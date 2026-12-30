@@ -45,6 +45,8 @@ pub struct SplitPart {
     pub tables: usize,
     #[serde(default)]
     pub slides: usize,
+    #[serde(default)]
+    pub sheets: usize,
 }
 
 /// Report from `split_docx`.
@@ -2585,6 +2587,7 @@ pub fn split_docx(
             paragraphs: summary.paragraphs.len(),
             tables: summary.tables.len(),
             slides: 0,
+            sheets: 0,
         });
     }
     let by = match mode {

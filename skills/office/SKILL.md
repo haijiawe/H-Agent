@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并（重绑图片/外部链接/批注/页眉页脚并合并样式）/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式，PPTX 标题/要点/图片/表格/演讲者备注，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并（重绑图片/外部链接/批注/页眉页脚并合并样式）/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式与按工作表拆分，PPTX 标题/要点/图片/表格/演讲者备注与按页拆分，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -24,7 +24,8 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
   （模板只读）；读段落、表格、页眉页脚文本和批注；支持 DOCX 合并（`merge` / `office_merge`）与按标题
   级别或固定块数拆分（`split` / `office_split`）。
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
-  表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值。
+  表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值；
+  支持按工作簿顺序拆分工作表（`split` / `office_split`）。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
   PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
   空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）。
@@ -202,13 +203,15 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `replacements: 0`，文件字节不变；读回确认后再决定是否要换写法重试。
 - 与所有编辑一样，先确认要改的是既有文件，不要用它去“创造”新文件（用 `office_write`）。
 
-## 7. 合并与拆分（DOCX/PPTX，CLI 与模型工具）
+## 7. 合并与拆分（DOCX/PPTX/XLSX，CLI 与模型工具）
 
     h-agent office merge out.docx base.docx extra.docx [--overwrite] [--json]
     h-agent office split report.docx --into parts/ [--by heading] [--level 1] [--json]
     h-agent office split report.docx --into parts/ --by blocks --blocks 20 [--overwrite] [--json]
     h-agent office split deck.pptx --into parts/ [--json]
     h-agent office split deck.pptx --into parts/ --by blocks --blocks 4 [--overwrite] [--json]
+    h-agent office split book.xlsx --into parts/ [--json]
+    h-agent office split book.xlsx --into parts/ --by blocks --blocks 2 [--overwrite] [--json]
 
 模型工具：`office_merge({output, inputs:[...], overwrite?})` 与
 `office_split({path, into, by?, level?, blocks?, overwrite?})`，返回与 CLI `--json` 同构的摘要。
@@ -222,19 +225,21 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   （完全一致的样式复用），批注 id 重新编号，每个追加文档保留自己的最终节（最终节与当前节
   不同时插入分节符段落，相同则直接沿用）。追加文档的书签 id 会重新编号、重名书签以 `mN_<原名>` 重命名并同步改写内部超链接 `w:anchor`。追加文档的脚注/尾注会并入 `word/footnotes.xml` / `word/endnotes.xml`：正 id 递增重编号（特殊分隔符 `-1`/`0` 只保留一份），正文 `w:footnoteReference`/`w:endnoteReference` 跟随改写，基础文档没有该部件时补建 Content Type 与关系。域（`w:fldSimple`、`w:fldChar`、`w:instrText`）原样保留，外链关系仍会重绑。追加文档正文里已有的节内分节符（段落 `w:pPr/w:sectPr`）原样保留，其页眉页脚引用继续随关系重绑。修订标记 `w:ins`/`w:del` 原样保留，正文、批注、脚注/尾注与页眉页脚内部的修订 `w:id` 从基础文档最大 id 起递增统一重编号。追加文档的编号（`word/numbering.xml`）会并入基础包：`w:abstractNum` 与 `w:num` 递增重编号，`w:num` 内 `w:abstractNumId` 与正文 `w:numId` 同步改写；基础文档没有该部件时复制 Content Type 并补建关系。图片项目符号（`w:numPicBullet`）会重新编号 `w:numPicBulletId` 并同步 `w:lvlPicBulletId`，其图片经 `word/_rels/numbering.xml.rels` 复制到 `word/media/merged-N.<ext>`、重绑 `r:id` 并复制 Content Type，基础编号根缺失的 `xmlns:*` 声明也会补齐。文本框（`w:txbxContent`）、VML `w:pict` 与 `mc:AlternateContent` 原样保留，基础文档根缺少的 `xmlns:*` 声明会自动补齐（同前缀不同 URI 明确报 `office_unsupported`）。嵌入对象（`w:object`，含 OLE 的 `oleObject`/`package` 关系）会复制 `word/embeddings/*` 部件并重绑 `r:id`，预览图关系同样重绑；不在 `word/embeddings/` 下的 package 目标仍报 `office_unsupported`。未知部件、除 styles/comments/header/footer/footnotes/endnotes/numbering/numbering-rels/image/embeddings/外部 hyperlink
   之外的文档关系仍返回 `office_unsupported` 且不写输出。
-- `split` 支持 `.docx` 与 `.pptx`；`--into <dir>` 必填。DOCX 默认 `--by heading --level 1`，
+- `split` 支持 `.docx`、`.pptx` 与 `.xlsx`；`--into <dir>` 必填。DOCX 默认 `--by heading --level 1`，
   在每个顶层 `HeadingN` 段落前切块；`--by blocks --blocks N` 按顶层块数切块，每个输出复制
   输入完整包部件并只把 `word/document.xml` 改写为对应块加基础文档最终 `<w:sectPr>`。
   PPTX 默认按演示顺序 `p:sldIdLst` 每页一个部分；`--by blocks --blocks N` 每部分 N 页，
   每个输出复制完整包并只重写 `ppt/presentation.xml` 的幻灯片 id 列表与 `docProps/app.xml`
-  的 `Slides` 计数；PPTX 不能带 `--level`。至少产生 2 个部分、最多 200 个，否则
-  `office_spec` 且不写文件。输出名为 `{stem}-01.docx`/`{stem}-01.pptx`、`{stem}-02…`。
+  的 `Slides` 计数。XLSX 默认按工作簿顺序每个工作表一个部分；`--by blocks --blocks N`
+  每部分 N 个工作表，每个输出复制完整包并只重写 `xl/workbook.xml` 的 `<sheets>` 列表；
+  PPTX/XLSX 不能带 `--level`。至少产生 2 个部分、最多 200 个，否则 `office_spec` 且不写
+  文件。输出名为 `{stem}-01.docx`/`{stem}-01.pptx`/`{stem}-01.xlsx`、`{stem}-02…`。
 - 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 或工具
   `overwrite: true` 才覆盖。`--by heading` / `by:"heading"` 不能带 `--blocks`/`blocks`，
   `--by blocks` 必须带 `--blocks N` 且不能带 `--level`；CLI 非法组合退出 `2`，工具返回 `bad_args`。
 - `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`；
-  拆分为 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为 `slides`）、
-  `parts[]`（每项 `path`、`bytes`、`paragraphs`、`tables`、`slides`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
+  拆分为 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为 `slides`，XLSX 为
+  `sheets`）、`parts[]`（每项 `path`、`bytes`、`paragraphs`、`tables`、`slides`、`sheets`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
 
 ## 8. 转换（PDF、ODT、Office 格式与旧格式）
 
