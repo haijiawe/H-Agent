@@ -17,6 +17,16 @@
 
 </div>
 
+## 快速开始
+
+```powershell
+git clone https://github.com/haijiawe/H-Agent.git; cd H-Agent; cargo fetch; cargo build --release -p h-agent-cli --offline
+$env:H_AGENT_API_KEY = "sk-..."   # 默认 OpenAI 官方端点；换线路设 H_AGENT_BASE_URL / H_AGENT_PROVIDER
+.\target\release\h-agent.exe --model <model> "解释这个仓库的入口，并指出一个真实的边界"
+```
+
+> 三步跑出第一个结果。环境要求、Web 界面和完整门禁见 [安装与构建](#安装与构建)。
+
 ![H-Agent 构建台会话界面](docs/assets/h-agent-session-20261219.png)
 
 <p align="center"><sub>真实两轮会话：左侧历史会话与最近活动，中间是会话、工具与计划，右侧是子代理团队、任务计划、上下文账和本轮改动。</sub></p>
@@ -70,7 +80,7 @@
 
 产品名是 **H-Agent**；可执行文件是 `h-agent`，数据目录默认 `~/.h-agent`。1.x 是正式发布线，不再保留旧命令或旧目录兼容层。
 
-## 快速开始
+## 安装与构建
 
 ### 环境
 
