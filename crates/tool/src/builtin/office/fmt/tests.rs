@@ -2262,6 +2262,109 @@ fn docx_merge_copies_ole_objects_and_their_parts() {
     assert!(read(&out).unwrap().paragraphs.iter().any(|p| p == "Base"));
 }
 
+fn docx_with_picture_bullet_numbering() -> PathBuf {
+    let path = temp_path("docx");
+    let content_types = content_types_docx(false, false, false, false, false)
+        .replace(
+            "</Types>",
+            r#"<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/media/bullet.png" ContentType="image/png"/></Types>"#,
+        );
+    let document = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Rich</w:t></w:r></w:p></w:body></w:document>"#;
+    let numbering = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:numPicBullet w:numPicBulletId="5"><w:pict><v:shape style="width:10pt;height:10pt"><v:imagedata r:id="rId1" o:title=""/></v:shape></w:pict></w:numPicBullet><w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val=""/><w:lvlJc w:val="left"/><w:lvlPicBulletId w:val="5"/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="3"/></w:num></w:numbering>"#;
+    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#;
+    let numbering_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/bullet.png"/></Relationships>"#;
+    write_zip(
+        &path,
+        vec![
+            ("[Content_Types].xml".into(), content_types),
+            ("_rels/.rels".into(), root_rels_docx().to_string()),
+            ("word/document.xml".into(), document.to_string()),
+            ("word/styles.xml".into(), docx_styles().to_string()),
+            ("word/_rels/document.xml.rels".into(), doc_rels.to_string()),
+            ("word/numbering.xml".into(), numbering.to_string()),
+            (
+                "word/_rels/numbering.xml.rels".into(),
+                numbering_rels.to_string(),
+            ),
+            ("word/media/bullet.png".into(), "fake-bullet".to_string()),
+        ],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn docx_merge_copies_picture_bullets_and_their_images() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_path = docx_with_numbering(
+        &numbered_paragraph("Base", "1"),
+        &numbering_part("0", "1", "%1."),
+    );
+    let rich_path = docx_with_picture_bullet_numbering();
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let numbering = zip_text(&out, "word/numbering.xml");
+    assert!(
+        numbering.contains(r#"xmlns:v="urn:schemas-microsoft-com:vml""#),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#
+        ),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(r#"<w:numPicBullet w:numPicBulletId="1"><w:pict>"#),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(r#"<w:lvlPicBulletId w:val="1"/>"#),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(r#"<v:imagedata r:id="rId1" o:title=""/>"#),
+        "{numbering}"
+    );
+    assert!(
+        numbering.contains(r#"<w:num w:numId="2"><w:abstractNumId w:val="1"/>"#),
+        "{numbering}"
+    );
+    let pic = numbering.find("<w:numPicBullet ").unwrap();
+    let abstract_base = numbering
+        .find(r#"<w:abstractNum w:abstractNumId="0">"#)
+        .unwrap();
+    let abstract_added = numbering
+        .find(r#"<w:abstractNum w:abstractNumId="1">"#)
+        .unwrap();
+    let num_added = numbering.find(r#"<w:num w:numId="2">"#).unwrap();
+    assert!(
+        pic < abstract_base && abstract_base < abstract_added && abstract_added < num_added,
+        "{numbering}"
+    );
+    let numbering_rels = zip_text(&out, "word/_rels/numbering.xml.rels");
+    assert!(numbering_rels.contains(r#"Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/merged-1.png""#), "{numbering_rels}");
+    assert_eq!(zip_text(&out, "word/media/merged-1.png"), "fake-bullet");
+    let types = zip_text(&out, "[Content_Types].xml");
+    assert!(
+        types.contains(r#"PartName="/word/media/merged-1.png" ContentType="image/png""#),
+        "{types}"
+    );
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(
+        document.matches(r#"<w:numId w:val="2"/>"#).count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(read(&out).unwrap().paragraphs, vec!["Base", "Rich"]);
+}
+
 #[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(

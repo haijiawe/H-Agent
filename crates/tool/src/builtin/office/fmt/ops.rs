@@ -78,6 +78,7 @@ fn is_supported_appended_part(name: &str) -> bool {
             | "word/footnotes.xml"
             | "word/endnotes.xml"
             | "word/numbering.xml"
+            | "word/_rels/numbering.xml.rels"
             | "docProps/core.xml"
             | "docProps/app.xml"
     ) {
@@ -1614,10 +1615,10 @@ fn split_numbering_root<'a>(xml: &'a str, label: &str) -> OfficeResult<(&'a str,
 
 fn numbering_elements(inner: &str, tag: &str, label: &str) -> OfficeResult<Vec<(String, String)>> {
     let needle = format!("<{tag}");
-    let id_attr = if tag == "w:num" {
-        "w:numId"
-    } else {
-        "w:abstractNumId"
+    let id_attr = match tag {
+        "w:num" => "w:numId",
+        "w:numPicBullet" => "w:numPicBulletId",
+        _ => "w:abstractNumId",
     };
     let mut elements = Vec::new();
     let mut cursor = 0usize;
@@ -1646,22 +1647,21 @@ fn numbering_elements(inner: &str, tag: &str, label: &str) -> OfficeResult<Vec<(
     Ok(elements)
 }
 
-fn numbering_abstract_refs(xml: &str, label: &str) -> OfficeResult<Vec<String>> {
+fn numbering_value_refs(xml: &str, tag: &str, label: &str) -> OfficeResult<Vec<String>> {
+    let needle = format!("<{tag}");
     let mut refs = Vec::new();
     let mut cursor = 0usize;
-    while let Some(relative) = xml[cursor..].find("<w:abstractNumId") {
+    while let Some(relative) = xml[cursor..].find(&needle) {
         let start = cursor + relative;
-        let after = xml[start + "<w:abstractNumId".len()..].chars().next();
+        let after = xml[start + needle.len()..].chars().next();
         if !after.is_some_and(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/') {
-            cursor = start + "<w:abstractNumId".len();
+            cursor = start + needle.len();
             continue;
         }
         let end = find_tag_end(xml, start)?;
-        let attrs = tag_attrs(&xml[start..=end], "<w:abstractNumId");
+        let attrs = tag_attrs(&xml[start..=end], &needle);
         let Some(value) = attrs.get("w:val").cloned() else {
-            return Err(malformed(format!(
-                "{label}: <w:abstractNumId> without w:val"
-            )));
+            return Err(malformed(format!("{label}: <{tag}> without w:val")));
         };
         refs.push(value);
         cursor = end + 1;
@@ -1669,15 +1669,49 @@ fn numbering_abstract_refs(xml: &str, label: &str) -> OfficeResult<Vec<String>> 
     Ok(refs)
 }
 
-/// Merges `word/numbering.xml`: appended abstract definitions and numbering
-/// instances get fresh ids, and body `w:numId` references follow the instance map.
+fn merge_root_namespaces(
+    open: &mut String,
+    root_tag: &str,
+    source_open: &str,
+    label: &str,
+) -> OfficeResult<()> {
+    let source_prefix = format!("<{root_tag}");
+    let base_attrs = tag_attrs(open, &source_prefix);
+    let end = find_tag_end(open, 0)?;
+    let mut declarations = String::new();
+    for (name, uri) in tag_attrs(source_open, &source_prefix) {
+        if !name.starts_with("xmlns:") {
+            continue;
+        }
+        if let Some(existing) = base_attrs.get(&name) {
+            if existing != &uri {
+                return Err(unsupported(format!(
+                    "{label}: namespace prefix {name:?} is bound to {existing:?} in base and {uri:?} in appended part"
+                )));
+            }
+            continue;
+        }
+        declarations.push_str(&format!(" {name}=\"{uri}\""));
+    }
+    open.insert_str(end, &declarations);
+    Ok(())
+}
+
+/// Merges `word/numbering.xml`: appended picture bullets, abstract definitions
+/// and numbering instances get fresh ids, related images are copied, and body
+/// `w:numId` references follow the instance map.
 struct NumberingMerger {
     open: Option<String>,
     base_inner: String,
+    pic_bullets_added: String,
     abstract_added: String,
     num_added: String,
+    next_pic_bullet: usize,
     next_abstract: usize,
     next_num: usize,
+    numbering_rels: Vec<Relationship>,
+    next_rel_id: usize,
+    rels_modified: bool,
     typed: bool,
     added: bool,
 }
@@ -1687,10 +1721,15 @@ impl NumberingMerger {
         let mut merger = NumberingMerger {
             open: None,
             base_inner: String::new(),
+            pic_bullets_added: String::new(),
             abstract_added: String::new(),
             num_added: String::new(),
+            next_pic_bullet: 1,
             next_abstract: 1,
             next_num: 1,
+            numbering_rels: Vec::new(),
+            next_rel_id: 1,
+            rels_modified: false,
             typed: false,
             added: false,
         };
@@ -1702,6 +1741,12 @@ impl NumberingMerger {
             merger.open = Some(open.to_string());
             merger.base_inner.push_str(inner);
             merger.typed = true;
+            for (id, _) in numbering_elements(inner, "w:numPicBullet", label)? {
+                let number = id
+                    .parse::<usize>()
+                    .map_err(|_| malformed(format!("{label}: invalid w:numPicBulletId {id:?}")))?;
+                merger.next_pic_bullet = merger.next_pic_bullet.max(number + 1);
+            }
             for (id, _) in numbering_elements(inner, "w:abstractNum", label)? {
                 let number = id
                     .parse::<usize>()
@@ -1715,7 +1760,37 @@ impl NumberingMerger {
                 merger.next_num = merger.next_num.max(number + 1);
             }
         }
+        if let Some(bytes) = named(base_parts, "word/_rels/numbering.xml.rels") {
+            let text = std::str::from_utf8(bytes).map_err(|err| {
+                malformed(format!(
+                    "{label}: numbering relationships are not UTF-8: {err}"
+                ))
+            })?;
+            merger.numbering_rels = parse_relationships(text, label)?;
+            for rel in &merger.numbering_rels {
+                if let Some(number) = rel
+                    .id
+                    .strip_prefix("rId")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    merger.next_rel_id = merger.next_rel_id.max(number + 1);
+                }
+            }
+        }
         Ok(merger)
+    }
+
+    fn add_numbering_rel(&mut self, rel_type: &str, target: &str) -> String {
+        let id = format!("rId{}", self.next_rel_id);
+        self.next_rel_id += 1;
+        self.numbering_rels.push(Relationship {
+            id: id.clone(),
+            rel_type: rel_type.to_string(),
+            target: target.to_string(),
+            mode: None,
+        });
+        self.rels_modified = true;
+        id
     }
 
     fn append(
@@ -1730,15 +1805,63 @@ impl NumberingMerger {
         };
         let text = std::str::from_utf8(bytes)
             .map_err(|err| malformed(format!("{label}: word/numbering.xml is not UTF-8: {err}")))?;
-        let (open, source_inner) = split_numbering_root(text, label)?;
-        if source_inner.contains("<w:numPicBullet") {
-            return Err(unsupported(format!(
-                "{label}: picture bullet numbering is not supported by merge"
-            )));
+        let (source_open, source_inner) = split_numbering_root(text, label)?;
+        if let Some(open) = self.open.as_mut() {
+            merge_root_namespaces(open, "w:numbering", source_open, label)?;
+        } else {
+            self.open = Some(source_open.to_string());
         }
-        if self.open.is_none() {
-            self.open = Some(open.to_string());
+
+        let mut source_rel_ids = BTreeSet::new();
+        let mut rel_map: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(rel_bytes) = named(source_parts, "word/_rels/numbering.xml.rels") {
+            let rel_text = std::str::from_utf8(rel_bytes).map_err(|err| {
+                malformed(format!(
+                    "{label}: numbering relationships are not UTF-8: {err}"
+                ))
+            })?;
+            for rel in parse_relationships(rel_text, label)? {
+                source_rel_ids.insert(rel.id.clone());
+                if rel.rel_type != REL_TYPE_IMAGE || rel.mode.is_some() {
+                    return Err(unsupported(format!(
+                        "{label}: numbering relationship {:?} to {} is not supported by merge",
+                        rel.rel_type, rel.target
+                    )));
+                }
+                let source_path = target_path("word", &rel.target, label)?;
+                let new_part = package.copy_image(source_parts, &source_path, label)?;
+                let new_id =
+                    self.add_numbering_rel(&rel.rel_type, &relative_target("word", &new_part));
+                rel_map.insert(rel.id, new_id);
+            }
         }
+
+        let mut pic_bullet_map: BTreeMap<String, String> = BTreeMap::new();
+        for (old_id, element) in numbering_elements(source_inner, "w:numPicBullet", label)? {
+            if pic_bullet_map.contains_key(&old_id) {
+                return Err(malformed(format!(
+                    "{label}: duplicate numPicBulletId {old_id:?}"
+                )));
+            }
+            check_relationship_refs(
+                &element,
+                &source_rel_ids,
+                &format!("{label}: numPicBullet {old_id}"),
+            )?;
+            let new_id = self.next_pic_bullet;
+            self.next_pic_bullet += 1;
+            let mut id_map = BTreeMap::new();
+            id_map.insert(old_id.clone(), new_id.to_string());
+            let mut rewritten =
+                rewrite_selected_tags(&element, &["w:numPicBullet"], "w:numPicBulletId", &id_map);
+            for attr in ["r:id", "r:embed", "r:link"] {
+                rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
+            }
+            self.pic_bullets_added.push_str(&rewritten);
+            pic_bullet_map.insert(old_id, new_id.to_string());
+            self.added = true;
+        }
+
         let abstracts = numbering_elements(source_inner, "w:abstractNum", label)?;
         let nums = numbering_elements(source_inner, "w:num", label)?;
         let mut abstract_map: BTreeMap<String, String> = BTreeMap::new();
@@ -1748,12 +1871,21 @@ impl NumberingMerger {
                     "{label}: duplicate abstractNumId {old_id:?}"
                 )));
             }
+            for reference in numbering_value_refs(&element, "w:lvlPicBulletId", label)? {
+                if !pic_bullet_map.contains_key(&reference) {
+                    return Err(malformed(format!(
+                        "{label}: abstractNumId {old_id:?} references missing numPicBulletId {reference:?}"
+                    )));
+                }
+            }
             let new_id = self.next_abstract;
             self.next_abstract += 1;
             let mut id_map = BTreeMap::new();
             id_map.insert(old_id.clone(), new_id.to_string());
             let mut rewritten =
                 rewrite_selected_tags(&element, &["w:abstractNum"], "w:abstractNumId", &id_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, &["w:lvlPicBulletId"], "w:val", &pic_bullet_map);
             rewritten =
                 rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", style_changes);
             self.abstract_added.push_str(&rewritten);
@@ -1765,7 +1897,7 @@ impl NumberingMerger {
             if num_map.contains_key(&old_id) {
                 return Err(malformed(format!("{label}: duplicate numId {old_id:?}")));
             }
-            let refs = numbering_abstract_refs(&element, label)?;
+            let refs = numbering_value_refs(&element, "w:abstractNumId", label)?;
             if refs.is_empty() {
                 return Err(malformed(format!(
                     "{label}: <w:num w:numId={old_id:?}> has no w:abstractNumId"
@@ -1807,17 +1939,14 @@ impl NumberingMerger {
         if !self.added {
             return;
         }
-        let mut inner = if let Some(position) = self.base_inner.find("<w:num ") {
-            let mut assembled = String::new();
-            assembled.push_str(&self.base_inner[..position]);
-            assembled.push_str(&self.abstract_added);
-            assembled.push_str(&self.base_inner[position..]);
-            assembled
-        } else {
-            let mut assembled = self.base_inner;
-            assembled.push_str(&self.abstract_added);
-            assembled
-        };
+        let mut inner = self.base_inner;
+        let pic_position = inner
+            .find("<w:abstractNum")
+            .or_else(|| inner.find("<w:num "))
+            .unwrap_or(inner.len());
+        inner.insert_str(pic_position, &self.pic_bullets_added);
+        let abstract_position = inner.find("<w:num ").unwrap_or(inner.len());
+        inner.insert_str(abstract_position, &self.abstract_added);
         if let Some(position) = inner.find("<w:numIdMacAtCleanup") {
             inner.insert_str(position, &self.num_added);
         } else {
@@ -1828,6 +1957,13 @@ impl NumberingMerger {
                 &mut package.parts,
                 "word/numbering.xml",
                 format!("{open}{inner}</w:numbering>").into_bytes(),
+            );
+        }
+        if self.rels_modified {
+            set_part(
+                &mut package.parts,
+                "word/_rels/numbering.xml.rels",
+                relationships_xml(&self.numbering_rels).into_bytes(),
             );
         }
         package.ensure_relationship(REL_TYPE_NUMBERING, "numbering.xml");
@@ -1886,7 +2022,8 @@ fn add_document_namespaces(
 /// hyperlinks, comments, footnotes/endnotes, numbering, fields, headers/footers
 /// and their own style definitions: media, header/footer and note parts are
 /// copied under fresh names with their relationships re-bound, numbering
-/// definitions get fresh ids with body `w:numId` references following,
+/// definitions (including picture bullets and their images) get fresh ids with
+/// body `w:numId` references following,
 /// mid-document section breaks keep their `w:pPr/w:sectPr` (header/footer
 /// relations rebound), tracked `w:ins`/`w:del` revisions are preserved with
 /// their `w:id` values renumbered, text boxes / VML pict / `mc:AlternateContent`
