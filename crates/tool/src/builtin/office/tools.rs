@@ -410,7 +410,7 @@ impl Tool for OfficeMergeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: MERGE_NAME.into(),
-            description: "Merge DOCX, XLSX or PPTX into one new file; first input is the base. DOCX appends paragraphs/tables and re-binds images, links, comments, notes, fields, headers/footers, styles (`MergedN_<styleId>`), numbering, bookmarks, sections, tracked changes, text boxes/VML, OLE and picture bullets. XLSX appends sheets (renamed collisions, shared-string remap; styled/rich sheets refused). PPTX appends slides whose layout name exists in the base, copying images/notes; charts/media/OLE refused. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables, sheets?, slides?}. Native OOXML; no PDF/ODT.".into(),
+            description: "Merge DOCX, XLSX or PPTX into one new file; first input is the base. DOCX appends paragraphs/tables and re-binds images, links, comments, notes, fields, headers/footers, styles (`MergedN_<styleId>`), numbering, bookmarks, sections, tracked changes, text boxes/VML, OLE and picture bullets. XLSX appends sheets (renamed collisions, shared-string remap; styled/rich sheets refused). PPTX appends slides, reusing same-name base layouts and importing foreign layouts with their master/theme, copying images/notes; charts/media/OLE refused. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables, sheets?, slides?}. Native OOXML; no PDF/ODT.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {

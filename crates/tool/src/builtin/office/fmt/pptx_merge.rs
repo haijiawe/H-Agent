@@ -2,13 +2,13 @@
 //!
 //! The first presentation is the base package: its masters, layouts, theme,
 //! existing slides and media are kept byte for byte. Later presentations
-//! contribute slides in presentation order; each appended slide must use a
-//! slide layout whose name already exists in the base package, so the base
-//! template renders the appended text/tables/images without importing a second
-//! master. Slide images and speaker notes are copied under fresh part names
-//! with relationships re-bound. Media that would require parts not copied into
-//! the base (charts, SmartArt, audio/video, OLE, custom XML) is refused with
-//! `office_unsupported` before any output is written.
+//! contribute slides in presentation order; an appended slide reuses a base
+//! layout with the same name when one exists, otherwise its source layout is
+//! copied together with a deduplicated slide master and theme. Slide images
+//! and speaker notes are copied under fresh part names with relationships
+//! re-bound. Media that would require parts not copied into the base (charts,
+//! SmartArt, audio/video, OLE, custom XML) is refused with `office_unsupported`
+//! before any output is written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,17 +25,26 @@ const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationshi
 const REL_SLIDE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 const REL_LAYOUT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+const REL_MASTER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
 const REL_NOTES_SLIDE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
 const REL_NOTES_MASTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster";
 const REL_THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const CT_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const CT_NOTES_SLIDE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
 const CT_NOTES_MASTER: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml";
+const CT_SLIDE_LAYOUT: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml";
+const CT_SLIDE_MASTER: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml";
+const CT_THEME: &str = "application/vnd.openxmlformats-officedocument.theme+xml";
 const MAX_SLIDES: usize = 512;
+const MAX_IMPORTED_LAYOUTS: usize = 64;
 
 fn malformed(message: impl Into<String>) -> OfficeError {
     OfficeError::new(CODE_OFFICE_MALFORMED, message)
@@ -394,6 +403,95 @@ fn set_notes_master_id(presentation: &str, rel_id: &str) -> OfficeResult<String>
     ))
 }
 
+fn set_slide_layout_list(master: &str, rel_id: &str, layout_id: u64) -> OfficeResult<String> {
+    let element = format!(
+        r#"<p:sldLayoutIdLst><p:sldLayoutId id="{layout_id}" r:id="{rel_id}"/></p:sldLayoutIdLst>"#
+    );
+    if let Some(start) = master.find("<p:sldLayoutIdLst") {
+        let Some(gt) = master[start..].find('>') else {
+            return Err(malformed(
+                "slide master has an unterminated <p:sldLayoutIdLst>",
+            ));
+        };
+        let open_end = start + gt + 1;
+        if master.as_bytes().get(open_end - 2) == Some(&b'/') {
+            return Ok(format!(
+                "{}{}{}",
+                &master[..start],
+                element,
+                &master[open_end..]
+            ));
+        }
+        let Some(close_rel) = master[open_end..].find("</p:sldLayoutIdLst>") else {
+            return Err(malformed(
+                "slide master has an unterminated <p:sldLayoutIdLst>",
+            ));
+        };
+        let end = open_end + close_rel + "</p:sldLayoutIdLst>".len();
+        return Ok(format!("{}{}{}", &master[..start], element, &master[end..]));
+    }
+    let Some(anchor) = master
+        .find("<p:clrMap")
+        .or_else(|| master.find("</p:sldMaster>"))
+    else {
+        return Err(malformed("slide master has no insertion point"));
+    };
+    Ok(format!(
+        "{}{}{}",
+        &master[..anchor],
+        element,
+        &master[anchor..]
+    ))
+}
+
+fn append_slide_master_id(
+    presentation: &str,
+    master_id: u64,
+    rel_id: &str,
+) -> OfficeResult<String> {
+    let element = format!(r#"<p:sldMasterId id="{master_id}" r:id="{rel_id}"/>"#);
+    if let Some(start) = presentation.find("<p:sldMasterIdLst") {
+        let Some(gt) = presentation[start..].find('>') else {
+            return Err(malformed(
+                "presentation has an unterminated <p:sldMasterIdLst>",
+            ));
+        };
+        let open_end = start + gt + 1;
+        if presentation.as_bytes().get(open_end - 2) == Some(&b'/') {
+            let replacement = format!("<p:sldMasterIdLst>{element}</p:sldMasterIdLst>");
+            return Ok(format!(
+                "{}{}{}",
+                &presentation[..start],
+                replacement,
+                &presentation[open_end..]
+            ));
+        }
+        let Some(close_rel) = presentation[open_end..].find("</p:sldMasterIdLst>") else {
+            return Err(malformed(
+                "presentation has an unterminated <p:sldMasterIdLst>",
+            ));
+        };
+        let end = open_end + close_rel;
+        return Ok(format!(
+            "{}{}{}",
+            &presentation[..end],
+            element,
+            &presentation[end..]
+        ));
+    }
+    let anchor = presentation
+        .find("<p:notesMasterIdLst")
+        .or_else(|| presentation.find("<p:sldIdLst"))
+        .ok_or_else(|| malformed("presentation has no <p:sldIdLst>"))?;
+    let list = format!("<p:sldMasterIdLst>{element}</p:sldMasterIdLst>");
+    Ok(format!(
+        "{}{}{}",
+        &presentation[..anchor],
+        list,
+        &presentation[anchor..]
+    ))
+}
+
 struct MergeState {
     parts: Vec<(String, Vec<u8>)>,
     content_types: String,
@@ -405,6 +503,12 @@ struct MergeState {
     next_slide_part: u64,
     next_notes_part: u64,
     next_media: u64,
+    next_layout_part: u64,
+    next_master_part: u64,
+    next_theme_part: u64,
+    next_master_id: u64,
+    next_layout_id: u64,
+    imported_layouts: BTreeMap<String, String>,
     slide_tags: String,
     notes_master: Option<String>,
     base_theme: Option<String>,
@@ -448,6 +552,212 @@ impl MergeState {
         let new_part = format!("ppt/media/merged-{number}.{ext}");
         self.parts.push((new_part.clone(), bytes));
         Ok(new_part)
+    }
+
+    fn import_layout(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_layout: &str,
+        source_defaults: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let key = format!("{label}\u{1f}{source_layout}");
+        if let Some(existing) = self.imported_layouts.get(&key) {
+            return Ok(existing.clone());
+        }
+        if self.imported_layouts.len() >= MAX_IMPORTED_LAYOUTS {
+            return Err(unsupported(format!(
+                "{label}: merged presentation would import more than {MAX_IMPORTED_LAYOUTS} foreign layouts"
+            )));
+        }
+        if self.parts.len() + 5 >= 512 {
+            return Err(unsupported(format!(
+                "{label}: merged presentation would exceed 512 package parts"
+            )));
+        }
+        let layout_xml = text_part(source, source_layout)?.to_string();
+        let rels_path = rels_path_for(source_layout).ok_or_else(|| {
+            malformed(format!(
+                "{label}: slide layout {source_layout} has no rels path"
+            ))
+        })?;
+        let rels_xml = text_part(source, &rels_path)?;
+        let rels = parse_rels(
+            rels_xml,
+            "ppt/slideLayouts",
+            &format!("{label}: slide layout"),
+        )?;
+        let master_rel = rel_of_kind(&rels, REL_MASTER).ok_or_else(|| {
+            unsupported(format!(
+                "{label}: slide layout {source_layout} has no slide master relationship"
+            ))
+        })?;
+        if master_rel.external {
+            return Err(unsupported(format!(
+                "{label}: external slide masters are not supported when merging PPTX"
+            )));
+        }
+        let layout_number = next_part_number(
+            &self.parts,
+            "ppt/slideLayouts/slideLayout",
+            &mut self.next_layout_part,
+        );
+        let new_layout = format!("ppt/slideLayouts/slideLayout{layout_number}.xml");
+        let new_master = self.import_master(
+            source,
+            &master_rel.target,
+            source_layout,
+            &new_layout,
+            source_defaults,
+            label,
+        )?;
+        let mut new_rels_xml = rels_xml.to_string();
+        for rel in &rels {
+            match kind(&rel.typ) {
+                "slideMaster" => {
+                    let target = relative_target("ppt/slideLayouts", &new_master);
+                    new_rels_xml = rewrite_rel_target(&new_rels_xml, &rel.id, &target);
+                }
+                "image" => {
+                    if rel.external {
+                        return Err(unsupported(format!(
+                            "{label}: external layout images are not supported when merging PPTX"
+                        )));
+                    }
+                    let media = self.add_media(source, &rel.target, source_defaults, label)?;
+                    let target = relative_target("ppt/slideLayouts", &media);
+                    new_rels_xml = rewrite_rel_target(&new_rels_xml, &rel.id, &target);
+                }
+                "hyperlink" if rel.external => {}
+                other => {
+                    return Err(unsupported(format!(
+                        "{label}: layout relationship type {other} is not copied when merging PPTX"
+                    )));
+                }
+            }
+        }
+        ensure_content_override(&mut self.content_types, &new_layout, CT_SLIDE_LAYOUT)?;
+        self.parts
+            .push((new_layout.clone(), layout_xml.into_bytes()));
+        let new_rels_path = rels_path_for(&new_layout)
+            .ok_or_else(|| malformed("slide layout part has no relationships path"))?;
+        self.parts.push((new_rels_path, new_rels_xml.into_bytes()));
+        self.imported_layouts.insert(key, new_layout.clone());
+        Ok(new_layout)
+    }
+
+    fn import_master(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_master: &str,
+        source_layout: &str,
+        new_layout: &str,
+        source_defaults: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let master_xml = text_part(source, source_master)?.to_string();
+        let master_rels_path = rels_path_for(source_master).ok_or_else(|| {
+            malformed(format!(
+                "{label}: slide master {source_master} has no rels path"
+            ))
+        })?;
+        let master_rels = parse_rels(
+            text_part(source, &master_rels_path)?,
+            "ppt/slideMasters",
+            &format!("{label}: slide master"),
+        )?;
+        let master_number = next_part_number(
+            &self.parts,
+            "ppt/slideMasters/slideMaster",
+            &mut self.next_master_part,
+        );
+        let new_master = format!("ppt/slideMasters/slideMaster{master_number}.xml");
+        let taken: BTreeSet<String> = master_rels.iter().map(|rel| rel.id.clone()).collect();
+        let new_layout_rel = format!("rId{}", max_rel_id(&taken) + 1);
+        let mut rels_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{REL_NS}">"#
+        );
+        rels_xml.push_str(&format!(
+            r#"<Relationship Id="{new_layout_rel}" Type="{REL_LAYOUT}" Target="{}"/>"#,
+            relative_target("ppt/slideMasters", new_layout)
+        ));
+        let mut found_layout = false;
+        for rel in &master_rels {
+            match kind(&rel.typ) {
+                "slideLayout" => {
+                    if !rel.external && rel.target == source_layout {
+                        found_layout = true;
+                    }
+                }
+                "theme" => {
+                    if rel.external {
+                        return Err(unsupported(format!(
+                            "{label}: external slide master themes are not supported"
+                        )));
+                    }
+                    let bytes = part(source, &rel.target)
+                        .ok_or_else(|| {
+                            malformed(format!(
+                                "{label}: theme {} is missing from the package",
+                                rel.target
+                            ))
+                        })?
+                        .to_vec();
+                    let theme_number =
+                        next_part_number(&self.parts, "ppt/theme/theme", &mut self.next_theme_part);
+                    let new_theme = format!("ppt/theme/theme{theme_number}.xml");
+                    ensure_content_override(&mut self.content_types, &new_theme, CT_THEME)?;
+                    self.parts.push((new_theme.clone(), bytes));
+                    rels_xml.push_str(&format!(
+                        r#"<Relationship Id="{}" Type="{REL_THEME}" Target="{}"/>"#,
+                        rel.id,
+                        relative_target("ppt/slideMasters", &new_theme)
+                    ));
+                }
+                "image" => {
+                    if rel.external {
+                        return Err(unsupported(format!(
+                            "{label}: external slide master images are not supported"
+                        )));
+                    }
+                    let media = self.add_media(source, &rel.target, source_defaults, label)?;
+                    rels_xml.push_str(&format!(
+                        r#"<Relationship Id="{}" Type="{REL_IMAGE}" Target="{}"/>"#,
+                        rel.id,
+                        relative_target("ppt/slideMasters", &media)
+                    ));
+                }
+                other => {
+                    return Err(unsupported(format!(
+                        "{label}: slide master relationship type {other} is not copied when merging PPTX"
+                    )));
+                }
+            }
+        }
+        if !found_layout {
+            return Err(unsupported(format!(
+                "{label}: slide master {source_master} does not reference layout {source_layout}"
+            )));
+        }
+        rels_xml.push_str("</Relationships>");
+        let layout_id = self.next_layout_id;
+        self.next_layout_id += 1;
+        let master_xml = set_slide_layout_list(&master_xml, &new_layout_rel, layout_id)?;
+        ensure_content_override(&mut self.content_types, &new_master, CT_SLIDE_MASTER)?;
+        self.parts
+            .push((new_master.clone(), master_xml.into_bytes()));
+        let new_master_rels_path = rels_path_for(&new_master)
+            .ok_or_else(|| malformed("slide master part has no relationships path"))?;
+        self.parts
+            .push((new_master_rels_path, rels_xml.into_bytes()));
+        let rel_id = next_rel_id(&mut self.pres_rel_ids, &mut self.next_pres_rel);
+        let target = relative_target("ppt", &new_master);
+        self.presentation_rels =
+            add_relationship(&self.presentation_rels, &rel_id, REL_MASTER, &target)?;
+        let master_id = self.next_master_id;
+        self.next_master_id += 1;
+        self.presentation = append_slide_master_id(&self.presentation, master_id, &rel_id)?;
+        Ok(new_master)
     }
 
     fn ensure_notes_master(
@@ -629,23 +939,13 @@ impl MergeState {
                 )));
             }
             let source_layout = text_part(source, &layout_rel.target)?;
-            let name = layout_name(source_layout)
+            let base_layout = layout_name(source_layout)
                 .filter(|name| !name.trim().is_empty())
-                .ok_or_else(|| {
-                    unsupported(format!(
-                        "{label}: slide layout {} has no name",
-                        layout_rel.target
-                    ))
-                })?;
-            let base_layout = self
-                .base_layouts
-                .get(&name.to_ascii_lowercase())
-                .cloned()
-                .ok_or_else(|| {
-                    unsupported(format!(
-                        "{label}: slide layout {name:?} is not present in the base presentation; merge needs matching layout names"
-                    ))
-                })?;
+                .and_then(|name| self.base_layouts.get(&name.to_ascii_lowercase()).cloned());
+            let target_layout = match base_layout {
+                Some(layout) => layout,
+                None => self.import_layout(source, &layout_rel.target, source_defaults, label)?,
+            };
             let number =
                 next_part_number(&self.parts, "ppt/slides/slide", &mut self.next_slide_part);
             let new_slide = format!("ppt/slides/slide{number}.xml");
@@ -658,7 +958,7 @@ impl MergeState {
             for rel in &source_rels {
                 match kind(&rel.typ) {
                     "slideLayout" => {
-                        let target = relative_target("ppt/slides", &base_layout);
+                        let target = relative_target("ppt/slides", &target_layout);
                         new_rels_xml = rewrite_rel_target(&new_rels_xml, &rel.id, &target);
                     }
                     "image" => {
@@ -751,8 +1051,9 @@ fn update_app_props(xml: &str, slides: usize, notes: usize) -> String {
 /// Merge two or more PPTX presentations into `output`.
 ///
 /// The first input is the base package. Each later presentation contributes
-/// its slides in presentation order. Appended slides must reference a layout
-/// name already present in the base presentation; images and speaker notes are
+/// its slides in presentation order. Appended slides reuse a base layout with
+/// the same name when possible; a foreign layout is copied with its slide
+/// master and theme under fresh part names. Images and speaker notes are
 /// copied and re-bound, while richer relationship types are refused.
 pub fn merge_pptx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if inputs.len() < 2 {
@@ -829,6 +1130,29 @@ pub fn merge_pptx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         .iter()
         .find(|(name, _)| name.starts_with("ppt/theme/") && name.ends_with(".xml"))
         .map(|(name, _)| name.clone());
+    let mut next_master_id = 2147483648u64;
+    for tag in self_closing_tags(&presentation, "<p:sldMasterId") {
+        let attrs = tag_attrs(tag, "<p:sldMasterId");
+        if let Some(id) = attrs.get("id").and_then(|value| value.parse::<u64>().ok()) {
+            next_master_id = next_master_id.max(id + 1);
+        }
+    }
+    let mut next_layout_id = 2147483649u64;
+    for (name, bytes) in &parts {
+        if name.starts_with("ppt/slideLayouts/")
+            && name.ends_with(".xml")
+            && !name.contains("/_rels/")
+        {
+            if let Ok(xml) = std::str::from_utf8(bytes) {
+                for tag in self_closing_tags(xml, "<p:sldLayoutId") {
+                    let attrs = tag_attrs(tag, "<p:sldLayoutId");
+                    if let Some(id) = attrs.get("id").and_then(|value| value.parse::<u64>().ok()) {
+                        next_layout_id = next_layout_id.max(id + 1);
+                    }
+                }
+            }
+        }
+    }
     let mut state = MergeState {
         parts: std::mem::take(&mut parts),
         content_types,
@@ -840,6 +1164,12 @@ pub fn merge_pptx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         next_slide_part: 1,
         next_notes_part: 1,
         next_media: 1,
+        next_layout_part: 1,
+        next_master_part: 1,
+        next_theme_part: 1,
+        next_master_id,
+        next_layout_id,
+        imported_layouts: BTreeMap::new(),
         slide_tags: String::new(),
         notes_master,
         base_theme,

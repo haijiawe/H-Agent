@@ -104,7 +104,7 @@ fn merge_pptx_appends_slides_images_and_notes() {
 }
 
 #[test]
-fn merge_pptx_refuses_a_layout_name_absent_from_the_base() {
+fn merge_pptx_imports_a_foreign_layout_with_master_and_theme() {
     let base = presentation(
         "base-layout",
         json!({
@@ -116,16 +116,71 @@ fn merge_pptx_refuses_a_layout_name_absent_from_the_base() {
         "source-layout",
         json!({
             "format": "pptx",
-            "slides": [{"title": "Elsewhere"}]
+            "slides": [{"title": "Elsewhere"}, {"title": "Elsewhere Two"}]
         }),
     );
     let foreign = rewrite_part(&source, "ppt/slideLayouts/slideLayout1.xml", |xml| {
         xml.replace(r#"<p:cSld name="Blank">"#, r#"<p:cSld name="Wide Custom">"#)
     });
-    let output = temp_path("layout-refused", "pptx");
-    let error = merge_pptx(&output, &[base, foreign]).expect_err("layout must be refused");
-    assert_eq!(error.code, CODE_OFFICE_UNSUPPORTED);
-    assert!(!output.exists(), "refused merge must not write output");
+    let output = temp_path("layout-imported", "pptx");
+    let summary = merge_pptx(&output, &[base, foreign]).expect("merge foreign layout");
+    assert_eq!(summary.slides, Some(3));
+    let readback = read(&output).expect("read merged presentation");
+    assert_eq!(readback.slides[1].text[0], "Elsewhere");
+    assert_eq!(readback.slides[2].text[0], "Elsewhere Two");
+    let parts = read_package(&output).expect("read package");
+    let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(names.contains(&"ppt/slideLayouts/slideLayout2.xml"));
+    assert!(names.contains(&"ppt/slideMasters/slideMaster2.xml"));
+    assert!(names.contains(&"ppt/theme/theme2.xml"));
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.starts_with("ppt/slideLayouts/slideLayout"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.starts_with("ppt/slideMasters/slideMaster"))
+            .count(),
+        2
+    );
+    let slide_rels = parts
+        .iter()
+        .find(|(name, _)| name == "ppt/slides/_rels/slide2.xml.rels")
+        .expect("appended slide rels");
+    let slide_rels = String::from_utf8(slide_rels.1.clone()).expect("slide rels UTF-8");
+    assert!(slide_rels.contains("slideLayout2.xml"));
+    let presentation = parts
+        .iter()
+        .find(|(name, _)| name == "ppt/presentation.xml")
+        .expect("presentation");
+    let presentation = String::from_utf8(presentation.1.clone()).expect("presentation UTF-8");
+    assert_eq!(presentation.matches("<p:sldMasterId ").count(), 2);
+    let master_rels = parts
+        .iter()
+        .find(|(name, _)| name == "ppt/slideMasters/_rels/slideMaster2.xml.rels")
+        .expect("imported master rels");
+    let master_rels = String::from_utf8(master_rels.1.clone()).expect("master rels UTF-8");
+    assert!(master_rels.contains("slideLayout2.xml"));
+    assert!(master_rels.contains("theme2.xml"));
+    let master = parts
+        .iter()
+        .find(|(name, _)| name == "ppt/slideMasters/slideMaster2.xml")
+        .expect("imported master");
+    let master = String::from_utf8(master.1.clone()).expect("master UTF-8");
+    assert_eq!(master.matches("<p:sldLayoutId ").count(), 1);
+    assert!(master.contains("<p:sldLayoutIdLst><p:sldLayoutId id=\""));
+    let content_types = parts
+        .iter()
+        .find(|(name, _)| name == "[Content_Types].xml")
+        .expect("content types");
+    let content_types = String::from_utf8(content_types.1.clone()).expect("content types UTF-8");
+    assert!(content_types.contains("/ppt/slideLayouts/slideLayout2.xml"));
+    assert!(content_types.contains("/ppt/slideMasters/slideMaster2.xml"));
+    assert!(content_types.contains("/ppt/theme/theme2.xml"));
 }
 
 #[test]

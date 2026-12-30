@@ -2545,13 +2545,15 @@ over 64 MiB, or XML parts over 128 MiB in total are `office_malformed`.
 `merge <out.docx|out.xlsx|out.pptx> <in> <in>... [--overwrite] [--json]` needs at
 least two inputs whose format matches the output extension. For `out.pptx`, the
 first presentation is the base package: later presentations append their slides
-in presentation order, each appended slide must reference a slide layout whose
-name already exists in the base presentation, and slide images/speaker notes are
-copied under fresh part names with relationships re-bound (a notes master is
-copied from the source when the base has none). Relationship types other than
-slide layout, image, notes slide and external hyperlink (charts, SmartArt,
-audio/video, OLE, custom XML) are `office_unsupported` without writing output;
-merged presentations are capped at 512 slides. For `out.xlsx`, the
+in presentation order; an appended slide reuses a base layout with the same name,
+otherwise its source layout is copied with its slide master and theme under
+fresh part names and deduplicated master/layout IDs in the presentation. Slide
+images/speaker notes are copied under fresh part names with relationships
+re-bound (a notes master is copied from the source when the base has none).
+Relationship types other than slide layout, slide master, theme, image, notes
+slide and external hyperlink (charts, SmartArt, audio/video, OLE, custom XML)
+are `office_unsupported` without writing output; merged presentations are
+capped at 512 slides and import at most 64 foreign layouts. For `out.xlsx`, the
 first workbook is the base package: later workbooks append their worksheets in
 workbook order, colliding sheet names get a numeric suffix (for example
 `Data (2)`), sheet IDs and relationship IDs are made unique, and shared-string
