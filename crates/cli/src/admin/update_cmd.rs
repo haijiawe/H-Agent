@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 use crate::updatesignature::*;
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
 
+#[path = "update_patch.rs"]
+mod update_patch;
+
 /// GitHub's latest-release endpoint. `--url` or `H_AGENT_UPDATE_URL` may point
 /// at a mirror or an enterprise endpoint with the same release shape.
 pub const DEFAULT_URL: &str = "https://api.github.com/repos/haijiawe/H-Agent/releases/latest";
@@ -65,9 +68,13 @@ const NAME_CHARS: usize = 200;
 const URL_CHARS: usize = 500;
 
 pub const USAGE: &str = "usage: h-agent update [flags]
+       h-agent update patch <old> <new> <out>
 
 Check whether a newer H-Agent release exists. By default this is read-only:
 it never downloads, installs or replaces the running binary.
+`h-agent update patch` builds a binary delta patch from <old> to <new> for
+release publishing; `--install --patch <file>` applies such a patch to the
+current target instead of downloading the full asset.
 
 Flags:
   --json               print one JSON object instead of the human line
@@ -81,6 +88,9 @@ Flags:
                        its SHA-256, back up the target and replace it
   --asset <name>       release asset name to install instead of matching the
                        current platform automatically
+  --patch <file>       with --install: apply a delta patch to the current
+                       target, verify the reconstructed bytes against the
+                       release SHA-256/signature, then install
   --sha256 <hex>       expected SHA-256 of the downloaded asset (default:
                        release asset digest, checksum asset, or
                        H_AGENT_UPDATE_SHA256)
@@ -121,6 +131,7 @@ struct Options {
     pubkey: Option<String>,
     signature: Option<String>,
     target: Option<String>,
+    patch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +390,16 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 options.pubkey = Some(normalized);
                 index += 1;
             }
+            "--patch" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --patch needs a value");
+                };
+                if value.trim().is_empty() {
+                    return usage_error(stderr, "h-agent update: --patch must not be empty");
+                }
+                options.patch = Some(value.clone());
+                index += 1;
+            }
             "--signature" => {
                 let Some(value) = args.get(index) else {
                     return usage_error(stderr, "h-agent update: --signature needs a value");
@@ -476,22 +497,24 @@ fn validate_options(options: &Options, stderr: &mut dyn Write) -> Result<(), i32
         && (options.asset.is_some()
             || options.sha256.is_some()
             || options.pubkey.is_some()
-            || options.signature.is_some())
+            || options.signature.is_some()
+            || options.patch.is_some())
     {
         return usage_error(
             stderr,
-            "h-agent update: --rollback does not take --asset, --sha256, --pubkey or --signature",
+            "h-agent update: --rollback does not take --asset, --sha256, --pubkey, --signature or --patch",
         );
     }
     if !options.install
         && (options.asset.is_some()
             || options.sha256.is_some()
             || options.pubkey.is_some()
-            || options.signature.is_some())
+            || options.signature.is_some()
+            || options.patch.is_some())
     {
         return usage_error(
             stderr,
-            "h-agent update: --asset, --sha256, --pubkey and --signature require --install",
+            "h-agent update: --asset, --sha256, --pubkey, --signature and --patch require --install",
         );
     }
     if !options.install && !options.rollback && options.target.is_some() {
@@ -1357,16 +1380,25 @@ fn install_release(
         timeout_secs,
         options.proxy.as_ref(),
     )?;
-    let bytes = download_bytes(
-        &asset_url,
-        timeout_secs,
-        MAX_ASSET_BYTES,
-        options.proxy.as_ref(),
-    )?;
+    let target = resolve_target(options.target.as_deref())?;
+    let bytes = if let Some(patch_path) = options.patch.as_deref() {
+        let patch =
+            fs::read(patch_path).map_err(|err| format!("cannot read patch {patch_path}: {err}"))?;
+        let old = fs::read(&target)
+            .map_err(|err| format!("cannot read current target {}: {err}", target.display()))?;
+        update_patch::apply_patch(&old, &patch)?
+    } else {
+        download_bytes(
+            &asset_url,
+            timeout_secs,
+            MAX_ASSET_BYTES,
+            options.proxy.as_ref(),
+        )?
+    };
     if let Some(size) = asset.size {
         if bytes.len() as u64 != size {
             return Err(format!(
-                "asset {} size mismatch: release says {size} bytes, downloaded {}",
+                "asset {} size mismatch: release says {size} bytes, got {}",
                 asset.name,
                 bytes.len()
             ));
@@ -1391,7 +1423,6 @@ fn install_release(
         ));
     }
     let binary = extract_archive_binary(&asset.name, &bytes)?;
-    let target = resolve_target(options.target.as_deref())?;
     let backup = sibling_with_suffix(&target, ".bak");
     install_bytes_at(&target, &backup, &binary)?;
     Ok(InstallReport {
@@ -1446,6 +1477,9 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     if crate::wants_help(args) {
         let _ = stdout.write_all(USAGE.as_bytes());
         return EXIT_OK;
+    }
+    if args.first().map(String::as_str) == Some("patch") {
+        return run_patch_command(&args[1..], stdout, stderr);
     }
     let options = match parse(args, stderr) {
         Ok(options) => options,
@@ -1519,6 +1553,66 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         };
     }
     let _ = writeln!(stdout, "{}", render_human(&report));
+    EXIT_OK
+}
+
+fn run_patch_command(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let (Some(old_path), Some(new_path), Some(out_path)) = (args.first(), args.get(1), args.get(2))
+    else {
+        let _ = writeln!(stderr, "h-agent update: patch needs <old> <new> <out>");
+        return EXIT_USAGE;
+    };
+    if args.len() != 3 {
+        let _ = writeln!(
+            stderr,
+            "h-agent update: patch takes exactly <old> <new> <out>"
+        );
+        return EXIT_USAGE;
+    }
+    let old = match fs::read(old_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: cannot read {old_path}: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    let new = match fs::read(new_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: cannot read {new_path}: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    let patch = match update_patch::create_patch(&old, &new) {
+        Ok(patch) => patch,
+        Err(error) => {
+            let _ = writeln!(stderr, "h-agent update: {error}");
+            return EXIT_FAILURE;
+        }
+    };
+    if let Some(parent) = Path::new(out_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                let _ = writeln!(
+                    stderr,
+                    "h-agent update: cannot create {}: {error}",
+                    parent.display()
+                );
+                return EXIT_FAILURE;
+            }
+        }
+    }
+    if let Err(error) = fs::write(out_path, &patch) {
+        let _ = writeln!(stderr, "h-agent update: cannot write {out_path}: {error}");
+        return EXIT_FAILURE;
+    }
+    let _ = writeln!(
+        stdout,
+        "patch: {old_path} -> {new_path}: {} bytes (old {}, new {})",
+        patch.len(),
+        old.len(),
+        new.len()
+    );
     EXIT_OK
 }
 
@@ -2724,5 +2818,122 @@ mod tests {
         assert_eq!(json["rolledBack"], true);
         assert_eq!(json["restoredSha256"], sha256_hex(b"old binary"));
         assert_eq!(fs::read(&target).expect("target"), b"old binary");
+    }
+
+    #[test]
+    fn install_cli_applies_a_delta_patch_without_downloading_the_asset() {
+        let target = scratch_target("patch-install");
+        let old: Vec<u8> = (0..40_000).map(|index| (index % 251) as u8).collect();
+        let mut new = old[..20_000].to_vec();
+        new.extend_from_slice(b"fresh bytes inserted by the new release");
+        new.extend_from_slice(&old[20_000..]);
+        fs::write(&target, &old).expect("write old target");
+        let old_path = scratch_target("patch-old");
+        let new_path = scratch_target("patch-new");
+        let patch_path = scratch_target("patch-file");
+        fs::write(&old_path, &old).expect("write old");
+        fs::write(&new_path, &new).expect("write new");
+        let old_text = old_path.display().to_string();
+        let new_text = new_path.display().to_string();
+        let patch_text = patch_path.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&["patch", &old_text, &new_text, &patch_text]),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_OK, "patch: {}", String::from_utf8_lossy(&err));
+        assert!(out.starts_with(b"patch:"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let sha = sha256_hex(&new);
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}}]}}"#,
+            new.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let target_text = target.display().to_string();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--json",
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--patch",
+                &patch_text,
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let requests = handle.join().expect("server");
+        assert_eq!(code, EXIT_OK, "stderr: {}", String::from_utf8_lossy(&err));
+        let json: serde_json::Value = serde_json::from_slice(&out).expect("json");
+        assert_eq!(json["install"]["installed"], true);
+        assert_eq!(fs::read(&target).expect("target"), new);
+        assert_eq!(
+            fs::read(sibling_with_suffix(&target, ".bak")).expect("backup"),
+            old
+        );
+        assert_eq!(requests.len(), 1, "requests: {requests:?}");
+        assert!(
+            requests[0].starts_with("GET /releases/latest "),
+            "{requests:?}"
+        );
+
+        // A malformed or wrong patch must fail before touching the target.
+        fs::write(&patch_path, b"not a patch").expect("write bad patch");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let release = format!(
+            r#"{{"tag_name":"v99.0.0","assets":[{{"name":"h-agent-test","browser_download_url":"http://127.0.0.1:{port}/asset","size":{},"digest":"sha256:{sha}"}}]}}"#,
+            new.len()
+        );
+        let handle = serve_sequence(listener, vec![release.into_bytes()]);
+        let url = format!("http://127.0.0.1:{port}/releases/latest");
+        let before = fs::read(&target).expect("target");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &strings(&[
+                "--install",
+                "--asset",
+                "h-agent-test",
+                "--patch",
+                &patch_text,
+                "--target",
+                &target_text,
+                "--url",
+                &url,
+                "--timeout",
+                "5",
+            ]),
+            &mut out,
+            &mut err,
+        );
+        let _ = handle.join().expect("server");
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(String::from_utf8_lossy(&err).contains("invalid update patch"));
+        assert_eq!(fs::read(&target).expect("target"), before);
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(&strings(&["--patch", &patch_text]), &mut out, &mut err);
+        assert_eq!(code, EXIT_USAGE);
+        let _ = fs::remove_file(&old_path);
+        let _ = fs::remove_file(&new_path);
+        let _ = fs::remove_file(&patch_path);
+        let _ = fs::remove_file(&target);
+        let _ = fs::remove_file(sibling_with_suffix(&target, ".bak"));
     }
 }

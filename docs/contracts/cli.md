@@ -129,7 +129,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent doctor --json` | — | JSON report on stdout | `0` or `1` |
 | `h-agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
 | `h-agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
-| `h-agent update [flags]` | `--json`, `--url`, `--timeout`, `--install`, `--asset`, `--sha256`, `--pubkey`, `--signature`, `--target`, `--rollback` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` | `0`, `1` or `2` |
+| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` | `--json`, `--url`, `--timeout`, `--install`, `--asset`, `--patch`, `--sha256`, `--pubkey`, `--signature`, `--target`, `--rollback` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` | `0`, `1` or `2` |
 
 `h-agent session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
@@ -2939,13 +2939,14 @@ Checks whether a newer H-Agent release exists, and can explicitly install or
 roll back a release binary.
 
 - **Flags**: `--json`, `--url <url>`, `--timeout <seconds>` (1–120, default 15),
-  `--install`, `--asset <name>`, `--sha256 <hex>`, `--pubkey <hex>`,
-  `--signature <path>`, `--target <path>`, `--rollback`, `--help`. `--url`
+  `--install`, `--asset <name>`, `--patch <file>`, `--sha256 <hex>`, `--pubkey <hex>`,
+  `--signature <path>`, `--target <path>`, `--rollback`, `--help`. The subcommand
+  `update patch <old> <new> <out>` builds a delta patch offline. `--url`
   wins over `H_AGENT_UPDATE_URL`, which wins over the default GitHub
   latest-release endpoint
   (`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`).
   Non-HTTPS endpoints are rejected unless the host is loopback. Unknown flags
-  and conflicting modes (`--install --rollback`, `--asset`/`--sha256`/
+  and conflicting modes (`--install --rollback`, `--asset`/`--patch`/`--sha256`/
   `--pubkey`/`--signature` without `--install`, `--target` without a mode) exit
   `2`.
 - **Output**: one human line (`up to date: …`, `update available: …`, or
@@ -2982,8 +2983,16 @@ roll back a release binary.
   hex, base64 or raw 64 bytes), and refuses to install on a missing or invalid
   signature. With a rotation list, a signature from any listed key verifies and
   `install.signature.publicKey` reports the matching key.
-  Already up to date or ahead is a successful no-op. No installer, script or
-  shell is executed and no token is sent.
+  With `--patch <file>`, the full asset is not downloaded: the installer applies
+  an `HPATCH1` delta (COPY byte ranges from the current target plus DATA
+  literals, content-defined chunking to resynchronise after shifts) to the
+  current target, then requires the reconstructed bytes to match the release
+  size, SHA-256 and (when configured) detached Ed25519 signature before archive
+  extraction and replacement. Malformed, truncated, out-of-range or trailing
+  patch operations and size/checksum/signature mismatches fail without touching
+  the target. `h-agent update patch <old> <new> <out>` creates such a patch
+  offline. Already up to date or ahead is a successful no-op. No installer,
+  script or shell is executed and no token is sent.
 - **Rollback**: `--rollback` restores `<target>.bak` over `<target>` without any
   network call, moving the current binary aside first and restoring it if the
   rename fails.
@@ -3000,9 +3009,12 @@ roll back a release binary.
   embedded expiry clock (key expiry is operator-managed via
   `H_AGENT_UPDATE_KEY_EXPIRY`, `key@YYYY-MM-DD` in UTC; rotation is operator-managed
   via `H_AGENT_UPDATE_PUBKEYS`).
-  Checksums remain integrity checks, not publisher authentication. There is no
-  delta update, MSI/DMG/installer-script packaging or automatic background
-  updater; archive assets must contain a plain host binary, not nested packages
+  Checksums remain integrity checks, not publisher authentication. Delta
+  updates use an operator-supplied local patch file (`update patch` creates
+  it); the patch itself is not separately signed, but the reconstructed bytes
+  must match release checksum/signature before touching the target. There is no
+  MSI/DMG/installer-script packaging or automatic background updater; archive
+  assets must contain a plain host binary, not nested packages
   or installer scripts, and a running Windows binary is replaced by rename and
   may leave a `.old-<pid>` file until the next restart.
 

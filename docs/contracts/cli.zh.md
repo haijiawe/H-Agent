@@ -122,7 +122,7 @@ agent <command> [flags]
 | `h-agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
 | `h-agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
 | `h-agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
-| `h-agent update [flags]` | `--json`、`--url`、`--timeout`、`--install`、`--asset`、`--sha256`、`--pubkey`、`--signature`、`--target`、`--rollback` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；默认只读，`--install`/`--rollback` 除外 | `0`、`1` 或 `2` |
+| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` | `--json`、`--url`、`--timeout`、`--install`、`--asset`、`--patch`、`--sha256`、`--pubkey`、`--signature`、`--target`、`--rollback` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；默认只读，`--install`/`--rollback` 除外 | `0`、`1` 或 `2` |
 
 `h-agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
 `archive`。`resume` 不是子命令，恢复是 `h-agent chat --resume <id>`（§2.3），因为在
@@ -2408,12 +2408,13 @@ stdout 只输出协议帧，诊断信息写到 stderr。
 
 - **参数**：`--json`、`--url <url>`、`--timeout <seconds>`（1–120，默认 15）、
   `--install`、`--asset <name>`、`--sha256 <hex>`、`--pubkey <hex>`、
-  `--signature <path>`、`--target <path>`、`--rollback`、`--help`。优先级为
+  `--signature <path>`、`--target <path>`、`--rollback`、`--help`。子命令
+  `update patch <old> <new> <out>` 离线生成增量补丁。优先级为
   `--url` 高于 `H_AGENT_UPDATE_URL`，环境变量高于默认的
   GitHub latest release 端点
   （`https://api.github.com/repos/haijiawe/H-Agent/releases/latest`）。非 HTTPS
   端点会被拒绝，loopback 除外。未知参数与冲突模式（`--install --rollback`、缺少
-  `--install` 的 `--asset`/`--sha256`/`--pubkey`/`--signature`、缺少模式参数的
+  `--install` 的 `--asset`/`--patch`/`--sha256`/`--pubkey`/`--signature`、缺少模式参数的
   `--target`）以 `2` 退出。
 - **输出**：一行人类可读状态（`up to date: …`、`update available: …` 或
   `ahead of latest release: …`），或一个 JSON 对象，字段包括 `current`、`latest`、
@@ -2440,8 +2441,12 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   读取优先级为 `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE`（文件路径）> `<asset>.sig` 或
   `<asset>.ed25519` 发布资产（最多 4 KiB；支持十六进制、base64 或 64 字节原始签名），
   缺少或校验失败都拒绝安装。使用轮换列表时，任一列表内公钥验签通过即可安装，
-  `install.signature.publicKey` 返回实际匹配的公钥。已是最新或领先时为成功空操作。
-  不执行安装器、脚本或 shell，也不发送令牌。
+  `install.signature.publicKey` 返回实际匹配的公钥。带 `--patch <file>` 时不下载完整资产：
+  对当前目标应用 `HPATCH1` 增量补丁（从当前目标 COPY 字节区间，加 DATA 字面量；内容定义分块，
+  插入偏移后能重新对齐），随后要求重建字节匹配发布大小、SHA-256 以及（配置公钥时）分离
+  Ed25519 签名，再解包与替换。补丁格式错误、截断、越界、尾随字节或大小/校验和/签名不匹配
+  都不会触碰目标。`h-agent update patch <old> <new> <out>` 离线生成此类补丁。已是最新或领先时
+  为成功空操作。不执行安装器、脚本或 shell，也不发送令牌。
 - **回滚**：`--rollback` 不访问网络，将 `<target>.bak` 恢复到 `<target>`；先把当前二进制
   挪开，若重命名失败则恢复原状。
 - **退出码**：检查、安装或回滚完成即 `0`（有更新也是 `0`）；网络、HTTP、JSON、非 semver、
@@ -2454,7 +2459,8 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   为公钥设置 UTC 过期日（`key@YYYY-MM-DD`，到期及之后失效；轮换由操作者通过
   `H_AGENT_UPDATE_PUBKEYS` 维护）；
   校验和只保证完整性，不代表发布者认证。
-  没有增量更新、MSI/DMG/安装脚本打包或后台自动更新器；归档资产必须包含纯宿主二进制，
+  增量更新使用操作者提供的本地补丁文件（`update patch` 生成）；补丁本身不单独签名，但重建
+  字节必须在触碰目标前匹配发布校验和/签名。没有 MSI/DMG/安装脚本打包或后台自动更新器；归档资产必须包含纯宿主二进制，
   不接受嵌套安装包或安装脚本；Windows 上运行中的二进制通过重命名替换，可能留下
   `.old-<pid>` 文件直到下次重启。
 
