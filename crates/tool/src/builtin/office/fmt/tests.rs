@@ -2014,6 +2014,50 @@ fn docx_merge_keeps_mid_document_section_breaks() {
 }
 
 #[test]
+fn docx_merge_keeps_tracked_changes_with_fresh_revision_ids() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Base</w:t></w:r><w:ins w:id="4" w:author="Base" w:date="2026-01-01T00:00:00Z"><w:r><w:t> kept</w:t></w:r></w:ins></w:p></w:body></w:document>"#;
+    let rich_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Rich</w:t></w:r><w:ins w:id="1" w:author="Editor" w:date="2026-01-02T00:00:00Z"><w:r><w:t> added</w:t></w:r></w:ins><w:del w:id="2" w:author="Editor" w:date="2026-01-02T00:00:00Z"><w:r><w:delText> removed</w:delText></w:r></w:del></w:p></w:body></w:document>"#;
+    let base_path = docx_package(base_xml);
+    let rich_path = docx_package(rich_xml);
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let merged = zip_text(&out, "word/document.xml");
+    assert!(
+        merged.contains(r#"<w:ins w:id="4" w:author="Base""#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"<w:ins w:id="5" w:author="Editor""#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"<w:del w:id="6" w:author="Editor""#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"<w:delText> removed</w:delText>"#),
+        "{merged}"
+    );
+    assert!(
+        !merged.contains(r#"w:id="1" w:author="Editor""#),
+        "{merged}"
+    );
+    assert!(
+        !merged.contains(r#"w:id="2" w:author="Editor""#),
+        "{merged}"
+    );
+    let read_back = read(&out).unwrap();
+    assert_eq!(read_back.paragraphs, vec!["Base kept", "Rich added"]);
+}
+
+#[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Base</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump base</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,

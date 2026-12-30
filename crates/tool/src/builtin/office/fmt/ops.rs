@@ -128,8 +128,6 @@ const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
     ("<w:txbxContent", "text boxes"),
     ("<w:numPr", "numbering"),
     ("<mc:AlternateContent", "alternate content"),
-    ("<w:ins ", "tracked changes"),
-    ("<w:del ", "tracked changes"),
     ("r:dm=", "relationship references"),
     ("r:lo=", "relationship references"),
     ("r:qs=", "relationship references"),
@@ -1226,6 +1224,39 @@ impl MergePackage {
 }
 
 /// Collect `(w:id, w:name)` from every `<w:bookmarkStart>` tag in these blocks.
+const REVISION_TAGS: &[&str] = &["w:ins", "w:del"];
+
+fn collect_revision_ids(blocks: &[String], label: &str) -> OfficeResult<BTreeSet<i64>> {
+    let mut ids = BTreeSet::new();
+    for block in blocks {
+        let mut cursor = 0usize;
+        while let Some(relative) = block[cursor..].find('<') {
+            let start = cursor + relative;
+            let Some(relative_end) = block[start..].find('>') else {
+                break;
+            };
+            let end = start + relative_end;
+            let tag = &block[start..=end];
+            if let Some(name) = REVISION_TAGS.iter().find(|name| {
+                tag.strip_prefix('<')
+                    .and_then(|rest| rest.strip_prefix(*name))
+                    .is_some_and(|rest| {
+                        rest.starts_with(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
+                    })
+            }) {
+                if let Some(id) = tag_attrs(tag, &format!("<{name}")).get("w:id") {
+                    let number = id
+                        .parse::<i64>()
+                        .map_err(|_| malformed(format!("{label}: invalid revision id {id:?}")))?;
+                    ids.insert(number);
+                }
+            }
+            cursor = end + 1;
+        }
+    }
+    Ok(ids)
+}
+
 fn collect_bookmark_starts(blocks: &[String]) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for block in blocks {
@@ -1515,13 +1546,15 @@ impl NoteMerger {
 /// hyperlinks, comments, footnotes/endnotes, fields, headers/footers and their
 /// own style definitions: media, header/footer and note parts are copied under
 /// fresh names with their relationships re-bound, mid-document section breaks
-/// keep their `w:pPr/w:sectPr` (header/footer relations rebound), style ids that differ from
+/// keep their `w:pPr/w:sectPr` (header/footer relations rebound), tracked
+/// `w:ins`/`w:del` revisions are preserved with their `w:id` values renumbered,
+/// style ids that differ from
 /// the base are imported under a `MergedN_` id (or reused when identical),
 /// comment and footnote/endnote ids are renumbered with body references
 /// following, appended bookmark ids/names are remapped (internal hyperlink
 /// anchors follow renamed bookmarks) and each appended section keeps its own
 /// section properties. Features that would need a mapping this function does
-/// not provide (numbering, tracked changes, text boxes) are still refused with `office_unsupported` before the output is
+/// not provide (numbering, text boxes) are still refused with `office_unsupported` before the output is
 /// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
@@ -1548,6 +1581,13 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
     let mut style_merger = StyleMerger::new(&base_styles_xml)?;
     let base_xml = document_xml(&base_parts, &inputs[0])?.to_string();
     let base_document = parse_docx_document(&base_xml, &base_label)?;
+    let base_revisions = collect_revision_ids(&base_document.blocks, &base_label)?;
+    let mut next_revision_id = base_revisions
+        .iter()
+        .filter(|id| **id >= 0)
+        .map(|id| (*id as usize) + 1)
+        .max()
+        .unwrap_or(1);
     let mut next_bookmark_id = 1usize;
     let mut bookmark_names: BTreeSet<String> = BTreeSet::new();
     for (id, name) in collect_bookmark_starts(&base_document.blocks) {
@@ -1684,6 +1724,13 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             &style_changes,
             &rel_ids,
         )?;
+        let source_revisions = collect_revision_ids(&document.blocks, &label)?;
+        let mut revision_map: BTreeMap<String, String> = BTreeMap::new();
+        for id in source_revisions {
+            let new_id = next_revision_id;
+            next_revision_id += 1;
+            revision_map.insert(id.to_string(), new_id.to_string());
+        }
         let mut bookmark_id_map: BTreeMap<String, String> = BTreeMap::new();
         let mut bookmark_name_map: BTreeMap<String, String> = BTreeMap::new();
         let mut source_bookmark_ids: BTreeSet<String> = BTreeSet::new();
@@ -1739,6 +1786,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 &bookmark_name_map,
             );
             rewritten = rewrite_attrs(&rewritten, "w:anchor", &bookmark_name_map);
+            rewritten = rewrite_selected_tags(&rewritten, REVISION_TAGS, "w:id", &revision_map);
             rewritten =
                 rewrite_selected_tags(&rewritten, &["w:footnoteReference"], "w:id", &footnote_map);
             rewritten =
