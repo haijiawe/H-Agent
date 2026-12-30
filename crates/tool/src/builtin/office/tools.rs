@@ -410,12 +410,12 @@ impl Tool for OfficeMergeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: MERGE_NAME.into(),
-            description: "Merge DOCX into one new DOCX: first base, later paragraphs/tables append. Images, external links, comments, notes, fields, headers/footers, styles (conflicts `MergedN_<styleId>`), numbering, bookmarks, sections, tracked changes, text boxes/VML/AlternateContent, OLE and picture bullets are copied/re-bound; ids renumbered, namespaces added. XLSX: first workbook base, later sheets append with collision renames and shared-string remap; styled/rich sheets refused. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables, sheets?}. Native OOXML; no PDF/ODT.".into(),
+            description: "Merge DOCX, XLSX or PPTX into one new file; first input is the base. DOCX appends paragraphs/tables and re-binds images, links, comments, notes, fields, headers/footers, styles (`MergedN_<styleId>`), numbering, bookmarks, sections, tracked changes, text boxes/VML, OLE and picture bullets. XLSX appends sheets (renamed collisions, shared-string remap; styled/rich sheets refused). PPTX appends slides whose layout name exists in the base, copying images/notes; charts/media/OLE refused. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables, sheets?, slides?}. Native OOXML; no PDF/ODT.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "output": {"type": "string", "description": "Destination .docx or .xlsx path, relative to the workspace unless absolute."},
-                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more .docx or .xlsx paths, in appended order."},
+                    "output": {"type": "string", "description": "Destination .docx, .xlsx or .pptx path, relative to the workspace unless absolute."},
+                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more .docx, .xlsx or .pptx paths, in appended order."},
                     "overwrite": {"type": "boolean", "description": "Replace an existing output file. Default false."}
                 },
                 "required": ["output", "inputs"],
@@ -432,7 +432,7 @@ impl Tool for OfficeMergeTool {
         if args.inputs.len() < 2 {
             return ToolResult::error(
                 crate::ERR_BAD_ARGS,
-                format!("{MERGE_NAME}: inputs must name at least two .docx or .xlsx files"),
+                format!("{MERGE_NAME}: inputs must name at least two .docx, .xlsx or .pptx files"),
             );
         }
         let output = match resolve_path(&call, &args.output) {
@@ -488,10 +488,10 @@ impl Tool for OfficeMergeTool {
             .and_then(|value| value.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        let merged = if ext == "xlsx" {
-            officefmt::merge_xlsx(&output, &inputs)
-        } else {
-            officefmt::merge_docx(&output, &inputs)
+        let merged = match ext.as_str() {
+            "xlsx" => officefmt::merge_xlsx(&output, &inputs),
+            "pptx" => officefmt::merge_pptx(&output, &inputs),
+            _ => officefmt::merge_docx(&output, &inputs),
         };
         match merged {
             Ok(summary) => match serde_json::to_string(&summary) {
@@ -1060,6 +1060,29 @@ mod tests {
         let summary: serde_json::Value = serde_json::from_str(&xlsx_merged.output).expect("json");
         assert_eq!(summary["format"], json!("xlsx"));
         assert_eq!(summary["sheets"], json!(2));
+
+        for (name, title) in [("p1.pptx", "One"), ("p2.pptx", "Two")] {
+            let written = OfficeWriteTool.call(Call::new(
+                name,
+                WRITE_NAME,
+                json!({
+                    "path": name,
+                    "spec": {"format": "pptx", "slides": [{"title": title}]}
+                }),
+                dir.clone(),
+            ));
+            assert!(!written.is_error, "{}", written.output);
+        }
+        let pptx_merged = OfficeMergeTool.call(Call::new(
+            "mp1",
+            MERGE_NAME,
+            json!({"output": "out/all.pptx", "inputs": ["p1.pptx", "p2.pptx"]}),
+            dir.clone(),
+        ));
+        assert!(!pptx_merged.is_error, "{}", pptx_merged.output);
+        let summary: serde_json::Value = serde_json::from_str(&pptx_merged.output).expect("json");
+        assert_eq!(summary["format"], json!("pptx"));
+        assert_eq!(summary["slides"], json!(2));
 
         let split = OfficeSplitTool.call(Call::new(
             "s1",

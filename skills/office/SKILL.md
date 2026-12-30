@@ -1,6 +1,6 @@
 ---
 name: office
-description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并（重绑图片/外部链接/批注/页眉页脚并合并样式）/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式、按工作表拆分与工作簿合并（重命名冲突/重映射共享字符串，拒绝带样式或富部件表），PPTX 标题/要点/图片/表格/演讲者备注与按页拆分，以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
+description: 用内置的 `h-agent office` 原生读写、合并/拆分并原地编辑 DOCX/XLSX/PPTX：DOCX 段落/标题/表格/PNG·JPEG 图片、可选页眉页脚、批注、`{{key}}` 模板填充与 DOCX 合并（重绑图片/外部链接/批注/页眉页脚并合并样式）/按标题或块数拆分（CLI 与 `office_merge`/`office_split` 工具），XLSX 公式/列宽/表头加粗/冻结首行/数字格式、按工作表拆分与工作簿合并（重命名冲突/重映射共享字符串，拒绝带样式或富部件表），PPTX 标题/要点/图片/表格/演讲者备注、按页拆分与演示文稿合并（追加版式名匹配的幻灯片/图片/备注，拒绝图表/音视频/OLE），以及三个格式的原地文本替换；原生格式不依赖 python-docx、openpyxl、python-pptx 或 LibreOffice，只有格式转换探测 LibreOffice。任何文档任务开始前先加载。
 ---
 
 # Office 文档（原生）
@@ -29,7 +29,9 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
   追加工作表重名加后缀并重映射共享字符串；带非默认样式、图片/表格/批注/超链接等富部件的追加表返回 `office_unsupported`）。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
   PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
-  空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）。
+  空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）与合并（`merge` /
+  `office_merge`，追加幻灯片的版式名须已在基础演示文稿中存在，复制图片与备注；图表、SmartArt、
+  音视频、OLE 等关系返回 `office_unsupported`）。
 - **原地文本编辑**：`edit`（CLI）或 `office_edit`（工具）在现有包里把一段纯文本换成另一段，
   其它部件（样式、图片、主题、无关备注）逐字节保留。
 - **PDF/ODT/旧格式转换**：不在 `h-agent office` 里。只有 `h-agent doctor` 报告
@@ -208,6 +210,7 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 
     h-agent office merge out.docx base.docx extra.docx [--overwrite] [--json]
     h-agent office merge out.xlsx base.xlsx extra.xlsx [--overwrite] [--json]
+    h-agent office merge out.pptx base.pptx extra.pptx [--overwrite] [--json]
     h-agent office split report.docx --into parts/ [--by heading] [--level 1] [--json]
     h-agent office split report.docx --into parts/ --by blocks --blocks 20 [--overwrite] [--json]
     h-agent office split deck.pptx --into parts/ [--json]
@@ -223,6 +226,9 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   后续工作簿按工作簿顺序追加工作表：重名工作表加 ` (2)` 等后缀，sheetId/关系 id 去重，共享字符串
   追加到基础 `xl/sharedStrings.xml` 并重映射索引（基础没有该部件时补建）；追加表含非默认样式、
   图片/表格/批注/超链接/数据校验/条件格式/外部链接或跨表公式时返回 `office_unsupported` 且不写输出。
+  输出 `.pptx` 时，第一个演示文稿是基础包，后续演示文稿按演示顺序追加幻灯片：追加幻灯片的版式名称
+  必须已存在于基础演示文稿，图片与备注以新部件名复制并重绑关系（基础没有备注母版时从来源复制）；
+  图表、SmartArt、音视频、OLE、自定义 XML 等关系返回 `office_unsupported` 且不写输出，合并上限 512 张。
   输出 `.docx` 时至少两个 `.docx` 输入，把后续文档的顶层 `w:p`/`w:tbl` 块按顺序追加到第一个
   （基础）文档最终 `<w:sectPr>` 之前；基础文档的完整 OOXML 包（页眉页脚、批注、图片、主题等）
   原样保留。
@@ -243,7 +249,7 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 - 输出文件已存在时默认拒绝（`office_exists`）且在写任何文件前失败；`--overwrite` 或工具
   `overwrite: true` 才覆盖。`--by heading` / `by:"heading"` 不能带 `--blocks`/`blocks`，
   `--by blocks` 必须带 `--blocks N` 且不能带 `--level`；CLI 非法组合退出 `2`，工具返回 `bad_args`。
-- `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`（XLSX 为 `sheets`）；
+- `--json` 输出：合并为 `path`、`format`、`bytes`、`inputs`、`paragraphs`、`tables`（XLSX 为 `sheets`，PPTX 为 `slides`）；
   拆分为 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为 `slides`，XLSX 为
   `sheets`）、`parts[]`（每项 `path`、`bytes`、`paragraphs`、`tables`、`slides`、`sheets`）。写入后用 `h-agent office read` 读回核对段落、表格和部件。
 

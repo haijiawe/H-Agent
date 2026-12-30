@@ -18,9 +18,9 @@ commands:
   write <path> --spec <file>  write a .docx, .xlsx or .pptx from a JSON spec
   edit <path> --find <text> --replace <text>
                               replace text in place inside an existing package
-  merge <out.docx|out.xlsx> <in> <in>...
-                              append DOCX blocks (rebind rich parts) or XLSX sheets
-                              (rename collisions, remap shared strings; rich sheets refused)
+  merge <out.docx|out.xlsx|out.pptx> <in> <in>...
+                              append DOCX blocks, XLSX sheets or PPTX slides
+                              (rename/remap collisions; rich parts refused)
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
                               split DOCX (heading/blocks), PPTX (slides) or XLSX
                               (sheets) with one unit per part by default
@@ -295,7 +295,7 @@ fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     if paths.len() < 3 {
         return usage_error(
             stderr,
-            "merge needs an output path and at least two .docx or .xlsx inputs",
+            "merge needs an output path and at least two .docx, .xlsx or .pptx inputs",
         );
     }
     let output = Path::new(&paths[0]);
@@ -315,13 +315,13 @@ fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if ext != "docx" && ext != "xlsx" {
-        return usage_error(stderr, "merge output must be .docx or .xlsx");
+    if ext != "docx" && ext != "xlsx" && ext != "pptx" {
+        return usage_error(stderr, "merge output must be .docx, .xlsx or .pptx");
     }
-    let result = if ext == "xlsx" {
-        officefmt::merge_xlsx(output, &inputs)
-    } else {
-        officefmt::merge_docx(output, &inputs)
+    let result = match ext.as_str() {
+        "xlsx" => officefmt::merge_xlsx(output, &inputs),
+        "pptx" => officefmt::merge_pptx(output, &inputs),
+        _ => officefmt::merge_docx(output, &inputs),
     };
     match result {
         Ok(summary) => {
@@ -334,6 +334,16 @@ fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
                     summary.inputs,
                     summary.path,
                     summary.sheets.unwrap_or(0),
+                    summary.bytes
+                );
+                0
+            } else if summary.format == "pptx" {
+                let _ = writeln!(
+                    stdout,
+                    "merged {} input(s) into {}: {} slide(s), {} bytes",
+                    summary.inputs,
+                    summary.path,
+                    summary.slides.unwrap_or(0),
                     summary.bytes
                 );
                 0
@@ -1135,6 +1145,87 @@ mod tests {
         assert!(String::from_utf8_lossy(&err).contains("office_exists"));
 
         let _ = fs::remove_dir_all(&into);
+        let _ = fs::remove_file(&merged);
+        let _ = fs::remove_file(&base);
+        let _ = fs::remove_file(&second);
+        let _ = fs::remove_file(&spec);
+    }
+
+    fn temp_pptx() -> std::path::PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("agent-office-cmd-{stamp}.pptx"))
+    }
+
+    #[test]
+    fn merge_cli_appends_pptx_slides_and_reports_slide_count() {
+        let base = temp_pptx();
+        let second = temp_pptx();
+        let merged = temp_pptx();
+        let spec = temp_pptx().with_extension("json");
+        let spec_path = spec.to_string_lossy().into_owned();
+        for (path, json) in [
+            (&base, r#"{"format":"pptx","slides":[{"title":"Base"}]}"#),
+            (
+                &second,
+                r#"{"format":"pptx","slides":[{"title":"One"},{"title":"Two"}]}"#,
+            ),
+        ] {
+            fs::write(&spec, json).expect("write pptx spec");
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run(
+                &[
+                    "write".into(),
+                    path.to_string_lossy().into_owned(),
+                    "--spec".into(),
+                    spec_path.clone(),
+                ],
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+        }
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "merge".into(),
+                merged.to_string_lossy().into_owned(),
+                base.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "merge failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("merge json");
+        assert_eq!(report["format"], "pptx");
+        assert_eq!(report["inputs"], 2);
+        assert_eq!(report["slides"], 3);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "read".into(),
+                merged.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let read: serde_json::Value = serde_json::from_slice(&out).expect("read json");
+        let titles: Vec<&str> = read["slides"]
+            .as_array()
+            .expect("slides")
+            .iter()
+            .map(|slide| slide["text"][0].as_str().unwrap_or(""))
+            .collect();
+        assert_eq!(titles, vec!["Base", "One", "Two"]);
         let _ = fs::remove_file(&merged);
         let _ = fs::remove_file(&base);
         let _ = fs::remove_file(&second);

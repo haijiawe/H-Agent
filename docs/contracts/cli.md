@@ -2373,7 +2373,7 @@ external path: it runs a local LibreOffice (`soffice`) in headless mode.
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
-h-agent office merge <out.docx|out.xlsx> <in> <in>... [--overwrite] [--json]
+h-agent office merge <out.docx|out.xlsx|out.pptx> <in> <in>... [--overwrite] [--json]
 h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
 h-agent office convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir> [--overwrite] [--json]
 ```
@@ -2542,8 +2542,16 @@ least one replacement happened; a run with no match still exits `0` and reports
 `replacements: 0` without touching the bytes. Packages over 512 parts, parts
 over 64 MiB, or XML parts over 128 MiB in total are `office_malformed`.
 
-`merge <out.docx|out.xlsx> <in> <in>... [--overwrite] [--json]` needs at
-least two inputs whose format matches the output extension. For `out.xlsx`, the
+`merge <out.docx|out.xlsx|out.pptx> <in> <in>... [--overwrite] [--json]` needs at
+least two inputs whose format matches the output extension. For `out.pptx`, the
+first presentation is the base package: later presentations append their slides
+in presentation order, each appended slide must reference a slide layout whose
+name already exists in the base presentation, and slide images/speaker notes are
+copied under fresh part names with relationships re-bound (a notes master is
+copied from the source when the base has none). Relationship types other than
+slide layout, image, notes slide and external hyperlink (charts, SmartArt,
+audio/video, OLE, custom XML) are `office_unsupported` without writing output;
+merged presentations are capped at 512 slides. For `out.xlsx`, the
 first workbook is the base package: later workbooks append their worksheets in
 workbook order, colliding sheet names get a numeric suffix (for example
 `Data (2)`), sheet IDs and relationship IDs are made unique, and shared-string
@@ -2596,8 +2604,8 @@ A split must yield 2–200 parts or it is `office_spec`. Outputs are
 are `office_exists` before any file is written unless `--overwrite`.
 `--blocks` with heading or `--level` with blocks is a usage error (exit `2`), as
 is `--by blocks` without `--blocks`. The `--json` merge report has `path`,
-`format`, `bytes`, `inputs`, `paragraphs`, `tables` (XLSX also reports `sheets`);
-the split report has
+`format`, `bytes`, `inputs`, `paragraphs`, `tables` (XLSX also reports `sheets`;
+PPTX reports `slides`); the split report has
 `path`, `format`, `by` (`heading`/`blocks` for DOCX, `slides` for PPTX,
 `sheets` for XLSX) and `parts[]` (`path`, `bytes`, `paragraphs`, `tables`,
 `slides`, `sheets`). Both commands

@@ -750,6 +750,7 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         paragraphs: 0,
         tables: 0,
         sheets: Some(base_sheets.len() + added_sheets),
+        slides: None,
     })
 }
 
