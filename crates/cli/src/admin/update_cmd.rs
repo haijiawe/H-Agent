@@ -79,12 +79,13 @@ Flags:
   --sha256 <hex>       expected SHA-256 of the downloaded asset (default:
                        release asset digest, checksum asset, or
                        H_AGENT_UPDATE_SHA256)
-  --pubkey <hex>       require a detached Ed25519 signature from this 64-hex
-                       public key (environment H_AGENT_UPDATE_PUBKEY, or a
+  --pubkey <hex|token> require a detached Ed25519 signature from this 64-hex
+                       public key or minisign public-key token (environment H_AGENT_UPDATE_PUBKEY, or a
                        rotation list in H_AGENT_UPDATE_PUBKEYS; builds may embed
                        a default list with H_AGENT_EMBEDDED_UPDATE_PUBKEYS and
                        withdraw keys via H_AGENT_UPDATE_REVOKED_KEYS)
-  --signature <path>   detached signature file, hex/base64/raw 64 bytes
+  --signature <path>   detached signature file, hex/base64/raw 64 bytes, or a
+                       minisign .minisig file (primary signature)
                        (default: H_AGENT_UPDATE_SIGNATURE, then <asset>.sig)
   --target <path>      binary path to replace (default: the running h-agent;
                        a backup is kept at <path>.bak)
@@ -355,11 +356,11 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 let Some(value) = args.get(index) else {
                     return usage_error(stderr, "h-agent update: --pubkey needs a value");
                 };
-                let Some(normalized) = normalize_hex_key(value) else {
+                let Some(normalized) = normalize_key_token(value) else {
                     return usage_error(
                         stderr,
                         &format!(
-                            "h-agent update: --pubkey must be 64 hex characters, got {value:?}"
+                            "h-agent update: --pubkey must be 64 hex characters or a minisign public key, got {value:?}"
                         ),
                     );
                 };
@@ -834,16 +835,16 @@ fn decode_hex(raw: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn decode_base64_signature(text: &str) -> Option<[u8; 64]> {
+fn decode_base64_bytes(text: &str) -> Option<Vec<u8>> {
     let cleaned: String = text
         .chars()
         .filter(|ch| !ch.is_ascii_whitespace())
         .collect();
     let cleaned = cleaned.trim_end_matches('=');
-    if cleaned.len() != 86 {
+    if cleaned.is_empty() || cleaned.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(64);
+    let mut out = Vec::with_capacity(cleaned.len() / 4 * 3 + 3);
     let mut buffer = 0u32;
     let mut bits = 0u32;
     for ch in cleaned.bytes() {
@@ -865,7 +866,41 @@ fn decode_base64_signature(text: &str) -> Option<[u8; 64]> {
     if bits > 0 && (buffer & ((1u32 << bits) - 1)) != 0 {
         return None;
     }
-    out.try_into().ok()
+    Some(out)
+}
+
+fn decode_base64_signature(text: &str) -> Option<[u8; 64]> {
+    let compact: String = text
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace())
+        .collect();
+    if compact.trim_end_matches('=').len() != 86 {
+        return None;
+    }
+    decode_base64_bytes(text)?.try_into().ok()
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Accept either a 64-hex raw Ed25519 key or a minisign public-key token
+/// (base64 `Ed` + 8-byte key id + 32-byte public key).
+fn normalize_key_token(token: &str) -> Option<String> {
+    let trimmed = token.trim();
+    if let Some(key) = normalize_hex_key(trimmed) {
+        return Some(key);
+    }
+    let bytes = decode_base64_bytes(trimmed)?;
+    if bytes.len() == 42 && &bytes[..2] == b"Ed" {
+        return Some(encode_hex(&bytes[10..42]));
+    }
+    None
 }
 
 fn parse_ed25519_signature(bytes: &[u8]) -> Option<[u8; 64]> {
@@ -879,7 +914,26 @@ fn parse_ed25519_signature(bytes: &[u8]) -> Option<[u8; 64]> {
     if text.len() == 128 && text.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return decode_hex(text)?.try_into().ok();
     }
-    decode_base64_signature(text)
+    if let Some(signature) = decode_base64_signature(text) {
+        return Some(signature);
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty()
+            || line.starts_with("untrusted comment:")
+            || line.starts_with("trusted comment:")
+        {
+            continue;
+        }
+        if let Some(decoded) = decode_base64_bytes(line) {
+            if decoded.len() == 74 && matches!(&decoded[..2], b"Ed" | b"ED") {
+                let mut raw = [0u8; 64];
+                raw.copy_from_slice(&decoded[10..74]);
+                return Some(raw);
+            }
+        }
+    }
+    None
 }
 
 fn parse_public_keys(raw: &str) -> Result<Vec<String>, String> {
@@ -888,8 +942,8 @@ fn parse_public_keys(raw: &str) -> Result<Vec<String>, String> {
         if token.is_empty() {
             continue;
         }
-        let key = normalize_hex_key(token).ok_or_else(|| {
-            format!("{ENV_PUBKEYS} contains {token:?}; each key must be 64 hex characters")
+        let key = normalize_key_token(token).ok_or_else(|| {
+            format!("{ENV_PUBKEYS} contains {token:?}; each key must be 64 hex characters or a minisign public key")
         })?;
         if !keys.contains(&key) {
             keys.push(key);
@@ -909,8 +963,8 @@ fn parse_revoked_keys(raw: &str) -> Result<Vec<String>, String> {
         if token.is_empty() {
             continue;
         }
-        let key = normalize_hex_key(token).ok_or_else(|| {
-            format!("{ENV_REVOKED_KEYS} contains {token:?}; each key must be 64 hex characters")
+        let key = normalize_key_token(token).ok_or_else(|| {
+            format!("{ENV_REVOKED_KEYS} contains {token:?}; each key must be 64 hex characters or a minisign public key")
         })?;
         if !keys.contains(&key) {
             keys.push(key);
@@ -927,13 +981,17 @@ fn resolve_public_keys_with_policy(
     revoked: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let mut keys = if let Some(value) = flag {
-        normalize_hex_key(value)
+        normalize_key_token(value)
             .map(|key| vec![key])
-            .ok_or_else(|| "--pubkey must be 64 hex characters".to_string())?
+            .ok_or_else(|| {
+                "--pubkey must be 64 hex characters or a minisign public key".to_string()
+            })?
     } else if let Some(value) = single.filter(|value| !value.trim().is_empty()) {
-        normalize_hex_key(value)
+        normalize_key_token(value)
             .map(|key| vec![key])
-            .ok_or_else(|| format!("{ENV_PUBKEY} must be 64 hex characters"))?
+            .ok_or_else(|| {
+                format!("{ENV_PUBKEY} must be 64 hex characters or a minisign public key")
+            })?
     } else if let Some(value) = multiple.filter(|value| !value.trim().is_empty()) {
         parse_public_keys(value)?
     } else if let Some(value) = embedded.filter(|value| !value.trim().is_empty()) {
@@ -2308,6 +2366,29 @@ mod tests {
             .expect_err("no trusted key signed it");
         assert!(err.contains("2 trusted update keys"), "{err}");
         assert!(verify_ed25519_any(b"release bytes", &signature, &[]).is_err());
+    }
+
+    #[test]
+    fn accepts_minisign_public_key_and_signature_files() {
+        let message = b"minisign release bytes";
+        let (public_key, signature) = ed25519_key_and_signature(message);
+        let raw_key = decode_hex(&public_key).expect("key bytes");
+        let mut minisign_key = vec![b'E', b'd', 1, 2, 3, 4, 5, 6, 7, 8];
+        minisign_key.extend_from_slice(&raw_key);
+        let key_token = base64_encode(&minisign_key);
+        assert_eq!(normalize_key_token(&key_token), Some(public_key.clone()));
+        let mut minisign_sig = vec![b'E', b'd', 1, 2, 3, 4, 5, 6, 7, 8];
+        minisign_sig.extend_from_slice(&signature);
+        let file = format!(
+            "untrusted comment: signature from minisign secret key\n{}\ntrusted comment: timestamp:0\n{}\n",
+            base64_encode(&minisign_sig),
+            base64_encode(&[0u8; 64])
+        );
+        verify_ed25519(message, file.as_bytes(), &public_key).expect("minisign signature");
+        assert_eq!(
+            resolve_public_keys(None, Some(&key_token), None).expect("minisign key"),
+            vec![public_key]
+        );
     }
 
     #[test]
