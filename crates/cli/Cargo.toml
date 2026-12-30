@@ -37,6 +37,7 @@ h-agent-context = { path = "../context" }
 h-agent-runtime = { path = "../runtime" }
 getrandom.workspace = true
 ring.workspace = true
+minisign = "0.10"
 ctrlc = "3.5"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }

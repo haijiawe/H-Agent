@@ -138,6 +138,8 @@ pub mod providers;
 pub mod telemetry;
 #[path = "admin/update_cmd.rs"]
 pub mod updatecmd;
+#[path = "admin/update_signature.rs"]
+pub(crate) mod updatesignature;
 
 // delivery: verify reports, PR drafts, GitHub credentials and publish
 #[path = "delivery/delivery.rs"]
