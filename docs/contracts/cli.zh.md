@@ -2428,7 +2428,9 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   `H_AGENT_UPDATE_PUBKEY`，或 `H_AGENT_UPDATE_PUBKEYS` 中的轮换列表（64 位十六进制公钥，以逗号、
   分号或空白分隔，去重；命令行标志优先于两个环境变量；构建时可用
   `H_AGENT_EMBEDDED_UPDATE_PUBKEYS` 内置默认公钥列表，`H_AGENT_UPDATE_REVOKED_KEYS`
-  中的公钥会从选中的公钥集合里剔除）时，还要求对资产字节的分离 Ed25519 签名，
+  中的公钥会从选中的公钥集合里剔除；`H_AGENT_UPDATE_KEY_EXPIRY` 接受
+  `key@YYYY-MM-DD` 条目（逗号/分号/空白分隔），当前 UTC 日期到达过期日后剔除该公钥，
+  格式非法或全部过期都拒绝安装）时，还要求对资产字节的分离 Ed25519 签名，
   读取优先级为 `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE`（文件路径）> `<asset>.sig` 或
   `<asset>.ed25519` 发布资产（最多 4 KiB；支持十六进制、base64 或 64 字节原始签名），
   缺少或校验失败都拒绝安装。使用轮换列表时，任一列表内公钥验签通过即可安装，
@@ -2442,8 +2444,9 @@ stdout 只输出协议帧，诊断信息写到 stderr。
 - **边界**：发布标签必须是语义化版本（`v1.2.3` 或 `1.2.3-rc.1`）；GitHub API 的
   错误 `message` 会裁剪后展示，且不发送令牌。只有操作者提供公钥时才做签名校验；
   默认不内置发布公钥；发布构建可用 `H_AGENT_EMBEDDED_UPDATE_PUBKEYS` 内置公钥，
-  操作者可用 `H_AGENT_UPDATE_REVOKED_KEYS` 吊销公钥；没有自动分发的吊销列表、
-  密钥过期策略或 minisign 格式（轮换由操作者通过 `H_AGENT_UPDATE_PUBKEYS` 维护）；
+  操作者可用 `H_AGENT_UPDATE_REVOKED_KEYS` 吊销公钥，或通过 `H_AGENT_UPDATE_KEY_EXPIRY`
+  为公钥设置 UTC 过期日（`key@YYYY-MM-DD`，到期及之后失效；轮换由操作者通过
+  `H_AGENT_UPDATE_PUBKEYS` 维护）；
   校验和只保证完整性，不代表发布者认证。
   没有增量更新、MSI/DMG/安装脚本打包或后台自动更新器；归档资产必须包含纯宿主二进制，
   不接受嵌套安装包或安装脚本；Windows 上运行中的二进制通过重命名替换，可能留下

@@ -45,6 +45,10 @@ pub const ENV_PUBKEYS: &str = "H_AGENT_UPDATE_PUBKEYS";
 /// Comma/semicolon/whitespace-separated trusted keys withdrawn by the
 /// operator. Revoked keys are removed from whichever key set was selected.
 pub const ENV_REVOKED_KEYS: &str = "H_AGENT_UPDATE_REVOKED_KEYS";
+
+/// Comma/semicolon/whitespace-separated `key@YYYY-MM-DD` entries. A trusted
+/// public key is dropped once the current UTC day reaches its expiry date.
+pub const ENV_KEY_EXPIRY: &str = "H_AGENT_UPDATE_KEY_EXPIRY";
 /// Optional path to a detached signature file; `--signature` takes precedence.
 pub const ENV_SIGNATURE: &str = "H_AGENT_UPDATE_SIGNATURE";
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -85,7 +89,9 @@ Flags:
                        H_AGENT_UPDATE_PUBKEY, or a rotation list in
                        H_AGENT_UPDATE_PUBKEYS; builds may embed a default list
                        with H_AGENT_EMBEDDED_UPDATE_PUBKEYS and withdraw keys
-                       via H_AGENT_UPDATE_REVOKED_KEYS). When trusted keys are
+                       via H_AGENT_UPDATE_REVOKED_KEYS; H_AGENT_UPDATE_KEY_EXPIRY
+                       takes key@YYYY-MM-DD entries and drops keys on/after that
+                       UTC day, failing closed if none remain). When trusted keys are
                        configured, a release may also publish revoked-keys.txt
                        with a detached .sig/.ed25519/.minisig asset; it is
                        verified before narrowing the trusted list

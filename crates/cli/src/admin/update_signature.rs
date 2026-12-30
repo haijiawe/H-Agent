@@ -1,6 +1,8 @@
 //! Ed25519/minisign release-signature parsing, key rotation and revocation.
 
-use crate::updatecmd::{normalize_hex_key, ENV_PUBKEY, ENV_PUBKEYS, ENV_REVOKED_KEYS};
+use crate::updatecmd::{
+    normalize_hex_key, ENV_KEY_EXPIRY, ENV_PUBKEY, ENV_PUBKEYS, ENV_REVOKED_KEYS,
+};
 
 pub(crate) fn decode_hex(raw: &str) -> Option<Vec<u8>> {
     let trimmed = raw.trim();
@@ -168,12 +170,111 @@ pub(crate) fn parse_revoked_keys(raw: &str) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_public_keys_with_policy(
     flag: Option<&str>,
     single: Option<&str>,
     multiple: Option<&str>,
     embedded: Option<&str>,
     revoked: Option<&str>,
+) -> Result<Vec<String>, String> {
+    resolve_public_keys_with_expiry(flag, single, multiple, embedded, revoked, None)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let shifted_month = if month > 2 {
+        month as i64 - 3
+    } else {
+        month as i64 + 9
+    };
+    let doy = (153 * shifted_month + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn parse_expiry_date(raw: &str) -> Result<i64, String> {
+    let mut parts = raw.split('-');
+    let (Some(y), Some(m), Some(d), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(format!(
+            "{ENV_KEY_EXPIRY} expiry {raw:?} must be YYYY-MM-DD"
+        ));
+    };
+    let year = y
+        .parse::<i64>()
+        .ok()
+        .filter(|_| y.len() == 4)
+        .filter(|year| *year >= 1970)
+        .ok_or_else(|| format!("{ENV_KEY_EXPIRY} expiry {raw:?} has an invalid year"))?;
+    let month = m
+        .parse::<u32>()
+        .ok()
+        .filter(|_| m.len() == 2)
+        .filter(|month| (1..=12).contains(month))
+        .ok_or_else(|| format!("{ENV_KEY_EXPIRY} expiry {raw:?} has an invalid month"))?;
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let day = d
+        .parse::<u32>()
+        .ok()
+        .filter(|_| d.len() == 2)
+        .filter(|day| (1..=max_day).contains(day))
+        .ok_or_else(|| format!("{ENV_KEY_EXPIRY} expiry {raw:?} has an invalid day"))?;
+    Ok(days_from_civil(year, month, day))
+}
+
+fn current_utc_day() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| (elapsed.as_secs() / 86_400) as i64)
+        .unwrap_or(0)
+}
+
+fn parse_key_expiry(raw: &str) -> Result<Vec<(String, i64)>, String> {
+    let mut entries: Vec<(String, i64)> = Vec::new();
+    for token in raw.split(|ch: char| matches!(ch, ',' | ';') || ch.is_whitespace()) {
+        if token.is_empty() {
+            continue;
+        }
+        let Some((key_token, date)) = token.rsplit_once('@') else {
+            return Err(format!(
+                "{ENV_KEY_EXPIRY} contains {token:?}; each entry must be key@YYYY-MM-DD"
+            ));
+        };
+        let key = normalize_key_token(key_token).ok_or_else(|| {
+            format!("{ENV_KEY_EXPIRY} contains invalid key {key_token:?}; each key must be 64 hex characters or a minisign public key")
+        })?;
+        let expiry = parse_expiry_date(date)?;
+        if let Some((_, existing)) = entries.iter().find(|(known, _)| known == &key) {
+            if *existing != expiry {
+                return Err(format!(
+                    "{ENV_KEY_EXPIRY} lists conflicting expiry dates for one key"
+                ));
+            }
+            continue;
+        }
+        entries.push((key, expiry));
+    }
+    Ok(entries)
+}
+
+pub(crate) fn resolve_public_keys_with_expiry(
+    flag: Option<&str>,
+    single: Option<&str>,
+    multiple: Option<&str>,
+    embedded: Option<&str>,
+    revoked: Option<&str>,
+    expiry: Option<(&str, i64)>,
 ) -> Result<Vec<String>, String> {
     let mut keys = if let Some(value) = flag {
         normalize_key_token(value)
@@ -208,6 +309,19 @@ pub(crate) fn resolve_public_keys_with_policy(
             return Err("all trusted update public keys are revoked".to_string());
         }
     }
+    if let Some((raw, now_day)) = expiry.filter(|(raw, _)| !raw.trim().is_empty()) {
+        let entries = parse_key_expiry(raw)?;
+        if !entries.is_empty() {
+            keys.retain(|key| {
+                !entries
+                    .iter()
+                    .any(|(expired_key, expiry)| expired_key == key && now_day >= *expiry)
+            });
+            if keys.is_empty() {
+                return Err("all trusted update public keys are expired".to_string());
+            }
+        }
+    }
     Ok(keys)
 }
 
@@ -224,12 +338,14 @@ pub(crate) fn resolve_public_key(flag: Option<&str>) -> Result<Vec<String>, Stri
     let single = std::env::var(ENV_PUBKEY).ok();
     let multiple = std::env::var(ENV_PUBKEYS).ok();
     let revoked = std::env::var(ENV_REVOKED_KEYS).ok();
-    resolve_public_keys_with_policy(
+    let expired = std::env::var(ENV_KEY_EXPIRY).ok();
+    resolve_public_keys_with_expiry(
         flag,
         single.as_deref(),
         multiple.as_deref(),
         option_env!("H_AGENT_EMBEDDED_UPDATE_PUBKEYS"),
         revoked.as_deref(),
+        expired.as_deref().map(|raw| (raw, current_utc_day())),
     )
 }
 
@@ -287,4 +403,85 @@ pub(crate) fn verify_ed25519_any(
         public_keys.len(),
         failures.join("; ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+    const SECOND: &str = "0000000000000000000000000000000000000000000000000000000000000002";
+
+    #[test]
+    fn key_expiry_drops_only_keys_at_or_after_their_utc_date() {
+        let list = format!("{FIRST}, {SECOND}");
+        let policy = format!("{FIRST}@2026-12-30, {SECOND}@2026-12-31");
+        let day = |y: &str| parse_expiry_date(y).expect("date");
+        let now = day("2026-12-30");
+        assert_eq!(
+            resolve_public_keys_with_expiry(
+                None,
+                None,
+                Some(&list),
+                None,
+                None,
+                Some((policy.as_str(), now)),
+            )
+            .expect("only first expired"),
+            vec![SECOND.to_string()]
+        );
+        let err = resolve_public_keys_with_expiry(
+            None,
+            None,
+            Some(&list),
+            None,
+            None,
+            Some((policy.as_str(), day("2026-12-31"))),
+        )
+        .unwrap_err();
+        assert!(err.contains("expired"), "{err}");
+        assert_eq!(
+            resolve_public_keys_with_expiry(
+                None,
+                None,
+                Some(&list),
+                None,
+                None,
+                Some((policy.as_str(), day("2026-12-29"))),
+            )
+            .expect("before expiry"),
+            vec![FIRST.to_string(), SECOND.to_string()]
+        );
+    }
+
+    #[test]
+    fn key_expiry_rejects_bad_entries_and_ignores_unlisted_keys() {
+        for bad in [
+            FIRST.to_string(),
+            format!("{FIRST}@2026-02-30"),
+            format!("{FIRST}@2026-13-01"),
+            format!("{FIRST}@26-01-01"),
+            "not-a-key@2026-01-01".to_string(),
+            format!("{FIRST}@2026-01-01, {FIRST}@2026-02-01"),
+        ] {
+            assert!(
+                parse_key_expiry(&bad).is_err(),
+                "accepted bad expiry policy {bad:?}"
+            );
+        }
+        let list = format!("{FIRST}, {SECOND}");
+        let policy = format!("{FIRST}@2020-01-01");
+        assert_eq!(
+            resolve_public_keys_with_expiry(
+                None,
+                None,
+                Some(&list),
+                None,
+                None,
+                Some((policy.as_str(), parse_expiry_date("2030-01-01").unwrap())),
+            )
+            .expect("unlisted second stays trusted"),
+            vec![SECOND.to_string()]
+        );
+    }
 }

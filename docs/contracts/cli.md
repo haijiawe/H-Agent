@@ -2966,7 +2966,10 @@ roll back a release binary.
   semicolons or whitespace; duplicates are dropped; the flag wins over either
   environment variable; builds may embed a default key list through the
   compile-time `H_AGENT_EMBEDDED_UPDATE_PUBKEYS` variable, and keys named in
-  `H_AGENT_UPDATE_REVOKED_KEYS` are dropped from the selected set), it also requires a detached Ed25519 signature over the
+  `H_AGENT_UPDATE_REVOKED_KEYS` are dropped from the selected set; entries in
+  `H_AGENT_UPDATE_KEY_EXPIRY` (`key@YYYY-MM-DD`, comma/semicolon/whitespace
+  separated) drop a key once the current UTC day reaches that date, and
+  invalid entries or all keys expired fail closed), it also requires a detached Ed25519 signature over the
   asset bytes, read from `--signature <path>` > `H_AGENT_UPDATE_SIGNATURE` (a
   file path) > a `<asset>.sig` or `<asset>.ed25519` release asset (up to 4 KiB;
   hex, base64 or raw 64 bytes), and refuses to install on a missing or invalid
@@ -2987,7 +2990,8 @@ roll back a release binary.
   key by default; a release build may embed one with
   `H_AGENT_EMBEDDED_UPDATE_PUBKEYS`, and operators can revoke keys with
   `H_AGENT_UPDATE_REVOKED_KEYS`, but there is no embedded distribution key,
-  automatic key-expiry policy or minisign format (rotation is operator-managed
+  embedded expiry clock (key expiry is operator-managed via
+  `H_AGENT_UPDATE_KEY_EXPIRY`, `key@YYYY-MM-DD` in UTC; rotation is operator-managed
   via `H_AGENT_UPDATE_PUBKEYS`).
   Checksums remain integrity checks, not publisher authentication. There is no
   delta update, MSI/DMG/installer-script packaging or automatic background
