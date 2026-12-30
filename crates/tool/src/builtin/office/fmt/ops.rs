@@ -127,7 +127,6 @@ const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
     ("<w:object", "embedded objects"),
     ("<w:txbxContent", "text boxes"),
     ("<w:numPr", "numbering"),
-    ("<w:sectPr", "mid-document section breaks"),
     ("<mc:AlternateContent", "alternate content"),
     ("<w:ins ", "tracked changes"),
     ("<w:del ", "tracked changes"),
@@ -1515,14 +1514,14 @@ impl NoteMerger {
 /// The base package is preserved. Appended documents may carry images,
 /// hyperlinks, comments, footnotes/endnotes, fields, headers/footers and their
 /// own style definitions: media, header/footer and note parts are copied under
-/// fresh names with their relationships re-bound, style ids that differ from
+/// fresh names with their relationships re-bound, mid-document section breaks
+/// keep their `w:pPr/w:sectPr` (header/footer relations rebound), style ids that differ from
 /// the base are imported under a `MergedN_` id (or reused when identical),
 /// comment and footnote/endnote ids are renumbered with body references
 /// following, appended bookmark ids/names are remapped (internal hyperlink
 /// anchors follow renamed bookmarks) and each appended section keeps its own
 /// section properties. Features that would need a mapping this function does
-/// not provide (numbering, tracked changes, text boxes, mid-document sections)
-/// are still refused with `office_unsupported` before the output is
+/// not provide (numbering, tracked changes, text boxes) are still refused with `office_unsupported` before the output is
 /// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {

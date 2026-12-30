@@ -1984,6 +1984,36 @@ fn docx_merge_keeps_simple_and_complex_fields() {
 }
 
 #[test]
+fn docx_merge_keeps_mid_document_section_breaks() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Base</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>"#;
+    let rich_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:sectPr><w:pgSz w:w="15840" w:h="12240"/></w:sectPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>"#;
+    let base_path = docx_package(base_xml);
+    let rich_path = docx_package(rich_xml);
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let merged = zip_text(&out, "word/document.xml");
+    assert_eq!(merged.matches("<w:sectPr").count(), 2, "{merged}");
+    assert!(merged.contains(r#"<w:pPr><w:sectPr><w:pgSz w:w="15840" w:h="12240"/></w:sectPr></w:pPr><w:r><w:t>First</w:t></w:r>"#), "{merged}");
+    let mid = merged.find(r#"<w:pgSz w:w="15840" w:h="12240"/>"#).unwrap();
+    let second = merged.find("<w:t>Second</w:t>").unwrap();
+    let final_section = merged
+        .rfind(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>"#)
+        .unwrap();
+    assert!(mid < second && second < final_section, "{merged}");
+    assert_eq!(
+        read(&out).unwrap().paragraphs,
+        vec!["Base", "First", "Second"]
+    );
+}
+
+#[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Base</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump base</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,

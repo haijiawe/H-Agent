@@ -2553,13 +2553,13 @@ reused), comment ids are renumbered, appended bookmark ids/names are remapped
 with internal hyperlink anchors following renamed bookmarks, footnote/endnote
 parts merged with positive ids renumbered (special separator/continuation ids
 `-1`/`0` kept once, missing parts/relationships created, body references
-rewritten), fields (`w:fldSimple`/`w:fldChar`/`w:instrText`) preserved, and
-each appended document keeps its own final section (a section break is
-inserted only when it differs from the current one). Document relationships
-other than styles/comments/header/footer/footnotes/endnotes/image/
-external-hyperlink, unknown package parts, and blocks using text boxes,
-embedded objects, numbering, tracked changes, AlternateContent or
-mid-document section breaks are still
+rewritten), fields (`w:fldSimple`/`w:fldChar`/`w:instrText`) preserved,
+blocks keep their own mid-document `w:pPr/w:sectPr` breaks (header/footer
+relations rebound), and each appended document keeps its own final section (a
+section break is inserted only when it differs from the current one). Document
+relationships other than styles/comments/header/footer/footnotes/endnotes/
+image/external-hyperlink, unknown package parts, and blocks using text boxes,
+embedded objects, numbering, tracked changes or AlternateContent are still
 `office_unsupported`. An existing output is `office_exists`; both fail before
 anything is written unless `--overwrite`.
 
