@@ -410,12 +410,12 @@ impl Tool for OfficeMergeTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: MERGE_NAME.into(),
-            description: "Merge DOCX files into one new DOCX: first is base, later paragraphs/tables append. Later files carry images, external hyperlinks, comments, footnotes/endnotes, fields, headers/footers and differing styles: parts copied/re-bound, conflicting styles become `MergedN_<styleId>`, comments, notes, numbering renumbered with refs updated, fields kept, bookmark ids/names remapped with internal anchors following, sections kept, including mid-document breaks, tracked changes kept, ids renumbered everywhere. Text boxes/VML pict/AlternateContent kept, namespaces added; embedded OLE and picture-bullet parts copied. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables}. Native OOXML only; no PDF/ODT. Use instead of `h-agent office merge`.\n\nExample: {\"output\":\"out/all.docx\",\"inputs\":[\"a.docx\",\"b.docx\"]}".into(),
+            description: "Merge DOCX into one new DOCX: first base, later paragraphs/tables append. Images, external links, comments, notes, fields, headers/footers, styles (conflicts `MergedN_<styleId>`), numbering, bookmarks, sections, tracked changes, text boxes/VML/AlternateContent, OLE and picture bullets are copied/re-bound; ids renumbered, namespaces added. XLSX: first workbook base, later sheets append with collision renames and shared-string remap; styled/rich sheets refused. Refuse existing unless overwrite:true. Returns JSON {path, format, bytes, inputs, paragraphs, tables, sheets?}. Native OOXML; no PDF/ODT.".into(),
             schema: json!({
                 "type": "object",
                 "properties": {
-                    "output": {"type": "string", "description": "Destination .docx path, relative to the workspace unless absolute."},
-                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more .docx paths, in appended order."},
+                    "output": {"type": "string", "description": "Destination .docx or .xlsx path, relative to the workspace unless absolute."},
+                    "inputs": {"type": "array", "items": {"type": "string"}, "minItems": 2, "description": "Two or more .docx or .xlsx paths, in appended order."},
                     "overwrite": {"type": "boolean", "description": "Replace an existing output file. Default false."}
                 },
                 "required": ["output", "inputs"],
@@ -432,7 +432,7 @@ impl Tool for OfficeMergeTool {
         if args.inputs.len() < 2 {
             return ToolResult::error(
                 crate::ERR_BAD_ARGS,
-                format!("{MERGE_NAME}: inputs must name at least two .docx files"),
+                format!("{MERGE_NAME}: inputs must name at least two .docx or .xlsx files"),
             );
         }
         let output = match resolve_path(&call, &args.output) {
@@ -483,7 +483,17 @@ impl Tool for OfficeMergeTool {
                 }
             }
         }
-        match officefmt::merge_docx(&output, &inputs) {
+        let ext = output
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let merged = if ext == "xlsx" {
+            officefmt::merge_xlsx(&output, &inputs)
+        } else {
+            officefmt::merge_docx(&output, &inputs)
+        };
+        match merged {
             Ok(summary) => match serde_json::to_string(&summary) {
                 Ok(text) => ToolResult::ok(text),
                 Err(error) => ToolResult::error(
@@ -1027,6 +1037,29 @@ mod tests {
             dir.clone(),
         ));
         assert!(!overwritten.is_error, "{}", overwritten.output);
+
+        for (name, rows, sheet) in [("x1.xlsx", "A", "Data"), ("x2.xlsx", "B", "Data")] {
+            let written = OfficeWriteTool.call(Call::new(
+                name,
+                WRITE_NAME,
+                json!({
+                    "path": name,
+                    "spec": {"format": "xlsx", "sheets": [{"name": sheet, "rows": [[rows]]}]}
+                }),
+                dir.clone(),
+            ));
+            assert!(!written.is_error, "{}", written.output);
+        }
+        let xlsx_merged = OfficeMergeTool.call(Call::new(
+            "mx1",
+            MERGE_NAME,
+            json!({"output": "out/all.xlsx", "inputs": ["x1.xlsx", "x2.xlsx"]}),
+            dir.clone(),
+        ));
+        assert!(!xlsx_merged.is_error, "{}", xlsx_merged.output);
+        let summary: serde_json::Value = serde_json::from_str(&xlsx_merged.output).expect("json");
+        assert_eq!(summary["format"], json!("xlsx"));
+        assert_eq!(summary["sheets"], json!(2));
 
         let split = OfficeSplitTool.call(Call::new(
             "s1",

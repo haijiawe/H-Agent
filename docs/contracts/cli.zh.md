@@ -1969,7 +1969,7 @@ LibreOffice（`soffice`）。
 h-agent office read <path> [--sheet <name>] [--json]
 h-agent office write <path> --spec <file|-> [--json]
 h-agent office edit <path> --find <text> --replace <text> [--json]
-h-agent office merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]
+h-agent office merge <out.docx|out.xlsx> <in> <in>... [--overwrite] [--json]
 h-agent office split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N] [--overwrite] [--json]
 h-agent office convert <path>... --to <pdf|png|docx|odt|xlsx|ods|pptx|odp> --into <dir> [--overwrite] [--json]
 ```
@@ -2100,7 +2100,12 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 才重写文件；没有任何匹配时仍退出 `0`，报告 `replacements: 0`，字节不被改动。超过 512
 个部件、单个部件超过 64 MiB，或 XML 部件合计超过 128 MiB 的包是 `office_malformed`。
 
-`merge <out.docx> <in.docx> <in.docx>... [--overwrite] [--json]` 至少需要两个 `.docx` 输入，
+`merge <out.docx|out.xlsx> <in> <in>... [--overwrite] [--json]` 至少需要两个输入，格式需与输出扩展名一致。
+输出 `.xlsx` 时，第一个工作簿是基础包：后续工作簿按工作簿顺序追加工作表，重名工作表加数字后缀（如 `Data (2)`），
+工作表 id 与关系 id 去重，共享字符串单元格通过把后续字符串表追加到基础 `xl/sharedStrings.xml` 并重映射索引
+（基础没有该部件时补建部件、关系与 Content Type）。追加工作表不能使用非默认单元格/行/列样式、依赖包内关系的
+富部件（图片、表格、批注、超链接、数据校验、条件格式、外部链接）或引用其它工作表/工作簿的公式；
+这些情况在写任何输出前返回 `office_unsupported`。输出 `.docx` 时至少需要两个 `.docx` 输入，
 把后续文档的每个顶层段落/表格块按顺序追加到基础文档最终 `w:sectPr` 之前；基础文档的完整包
 原样保留。追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：
 媒体与页眉页脚部件以新名字复制并重绑关系，冲突的样式 id 导入为 `MergedN_<styleId>`
@@ -2128,7 +2133,7 @@ styles/comments/header/footer/footnotes/endnotes/numbering/numbering-rels/image/
 `{stem}-02…`；未给 `--overwrite` 时，已存在的输出会在写任何文件前以 `office_exists` 拒绝。
 heading 带 `--blocks`、blocks 带 `--level` 是用法错误（退出 `2`），`--by blocks` 缺少
 `--blocks` 也是。`--json` 的合并报告有 `path`、`format`、`bytes`、`inputs`、`paragraphs`
-和 `tables`；拆分报告有 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为
+和 `tables`（XLSX 另有 `sheets`）；拆分报告有 `path`、`format`、`by`（DOCX 为 `heading`/`blocks`，PPTX 为
 `slides`，XLSX 为 `sheets`）和 `parts[]`（`path`、`bytes`、`paragraphs`、`tables`、
 `slides`、`sheets`）。这两个命令与
 `office_merge` / `office_split` 模型工具共用同一实现。

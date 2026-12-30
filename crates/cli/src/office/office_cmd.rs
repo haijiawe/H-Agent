@@ -18,8 +18,9 @@ commands:
   write <path> --spec <file>  write a .docx, .xlsx or .pptx from a JSON spec
   edit <path> --find <text> --replace <text>
                               replace text in place inside an existing package
-  merge <out.docx> <in.docx> <in.docx>...
-                              append DOCX inputs; rebind images, links, comments, headers/footers and styles
+  merge <out.docx|out.xlsx> <in> <in>...
+                              append DOCX blocks (rebind rich parts) or XLSX sheets
+                              (rename collisions, remap shared strings; rich sheets refused)
   split <path> --into <dir> [--by heading|blocks] [--level N] [--blocks N]
                               split DOCX (heading/blocks), PPTX (slides) or XLSX
                               (sheets) with one unit per part by default
@@ -294,7 +295,7 @@ fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     if paths.len() < 3 {
         return usage_error(
             stderr,
-            "merge needs an output path and at least two .docx inputs",
+            "merge needs an output path and at least two .docx or .xlsx inputs",
         );
     }
     let output = Path::new(&paths[0]);
@@ -309,10 +310,33 @@ fn merge(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         );
         return report_error(stderr, &error);
     }
-    match officefmt::merge_docx(output, &inputs) {
+    let ext = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext != "docx" && ext != "xlsx" {
+        return usage_error(stderr, "merge output must be .docx or .xlsx");
+    }
+    let result = if ext == "xlsx" {
+        officefmt::merge_xlsx(output, &inputs)
+    } else {
+        officefmt::merge_docx(output, &inputs)
+    };
+    match result {
         Ok(summary) => {
             if json {
                 print_any_json(stdout, stderr, &summary)
+            } else if summary.format == "xlsx" {
+                let _ = writeln!(
+                    stdout,
+                    "merged {} input(s) into {}: {} sheet(s), {} bytes",
+                    summary.inputs,
+                    summary.path,
+                    summary.sheets.unwrap_or(0),
+                    summary.bytes
+                );
+                0
             } else {
                 let _ = writeln!(
                     stdout,
@@ -1111,6 +1135,77 @@ mod tests {
         assert!(String::from_utf8_lossy(&err).contains("office_exists"));
 
         let _ = fs::remove_dir_all(&into);
+        let _ = fs::remove_file(&merged);
+        let _ = fs::remove_file(&base);
+        let _ = fs::remove_file(&second);
+        let _ = fs::remove_file(&spec);
+    }
+
+    #[test]
+    fn merge_cli_appends_xlsx_sheets_and_reports_sheet_count() {
+        let base = temp_xlsx();
+        let second = temp_xlsx();
+        let merged = temp_xlsx();
+        let spec = temp_xlsx().with_extension("json");
+        let spec_path = spec.to_string_lossy().into_owned();
+        for (path, json) in [
+            (
+                &base,
+                r#"{"format":"xlsx","sheets":[{"name":"Data","rows":[["A"]]}]}"#,
+            ),
+            (
+                &second,
+                r#"{"format":"xlsx","sheets":[{"name":"Data","rows":[["B"]]},{"name":"Notes","rows":[["C"]]}]}"#,
+            ),
+        ] {
+            fs::write(&spec, json).expect("write xlsx spec");
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run(
+                &[
+                    "write".into(),
+                    path.to_string_lossy().into_owned(),
+                    "--spec".into(),
+                    spec_path.clone(),
+                ],
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, 0, "write failed: {}", String::from_utf8_lossy(&err));
+        }
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "merge".into(),
+                merged.to_string_lossy().into_owned(),
+                base.to_string_lossy().into_owned(),
+                second.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "merge failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("merge json");
+        assert_eq!(report["format"], "xlsx");
+        assert_eq!(report["inputs"], 2);
+        assert_eq!(report["sheets"], 3);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            &[
+                "read".into(),
+                merged.to_string_lossy().into_owned(),
+                "--json".into(),
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 0, "read failed: {}", String::from_utf8_lossy(&err));
+        let report: serde_json::Value = serde_json::from_slice(&out).expect("read json");
+        assert_eq!(report["sheets"][1]["name"], "Data (2)");
+        assert_eq!(report["sheets"][1]["rows"][0][0], "B");
         let _ = fs::remove_file(&merged);
         let _ = fs::remove_file(&base);
         let _ = fs::remove_file(&second);

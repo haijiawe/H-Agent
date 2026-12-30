@@ -33,6 +33,8 @@ pub struct MergeSummary {
     pub inputs: usize,
     pub paragraphs: usize,
     pub tables: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<usize>,
 }
 
 /// One file produced by `split_docx`.
@@ -2418,6 +2420,7 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         inputs: inputs.len(),
         paragraphs: summary.paragraphs.len(),
         tables: summary.tables.len(),
+        sheets: None,
     })
 }
 

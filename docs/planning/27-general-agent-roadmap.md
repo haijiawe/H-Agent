@@ -300,6 +300,8 @@ Content Type；`office_merge` 描述与上述文档同步。
 `xmlns:*` 声明自动补齐。测试 `docx_merge_copies_picture_bullets_and_their_images` 覆盖重编号、
 顺序（numPicBullet 在 abstractNum 前）、编号关系与图片字节；`office_merge` 描述与上述文档同步。
 
+**2026-12-30 增补（XLSX 工作簿合并）**：新增 `fmt/xlsx_merge.rs` 与 `fmt::merge_xlsx`，`office merge`/`office_merge` 按输出扩展名分派 `.xlsx`：第一个工作簿为基础包原样保留，后续工作簿按顺序追加工作表；重名工作表加数字后缀，sheetId/r:id/部件编号去重，共享字符串表追加到基础 `xl/sharedStrings.xml` 并重映射 `t="s"` 单元格索引（基础无该部件时补建部件、关系与 Content Type）。追加表必须无依赖包内关系的富部件（drawing/table/comments/hyperlinks/validations/conditionalFormatting/extLst/外部链接）、无非默认单元格/行/列样式、公式不得跨表引用（`!`），源工作簿不得带 definedNames；违反返回 `office_unsupported` 且不写输出，总表数上限 64。`MergeSummary` 新增可选 `sheets`。测试 `xlsx_merge_test` 4 项与 CLI `merge_cli_appends_xlsx_sheets_and_reports_sheet_count`、工具层 `merge_and_split_docx_tools_share_cli_guards` 覆盖；`office_merge` 描述、CLI 契约与文档同步，工具面仍守 11800 token 上限。
+
 **2026-12-30 增补（DOCX 合并内部修订统一重编号）**：`fmt::merge_docx` 收集基础/追加包的
 `word/document.xml`、`word/comments.xml`、`word/footnotes.xml`、`word/endnotes.xml` 与全部 `word/header*.xml`/`word/footer*.xml` 中的 `w:ins`/`w:del` id，
 从基础包最大 id 起为每个追加包分配全局新 id，并同步改写正文、批注、脚注/尾注与页眉页脚里的修订标记；基础包内部修订保持原 id。测试

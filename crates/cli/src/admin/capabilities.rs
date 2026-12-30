@@ -73,7 +73,7 @@ fn describe_tool(name: &str) -> &'static str {
         "office_read" => "读取 DOCX/XLSX/PPTX 原生结构：段落、表格、工作表单元格与幻灯片文字/备注（只读）",
         "office_write" => "按 JSON 规格创建 DOCX/XLSX/PPTX：文档块/模板填充、工作表与带图片或表格的幻灯片；默认不覆盖已有文件",
         "office_edit" => "在现有 DOCX/XLSX/PPTX 的文本元素里原地替换，其余包内部件逐字节保留",
-        "office_merge" => "把两个以上 DOCX 按顺序合并成一个新 DOCX（重绑图片/链接/批注/页眉页脚并合并样式）；默认不覆盖已有文件",
+        "office_merge" => "把两个以上 DOCX 或 XLSX 按顺序合并：DOCX 追加段落/表格并重绑图片/链接/批注/页眉页脚与样式，XLSX 追加工作表并重命名冲突、重映射共享字符串（拒绝带样式/富部件的追加表）；默认不覆盖已有文件",
         "office_split" => "把一个 DOCX 按标题级别或固定块数拆成 stem-01.docx 等分卷，每卷保留原包全部样式与媒体；默认不覆盖已有文件",
         "shell" => "在工作区里跑一条命令；可请求一次审批后的无沙箱执行，输出受截断限制",
         "worktree" => "在 git 里建、列、删工作树",

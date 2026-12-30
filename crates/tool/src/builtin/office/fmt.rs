@@ -51,6 +51,14 @@ mod pptx_split_tests;
 mod xlsx_split;
 pub use xlsx_split::split_xlsx;
 
+#[path = "fmt/xlsx_merge.rs"]
+mod xlsx_merge;
+pub use xlsx_merge::merge_xlsx;
+
+#[cfg(test)]
+#[path = "fmt/xlsx_merge_test.rs"]
+mod xlsx_merge_tests;
+
 #[cfg(test)]
 #[path = "fmt/xlsx_split_test.rs"]
 mod xlsx_split_tests;
