@@ -40,8 +40,11 @@ commands:
                        `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
+  publish <dir>        pack every bundle directory under <dir>, build index.json
+                       and sign it with --key (needs --base-url and --key)
   keygen <id>          generate a hybrid Ed25519 + ML-DSA-65 publisher key pair;
-                       writes signing-key.json (secret) and trusted-keys.json
+                       writes signing-key.json (secret) and trusted-keys.json;
+                       --expires YYYY-MM-DD records a UTC expiry in the keyring
   sign <index.json>    add or replace the hybrid signature on every bundle in an
                        index using --key (the file written by `keygen`)
 
@@ -59,6 +62,7 @@ flags:
   --out <dir>          where `pack` writes the tarball or `keygen` writes the
                        key files (default: .)
   --key <file>         `sign`: publisher signing-key file from `keygen`
+  --expires <date>     `keygen`: optional UTC YYYY-MM-DD key expiry date
   --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
@@ -87,9 +91,10 @@ const VALUE_FLAGS: &[&str] = &[
     "trusted-keys",
     "snapshot",
     "key",
+    "expires",
 ];
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Options {
     json: bool,
     data_dir: String,
@@ -106,6 +111,7 @@ struct Options {
     trusted_keys: String,
     snapshot: String,
     key: String,
+    expires: String,
 }
 
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
@@ -136,6 +142,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "rollback" => rollback(&store, &opt, &positional, stdout, stderr),
         "verify" => verify(&store, &opt, &positional, stdout, stderr),
         "pack" => pack(&opt, &positional, stdout, stderr),
+        "publish" => publish(&opt, &positional, stdout, stderr),
         "keygen" => keygen(&opt, &positional, stdout, stderr),
         "sign" => sign_index(&opt, &positional, stdout, stderr),
         other => {
@@ -168,6 +175,7 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
             "trusted-keys" => opt.trusted_keys = parser.value(&flag)?,
             "snapshot" => opt.snapshot = parser.value(&flag)?,
             "key" => opt.key = parser.value(&flag)?,
+            "expires" => opt.expires = parser.value(&flag)?,
             "" => {}
             other => {
                 parser.unknown(other);
@@ -1095,6 +1103,147 @@ fn pack(opt: &Options, positional: &[&str], stdout: &mut dyn Write, stderr: &mut
     EXIT_OK
 }
 
+/// Pack every bundle directory under `root`, write one index and sign it.
+/// This is the local, reproducible half of a release pipeline: CI only has to
+/// provide the bundle sources, a base URL and the secret signing-key file.
+fn discover_bundle_dirs(root: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(root)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    entries.sort();
+    for path in entries {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        if path.join("plugin.json").is_file()
+            || path.join("SKILL.md").is_file()
+            || path.join("WORKBENCH.md").is_file()
+        {
+            found.push(path);
+            continue;
+        }
+        discover_bundle_dirs(&path, found)?;
+    }
+    Ok(())
+}
+
+fn publish(
+    opt: &Options,
+    positional: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(root_arg) = positional.first() else {
+        let _ = writeln!(stderr, "h-agent market: publish needs a bundle directory");
+        return EXIT_USAGE;
+    };
+    if opt.base_url.trim().is_empty() {
+        let _ = writeln!(stderr, "h-agent market: publish needs --base-url");
+        return EXIT_USAGE;
+    }
+    if opt.key.trim().is_empty() {
+        let _ = writeln!(stderr, "h-agent market: publish needs --key");
+        return EXIT_USAGE;
+    }
+    let root = Path::new(root_arg);
+    if !root.is_dir() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: publish root {} is not a directory",
+            root.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let out = if opt.out.trim().is_empty() {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(opt.out.trim())
+    };
+    let index_path = out.join("index.json");
+    if index_path.exists() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: {} already exists; choose a fresh --out so stale entries are not republished",
+            index_path.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let mut dirs = Vec::new();
+    if let Err(err) = discover_bundle_dirs(root, &mut dirs) {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: cannot scan {}: {err}",
+            root.display()
+        );
+        return EXIT_FAILURE;
+    }
+    dirs.sort();
+    if dirs.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "h-agent market: no bundle directories found under {}",
+            root.display()
+        );
+        return EXIT_FAILURE;
+    }
+    let mut pack_opt = opt.clone();
+    pack_opt.json = false;
+    let mut sign_opt = opt.clone();
+    sign_opt.json = false;
+    for dir in &dirs {
+        let path = dir.display().to_string();
+        let mut sink = Vec::new();
+        let code = if opt.json {
+            pack(&pack_opt, &[path.as_str()], &mut sink, stderr)
+        } else {
+            pack(&pack_opt, &[path.as_str()], stdout, stderr)
+        };
+        if code != EXIT_OK {
+            return code;
+        }
+    }
+    let index_arg = index_path.display().to_string();
+    let mut sign_sink = Vec::new();
+    let code = if opt.json {
+        sign_index(&sign_opt, &[index_arg.as_str()], &mut sign_sink, stderr)
+    } else {
+        sign_index(opt, &[index_arg.as_str()], stdout, stderr)
+    };
+    if code != EXIT_OK {
+        return code;
+    }
+    if opt.json {
+        return crate::write_json(
+            stdout,
+            stderr,
+            "h-agent market",
+            &serde_json::json!({
+                "index": index_path.display().to_string(),
+                "bundles": dirs.len(),
+                "signed": true,
+                "key": opt.key.trim(),
+            }),
+        );
+    }
+    let _ = writeln!(
+        stdout,
+        "published {} bundle(s) to {}",
+        dirs.len(),
+        index_path.display()
+    );
+    EXIT_OK
+}
+
 /// Generate a hybrid publisher key pair. The secret document is written first
 /// with owner-only permissions where the platform supports them; the public
 /// `trusted-keys.json` is ready to hand to `install --trusted-keys`.
@@ -1108,10 +1257,21 @@ fn keygen(
         let _ = writeln!(stderr, "h-agent market: keygen needs a key id");
         return EXIT_USAGE;
     };
-    let (secret, public) = match h_agent_market::SigningKeyFile::generate(id) {
+    let (secret, mut public) = match h_agent_market::SigningKeyFile::generate(id) {
         Ok(pair) => pair,
         Err(err) => return fail(stderr, "h-agent market", &err),
     };
+    if !opt.expires.trim().is_empty() {
+        public.expires_at = Some(opt.expires.trim().to_string());
+    }
+    let keys = h_agent_market::TrustedKeys {
+        version: h_agent_market::TRUSTED_KEYS_VERSION,
+        keys: vec![public],
+    };
+    let keys_text = h_agent_market::encode_keys(&keys);
+    if let Err(err) = h_agent_market::TrustedKeys::parse(keys_text.as_bytes()) {
+        return fail(stderr, "h-agent market", &err);
+    }
     let out = if opt.out.trim().is_empty() {
         PathBuf::from(".")
     } else {
@@ -1151,11 +1311,6 @@ fn keygen(
         );
         return EXIT_FAILURE;
     }
-    let keys = h_agent_market::TrustedKeys {
-        version: h_agent_market::TRUSTED_KEYS_VERSION,
-        keys: vec![public],
-    };
-    let keys_text = h_agent_market::encode_keys(&keys);
     if let Err(err) = std::fs::write(&keys_path, keys_text) {
         let _ = std::fs::remove_file(&key_path);
         let _ = writeln!(
@@ -1174,6 +1329,7 @@ fn keygen(
                 "id": id,
                 "signingKey": key_path.display().to_string(),
                 "trustedKeys": keys_path.display().to_string(),
+                "expiresAt": opt.expires.trim(),
             }),
         );
     }
@@ -1538,6 +1694,35 @@ mod tests {
         let key_path = keys_out.join("signing-key.json");
         let keys_path = keys_out.join("trusted-keys.json");
         assert!(key_path.is_file() && keys_path.is_file());
+        let dated_out = root.join("dated-keys");
+        let (code, stdout, stderr) = run_market(&[
+            "keygen",
+            "dated",
+            "--out",
+            &dated_out.display().to_string(),
+            "--expires",
+            "2027-01-01",
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(stdout.contains("2027-01-01"), "{stdout}");
+        let dated = h_agent_market::TrustedKeys::parse(
+            &std::fs::read(dated_out.join("trusted-keys.json")).expect("dated keyring"),
+        )
+        .expect("dated keyring parses");
+        assert_eq!(dated.keys[0].expires_at.as_deref(), Some("2027-01-01"));
+        let bad_out = root.join("bad-keys");
+        let (code, _, stderr) = run_market(&[
+            "keygen",
+            "bad",
+            "--out",
+            &bad_out.display().to_string(),
+            "--expires",
+            "2026-02-30",
+        ]);
+        assert_eq!(code, 1);
+        assert!(stderr.contains("expiresAt"), "{stderr}");
+        assert!(!bad_out.exists());
 
         // Refuses to overwrite an existing signing key directory.
         let (code, _, stderr) =
@@ -1794,6 +1979,73 @@ mod tests {
             run_market(&["rollback", "hello", "--root", &market_arg, "--json"]);
         assert_eq!(code, 1, "{stderr}");
         assert!(stderr.contains("no previous version"), "{stderr}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_packs_and_signs_every_bundle_under_a_root() {
+        let root = scratch("publish");
+        let keys_out = root.join("keys");
+        let (code, _, stderr) = run_market(&[
+            "keygen",
+            "acme",
+            "--expires",
+            "2099-01-01",
+            "--out",
+            &keys_out.display().to_string(),
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        let src = root.join("bundles");
+        for name in ["alpha", "beta"] {
+            let dir = plugin_dir(&src.join(name), name);
+            assert!(dir.join("plugin.json").is_file());
+        }
+        let dist = root.join("dist");
+        let (code, stdout, stderr) = run_market(&[
+            "publish",
+            &src.display().to_string(),
+            "--out",
+            &dist.display().to_string(),
+            "--base-url",
+            "https://example.invalid/plugins",
+            "--key",
+            &keys_out.join("signing-key.json").display().to_string(),
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{stderr}");
+        let report: serde_json::Value = serde_json::from_str(&stdout).expect("publish JSON");
+        assert_eq!(report["bundles"], 2, "{stdout}");
+        assert_eq!(report["signed"], true, "{stdout}");
+        let index = h_agent_market::Index::parse(
+            &std::fs::read(dist.join("index.json")).expect("index written"),
+        )
+        .expect("published index parses");
+        let mut names: Vec<&str> = index.bundles.iter().map(|b| b.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["alpha", "beta"]);
+        assert!(index.bundles.iter().all(|b| b.signature.is_some()));
+        let trusted = h_agent_market::TrustedKeys::parse(
+            &std::fs::read(keys_out.join("trusted-keys.json")).expect("trusted keys"),
+        )
+        .expect("trusted keys parse");
+        for bundle in &index.bundles {
+            assert_eq!(
+                h_agent_market::verify(bundle, &trusted).expect("published signature verifies"),
+                "acme"
+            );
+        }
+        let (code, _, stderr) = run_market(&[
+            "publish",
+            &src.display().to_string(),
+            "--out",
+            &dist.display().to_string(),
+            "--base-url",
+            "https://example.invalid/plugins",
+            "--key",
+            &keys_out.join("signing-key.json").display().to_string(),
+        ]);
+        assert_eq!(code, 1);
+        assert!(stderr.contains("already exists"), "{stderr}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

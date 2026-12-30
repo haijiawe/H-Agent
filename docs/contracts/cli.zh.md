@@ -2925,6 +2925,8 @@ commands:
                        `--snapshot <id>` picks an older kept snapshot instead
   verify [name]        report files whose digest no longer matches
   pack <dir>           pack a plugin, skill or workbench directory into a bundle tarball
+  publish <dir>        pack every bundle directory under <dir>, write index.json and sign
+                       it with --key (needs --base-url and --key; refuses an existing index)
 
 flags:
   --json               machine-readable output
@@ -2937,8 +2939,9 @@ flags:
   --snapshot <id>      `rollback`: restore this kept snapshot id instead of the newest
   --require-signature  refuse a bundle whose index entry carries no signature
   --trusted-keys <f>   read trusted keys from <f> (default: <market root>/trusted-keys.json)
-  --out <dir>          where `pack` writes the tarball (default: .)
-  --base-url <url>     `pack`: URL prefix for the tarball; writes/merges index.json
+  --out <dir>          where `pack`/`publish` writes outputs (default: .)
+  --expires <date>     `keygen`: optional UTC YYYY-MM-DD key expiry recorded in trusted-keys.json
+  --base-url <url>     `pack`/`publish`: URL prefix for tarballs; writes/merges index.json
   --kind <kind>        `pack`: plugin, skill or workbench (default: from the directory)
   --version <ver>      `pack`: version for a skill or workbench (default: 0.1.0)
   --os <os>            `pack`: target os for a native build (windows/linux/darwin)
@@ -2949,7 +2952,7 @@ flags:
 索引是 `{"version":1,"bundles":[...]}`。每个 bundle 带着 `name`、`version`、`description`、
 `tarball`（绝对的 http(s) URL）、`sha256`、`size` 以及可选的 `kind`（`plugin`、`skill` 或
 `workbench`；缺席等于 `plugin`），还可带 `author`、`homepage` 与 `signature`。
-`list --json` 报告记录的元数据（`description`、`author`、`homepage`、`kind`、`source`、
+`publish <dir>` 递归发现 `plugin.json`/`SKILL.md`/`WORKBENCH.md` 目录，逐个 pack 后写入 `<out>/index.json` 并用 `--key` 签名；要求 `--base-url` 与 `--key`，且拒绝覆盖已有索引。`list --json` 报告记录的元数据（`description`、`author`、`homepage`、`kind`、`source`、
 `signedBy`、`signatureStatus`、`previousVersion`、`history`）；缺席的字符串输出空串而不是 `null`。
 `history` 按最新在前列出保留的回滚快照，每条含 `id`、`version`、`replacedAt` 与
 `replacedBy`；`previousVersion` 是最新一条的版本。
