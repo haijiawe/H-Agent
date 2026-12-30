@@ -10,3 +10,4 @@
 | [release.md](release.md) | 发布产物声称什么、不声称什么 |
 | [web-ui.md](web-ui.md) | 10k 事件转录的渲染性能 |
 | [office-run.md](office-run.md) | Python 版 Office 技能的历史端到端记录 |
+| [market-release.md](market-release.md) | 插件市场发布流水线：密钥、打包签名、Pages 部署与边界 |

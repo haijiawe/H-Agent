@@ -1,0 +1,116 @@
+name: market-publish
+
+# Build, sign and package a local plugin/skill/workbench market from bundle
+# directories. Manual dispatch only: signing needs the MARKET_SIGNING_KEY_JSON
+# secret, and publishing is deliberately opt-in (`deploy_pages`).
+on:
+  workflow_dispatch:
+    inputs:
+      bundles_root:
+        description: Directory containing bundle folders (plugin.json/SKILL.md/WORKBENCH.md)
+        required: true
+        default: market/bundles
+      base_url:
+        description: Public URL prefix under which tarballs will be hosted
+        required: true
+      output_dir:
+        description: Output directory for tarballs and index.json
+        required: true
+        default: market-dist
+      deploy_pages:
+        description: Deploy the signed output to GitHub Pages
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: build and sign market
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: target
+      BUNDLES_ROOT: ${{ inputs.bundles_root }}
+      BASE_URL: ${{ inputs.base_url }}
+      OUTPUT_DIR: ${{ inputs.output_dir }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Refuse a missing signing key secret
+        env:
+          MARKET_SIGNING_KEY_JSON: ${{ secrets.MARKET_SIGNING_KEY_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MARKET_SIGNING_KEY_JSON}" ]; then
+            echo "::error::MARKET_SIGNING_KEY_JSON secret is missing; refusing to publish an unsigned market"
+            exit 1
+          fi
+          key_dir="${RUNNER_TEMP}/market-key"
+          install -m 700 -d "${key_dir}"
+          printf '%s' "${MARKET_SIGNING_KEY_JSON}" > "${key_dir}/signing-key.json"
+          chmod 600 "${key_dir}/signing-key.json"
+          echo "MARKET_KEY_FILE=${key_dir}/signing-key.json" >> "${GITHUB_ENV}"
+
+      - name: Build CLI
+        run: cargo build --release --locked -p h-agent-cli
+
+      - name: Publish and sign index
+        run: |
+          set -euo pipefail
+          target/release/h-agent market publish "${BUNDLES_ROOT}" \
+            --out "${OUTPUT_DIR}" \
+            --base-url "${BASE_URL}" \
+            --key "${MARKET_KEY_FILE}" \
+            --json | tee "${RUNNER_TEMP}/market-report.json"
+
+      - name: Remove signing key
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/market-key"
+
+      - name: Upload published market
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-dist
+          path: ${{ inputs.output_dir }}
+          if-no-files-found: error
+
+  deploy:
+    name: deploy market to GitHub Pages
+    needs: publish
+    if: ${{ inputs.deploy_pages }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download published market
+        uses: actions/download-artifact@v4
+        with:
+          name: market-dist
+          path: _site
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
