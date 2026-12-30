@@ -2157,6 +2157,50 @@ fn docx_merge_remaps_numbering_definitions_and_references() {
 }
 
 #[test]
+fn docx_merge_keeps_text_boxes_alternate_content_and_adds_namespaces() {
+    let dir = temp_path("dir");
+    fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("base.docx");
+    let rich = dir.join("rich.docx");
+    let out = dir.join("merged.docx");
+    let base_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:t>Base</w:t></w:r></w:p></w:body></w:document>"#;
+    let rich_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"#;
+    let base_path = docx_package(base_xml);
+    let rich_path = docx_package(rich_xml);
+    fs::rename(&base_path, &base).unwrap();
+    fs::rename(&rich_path, &rich).unwrap();
+
+    merge_docx(&out, &[base, rich]).unwrap();
+    let merged = zip_text(&out, "word/document.xml");
+    assert!(
+        merged
+            .contains(r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(
+            r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#
+        ),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"xmlns:v="urn:schemas-microsoft-com:vml""#),
+        "{merged}"
+    );
+    assert!(
+        merged.contains(r#"<mc:AlternateContent><mc:Choice Requires="wps">"#),
+        "{merged}"
+    );
+    assert!(merged.contains(&r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#.to_string()), "{merged}");
+    assert!(
+        merged.contains(r#"<v:shape><v:textbox><w:txbxContent>"#),
+        "{merged}"
+    );
+    assert_eq!(merged.matches("xmlns:wps=").count(), 1, "{merged}");
+    assert!(read(&out).unwrap().paragraphs.iter().any(|p| p == "Base"));
+}
+
+#[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Base</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump base</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,

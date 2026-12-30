@@ -66,7 +66,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | --- | --- | --- |
 | 持久执行 | `h-agent web` 每会话一个常驻宿主；CLI 单命令仍是一次性进程 | 没有 lease/epoch、崩溃后 in-flight turn 恢复、工具幂等与接管协议 |
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
-| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（CLI 与 `office_merge`/`office_split` 模型工具）、`office convert` 批量转换（本机 LibreOffice，文件/目录递归，PDF/PNG/DOCX/ODT/XLSX/ODS/PPTX/ODP），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地，`office_edit` 支持同段落内跨 run 文本替换（2026-12-29）；`office merge` 已支持追加富部件 DOCX（图片/外部超链接/批注/页眉页脚复制部件并重绑关系、冲突样式导入 `MergedN_<styleId>`、批注 id 重编号、每文档独立节，2026-12-29；书签 id/名称重映射并同步内部锚点、脚注/尾注合并重编号、编号定义合并重编号、域与正文节内分节符原样保留、修订保留并重编号，2026-12-30）；`doctor` 报 native | 追加文档的文本框、嵌入对象仍返回 `office_unsupported`；转换依赖本机 LibreOffice |
+| Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（CLI 与 `office_merge`/`office_split` 模型工具）、`office convert` 批量转换（本机 LibreOffice，文件/目录递归，PDF/PNG/DOCX/ODT/XLSX/ODS/PPTX/ODP），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地，`office_edit` 支持同段落内跨 run 文本替换（2026-12-29）；`office merge` 已支持追加富部件 DOCX（图片/外部超链接/批注/页眉页脚复制部件并重绑关系、冲突样式导入 `MergedN_<styleId>`、批注 id 重编号、每文档独立节，2026-12-29；书签 id/名称重映射并同步内部锚点、脚注/尾注合并重编号、编号定义合并重编号、域与正文节内分节符原样保留、修订保留并重编号、文本框与 AlternateContent 保留并补根命名空间，2026-12-30）；`doctor` 报 native | 追加文档的嵌入对象仍返回 `office_unsupported`；转换依赖本机 LibreOffice |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG/PNG，可经 `present` 交付 | 无（PNG 图表 2026-12-28 已落地；PNG 文本限内置 ASCII 字体） |
 | 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
@@ -278,6 +278,14 @@ AlternateContent 与批注/脚注内部修订的重编号。
 Content Type 并补建文档关系；图片项目符号（`w:numPicBullet`）明确报 `office_unsupported`。
 测试 `docx_merge_remaps_numbering_definitions_and_references` 覆盖定义重编号、顺序
 （abstractNum 在 num 前）、正文引用与关系唯一；`office_merge` 描述与上述文档同步。
+
+**2026-12-30 增补（DOCX 合并文本框与 AlternateContent）**：`fmt::merge_docx` 不再拒绝
+`w:txbxContent`、`w:pict`、`mc:AlternateContent`：Choice/Fallback 标记原样保留，其内部
+`r:id`/`r:embed`/`r:link`、样式引用、书签/批注/脚注/修订引用继续走现有重绑；追加文档根上
+基础文档缺失的 `xmlns:*` 声明自动补到输出 `<w:document>` 根，同前缀绑定不同 URI 报
+`office_unsupported`。测试 `docx_merge_keeps_text_boxes_alternate_content_and_adds_namespaces`
+覆盖 wps 文本框、VML 回退与命名空间补齐；`office_merge` 描述与上述文档同步。仍未支持
+嵌入对象（`w:object`）、图片项目符号与批注/脚注内部修订重编号。
 
 **2026-12-28 增补（office convert 批量与 PDF/ODT 转换，仅 CLI）**：新增
 `crates/cli/src/office/office_convert.rs` 与 `h-agent office convert <path>... --to <format> --into <dir> [--overwrite] [--json]`，通过本机 LibreOffice（`soffice`）批量转换。输入可以是文件或目录（目录递归扫描 Office 文档：docx/odt/rtf/doc、xlsx/ods/xls、pptx/odp/ppt，`.txt`/`.csv` 仅显式指定时转换），输出按相对目录镜像到 `--into` 下；目标为 `pdf`、`png`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp`，Writer/Calc/Impress 目标只接受同家族输入，`pdf`/`png` 接受全部。转换前统一预检：未知/不兼容/不支持的输入、目标冲突、输入等于输出返回 `office_unsupported` 或 `office_exists`，已有输出未带 `--overwrite` 返回 `office_exists` 且不启动转换；输出目录内的文件不会被目录扫描再次读入。每个文件在独立临时目录转换，转换器退出码非零、未生成目标扩展名或输入文件哈希变化都记为该文件失败，不复制输出；单个失败不中断其余文件，有失败退出 `1`。缺少 LibreOffice 返回 `office_converter_missing`（退出 `1`）。`--json` 报告 `to`、`into`、`converter`、`total`、`converted[]`、`failed[]`、`missingFonts[]`。复用 `office_external.rs` 的 `run_soffice`/输出枚举/缺失字体诊断/哈希/临时目录逻辑并公开为 `pub(crate)`。测试（`office_convert` 单测 7 个）：目标与格式家族映射、目录递归与相对路径镜像、冲突/已有输出/不兼容目标/同文件拒绝、输出目录跳过、伪转换器执行成功与失败续跑/输入不可变/缺失字体收集、输入被改动拒绝复制、CLI 非法参数退出码。`skills/office/SKILL.md`、`docs/contracts/cli.md`/`cli.zh.md`、`docs/manual/reference.md` 同步。仍未做：跨 run 文本替换、带富部件追加文档的合并；真实 LibreOffice 转换需要本机安装后验收。
@@ -597,8 +605,8 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      多个文本节点拼起来匹配 `find`，替换文本写入首个被覆盖 run，后续 run 保留残余文本与属性；
      不跨段落/跨组匹配；带富部件追加的 DOCX 合并已于 2026-12-29 落地：图片/外部超链接/
      批注/页眉页脚复制部件并重绑关系、冲突样式导入 `MergedN_<styleId>`、批注 id 重编号、
-     每文档保留独立节；书签与脚注/尾注重映射、域保留、正文节内分节符、修订保留并重编号、编号重映射已于
-     2026-12-30 落地；文本框/嵌入对象仍为 `office_unsupported`）；不支持的 OOXML
+     每文档保留独立节；书签与脚注/尾注重映射、域保留、正文节内分节符、修订保留并重编号、编号重映射、文本框/AlternateContent 已于
+     2026-12-30 落地；嵌入对象仍为 `office_unsupported`）；不支持的 OOXML
      特性要明确报 `office_unsupported`，不能静默丢内容。
    - 转换仍可调用 LibreOffice（PDF/ODT/旧格式）；它是外部渲染器，不是生成器。
      缺失时拒绝并说明，不写 0 字节文件。

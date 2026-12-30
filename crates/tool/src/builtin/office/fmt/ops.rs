@@ -126,10 +126,7 @@ const REL_TYPE_NUMBERING: &str =
 /// re-bound by `merge_docx`; these features still need a mapping or package
 /// surface it does not provide.
 const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
-    ("<w:pict", "legacy pictures"),
     ("<w:object", "embedded objects"),
-    ("<w:txbxContent", "text boxes"),
-    ("<mc:AlternateContent", "alternate content"),
     ("r:dm=", "relationship references"),
     ("r:lo=", "relationship references"),
     ("r:qs=", "relationship references"),
@@ -1786,6 +1783,51 @@ impl NumberingMerger {
     }
 }
 
+fn document_namespaces(prefix: &str, label: &str) -> OfficeResult<BTreeMap<String, String>> {
+    let start = prefix
+        .find("<w:document")
+        .ok_or_else(|| malformed(format!("{label}: document has no <w:document> root")))?;
+    let after = prefix[start + "<w:document".len()..].chars().next();
+    if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>') {
+        return Err(malformed(format!(
+            "{label}: document has no <w:document> root"
+        )));
+    }
+    let end = find_tag_end(prefix, start)?;
+    Ok(tag_attrs(&prefix[start..=end], "<w:document")
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("xmlns:"))
+        .collect())
+}
+
+fn add_document_namespaces(
+    prefix: &mut String,
+    base_namespaces: &BTreeMap<String, String>,
+    added: &BTreeMap<String, String>,
+) -> OfficeResult<()> {
+    if added.is_empty() {
+        return Ok(());
+    }
+    let start = prefix
+        .find("<w:document")
+        .ok_or_else(|| malformed("base document has no <w:document> root"))?;
+    let end = find_tag_end(prefix, start)?;
+    let mut declarations = String::new();
+    for (name, uri) in added {
+        if let Some(existing) = base_namespaces.get(name) {
+            if existing != uri {
+                return Err(unsupported(format!(
+                    "namespace prefix {name:?} is bound to {existing:?} in base and {uri:?} in appended document"
+                )));
+            }
+            continue;
+        }
+        declarations.push_str(&format!(" {name}=\"{uri}\""));
+    }
+    prefix.insert_str(end, &declarations);
+    Ok(())
+}
+
 /// Merge two or more DOCX files by appending every top-level block of each
 /// later document before the base document's final section properties.
 ///
@@ -1796,15 +1838,16 @@ impl NumberingMerger {
 /// definitions get fresh ids with body `w:numId` references following,
 /// mid-document section breaks keep their `w:pPr/w:sectPr` (header/footer
 /// relations rebound), tracked `w:ins`/`w:del` revisions are preserved with
-/// their `w:id` values renumbered,
+/// their `w:id` values renumbered, text boxes / VML pict / `mc:AlternateContent`
+/// keep their markup and any namespace declarations missing from the base root
+/// are added (conflicting prefix bindings are refused),
 /// style ids that differ from
 /// the base are imported under a `MergedN_` id (or reused when identical),
 /// comment and footnote/endnote ids are renumbered with body references
 /// following, appended bookmark ids/names are remapped (internal hyperlink
 /// anchors follow renamed bookmarks) and each appended section keeps its own
 /// section properties. Features that would need a mapping this function does
-/// not provide (text boxes, embedded objects, alternate content) are still
-/// refused with `office_unsupported` before the output is
+/// not provide (embedded objects) are still refused with `office_unsupported` before the output is
 /// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
@@ -1830,7 +1873,9 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         .to_string();
     let mut style_merger = StyleMerger::new(&base_styles_xml)?;
     let base_xml = document_xml(&base_parts, &inputs[0])?.to_string();
-    let base_document = parse_docx_document(&base_xml, &base_label)?;
+    let mut base_document = parse_docx_document(&base_xml, &base_label)?;
+    let base_namespaces = document_namespaces(&base_document.prefix, &base_label)?;
+    let mut merged_namespaces = base_namespaces.clone();
     let base_revisions = collect_revision_ids(&base_document.blocks, &base_label)?;
     let mut next_revision_id = base_revisions
         .iter()
@@ -1960,6 +2005,17 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
 
         let xml = document_xml(&parts, path)?.to_string();
         let document = parse_docx_document(&xml, &label)?;
+        for (name, uri) in document_namespaces(&document.prefix, &label)? {
+            if let Some(existing) = base_namespaces.get(&name) {
+                if existing != &uri {
+                    return Err(unsupported(format!(
+                        "{label}: namespace prefix {name:?} is bound to {existing:?} here but {uri:?} in the base document"
+                    )));
+                }
+            } else {
+                merged_namespaces.entry(name).or_insert(uri);
+            }
+        }
         let footnote_map = footnotes.append(
             &mut package,
             &parts,
@@ -2092,6 +2148,17 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         updated_styles.into_bytes(),
     );
 
+    let mut added_namespaces = BTreeMap::new();
+    for (name, uri) in &merged_namespaces {
+        if !base_namespaces.contains_key(name) {
+            added_namespaces.insert(name.clone(), uri.clone());
+        }
+    }
+    add_document_namespaces(
+        &mut base_document.prefix,
+        &base_namespaces,
+        &added_namespaces,
+    )?;
     let mut document = String::new();
     document.push_str(&base_document.prefix);
     for block in &merged_blocks {

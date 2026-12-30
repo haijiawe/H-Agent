@@ -2556,11 +2556,13 @@ parts merged with positive ids renumbered (special separator/continuation ids
 rewritten), fields (`w:fldSimple`/`w:fldChar`/`w:instrText`) preserved,
 blocks keep their own mid-document `w:pPr/w:sectPr` breaks (header/footer
 relations rebound), tracked `w:ins`/`w:del` revisions are kept with `w:id`
-renumbered from the base maximum, and each appended document keeps its own
+renumbered from the base maximum, text boxes/VML `w:pict`/`mc:AlternateContent`
+are preserved with missing root `xmlns:*` declarations added (conflicting
+prefix bindings are refused), and each appended document keeps its own
 final section (a section break is inserted only when it differs from the
 current one). Document relationships other than styles/comments/header/footer/
 footnotes/endnotes/numbering/image/external-hyperlink, unknown package parts,
-and blocks using text boxes, embedded objects or AlternateContent are still
+and blocks using embedded objects (`w:object`) are still
 `office_unsupported`. An existing output is `office_exists`; both fail before
 anything is written unless `--overwrite`.
 
