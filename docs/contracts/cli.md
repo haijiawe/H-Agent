@@ -2550,12 +2550,15 @@ comments, headers/footers and differing `word/styles.xml` definitions: media and
 header/footer parts are copied under fresh names with relationships re-bound,
 conflicting style ids are imported as `MergedN_<styleId>` (identical styles are
 reused), comment ids are renumbered, appended bookmark ids/names are remapped
-with internal hyperlink anchors following renamed bookmarks, and each appended
-document keeps its own final section (a section break is inserted only when it
-differs from the current one). Document relationships other than styles/comments/header/footer/
+with internal hyperlink anchors following renamed bookmarks, footnote/endnote
+parts merged with positive ids renumbered (special separator/continuation ids
+`-1`/`0` kept once, missing parts/relationships created, body references
+rewritten), and each appended document keeps its own final section (a section
+break is inserted only when it differs from the current one). Document
+relationships other than styles/comments/header/footer/footnotes/endnotes/
 image/external-hyperlink, unknown package parts, and blocks using text boxes,
-embedded objects, footnotes/endnotes, numbering, fields, tracked
-changes, AlternateContent or mid-document section breaks are still
+embedded objects, numbering, fields, tracked changes, AlternateContent or
+mid-document section breaks are still
 `office_unsupported`. An existing output is `office_exists`; both fail before
 anything is written unless `--overwrite`.
 

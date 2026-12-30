@@ -75,6 +75,8 @@ fn is_supported_appended_part(name: &str) -> bool {
             | "word/styles.xml"
             | "word/_rels/document.xml.rels"
             | "word/comments.xml"
+            | "word/footnotes.xml"
+            | "word/endnotes.xml"
             | "docProps/core.xml"
             | "docProps/app.xml"
     ) {
@@ -111,6 +113,10 @@ const REL_TYPE_HYPERLINK: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 const REL_TYPE_COMMENTS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const REL_TYPE_FOOTNOTES: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+const REL_TYPE_ENDNOTES: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes";
 
 /// Raw body features that still cannot be transplanted into another document.
 /// Images, hyperlinks, comments, headers/footers and differing styles are
@@ -120,8 +126,6 @@ const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
     ("<w:pict", "legacy pictures"),
     ("<w:object", "embedded objects"),
     ("<w:txbxContent", "text boxes"),
-    ("<w:footnoteReference", "footnotes"),
-    ("<w:endnoteReference", "endnotes"),
     ("<w:numPr", "numbering"),
     ("<w:fldSimple", "fields"),
     ("<w:fldChar", "fields"),
@@ -1021,15 +1025,19 @@ impl MergePackage {
         }
     }
 
-    fn ensure_comments_relationship(&mut self) -> String {
+    fn ensure_relationship(&mut self, rel_type: &str, target: &str) -> String {
         if let Some(existing) = self
             .document_rels
             .iter()
-            .find(|rel| rel.rel_type == REL_TYPE_COMMENTS)
+            .find(|rel| rel.rel_type == rel_type)
         {
             return existing.id.clone();
         }
-        self.add_document_relationship(REL_TYPE_COMMENTS, "comments.xml", None)
+        self.add_document_relationship(rel_type, target, None)
+    }
+
+    fn ensure_comments_relationship(&mut self) -> String {
+        self.ensure_relationship(REL_TYPE_COMMENTS, "comments.xml")
     }
 
     fn copy_image(
@@ -1154,7 +1162,10 @@ impl MergePackage {
             if rel.rel_type == REL_TYPE_STYLES {
                 continue;
             }
-            if rel.rel_type == REL_TYPE_COMMENTS {
+            if rel.rel_type == REL_TYPE_COMMENTS
+                || rel.rel_type == REL_TYPE_FOOTNOTES
+                || rel.rel_type == REL_TYPE_ENDNOTES
+            {
                 continue;
             }
             let new_id = if rel.rel_type == REL_TYPE_HEADER || rel.rel_type == REL_TYPE_FOOTER {
@@ -1288,19 +1299,234 @@ fn document_for_blocks(document: &DocxDocument, blocks: &[String]) -> String {
     out
 }
 
+fn split_note_root<'a>(xml: &'a str, root: &str, label: &str) -> OfficeResult<(&'a str, &'a str)> {
+    let open_needle = format!("<{root}");
+    let Some(start) = xml.find(&open_needle) else {
+        return Err(malformed(format!(
+            "{label}: notes part has no <{root}> root"
+        )));
+    };
+    let after = xml[start + open_needle.len()..].chars().next();
+    if !after.is_some_and(|ch| ch.is_whitespace() || ch == '>' || ch == '/') {
+        return Err(malformed(format!(
+            "{label}: notes part has no <{root}> root"
+        )));
+    }
+    let Some(relative_end) = xml[start..].find('>') else {
+        return Err(malformed(format!(
+            "{label}: notes part has no <{root}> root"
+        )));
+    };
+    let open_end = start + relative_end + 1;
+    let close_needle = format!("</{root}>");
+    let Some(close_start) = xml.rfind(&close_needle) else {
+        return Err(malformed(format!("{label}: notes part has no </{root}>")));
+    };
+    if close_start < open_end {
+        return Err(malformed(format!("{label}: notes part has no </{root}>")));
+    }
+    Ok((&xml[start..open_end], &xml[open_end..close_start]))
+}
+
+fn note_elements(inner: &str, child: &str, label: &str) -> OfficeResult<Vec<(String, String)>> {
+    let open = format!("<{child}");
+    let mut found = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(relative) = inner[cursor..].find(&open) {
+        let start = cursor + relative;
+        let after = &inner[start + open.len()..];
+        if !after.starts_with(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/') {
+            cursor = start + open.len();
+            continue;
+        }
+        let tag_end = find_tag_end(inner, start)?;
+        let tag = &inner[start..=tag_end];
+        let attrs = tag_attrs(tag, &open);
+        let id = attrs
+            .get("w:id")
+            .cloned()
+            .ok_or_else(|| malformed(format!("{label}: <{child}> has no w:id")))?;
+        let end = if tag.ends_with("/>") {
+            tag_end + 1
+        } else {
+            find_matching_end(inner, tag_end + 1, child)?
+        };
+        found.push((id, inner[start..end].to_string()));
+        cursor = end;
+    }
+    Ok(found)
+}
+
+/// Merges footnotes or endnotes from appended packages: special separator ids
+/// (`-1`, `0`) are copied once, real notes are renumbered from the base's
+/// highest id, and references in appended body blocks follow the same map.
+struct NoteMerger {
+    part: &'static str,
+    root: &'static str,
+    child: &'static str,
+    rel_type: &'static str,
+    open: Option<String>,
+    inner: String,
+    next_id: usize,
+    seen_ids: BTreeSet<i64>,
+    typed: bool,
+    added: bool,
+}
+
+impl NoteMerger {
+    fn from_base(
+        part: &'static str,
+        root: &'static str,
+        child: &'static str,
+        rel_type: &'static str,
+        base_parts: &[(String, Vec<u8>)],
+        label: &str,
+    ) -> OfficeResult<NoteMerger> {
+        let mut merger = NoteMerger {
+            part,
+            root,
+            child,
+            rel_type,
+            open: None,
+            inner: String::new(),
+            next_id: 1,
+            seen_ids: BTreeSet::new(),
+            typed: false,
+            added: false,
+        };
+        if let Some(bytes) = named(base_parts, part) {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|err| malformed(format!("{label}: {part} is not UTF-8: {err}")))?;
+            let (open, inner) = split_note_root(text, root, label)?;
+            merger.open = Some(open.to_string());
+            merger.inner.push_str(inner);
+            merger.typed = true;
+            for (id, _) in note_elements(inner, child, label)? {
+                let Ok(number) = id.parse::<i64>() else {
+                    return Err(malformed(format!("{label}: invalid {child} id {id:?}")));
+                };
+                merger.seen_ids.insert(number);
+                if number >= 0 {
+                    merger.next_id = merger.next_id.max((number as usize) + 1);
+                }
+            }
+        }
+        Ok(merger)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append(
+        &mut self,
+        package: &mut MergePackage,
+        source_parts: &[(String, Vec<u8>)],
+        label: &str,
+        rel_map: &BTreeMap<String, String>,
+        style_changes: &BTreeMap<String, String>,
+        rel_ids: &BTreeSet<String>,
+    ) -> OfficeResult<BTreeMap<String, String>> {
+        let Some(bytes) = named(source_parts, self.part) else {
+            return Ok(BTreeMap::new());
+        };
+        let text = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{label}: {} is not UTF-8: {err}", self.part)))?;
+        let (open, source_inner) = split_note_root(text, self.root, label)?;
+        if self.open.is_none() {
+            self.open = Some(open.to_string());
+        }
+        let mut map = BTreeMap::new();
+        let mut source_seen = BTreeSet::new();
+        for (old_id, element) in note_elements(source_inner, self.child, label)? {
+            let Ok(id) = old_id.parse::<i64>() else {
+                return Err(malformed(format!(
+                    "{label}: invalid {} id {old_id:?}",
+                    self.child
+                )));
+            };
+            if id <= 0 {
+                if self.seen_ids.contains(&id) {
+                    continue;
+                }
+                self.seen_ids.insert(id);
+                let mut rewritten = element;
+                for attr in ["r:id", "r:embed", "r:link"] {
+                    rewritten = rewrite_attrs(&rewritten, attr, rel_map);
+                }
+                rewritten = rewrite_selected_tags(
+                    &rewritten,
+                    style_reference_tags(),
+                    "w:val",
+                    style_changes,
+                );
+                self.inner.push_str(&rewritten);
+                self.added = true;
+                continue;
+            }
+            if !source_seen.insert(id) {
+                return Err(malformed(format!(
+                    "{label}: duplicate {} id {:?}",
+                    self.child, old_id
+                )));
+            }
+            let new_id = self.next_id;
+            self.next_id += 1;
+            self.seen_ids.insert(new_id as i64);
+            let mut id_map = BTreeMap::new();
+            id_map.insert(old_id.clone(), new_id.to_string());
+            let mut rewritten = rewrite_selected_tags(&element, &[self.child], "w:id", &id_map);
+            check_relationship_refs(
+                &rewritten,
+                rel_ids,
+                &format!("{label}: {} {old_id}", self.child),
+            )?;
+            for attr in ["r:id", "r:embed", "r:link"] {
+                rewritten = rewrite_attrs(&rewritten, attr, rel_map);
+            }
+            rewritten =
+                rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", style_changes);
+            self.inner.push_str(&rewritten);
+            map.insert(old_id, new_id.to_string());
+            self.added = true;
+        }
+        if self.added && !self.typed {
+            package.copy_content_type(source_parts, self.part, self.part, label)?;
+            self.typed = true;
+        }
+        Ok(map)
+    }
+
+    fn finish(self, package: &mut MergePackage) {
+        if !self.added {
+            return;
+        }
+        if let Some(open) = &self.open {
+            let close = format!("</{}>", self.root);
+            set_part(
+                &mut package.parts,
+                self.part,
+                format!("{open}{}{close}", self.inner).into_bytes(),
+            );
+        }
+        if let Some(target) = self.part.strip_prefix("word/") {
+            package.ensure_relationship(self.rel_type, target);
+        }
+    }
+}
+
 /// Merge two or more DOCX files by appending every top-level block of each
 /// later document before the base document's final section properties.
 ///
 /// The base package is preserved. Appended documents may carry images,
-/// hyperlinks, comments, headers/footers and their own style definitions:
-/// media and header/footer parts are copied under fresh names with their
-/// relationships re-bound, style ids that differ from the base are imported
-/// under a `MergedN_` id (or reused when identical), comment ids are renumbered,
-/// appended bookmark ids/names are remapped (internal hyperlink anchors follow
-/// renamed bookmarks) and each appended section keeps its own section properties. Features that
-/// would need a mapping this function does not provide (numbering, footnotes,
-/// tracked changes, fields, text boxes, mid-document sections) are still
-/// refused with `office_unsupported` before the output is written.
+/// hyperlinks, comments, footnotes/endnotes, headers/footers and their own
+/// style definitions: media, header/footer and note parts are copied under
+/// fresh names with their relationships re-bound, style ids that differ from
+/// the base are imported under a `MergedN_` id (or reused when identical),
+/// comment and footnote/endnote ids are renumbered with body references
+/// following, appended bookmark ids/names are remapped (internal hyperlink
+/// anchors follow renamed bookmarks) and each appended section keeps its own
+/// section properties. Features that would need a mapping this function does
+/// not provide (numbering, tracked changes, fields, text boxes, mid-document
+/// sections) are still refused with `office_unsupported` before the output is
+/// written.
 pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if format_from_path(output)? != "docx" {
         return Err(OfficeError::new(
@@ -1337,6 +1563,22 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         }
     }
 
+    let mut footnotes = NoteMerger::from_base(
+        "word/footnotes.xml",
+        "w:footnotes",
+        "w:footnote",
+        REL_TYPE_FOOTNOTES,
+        &base_parts,
+        &base_label,
+    )?;
+    let mut endnotes = NoteMerger::from_base(
+        "word/endnotes.xml",
+        "w:endnotes",
+        "w:endnote",
+        REL_TYPE_ENDNOTES,
+        &base_parts,
+        &base_label,
+    )?;
     let base_had_comments = named(&base_parts, "word/comments.xml").is_some();
     let mut comments_open: Option<String> = None;
     let mut comments_inner = String::new();
@@ -1430,6 +1672,22 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
 
         let xml = document_xml(&parts, path)?.to_string();
         let document = parse_docx_document(&xml, &label)?;
+        let footnote_map = footnotes.append(
+            &mut package,
+            &parts,
+            &label,
+            &rel_map,
+            &style_changes,
+            &rel_ids,
+        )?;
+        let endnote_map = endnotes.append(
+            &mut package,
+            &parts,
+            &label,
+            &rel_map,
+            &style_changes,
+            &rel_ids,
+        )?;
         let mut bookmark_id_map: BTreeMap<String, String> = BTreeMap::new();
         let mut bookmark_name_map: BTreeMap<String, String> = BTreeMap::new();
         let mut source_bookmark_ids: BTreeSet<String> = BTreeSet::new();
@@ -1486,6 +1744,10 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             );
             rewritten = rewrite_attrs(&rewritten, "w:anchor", &bookmark_name_map);
             rewritten =
+                rewrite_selected_tags(&rewritten, &["w:footnoteReference"], "w:id", &footnote_map);
+            rewritten =
+                rewrite_selected_tags(&rewritten, &["w:endnoteReference"], "w:id", &endnote_map);
+            rewritten =
                 rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", &style_changes);
             appended_blocks.push(rewritten);
         }
@@ -1513,6 +1775,8 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         }
     }
 
+    footnotes.finish(&mut package);
+    endnotes.finish(&mut package);
     if comments_added || base_had_comments {
         package.ensure_comments_relationship();
         if let Some(open) = comments_open {

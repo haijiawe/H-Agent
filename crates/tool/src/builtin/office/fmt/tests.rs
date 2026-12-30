@@ -1810,6 +1810,118 @@ fn docx_merge_appends_blocks_and_keeps_base_package_parts() {
     let _ = fs::remove_dir_all(dir);
 }
 
+fn docx_with_notes(body: &str, footnotes: &str, endnotes: &str) -> PathBuf {
+    let path = temp_path("docx");
+    let content_types = content_types_docx(false, false, false, false, false).replace(
+        "</Types>",
+        r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/></Types>"#,
+    );
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>"#;
+    write_zip(
+        &path,
+        vec![
+            ("[Content_Types].xml".into(), content_types),
+            ("_rels/.rels".into(), root_rels_docx().to_string()),
+            ("word/document.xml".into(), document),
+            ("word/styles.xml".into(), docx_styles().to_string()),
+            ("word/_rels/document.xml.rels".into(), rels.to_string()),
+            ("word/footnotes.xml".into(), footnotes.to_string()),
+            ("word/endnotes.xml".into(), endnotes.to_string()),
+        ],
+    )
+    .unwrap();
+    path
+}
+
+fn notes_part(wrapper: &str, child: &str, note: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{wrapper} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:{child} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{child}><w:{child} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{child}><w:{child} w:id="1"><w:p><w:r><w:t>{note}</w:t></w:r></w:p></w:{child}></w:{wrapper}>"#
+    )
+}
+
+#[test]
+fn docx_merge_rebinds_footnotes_and_endnotes() {
+    let body = r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#;
+    let base = docx_with_notes(
+        body,
+        &notes_part("footnotes", "footnote", "Base footnote"),
+        &notes_part("endnotes", "endnote", "Base endnote"),
+    );
+    let second = docx_with_notes(
+        body,
+        &notes_part("footnotes", "footnote", "Second footnote"),
+        &notes_part("endnotes", "endnote", "Second endnote"),
+    );
+    let out = temp_path("docx");
+    merge_docx(&out, &[base, second]).unwrap();
+
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(
+        document
+            .matches(r#"<w:footnoteReference w:id="1"/>"#)
+            .count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(
+        document
+            .matches(r#"<w:footnoteReference w:id="2"/>"#)
+            .count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(
+        document
+            .matches(r#"<w:endnoteReference w:id="1"/>"#)
+            .count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(
+        document
+            .matches(r#"<w:endnoteReference w:id="2"/>"#)
+            .count(),
+        1,
+        "{document}"
+    );
+
+    let footnotes = zip_text(&out, "word/footnotes.xml");
+    assert!(
+        footnotes.contains("Base footnote") && footnotes.contains("Second footnote"),
+        "{footnotes}"
+    );
+    assert!(
+        footnotes.contains(r#"<w:footnote w:id="2">"#),
+        "{footnotes}"
+    );
+    assert_eq!(
+        footnotes.matches(r#"w:type="separator""#).count(),
+        1,
+        "{footnotes}"
+    );
+    let endnotes = zip_text(&out, "word/endnotes.xml");
+    assert!(
+        endnotes.contains("Base endnote") && endnotes.contains("Second endnote"),
+        "{endnotes}"
+    );
+    assert!(endnotes.contains(r#"<w:endnote w:id="2">"#), "{endnotes}");
+    assert_eq!(
+        endnotes.matches(r#"w:type="separator""#).count(),
+        1,
+        "{endnotes}"
+    );
+    let rels = zip_text(&out, "word/_rels/document.xml.rels");
+    assert_eq!(
+        rels.matches("/relationships/footnotes").count(),
+        1,
+        "{rels}"
+    );
+    assert_eq!(rels.matches("/relationships/endnotes").count(), 1, "{rels}");
+}
+
 #[test]
 fn docx_merge_remaps_bookmarks_and_internal_anchors() {
     let base = docx_package(
