@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use h_agent_core::sha256_hex;
-use h_agent_net::{Client, ClientOptions, Response};
+use h_agent_net::{Client, ClientOptions, Proxy, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::{one_line, write_json, EXIT_FAILURE, EXIT_OK, EXIT_USAGE};
@@ -69,6 +69,9 @@ Flags:
   --url <url>          releases endpoint to query (default: GitHub latest release;
                        environment H_AGENT_UPDATE_URL overrides the default)
   --timeout <seconds>  network timeout, 1-120 (default: 15)
+  --proxy <url>        explicit http://[user:pass@]host[:port] proxy for the
+                       release check and every download (default: HTTPS_PROXY /
+                       HTTP_PROXY / ALL_PROXY from the environment)
   --install            with a newer release, download a matching asset, verify
                        its SHA-256, back up the target and replace it
   --asset <name>       release asset name to install instead of matching the
@@ -97,6 +100,7 @@ struct Options {
     json: bool,
     url: Option<String>,
     timeout_secs: u64,
+    proxy: Option<Proxy>,
     install: bool,
     rollback: bool,
     asset: Option<String>,
@@ -392,6 +396,19 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> Result<Options, i32> {
                 options.url = Some(value.clone());
                 index += 1;
             }
+            "--proxy" => {
+                let Some(value) = args.get(index) else {
+                    return usage_error(stderr, "h-agent update: --proxy needs a value");
+                };
+                let Some(parsed) = Proxy::parse(value.trim()).ok() else {
+                    return usage_error(
+                        stderr,
+                        &format!("h-agent update: --proxy must be http://[user:pass@]host[:port], got {value:?}"),
+                    );
+                };
+                options.proxy = Some(parsed);
+                index += 1;
+            }
             "--timeout" => {
                 let Some(value) = args.get(index) else {
                     return usage_error(stderr, "h-agent update: --timeout needs a value");
@@ -519,11 +536,16 @@ fn remote_error(response: &Response) -> String {
     }
 }
 
-fn check_endpoint(endpoint: &str, timeout_secs: u64) -> Result<Checked, String> {
+fn check_endpoint(
+    endpoint: &str,
+    timeout_secs: u64,
+    proxy: Option<&Proxy>,
+) -> Result<Checked, String> {
     let endpoint = crate::github_ci::validate_api(endpoint)?;
     let client = Client::new(ClientOptions {
         timeout: Duration::from_secs(timeout_secs),
         max_bytes: MAX_BODY_BYTES,
+        proxy: proxy.cloned(),
         ..Default::default()
     })
     .map_err(|err| format!("update client: {}", clip(err.message(), ERROR_CHARS)))?;
@@ -714,11 +736,17 @@ fn checksum_from_text(text: &str, filename: &str) -> Option<String> {
     None
 }
 
-fn download_bytes(url: &str, timeout_secs: u64, cap: usize) -> Result<Vec<u8>, String> {
+fn download_bytes(
+    url: &str,
+    timeout_secs: u64,
+    cap: usize,
+    proxy: Option<&Proxy>,
+) -> Result<Vec<u8>, String> {
     let url = crate::github_ci::validate_api(url)?;
     let client = Client::new(ClientOptions {
         timeout: Duration::from_secs(timeout_secs),
         max_bytes: cap,
+        proxy: proxy.cloned(),
         ..Default::default()
     })
     .map_err(|err| format!("download client: {}", clip(err.message(), ERROR_CHARS)))?;
@@ -753,6 +781,7 @@ fn resolve_checksum(
     assets: &[ReleaseAsset],
     asset: &ReleaseAsset,
     timeout_secs: u64,
+    proxy: Option<&Proxy>,
 ) -> Result<String, String> {
     if let Some(value) = explicit {
         return normalize_sha256(value)
@@ -776,6 +805,7 @@ fn resolve_checksum(
             &sidecar.browser_download_url,
             timeout_secs,
             MAX_CHECKSUM_BYTES,
+            proxy,
         ) {
             if let Ok(text) = String::from_utf8(bytes) {
                 if let Some(hash) = checksum_from_text(&text, &asset.name) {
@@ -989,6 +1019,7 @@ fn resolve_signature(
                 &sidecar.browser_download_url,
                 timeout_secs,
                 MAX_SIGNATURE_BYTES,
+                options.proxy.as_ref(),
             )?;
             return Ok((bytes, sidecar.name.clone()));
         }
@@ -1418,8 +1449,19 @@ fn install_release(
         }
     }
     let public_keys = resolve_public_key(options.pubkey.as_deref())?;
-    let expected = resolve_checksum(options.sha256.as_deref(), assets, &asset, timeout_secs)?;
-    let bytes = download_bytes(&asset_url, timeout_secs, MAX_ASSET_BYTES)?;
+    let expected = resolve_checksum(
+        options.sha256.as_deref(),
+        assets,
+        &asset,
+        timeout_secs,
+        options.proxy.as_ref(),
+    )?;
+    let bytes = download_bytes(
+        &asset_url,
+        timeout_secs,
+        MAX_ASSET_BYTES,
+        options.proxy.as_ref(),
+    )?;
     if let Some(size) = asset.size {
         if bytes.len() as u64 != size {
             return Err(format!(
@@ -1550,7 +1592,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
     }
     let env_value = std::env::var(ENV_URL).ok();
     let endpoint = resolve_endpoint(options.url.as_deref(), env_value.as_deref());
-    let checked = match check_endpoint(&endpoint, options.timeout_secs) {
+    let checked = match check_endpoint(&endpoint, options.timeout_secs, options.proxy.as_ref()) {
         Ok(checked) => checked,
         Err(error) => {
             let _ = writeln!(stderr, "h-agent update: {error}");
@@ -1845,6 +1887,18 @@ mod tests {
             ),
             "https://flag.example/release"
         );
+    }
+
+    #[test]
+    fn proxy_flag_is_parsed_and_invalid_proxy_rejected() {
+        let mut out = Vec::new();
+        let args = vec!["--proxy".to_string(), "http://127.0.0.1:7890".to_string()];
+        let options = parse(&args, &mut out).expect("valid proxy");
+        assert!(options.proxy.is_some());
+        assert!(out.is_empty());
+        let mut out = Vec::new();
+        let args = vec!["--proxy".to_string(), "socks5://127.0.0.1:1".to_string()];
+        assert_eq!(parse(&args, &mut out).unwrap_err(), EXIT_USAGE);
     }
 
     #[test]

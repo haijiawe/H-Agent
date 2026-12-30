@@ -782,7 +782,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
   浏览器 localStorage 记 dismissed；首次加载快照里 provider 已就绪（既有安装或环境密钥）时向导
   直接隐藏、不遮住控制台；后端路由缺失时优雅降级。边界：向导不写 config.json，工作区
   选择不持久化到服务端。
-- 安装/更新：版本检查、显式安装/回滚与可选 Ed25519 签名校验已落地（2026-12-30，`h-agent update [--json] [--url <url>] [--timeout <sec>] [--install] [--asset <name>] [--sha256 <hex>] [--pubkey <hex>] [--signature <path>] [--target <path>] [--rollback]`；只读检查仍不安装，安装需 SHA-256，提供公钥时强制校验分离签名，备份后原子替换，`--rollback` 离线恢复；资产可为独立二进制或 `.zip`/`.tar.gz`/`.tgz` 发布归档，校验后提取唯一宿主 `h-agent` 成员，归档限 4096 条目/512 MiB 展开、拒绝符号链接）；安装脚本 `scripts/install/install.ps1` / `install.sh` 已支持从 http(s) URL 下载发布产物并强制校验 SHA-256，也支持 `-Version`/`--version` 传 tag 或 `latest` 解析 GitHub release、按平台选资产并抓取 `SHA256SUMS` 校验（2026-12-30，校验失败不创建/覆盖目标，临时文件在结束时清理），并支持 `-Proxy`/`--proxy` 显式 http(s) 代理（2026-12-30）；带内置发布公钥的自动更新、增量更新、后台自动更新与 MSI/DMG 等图形安装器仍未做。
+- 安装/更新：版本检查、显式安装/回滚与可选 Ed25519 签名校验已落地（2026-12-30，`h-agent update [--json] [--url <url>] [--timeout <sec>] [--proxy <url>] [--install] [--asset <name>] [--sha256 <hex>] [--pubkey <hex>] [--signature <path>] [--target <path>] [--rollback]`；只读检查仍不安装，安装需 SHA-256，提供公钥时强制校验分离签名，备份后原子替换，`--rollback` 离线恢复；`--proxy` 可显式指定 http 代理并贯穿版本检查与所有下载（不传沿用 HTTPS_PROXY/HTTP_PROXY/ALL_PROXY），2026-12-30；资产可为独立二进制或 `.zip`/`.tar.gz`/`.tgz` 发布归档，校验后提取唯一宿主 `h-agent` 成员，归档限 4096 条目/512 MiB 展开、拒绝符号链接）；安装脚本 `scripts/install/install.ps1` / `install.sh` 已支持从 http(s) URL 下载发布产物并强制校验 SHA-256，也支持 `-Version`/`--version` 传 tag 或 `latest` 解析 GitHub release、按平台选资产并抓取 `SHA256SUMS` 校验（2026-12-30，校验失败不创建/覆盖目标，临时文件在结束时清理），并支持 `-Proxy`/`--proxy` 显式 http(s) 代理（2026-12-30）；带内置发布公钥的自动更新、增量更新、后台自动更新与 MSI/DMG 等图形安装器仍未做。
 
 **验收**：从空配置到完成一条 G1 任务不超过十分钟；每个设置项都有“为什么需要”
 和“失败怎么办”；安装的 skill 能卸载干净。
