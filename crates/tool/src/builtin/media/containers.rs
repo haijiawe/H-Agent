@@ -1015,6 +1015,112 @@ fn scan_mpeg2_sequence(data: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// Parse an MPEG-4 Part 2 video-object-layer start code (first byte
+/// `0x20..=0x2F`) plus payload for rectangular-object dimensions.
+fn parse_mpeg4_vol(nal: &[u8]) -> Option<(u32, u32)> {
+    let code = *nal.first()?;
+    if code & 0xF0 != 0x20 {
+        return None;
+    }
+    let mut r = BitReader::new(&nal[1..]);
+    let _random = r.bit()?;
+    let _object_type = r.bits(8)?;
+    if r.bit()? == 1 {
+        let _verid = r.bits(4)?;
+        let _priority = r.bits(3)?;
+    }
+    if r.bits(4)? == 15 {
+        let _par_width = r.bits(8)?;
+        let _par_height = r.bits(8)?;
+    }
+    if r.bit()? == 1 {
+        let _chroma_format = r.bits(2)?;
+        let _low_delay = r.bit()?;
+        if r.bit()? == 1 {
+            let _first_bitrate = r.bits(15)?;
+            let _marker = r.bit()?;
+            let _latter_bitrate = r.bits(15)?;
+            let _marker = r.bit()?;
+            let _first_vbv_size = r.bits(15)?;
+            let _marker = r.bit()?;
+            let _latter_vbv_size = r.bits(3)?;
+            let _first_occupancy = r.bits(11)?;
+            let _marker = r.bit()?;
+            let _latter_occupancy = r.bits(15)?;
+            let _marker = r.bit()?;
+        }
+    }
+    let shape = r.bits(2)?;
+    if shape != 0 {
+        return None;
+    }
+    let _marker = r.bit()?;
+    let time_inc_res = r.bits(16)?;
+    let _marker = r.bit()?;
+    if r.bit()? == 1 {
+        let bits = if time_inc_res > 1 {
+            32 - (time_inc_res - 1).leading_zeros()
+        } else {
+            1
+        };
+        let _fixed_inc = r.bits(bits)?;
+    }
+    let _marker = r.bit()?;
+    let width = r.bits(13)?;
+    let _marker = r.bit()?;
+    let height = r.bits(13)?;
+    let _marker = r.bit()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
+}
+
+fn scan_mpeg4_vol(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 0usize;
+    while i + 4 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 && data[i + 3] & 0xF0 == 0x20 {
+            if let Some(size) = parse_mpeg4_vol(&data[i + 3..]) {
+                return Some(size);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Parse a VC-1 advanced-profile sequence header (payload after `00 00 01 0F`).
+fn parse_vc1_sequence(data: &[u8]) -> Option<(u32, u32)> {
+    let mut r = BitReader::new(data);
+    if r.bits(2)? != 3 {
+        return None;
+    }
+    let _level = r.bits(3)?;
+    let _chroma = r.bits(2)?;
+    let _frmrtq = r.bits(3)?;
+    let _bitrtq = r.bits(5)?;
+    let _postproc = r.bit()?;
+    let width = (r.bits(12)? + 1) * 2;
+    let height = (r.bits(12)? + 1) * 2;
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    Some((width, height))
+}
+
+fn scan_vc1_sequence(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 0usize;
+    while i + 6 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 && data[i + 3] == 0x0F {
+            if let Some(size) = parse_vc1_sequence(&data[i + 4..]) {
+                return Some(size);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn ts_packet_payload(packet: &[u8], pusi: bool) -> (&[u8], bool) {
     if packet.len() < 4 {
         return (&[], pusi);
@@ -1159,6 +1265,8 @@ fn walk_ts(data: &[u8], state: &mut TsState) {
             Some("h264") => scan_h264_sps(&state.video_bytes),
             Some("hevc") => scan_hevc_sps(&state.video_bytes),
             Some("mpeg1" | "mpeg2") => scan_mpeg2_sequence(&state.video_bytes),
+            Some("mpeg4") => scan_mpeg4_vol(&state.video_bytes),
+            Some("vc1") => scan_vc1_sequence(&state.video_bytes),
             _ => None,
         };
         if let Some((width, height)) = size {
@@ -1511,6 +1619,42 @@ mod tests {
         assert_eq!(
             (video.codec.as_str(), video.width, video.height),
             ("mpeg2", 720, 576)
+        );
+    }
+
+    #[test]
+    fn mpeg4_vol_and_vc1_sequence_report_dimensions() {
+        let vol = [
+            0x00, 0x00, 0x01, 0x20, 0x00, 0x84, 0x40, 0xFA, 0x28, 0xA0, 0x21, 0xE0, 0x80,
+        ];
+        assert_eq!(parse_mpeg4_vol(&vol[3..]), Some((640, 480)));
+        assert_eq!(scan_mpeg4_vol(&vol), Some((640, 480)));
+        assert_eq!(parse_mpeg4_vol(&[0x30, 0x00]), None);
+        assert_eq!(parse_mpeg4_vol(&vol[3..7]), None);
+        let vc1 = [0x00, 0x00, 0x01, 0x0F, 0xD2, 0x00, 0x13, 0xF0, 0xB3, 0x00];
+        assert_eq!(parse_vc1_sequence(&vc1[4..]), Some((640, 360)));
+        assert_eq!(scan_vc1_sequence(&vc1), Some((640, 360)));
+        assert_eq!(parse_vc1_sequence(&[0; 4]), None);
+
+        let mpeg4 = parse_mpegts(
+            &mpegts_video_with(0x10, &vol),
+            &mpegts_video_with(0x10, &vol),
+        )
+        .expect("mpeg4 ts");
+        let video = mpeg4.video.expect("video");
+        assert_eq!(
+            (video.codec.as_str(), video.width, video.height),
+            ("mpeg4", 640, 480)
+        );
+        let wmv = parse_mpegts(
+            &mpegts_video_with(0xEA, &vc1),
+            &mpegts_video_with(0xEA, &vc1),
+        )
+        .expect("vc1 ts");
+        let video = wmv.video.expect("video");
+        assert_eq!(
+            (video.codec.as_str(), video.width, video.height),
+            ("vc1", 640, 360)
         );
     }
 
