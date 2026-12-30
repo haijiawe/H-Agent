@@ -122,8 +122,6 @@ const APPEND_UNSUPPORTED: &[(&str, &str)] = &[
     ("<w:txbxContent", "text boxes"),
     ("<w:footnoteReference", "footnotes"),
     ("<w:endnoteReference", "endnotes"),
-    ("<w:bookmarkStart", "bookmarks"),
-    ("<w:bookmarkEnd", "bookmarks"),
     ("<w:numPr", "numbering"),
     ("<w:fldSimple", "fields"),
     ("<w:fldChar", "fields"),
@@ -1220,6 +1218,50 @@ impl MergePackage {
     }
 }
 
+/// Collect `(w:id, w:name)` from every `<w:bookmarkStart>` tag in these blocks.
+fn collect_bookmark_starts(blocks: &[String]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for block in blocks {
+        let mut cursor = 0usize;
+        while let Some(relative) = block[cursor..].find("<w:bookmarkStart") {
+            let start = cursor + relative;
+            let rest = &block[start + "<w:bookmarkStart".len()..];
+            if !rest.starts_with(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/') {
+                cursor = start + "<w:bookmarkStart".len();
+                continue;
+            }
+            let Some(relative_end) = block[start..].find('>') else {
+                break;
+            };
+            let end = start + relative_end;
+            let attrs = tag_attrs(&block[start..=end], "<w:bookmarkStart");
+            let id = attrs.get("w:id").cloned().unwrap_or_default();
+            if !id.is_empty() {
+                found.push((id, attrs.get("w:name").cloned().unwrap_or_default()));
+            }
+            cursor = end + 1;
+        }
+    }
+    found
+}
+
+/// A fresh bookmark name for a document whose original name already exists in
+/// the merged body. Word caps bookmark names at 40 characters; the `mN_` prefix
+/// goes first so truncation keeps names distinct.
+fn fresh_bookmark_name(name: &str, taken: &BTreeSet<String>) -> String {
+    let mut suffix = 1usize;
+    loop {
+        let prefix = format!("m{suffix}_");
+        let room = 40usize.saturating_sub(prefix.chars().count());
+        let mut candidate = prefix;
+        candidate.extend(name.chars().take(room));
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn ensure_mergeable_block(block: &str, index: usize, path: &Path) -> OfficeResult<()> {
     for (needle, feature) in APPEND_UNSUPPORTED {
         if block.contains(needle) {
@@ -1253,8 +1295,9 @@ fn document_for_blocks(document: &DocxDocument, blocks: &[String]) -> String {
 /// hyperlinks, comments, headers/footers and their own style definitions:
 /// media and header/footer parts are copied under fresh names with their
 /// relationships re-bound, style ids that differ from the base are imported
-/// under a `MergedN_` id (or reused when identical), comment ids are renumbered
-/// and each appended section keeps its own section properties. Features that
+/// under a `MergedN_` id (or reused when identical), comment ids are renumbered,
+/// appended bookmark ids/names are remapped (internal hyperlink anchors follow
+/// renamed bookmarks) and each appended section keeps its own section properties. Features that
 /// would need a mapping this function does not provide (numbering, footnotes,
 /// tracked changes, fields, text boxes, mid-document sections) are still
 /// refused with `office_unsupported` before the output is written.
@@ -1283,6 +1326,16 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
     let mut style_merger = StyleMerger::new(&base_styles_xml)?;
     let base_xml = document_xml(&base_parts, &inputs[0])?.to_string();
     let base_document = parse_docx_document(&base_xml, &base_label)?;
+    let mut next_bookmark_id = 1usize;
+    let mut bookmark_names: BTreeSet<String> = BTreeSet::new();
+    for (id, name) in collect_bookmark_starts(&base_document.blocks) {
+        if let Ok(number) = id.parse::<usize>() {
+            next_bookmark_id = next_bookmark_id.max(number + 1);
+        }
+        if !name.is_empty() {
+            bookmark_names.insert(name);
+        }
+    }
 
     let base_had_comments = named(&base_parts, "word/comments.xml").is_some();
     let mut comments_open: Option<String> = None;
@@ -1377,6 +1430,30 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
 
         let xml = document_xml(&parts, path)?.to_string();
         let document = parse_docx_document(&xml, &label)?;
+        let mut bookmark_id_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut bookmark_name_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut source_bookmark_ids: BTreeSet<String> = BTreeSet::new();
+        for (old_id, name) in collect_bookmark_starts(&document.blocks) {
+            if !source_bookmark_ids.insert(old_id.clone()) {
+                return Err(malformed(format!(
+                    "{label}: duplicate bookmark id {old_id:?}"
+                )));
+            }
+            let new_id = next_bookmark_id.to_string();
+            next_bookmark_id += 1;
+            bookmark_id_map.insert(old_id, new_id);
+            if !name.is_empty() {
+                let new_name = if bookmark_names.contains(&name) {
+                    fresh_bookmark_name(&name, &bookmark_names)
+                } else {
+                    name.clone()
+                };
+                bookmark_names.insert(new_name.clone());
+                if new_name != name {
+                    bookmark_name_map.insert(name, new_name);
+                }
+            }
+        }
         let mut appended_blocks = Vec::with_capacity(document.blocks.len());
         for (index, block) in document.blocks.iter().enumerate() {
             ensure_mergeable_block(block, index, path)?;
@@ -1385,7 +1462,29 @@ pub fn merge_docx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
             for attr in ["r:id", "r:embed", "r:link"] {
                 rewritten = rewrite_attrs(&rewritten, attr, &rel_map);
             }
-            rewritten = rewrite_attrs(&rewritten, "w:id", &comment_map);
+            rewritten = rewrite_selected_tags(
+                &rewritten,
+                &[
+                    "w:commentRangeStart",
+                    "w:commentRangeEnd",
+                    "w:commentReference",
+                ],
+                "w:id",
+                &comment_map,
+            );
+            rewritten = rewrite_selected_tags(
+                &rewritten,
+                &["w:bookmarkStart", "w:bookmarkEnd"],
+                "w:id",
+                &bookmark_id_map,
+            );
+            rewritten = rewrite_selected_tags(
+                &rewritten,
+                &["w:bookmarkStart"],
+                "w:name",
+                &bookmark_name_map,
+            );
+            rewritten = rewrite_attrs(&rewritten, "w:anchor", &bookmark_name_map);
             rewritten =
                 rewrite_selected_tags(&rewritten, style_reference_tags(), "w:val", &style_changes);
             appended_blocks.push(rewritten);

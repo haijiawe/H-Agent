@@ -1811,6 +1811,39 @@ fn docx_merge_appends_blocks_and_keeps_base_package_parts() {
 }
 
 #[test]
+fn docx_merge_remaps_bookmarks_and_internal_anchors() {
+    let base = docx_package(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Base</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump base</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,
+    );
+    let second = docx_package(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="5" w:name="Seal"/><w:r><w:t>Second</w:t></w:r><w:bookmarkEnd w:id="5"/></w:p><w:p><w:hyperlink w:anchor="Seal"><w:r><w:t>Jump second</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"#,
+    );
+    let out = temp_path("merged-bookmarks.docx");
+    merge_docx(&out, &[base, second]).unwrap();
+    let document = zip_text(&out, "word/document.xml");
+    assert_eq!(document.matches("w:name=\"Seal\"").count(), 1, "{document}");
+    assert!(
+        document.contains(r#"<w:bookmarkStart w:id="6" w:name="m1_Seal">"#)
+            || document.contains(r#"<w:bookmarkStart w:id="6" w:name="m1_Seal"/>"#),
+        "{document}"
+    );
+    assert!(
+        document.contains(r#"<w:bookmarkEnd w:id="6"/>"#),
+        "{document}"
+    );
+    assert_eq!(
+        document.matches("w:anchor=\"Seal\"").count(),
+        1,
+        "{document}"
+    );
+    assert_eq!(
+        document.matches("w:anchor=\"m1_Seal\"").count(),
+        1,
+        "{document}"
+    );
+}
+
+#[test]
 fn docx_merge_rebinds_images_links_comments_styles_and_sections() {
     use std::io::Read as _;
     let dir = temp_path("dir");

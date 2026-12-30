@@ -2104,10 +2104,10 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 把后续文档的每个顶层段落/表格块按顺序追加到基础文档最终 `w:sectPr` 之前；基础文档的完整包
 原样保留。追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：
 媒体与页眉页脚部件以新名字复制并重绑关系，冲突的样式 id 导入为 `MergedN_<styleId>`
-（一致的样式直接复用），批注 id 重新编号，每个追加文档保留自己的最终节（仅在与当前节
-不同时插入分节符）。文档关系除
+（一致的样式直接复用），批注 id 重新编号，追加文档书签 id/名称会重映射且内部超链接
+`w:anchor` 同步改写，每个追加文档保留自己的最终节（仅在与当前节不同时插入分节符）。文档关系除
 styles/comments/header/footer/image/外部 hyperlink 之外的类型、未知包部件，以及使用
-文本框、嵌入对象、脚注尾注、书签、编号、域、修订、AlternateContent 或节内分节符的
+文本框、嵌入对象、脚注尾注、编号、域、修订、AlternateContent 或节内分节符的
 正文块仍是 `office_unsupported`。输出已存在是 `office_exists`；未给 `--overwrite`
 时两者都在写任何文件前失败。
 

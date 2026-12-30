@@ -230,12 +230,20 @@ initials? }`；`paragraph` 是 0 起始的非空段落/标题块下标（与 `re
 追加文档的图片/页眉页脚部件以新名复制（重绑关系并复制 Content Types），外部超链接关系复制，
 冲突样式以 `MergedN_<styleId>` 导入并改写段落/样式引用（一致样式复用），批注合并到
 `word/comments.xml` 且 id 重新编号、正文引用同步改写；追加文档最终节与当前节不同时生成分节符
-（当前节属性进入分节符段落，追加文档最终节成为最后节；最终节相同则直接沿用，不插空分节符）。编号/脚注尾注/书签/域/文本框/
+（当前节属性进入分节符段落，追加文档最终节成为最后节；最终节相同则直接沿用，不插空分节符）。编号/脚注尾注/域/文本框/
 嵌入对象/修订/节内分节符及未知包部件或关系仍返回 `office_unsupported`。测试：
 `docx_merge_rebinds_images_links_comments_styles_and_sections` 覆盖图片字节复制、外部超链接、
 批注 renumber、冲突样式重命名、双节页眉页脚、缺失关系拒绝且不写输出；原纯包合并测试同步
 断言分节符。`office_merge` 描述、CLI usage、`capabilities.rs`、`docs/contracts/cli*.md`、
 `docs/manual/*`、`skills/office/SKILL.md` 同步。
+
+**2026-12-30 增补（DOCX 合并书签重映射）**：`fmt::merge_docx` 支持追加文档的
+`<w:bookmarkStart>`/`<w:bookmarkEnd>`：收集基础文档与已合并书签的 id/名称，追加文档书签
+id 递增重编号，重名书签以 `mN_<原名>`（最长 40 字符）重命名，内部超链接 `w:anchor`
+同步改写；追加文档内重复书签 id 报 `office_malformed`。测试
+`docx_merge_remaps_bookmarks_and_internal_anchors` 覆盖 id 重编号、重名改名与锚点跟随；
+`office_merge` 描述、`docs/contracts/cli*.md`、`docs/manual/using.md`、
+`skills/office/SKILL.md` 同步。
 
 **2026-12-28 增补（office convert 批量与 PDF/ODT 转换，仅 CLI）**：新增
 `crates/cli/src/office/office_convert.rs` 与 `h-agent office convert <path>... --to <format> --into <dir> [--overwrite] [--json]`，通过本机 LibreOffice（`soffice`）批量转换。输入可以是文件或目录（目录递归扫描 Office 文档：docx/odt/rtf/doc、xlsx/ods/xls、pptx/odp/ppt，`.txt`/`.csv` 仅显式指定时转换），输出按相对目录镜像到 `--into` 下；目标为 `pdf`、`png`、`docx`、`odt`、`xlsx`、`ods`、`pptx`、`odp`，Writer/Calc/Impress 目标只接受同家族输入，`pdf`/`png` 接受全部。转换前统一预检：未知/不兼容/不支持的输入、目标冲突、输入等于输出返回 `office_unsupported` 或 `office_exists`，已有输出未带 `--overwrite` 返回 `office_exists` 且不启动转换；输出目录内的文件不会被目录扫描再次读入。每个文件在独立临时目录转换，转换器退出码非零、未生成目标扩展名或输入文件哈希变化都记为该文件失败，不复制输出；单个失败不中断其余文件，有失败退出 `1`。缺少 LibreOffice 返回 `office_converter_missing`（退出 `1`）。`--json` 报告 `to`、`into`、`converter`、`total`、`converted[]`、`failed[]`、`missingFonts[]`。复用 `office_external.rs` 的 `run_soffice`/输出枚举/缺失字体诊断/哈希/临时目录逻辑并公开为 `pub(crate)`。测试（`office_convert` 单测 7 个）：目标与格式家族映射、目录递归与相对路径镜像、冲突/已有输出/不兼容目标/同文件拒绝、输出目录跳过、伪转换器执行成功与失败续跑/输入不可变/缺失字体收集、输入被改动拒绝复制、CLI 非法参数退出码。`skills/office/SKILL.md`、`docs/contracts/cli.md`/`cli.zh.md`、`docs/manual/reference.md` 同步。仍未做：跨 run 文本替换、带富部件追加文档的合并；真实 LibreOffice 转换需要本机安装后验收。
@@ -555,7 +563,7 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      多个文本节点拼起来匹配 `find`，替换文本写入首个被覆盖 run，后续 run 保留残余文本与属性；
      不跨段落/跨组匹配；带富部件追加的 DOCX 合并已于 2026-12-29 落地：图片/外部超链接/
      批注/页眉页脚复制部件并重绑关系、冲突样式导入 `MergedN_<styleId>`、批注 id 重编号、
-     每文档保留独立节；编号/脚注尾注/书签/域/文本框/嵌入对象/修订/节内分节符仍为
+     每文档保留独立节；编号/脚注尾注/域/文本框/嵌入对象/修订/节内分节符仍为
      `office_unsupported`）；不支持的 OOXML
      特性要明确报 `office_unsupported`，不能静默丢内容。
    - 转换仍可调用 LibreOffice（PDF/ODT/旧格式）；它是外部渲染器，不是生成器。
