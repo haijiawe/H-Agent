@@ -395,13 +395,17 @@ pub(super) fn builtin_computer_use_skill() -> Skill {
 Use the `computer` tool to observe and drive the Windows desktop. It only exists in
 full-access mode, so every action affects the real desktop.
 
-1. Call `action: \"windows\"` to see visible top-level windows with their handles and rectangles.
+1. Call `action: \"monitors\"` to see every display with its index, primary flag and
+   virtual-desktop rectangle, and `action: \"windows\"` to see visible top-level windows
+   with their handles and rectangles.
 2. Call `action: \"focus\"` with a handle before typing. If Windows refuses, say so; do not
    pretend the window is focused.
-3. Call `action: \"screenshot\"` and then `read_image` on the returned path before acting.
+3. Call `action: \"screenshot\"` (with `monitor` for a secondary display) and then
+   `read_image` on the returned path before acting.
 4. Act in small steps: `move`, `click`, `drag`, `scroll`, `type`, `key`. Coordinates are
-   physical pixels on the primary monitor only. Wait briefly and take another screenshot
-   after each state-changing action instead of chaining blind inputs.
+   physical virtual-desktop pixels; pass `monitor` with x/y to use coordinates relative to
+   that display's top-left. Wait briefly and take another screenshot after each
+   state-changing action instead of chaining blind inputs.
 5. Prefer keyboard shortcuts and visible controls over coordinates when possible. Stop and
    report the error when a call returns `computer_failed` or `computer_unavailable`.
 

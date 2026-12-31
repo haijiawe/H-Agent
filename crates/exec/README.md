@@ -64,14 +64,16 @@ gate: make arch
   不能是 `&pseudo`；`inputReadSide`/`outputWriteSide` 必须在 `CreateProcessW` 返回后
   才关闭；子进程用 `STARTF_USESTDHANDLES` + 三个 null 标准句柄 + `bInheritHandles=FALSE`，
   否则输出会打到父进程控制台。
-- `computer` 在 Windows 上直接链接 `user32`/`gdi32`：主屏 `BitBlt` 抓成 32 位 BMP
+- `computer` 在 Windows 上直接链接 `user32`/`gdi32`：按显示器 `BitBlt` 抓成 32 位 BMP
   （`GetDIBits`，负高度即自上而下），鼠标用 `SetCursorPos` + `mouse_event`，键盘用
   `keybd_event` 与 `SendInput` 的 `KEYEVENTF_UNICODE`（`INPUT` 按 64 位 `MOUSEINPUT`
   对齐到 40 字节）。首次调用把进程设为 per-monitor DPI aware；坐标因此是物理像素。
-  `windows` 用 `EnumWindows`/`GetWindowRect` 列出可见顶层窗口，`focus` 用
-  `AttachThreadInput` + `SetForegroundWindow` 尝试切前台，并以 `GetForegroundWindow`
+  `monitors` 用 `EnumDisplayMonitors`/`GetMonitorInfoW` 枚举每块显示器的索引、主屏标记与
+  虚拟桌面矩形（可含负原点，按 x/y 排序后重新编号）；`capture_monitor`/`capture_monitor_bytes`
+  可选主屏或指定索引抓取。`windows` 用 `EnumWindows`/`GetWindowRect` 列出可见顶层窗口，
+  `focus` 用 `AttachThreadInput` + `SetForegroundWindow` 尝试切前台，并以 `GetForegroundWindow`
   复核是否真的成功（Windows 可以拒绝）。Unix 上每个入口返回 `Err`，不会假装有桌面。
-  它只处理主屏，不做按窗口截图、不做多显示器几何。
+  按窗口截图已实现（`PrintWindow`）；不做显示器热插拔监听，也不做截图压缩。
 
 ## 依赖与边界
 

@@ -109,7 +109,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `browser_session` | 同上；持久会话只在本机，进程重启即失 |
 | `lsp` | 配置了 `lsp.servers` 且至少一个服务器的命令可找到 |
 | `pty` | Windows/Unix + `full-access`（受约束模式装不进 PTY 进程） |
-| `computer` | Windows + `full-access`；主屏抓屏、窗口枚举/聚焦与鼠标键盘输入 |
+| `computer` | Windows + `full-access`；多显示器枚举与按显示器抓屏、窗口枚举/聚焦与鼠标键盘输入 |
 | `web_fetch` | 配置了 `net` |
 | `web_search` | 配置了搜索提供方 |
 | `research` | 同 `web_search`（默认两轮编排：先读首轮来源，再最多 2 条后续查询补齐 `maxSources`，`rounds:1` 回退单轮；配置 `search.fallbacks` 时每条查询同时查主后端与最多 4 个 fallback，按 URL 合并命中并标 `Search engines`，单个后端失败不影响其余后端；产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败；HTML 来源另列最多 5 条同站链接，只列不抓，留给 `web_fetch` 跟进） |
@@ -189,17 +189,21 @@ pseudoconsole 属性的 `CreateProcessW`；Unix 沙箱也无法包裹直接 fork
 会话表是进程本地的，重启后旧 id 返回 `pty_not_found`，日志文件仍留在 workspace。
 
 `computer` 是独立能力：Windows + `full-access`，有一层远端文件面时不注册。动作是
-`windows`/`focus`/`screenshot`/`move`/`click`/`drag`/`scroll`/`type`/`key`；`windows` 列出可见顶层
-窗口的 handle、标题、进程号、矩形与最小化状态（最多 200 条），`focus` 按 handle 尝试切前台，
-Windows 拒绝时返回 `computer_failed` 而不是假装成功。`screenshot` 把主屏写成
-`<workspace>/.h-agent/screenshots/screen-<time>-<n>.bmp`（32 位 BMP），返回 `path` 与像素尺寸，
-可用 `read_image` 读回。坐标是主屏物理像素；越界坐标在输入前拒绝。`click` 可选
+`monitors`/`windows`/`focus`/`screenshot`/`screenshot_window`/`move`/`click`/`drag`/`scroll`/`type`/`key`/`release`；
+`monitors` 列出每块显示器的 `index`、`primary` 标记与虚拟桌面物理矩形（可含负原点，按坐标
+排序后编号），`windows` 列出可见顶层窗口的 handle、标题、进程号、矩形与最小化状态（最多 200 条），
+`focus` 按 handle 尝试切前台，Windows 拒绝时返回 `computer_failed` 而不是假装成功。
+`screenshot` 把主屏写成 `<workspace>/.h-agent/screenshots/screen-<time>-<n>.bmp`（32 位 BMP），
+传 `monitor` 可抓指定显示器；`screenshot_window` 按 `handle` 用 `PrintWindow` 抓单个窗口（含被遮挡
+窗口）。返回 `path` 与像素尺寸，可用 `read_image` 读回。坐标是虚拟桌面物理像素，必须落在某块
+显示器内；`move`/`click`/`drag`/`scroll` 传 `monitor` 时 `x`/`y`（以及拖拽起终点）相对该显示器
+左上角且必须落在其中，越界坐标在输入前拒绝。`click` 可选
 `left`/`right`/`middle` 与 `double`，`drag` 用 `fromX/fromY/toX/toY` 按下后分段移动到终点，
 即使中途移动失败也会松开按键，`durationMs` 可省略（默认 350，范围 0..5000）；`scroll` 的
 `amount` 是滚轮格数（正数向上，±100 内），
 `key` 接受 `ENTER`、`TAB`、`ESC`、方向键、`F1`-`F12`、单字母/数字以及 `CTRL+S` 这类组合。
-GDI 或 `SendInput` 失败会返回 `computer_failed`，不会静默当成成功。多显示器和按窗口截图
-尚未实现。`computer` 注册时，`skill` 工具会自动多提供一个未落盘的 `computer-use` 技能
+GDI 或 `SendInput` 失败会返回 `computer_failed`，不会静默当成成功。显示器索引不监听热插拔，
+仍仅支持 Windows。`computer` 注册时，`skill` 工具会自动多提供一个未落盘的 `computer-use` 技能
 （即使没有安装任何技能根）；已安装的同名技能优先覆盖它，工作台不提供 `skill` 工具或 `computer`
 未注册时不会出现。
 
@@ -516,7 +520,8 @@ API 路由，仍需更新或重启宿主二进制。设置页的「插件」面�
 细节与未交付的部分（停靠 chrome、手稿页、完整设置页）见 [15-workbenches.md](../decisions/15-workbenches.md)。
 
 工作台右栏的**桌面**页签（构建台里从**面板 → 桌面投屏**打开抽屉）是只读投屏：仅本机 Windows 的 `full-access` Web 会话提供，走
-`GET /api/desktop/state` 与 `GET /api/desktop/frame` 轮询主屏 BMP 与 `computer`
+`GET /api/desktop/state` 与 `GET /api/desktop/frame` 轮询主屏 BMP（只读投屏固定主屏，与
+`computer` 可按 `monitor` 抓其他显示器无关）与 `computer`
 工具的指针/拖拽活动，页面上画虚拟指针、点击脉冲和拖拽线。它不接收输入，点击与拖拽
 仍走模型工具调用及审批闸门；只读、远程会话或未接入桌面的进程打开该页时显示不可用说明。
 

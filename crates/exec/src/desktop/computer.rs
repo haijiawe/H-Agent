@@ -5,12 +5,38 @@
 //! public surface is deliberately small and safe; every function says what it
 //! did or returns the Win32 failure that stopped it.
 //!
-//! Only the primary monitor is addressed. Multi-monitor coordinates are not
-//! guessed: the caller can ask [`screen_size`] and must stay inside it. Visible
-//! top-level windows can be enumerated and brought to the foreground; there is
-//! no per-window capture or multi-monitor geometry.
+//! Monitors are enumerated and addressed individually; every monitor's
+//! rectangle is in physical virtual-desktop pixels (which can be negative for a
+//! display left of or above the primary). Input coordinates are virtual-desktop
+//! pixels and must fall inside some monitor. No geometry is guessed.
+//!
+//! Visible top-level windows can be enumerated and brought to the foreground.
+//! Only the Windows backend is implemented.
 
 use std::path::Path;
+
+/// One display in the virtual desktop. `index` is the stable ordinal used by
+/// `screenshot` and `monitors`; `primary` marks the display Windows treats as
+/// primary (coordinates `0,0` at its top-left).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub index: u32,
+    pub primary: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Monitor {
+    /// Is this virtual-desktop point inside the monitor?
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x
+            && y >= self.y
+            && (x as i64) < self.x as i64 + self.width as i64
+            && (y as i64) < self.y as i64 + self.height as i64
+    }
+}
 
 /// One visible top-level window.
 ///
@@ -255,9 +281,11 @@ mod imp {
     type Hbitmap = isize;
     type Hgdiobj = isize;
     type Hwnd = isize;
+    type Hmonitor = isize;
 
     const SM_CXSCREEN: i32 = 0;
     const SM_CYSCREEN: i32 = 1;
+    const MONITORINFOF_PRIMARY: u32 = 1;
     const SRCCOPY: u32 = 0x00CC_0020;
     const DIB_RGB_COLORS: u32 = 0;
     const BI_RGB: u32 = 0;
@@ -329,6 +357,15 @@ mod imp {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy)]
     struct KeybdInput {
         vk: u16,
@@ -379,6 +416,13 @@ mod imp {
         fn SetFocus(hwnd: Hwnd) -> Hwnd;
         fn AttachThreadInput(attach: u32, attach_to: u32, yes: i32) -> i32;
         fn PrintWindow(hwnd: Hwnd, hdc: Hdc, flags: u32) -> i32;
+        fn EnumDisplayMonitors(
+            hdc: Hdc,
+            clip: *const Rect,
+            callback: extern "system" fn(Hmonitor, Hdc, *mut Rect, isize) -> i32,
+            param: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(monitor: Hmonitor, info: *mut MonitorInfo) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -440,6 +484,90 @@ mod imp {
             return Err("the primary monitor reported no pixels".into());
         }
         Ok((width, height))
+    }
+
+    extern "system" fn collect_monitor(
+        monitor: Hmonitor,
+        _hdc: Hdc,
+        _clip: *mut Rect,
+        param: isize,
+    ) -> i32 {
+        // SAFETY: `param` is the `&mut Vec<Monitor>` passed by `monitors`
+        // below, and it outlives this synchronous enumeration.
+        let monitors = unsafe { &mut *(param as *mut Vec<super::Monitor>) };
+        let mut info = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            ..MonitorInfo::default()
+        };
+        // SAFETY: `info` is a live out-parameter with its size set; the monitor
+        // handle came from EnumDisplayMonitors.
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return 1;
+        }
+        let width = info.monitor.right.saturating_sub(info.monitor.left);
+        let height = info.monitor.bottom.saturating_sub(info.monitor.top);
+        if width > 0 && height > 0 {
+            monitors.push(super::Monitor {
+                index: 0,
+                primary: info.flags & MONITORINFOF_PRIMARY != 0,
+                x: info.monitor.left,
+                y: info.monitor.top,
+                width,
+                height,
+            });
+        }
+        1
+    }
+
+    /// Every display in the virtual desktop, ordered left-to-right then
+    /// top-to-bottom, with stable indices assigned in that order.
+    pub fn monitors() -> Result<Vec<super::Monitor>, String> {
+        dpi_aware();
+        let mut found: Vec<super::Monitor> = Vec::new();
+        // SAFETY: EnumDisplayMonitors invokes collect_monitor synchronously;
+        // `found` lives for the whole call and the callback only writes to it.
+        let ok = unsafe {
+            EnumDisplayMonitors(
+                0,
+                std::ptr::null(),
+                collect_monitor,
+                (&mut found as *mut Vec<super::Monitor>) as isize,
+            )
+        };
+        if ok == 0 {
+            return Err("EnumDisplayMonitors failed; the desktop may be unavailable".into());
+        }
+        if found.is_empty() {
+            return Err("Windows reported no monitors".into());
+        }
+        found.sort_by_key(|monitor| (monitor.x, monitor.y, monitor.width, monitor.height));
+        for (index, monitor) in found.iter_mut().enumerate() {
+            monitor.index = index as u32;
+        }
+        Ok(found)
+    }
+
+    /// Resolve `None` to the primary monitor or `Some(index)` to that display.
+    fn monitor_by_index(index: Option<u32>) -> Result<super::Monitor, String> {
+        let found = monitors()?;
+        let count = found.len();
+        match index {
+            None => found
+                .iter()
+                .find(|monitor| monitor.primary)
+                .cloned()
+                .ok_or_else(|| "Windows reported no primary monitor".into()),
+            Some(wanted) => found
+                .iter()
+                .find(|monitor| monitor.index == wanted)
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "monitor index {wanted} does not exist (valid indices are 0..{})",
+                        count.saturating_sub(1)
+                    )
+                }),
+        }
     }
 
     fn title_of(hwnd: Hwnd) -> Option<String> {
@@ -778,35 +906,58 @@ mod imp {
         }
     }
 
-    /// Capture the primary monitor as a 32-bit BMP. No temporary file: the
-    /// Web desktop preview streams these bytes straight to the browser.
-    pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
-        let (width, height) = screen_size()?;
-        let canvas = CaptureCanvas::new(width, height)?;
+    /// Capture one monitor as a 32-bit BMP; `None` is the primary monitor.
+    /// No temporary file: the Web desktop preview streams the primary bytes
+    /// straight to the browser.
+    pub fn capture_monitor_bytes(
+        index: Option<u32>,
+    ) -> Result<(Vec<u8>, i32, i32, super::Monitor), String> {
+        let monitor = monitor_by_index(index)?;
+        let canvas = CaptureCanvas::new(monitor.width, monitor.height)?;
         let copied = unsafe {
             BitBlt(
                 canvas.memory,
                 0,
                 0,
-                width,
-                height,
+                monitor.width,
+                monitor.height,
                 canvas.screen,
-                0,
-                0,
+                monitor.x,
+                monitor.y,
                 SRCCOPY,
             )
         };
         if copied == 0 {
-            return Err("BitBlt could not copy the screen".into());
+            return Err(format!(
+                "BitBlt could not copy monitor {} at ({},{})",
+                monitor.index, monitor.x, monitor.y
+            ));
         }
-        let pixels = read_bitmap_pixels(&canvas, width, height)?;
+        let pixels = read_bitmap_pixels(&canvas, monitor.width, monitor.height)?;
+        Ok((
+            encode_bmp(&pixels, monitor.width, monitor.height),
+            monitor.width,
+            monitor.height,
+            monitor,
+        ))
+    }
 
-        Ok((encode_bmp(&pixels, width, height), width, height))
+    pub fn capture_monitor(
+        path: &Path,
+        index: Option<u32>,
+    ) -> Result<(i32, i32, super::Monitor), String> {
+        let (bytes, width, height, monitor) = capture_monitor_bytes(index)?;
+        fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))?;
+        Ok((width, height, monitor))
+    }
+
+    pub fn capture_primary_bytes() -> Result<(Vec<u8>, i32, i32), String> {
+        let (bytes, width, height, _) = capture_monitor_bytes(None)?;
+        Ok((bytes, width, height))
     }
 
     pub fn capture_primary(path: &Path) -> Result<(i32, i32), String> {
-        let (bytes, width, height) = capture_primary_bytes()?;
-        fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))?;
+        let (width, height, _) = capture_monitor(path, None)?;
         Ok((width, height))
     }
 
@@ -1162,9 +1313,9 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{
-    capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
-    focus, foreground_window, move_to, press_key, process_name, release_inputs, screen_size,
-    scroll, type_text, window_by_handle, windows,
+    capture_monitor, capture_monitor_bytes, capture_primary, capture_primary_bytes, capture_window,
+    capture_window_bytes, click, drag, focus, foreground_window, monitors, move_to, press_key,
+    process_name, release_inputs, screen_size, scroll, type_text, window_by_handle, windows,
 };
 
 #[cfg(not(windows))]
@@ -1174,6 +1325,23 @@ mod fallback {
     const UNSUPPORTED: &str = "desktop input is implemented only on Windows";
 
     pub fn screen_size() -> Result<(i32, i32), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn monitors() -> Result<Vec<super::Monitor>, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn capture_monitor(
+        _path: &Path,
+        _index: Option<u32>,
+    ) -> Result<(i32, i32, super::Monitor), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn capture_monitor_bytes(
+        _index: Option<u32>,
+    ) -> Result<(Vec<u8>, i32, i32, super::Monitor), String> {
         Err(UNSUPPORTED.into())
     }
 
@@ -1251,14 +1419,20 @@ mod fallback {
 
 #[cfg(not(windows))]
 pub use fallback::{
-    capture_primary, capture_primary_bytes, capture_window, capture_window_bytes, click, drag,
-    focus, foreground_window, move_to, press_key, process_name, release_inputs, screen_size,
-    scroll, type_text, window_by_handle, windows,
+    capture_monitor, capture_monitor_bytes, capture_primary, capture_primary_bytes, capture_window,
+    capture_window_bytes, click, drag, focus, foreground_window, monitors, move_to, press_key,
+    process_name, release_inputs, screen_size, scroll, type_text, window_by_handle, windows,
 };
 
 /// Capture the primary monitor as a 32-bit BMP. Returns its physical size.
 pub fn screenshot(path: &Path) -> Result<(i32, i32), String> {
     capture_primary(path)
+}
+
+/// Capture one monitor (or the primary when `index` is `None`) as a 32-bit BMP.
+/// Returns its physical size and the monitor rectangle it came from.
+pub fn screenshot_monitor(path: &Path, index: Option<u32>) -> Result<(i32, i32, Monitor), String> {
+    capture_monitor(path, index)
 }
 
 #[cfg(test)]

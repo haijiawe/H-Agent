@@ -5,10 +5,12 @@
 //! user-facing report. It is registered only in `full-access` on Windows: real
 //! pointer and keyboard input cannot be confined by the process sandbox.
 //!
-//! Coordinates are physical pixels on the primary monitor. Visible top-level
-//! windows can be listed, focused and captured by handle. Multi-monitor
-//! geometry is still not implemented and every action says so rather than
-//! guessing which display the caller meant.
+//! Coordinates are physical pixels on the virtual desktop (which can have
+//! negative origins for displays left of or above the primary). `monitors`
+//! lists every display with its rectangle; `screenshot` can capture any one of
+//! them, and input actions can pass `monitor` to use coordinates relative to
+//! that display's top-left. Visible top-level windows can be listed, focused
+//! and captured by handle.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,7 +39,13 @@ pub const COMPUTER_CODE_OBSERVE_FIRST: &str = "computer_observe_first";
 /// released by the ledger).
 pub const COMPUTER_CODE_CANCELLED: &str = "computer_cancelled";
 
-const OBSERVING_ACTIONS: &[&str] = &["windows", "focus", "screenshot", "screenshot_window"];
+const OBSERVING_ACTIONS: &[&str] = &[
+    "monitors",
+    "windows",
+    "focus",
+    "screenshot",
+    "screenshot_window",
+];
 const MUTATING_ACTIONS: &[&str] = &["move", "click", "drag", "scroll", "type", "key"];
 
 const MAX_TEXT_CHARS: usize = 4096;
@@ -178,17 +186,35 @@ impl ComputerTool {
         );
     }
 
-    fn screenshot(&self, call: &Call) -> ToolResult {
+    fn screenshot(&self, call: &Call, args: &serde_json::Map<String, Value>) -> ToolResult {
+        let monitor = match requested_monitor(args) {
+            Ok(monitor) => monitor,
+            Err(message) => return ToolResult::error(ERR_BAD_ARGS, message),
+        };
         let directory = match screenshot_directory(call) {
             Ok(directory) => directory,
             Err(result) => return result,
         };
-        let path = next_screenshot_path(&directory, "screen");
-        match h_agent_exec::computer::screenshot(&path) {
-            Ok((width, height)) => {
+        let prefix = match monitor {
+            None => "screen".to_string(),
+            Some(index) => format!("screen-{index}"),
+        };
+        let path = next_screenshot_path(&directory, &prefix);
+        match h_agent_exec::computer::screenshot_monitor(&path, monitor) {
+            Ok((width, height, display)) => {
                 let bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                let primary = if display.primary {
+                    "primary"
+                } else {
+                    "secondary"
+                };
                 let mut out = ToolResult::ok(format!(
-                    "captured the primary screen to {}\n{}x{} physical pixels, {} bytes (32-bit BMP); show it with read_image",
+                    "captured monitor {} ({primary}) at virtual-desktop ({},{}) {}x{} to {}\n{}x{} physical pixels, {} bytes (32-bit BMP); show it with read_image",
+                    display.index,
+                    display.x,
+                    display.y,
+                    display.width,
+                    display.height,
                     path.display(),
                     width,
                     height,
@@ -199,6 +225,17 @@ impl ComputerTool {
                 out.meta.insert("width".into(), json!(width));
                 out.meta.insert("height".into(), json!(height));
                 out.meta.insert("bytes".into(), json!(bytes));
+                out.meta.insert(
+                    "monitor".into(),
+                    json!({
+                        "index": display.index,
+                        "primary": display.primary,
+                        "x": display.x,
+                        "y": display.y,
+                        "width": display.width,
+                        "height": display.height,
+                    }),
+                );
                 out
             }
             Err(message) => {
@@ -212,6 +249,43 @@ impl ComputerTool {
                     format!("computer: {message}; no screenshot was written"),
                 )
             }
+        }
+    }
+
+    fn monitors(&self) -> ToolResult {
+        match h_agent_exec::computer::monitors() {
+            Ok(monitors) => {
+                let rows: Vec<Value> = monitors
+                    .iter()
+                    .map(|monitor| {
+                        json!({
+                            "index": monitor.index,
+                            "primary": monitor.primary,
+                            "x": monitor.x,
+                            "y": monitor.y,
+                            "width": monitor.width,
+                            "height": monitor.height,
+                        })
+                    })
+                    .collect();
+                let mut output = format!("monitors: {}", monitors.len());
+                for row in &rows {
+                    if let Ok(text) = serde_json::to_string(row) {
+                        output.push('\n');
+                        output.push_str(&text);
+                    }
+                }
+                output.push_str(
+                    "\nrectangles are physical virtual-desktop pixels (negative origins are valid); \
+                     screenshot with monitor=<index> captures that display, and move/click/drag/scroll \
+                     with monitor=<index> take x/y relative to its top-left",
+                );
+                let mut result = ToolResult::ok(output);
+                result.meta.insert("count".into(), json!(monitors.len()));
+                result.meta.insert("monitors".into(), json!(rows));
+                result
+            }
+            Err(message) => failed(message),
         }
     }
 
@@ -367,12 +441,13 @@ impl ComputerTool {
         if action.is_empty() {
             return ToolResult::error(
                 ERR_BAD_ARGS,
-                "computer: \"action\" is required (windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key)",
+                "computer: \"action\" is required (monitors, windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key)",
             );
         }
         if !matches!(
             action.as_str(),
-            "windows"
+            "monitors"
+                | "windows"
                 | "focus"
                 | "screenshot"
                 | "screenshot_window"
@@ -387,7 +462,7 @@ impl ComputerTool {
             return ToolResult::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "computer: unknown action {action:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type, key or release"
+                    "computer: unknown action {action:?}; use monitors, windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type, key or release"
                 ),
             );
         }
@@ -429,7 +504,7 @@ impl ComputerTool {
             let state = self.observation.lock();
             if let Ok(state) = state {
                 if state.generation == 0 {
-                    let reason = "observe the desktop before acting: call windows, focus/screenshot or screenshot_window first, then act on what you saw";
+                    let reason = "observe the desktop before acting: call monitors, windows, focus/screenshot or screenshot_window first, then act on what you saw";
                     drop(state);
                     self.record(call, &action, "observation", false, reason);
                     return ToolResult::error(
@@ -466,6 +541,7 @@ impl ComputerTool {
             .unwrap_or_else(|| "foreground".to_string());
         let mut inspected: Option<(String, String)> = None;
         let verdict: Result<(), String> = if action == "windows"
+            || action == "monitors"
             || (policy.mode == POLICY_MODE_ALLOW_ALL
                 && (!mutating || policy.authorized_apps.is_empty()))
         {
@@ -517,10 +593,12 @@ impl ComputerTool {
 
         let mut result = if action == "windows" {
             self.windows(&policy)
+        } else if action == "monitors" {
+            self.monitors()
         } else if action == "focus" {
             self.focus(args)
         } else if action == "screenshot" {
-            self.screenshot(call)
+            self.screenshot(call, args)
         } else if action == "screenshot_window" {
             self.screenshot_window(call, args)
         } else {
@@ -565,6 +643,9 @@ impl ComputerTool {
                         let mut out = ToolResult::ok(format!("moved the pointer to ({x},{y})"));
                         out.meta.insert("x".into(), json!(x));
                         out.meta.insert("y".into(), json!(y));
+                        if let Ok(Some(index)) = requested_monitor(args) {
+                            out.meta.insert("monitor".into(), json!(index));
+                        }
                         out
                     }
                     Err(message) => failed(message),
@@ -589,6 +670,9 @@ impl ComputerTool {
                             out.meta.insert("y".into(), json!(y));
                             out.meta.insert("button".into(), json!(button_name(button)));
                             out.meta.insert("double".into(), json!(double));
+                            if let Ok(Some(index)) = requested_monitor(args) {
+                                out.meta.insert("monitor".into(), json!(index));
+                            }
                             out
                         }
                         Err(message) => failed(message),
@@ -642,6 +726,9 @@ impl ComputerTool {
                         out.meta.insert("toY".into(), json!(to_y));
                         out.meta.insert("button".into(), json!(button_name(button)));
                         out.meta.insert("durationMs".into(), json!(duration_ms));
+                        if let Ok(Some(index)) = requested_monitor(args) {
+                            out.meta.insert("monitor".into(), json!(index));
+                        }
                         out
                     }
                     Err(message) => failed(message),
@@ -734,7 +821,7 @@ impl ComputerTool {
             other => ToolResult::error(
                 ERR_BAD_ARGS,
                 format!(
-                    "computer: unknown action {other:?}; use windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type or key"
+                    "computer: unknown action {other:?}; use monitors, windows, focus, screenshot, screenshot_window, move, click, drag, scroll, type, key or release"
                 ),
             ),
         }
@@ -750,22 +837,23 @@ impl Tool for ComputerTool {
     fn spec(&self) -> h_agent_llm::ToolSpec {
         h_agent_llm::ToolSpec {
             name: "computer".into(),
-            description: "Observe or drive the Windows desktop (full-access only). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical primary-screen coordinates. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it; release lifts every held button/modifier. Governance: system input is refused with computer_input_disabled unless allowSystemInput is enabled in the policy; control additionally requires the app to match authorizedApps (when set) or the window title to match authorizedWindows; the first input needs a prior observation (windows/focus/screenshot/screenshot_window), and after every input the next input requires a fresh observation (computer_observe_first) so you act on what is actually on screen. Dispatched input is recorded in the input ledger and is not proof the app reacted: observe the result. Failures are errors, never silent no-ops."
+            description: "Observe or drive the Windows desktop (full-access only). monitors lists every display with index, primary flag and physical virtual-desktop rectangle (negative origins allowed). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen (or monitor=<index>) under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical virtual-desktop coordinates; with monitor=<index>, x/y (and drag from/to) are relative to that display's top-left and must be inside it. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it; release lifts every held button/modifier. Governance: system input is refused with computer_input_disabled unless allowSystemInput is enabled in the policy; control additionally requires the app to match authorizedApps (when set) or the window title to match authorizedWindows; the first input needs a prior observation (monitors/windows/focus/screenshot/screenshot_window), and after every input the next input requires a fresh observation (computer_observe_first) so you act on what is actually on screen. Dispatched input is recorded in the input ledger and is not proof the app reacted: observe the result. Failures are errors, never silent no-ops."
                 .into(),
             schema: json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key", "release"]
+                        "enum": ["monitors", "windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key", "release"]
                     },
+                    "monitor": {"type": "integer", "description": "Monitor index from action=monitors: selects the display for screenshot, or switches pointer coordinates to be relative to its top-left."},
                     "handle": {"type": "integer", "description": "Window handle from action=windows, for focus or screenshot_window."},
-                    "x": {"type": "integer", "description": "Physical x coordinate on the primary monitor."},
-                    "y": {"type": "integer", "description": "Physical y coordinate on the primary monitor."},
-                    "fromX": {"type": "integer", "description": "Drag start x coordinate on the primary monitor."},
-                    "fromY": {"type": "integer", "description": "Drag start y coordinate on the primary monitor."},
-                    "toX": {"type": "integer", "description": "Drag end x coordinate on the primary monitor."},
-                    "toY": {"type": "integer", "description": "Drag end y coordinate on the primary monitor."},
+                    "x": {"type": "integer", "description": "Physical x on the virtual desktop, or relative to monitor when monitor is set."},
+                    "y": {"type": "integer", "description": "Physical y on the virtual desktop, or relative to monitor when monitor is set."},
+                    "fromX": {"type": "integer", "description": "Drag start x on the virtual desktop or relative to monitor."},
+                    "fromY": {"type": "integer", "description": "Drag start y on the virtual desktop or relative to monitor."},
+                    "toX": {"type": "integer", "description": "Drag end x on the virtual desktop or relative to monitor."},
+                    "toY": {"type": "integer", "description": "Drag end y on the virtual desktop or relative to monitor."},
                     "durationMs": {"type": "integer", "description": "Drag duration in milliseconds (0-5000, default 350)."},
                     "button": {"type": "string", "enum": ["left", "right", "middle"]},
                     "double": {"type": "boolean", "description": "Click twice (default false)."},
@@ -824,6 +912,85 @@ fn point(args: &serde_json::Map<String, Value>) -> Result<(i32, i32), String> {
     named_point(args, "x", "y")
 }
 
+/// Parse the optional `monitor` argument for screenshot or pointer actions.
+fn requested_monitor(args: &serde_json::Map<String, Value>) -> Result<Option<u32>, String> {
+    match args.get("monitor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_u64() {
+            Some(index) if index <= u32::MAX as u64 => Ok(Some(index as u32)),
+            _ => Err(
+                "computer: \"monitor\" must be a non-negative integer index from action=monitors"
+                    .into(),
+            ),
+        },
+    }
+}
+
+/// Resolve a requested point against the monitor list. Without `monitor` the
+/// point is an absolute virtual-desktop coordinate and must fall inside some
+/// display; with `monitor` it is relative to that display's top-left.
+fn resolve_point(
+    x: i64,
+    y: i64,
+    monitor: Option<u32>,
+    monitors: &[h_agent_exec::computer::Monitor],
+) -> Result<(i32, i32), String> {
+    let inside = |left: i64, top: i64, width: i64, height: i64| {
+        x >= left && y >= top && x < left + width && y < top + height
+    };
+    match monitor {
+        None => {
+            if monitors
+                .iter()
+                .any(|m| inside(m.x as i64, m.y as i64, m.width as i64, m.height as i64))
+            {
+                return Ok((x as i32, y as i32));
+            }
+            let shown = monitors
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{}={}..{}x{}..{}",
+                        m.index,
+                        m.x,
+                        m.x.saturating_add(m.width),
+                        m.y,
+                        m.y.saturating_add(m.height)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(format!(
+                "computer: ({x},{y}) is outside every monitor ({shown}); call action=monitors \
+                 or pass monitor plus coordinates relative to that monitor"
+            ))
+        }
+        Some(index) => {
+            let display = monitors.iter().find(|m| m.index == index).ok_or_else(|| {
+                format!(
+                    "computer: monitor index {index} does not exist (valid indices are 0..{})",
+                    monitors.len().saturating_sub(1)
+                )
+            })?;
+            if !inside(0, 0, display.width as i64, display.height as i64) {
+                return Err(format!(
+                    "computer: ({x},{y}) is outside monitor {index} (0..{} x 0..{}); \
+                     coordinates with monitor={index} are relative to its top-left",
+                    display.width, display.height
+                ));
+            }
+            let abs_x = display.x as i64 + x;
+            let abs_y = display.y as i64 + y;
+            let (Ok(abs_x), Ok(abs_y)) = (i32::try_from(abs_x), i32::try_from(abs_y)) else {
+                return Err(format!(
+                    "computer: ({x},{y}) on monitor {index} overflows the virtual desktop"
+                ));
+            };
+            Ok((abs_x, abs_y))
+        }
+    }
+}
+
 fn named_point(
     args: &serde_json::Map<String, Value>,
     x_key: &str,
@@ -837,21 +1004,18 @@ fn named_point(
         .get(y_key)
         .and_then(Value::as_i64)
         .ok_or_else(|| format!("computer: this action needs an integer \"{y_key}\""))?;
-    let (width, height) = h_agent_exec::computer::screen_size().map_err(|err| {
+    let monitor = requested_monitor(args)?;
+    let monitors = h_agent_exec::computer::monitors().map_err(|err| {
         format!("computer: {err}; coordinates cannot be checked on this platform")
     })?;
-    if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
-        return Err(format!(
-            "computer: ({x},{y}) is outside the primary monitor 0..{width} x 0..{height}; \
-             multi-monitor coordinates are not supported"
-        ));
-    }
-    Ok((x as i32, y as i32))
+    resolve_point(x, y, monitor, &monitors)
 }
 
 fn optional_point(args: &serde_json::Map<String, Value>) -> Result<Option<(i32, i32)>, String> {
     if args.contains_key("x") || args.contains_key("y") {
         point(args).map(Some)
+    } else if args.contains_key("monitor") {
+        Err("computer: \"monitor\" for scroll also needs \"x\" and \"y\"".into())
     } else {
         Ok(None)
     }
@@ -891,12 +1055,78 @@ mod tests {
             json!({"action": "focus", "handle": 0}),
             json!({"action": "screenshot_window"}),
             json!({"action": "screenshot_window", "handle": 0}),
+            json!({"action": "screenshot", "monitor": -1}),
+            json!({"action": "move", "x": 0, "y": 0, "monitor": -1}),
+            json!({"action": "scroll", "amount": 1, "monitor": 0}),
             json!({"action": "wat"}),
         ] {
             let result = tool.call(call(args.clone()));
             assert!(result.is_error, "{args}: {}", result.output);
             assert_eq!(result.code, ERR_BAD_ARGS, "{args}: {}", result.output);
         }
+    }
+
+    #[test]
+    fn points_resolve_against_virtual_desktop_and_monitor_relative_origins() {
+        use h_agent_exec::computer::Monitor;
+        let monitors = vec![
+            Monitor {
+                index: 0,
+                primary: true,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            Monitor {
+                index: 1,
+                primary: false,
+                x: -1280,
+                y: 0,
+                width: 1280,
+                height: 1024,
+            },
+            Monitor {
+                index: 2,
+                primary: false,
+                x: 1920,
+                y: 100,
+                width: 2560,
+                height: 1440,
+            },
+        ];
+        assert_eq!(
+            resolve_point(1919, 1079, None, &monitors).unwrap(),
+            (1919, 1079)
+        );
+        assert_eq!(
+            resolve_point(-1280, 0, None, &monitors).unwrap(),
+            (-1280, 0)
+        );
+        assert_eq!(
+            resolve_point(1920 + 2559, 100 + 1439, None, &monitors).unwrap(),
+            (4479, 1539)
+        );
+        // Monitor-relative coordinates shift by that display's top-left.
+        assert_eq!(
+            resolve_point(10, 20, Some(1), &monitors).unwrap(),
+            (-1270, 20)
+        );
+        assert_eq!(
+            resolve_point(10, 20, Some(2), &monitors).unwrap(),
+            (1930, 120)
+        );
+        // A gap between displays is not a valid virtual-desktop point.
+        let gap = resolve_point(1919 + 1, 50, None, &monitors).unwrap_err();
+        assert!(gap.contains("outside every monitor"), "{gap}");
+        // Monitor-relative points must stay inside that display.
+        let outside = resolve_point(1920, 10, Some(0), &monitors).unwrap_err();
+        assert!(outside.contains("outside monitor 0"), "{outside}");
+        let missing = resolve_point(0, 0, Some(9), &monitors).unwrap_err();
+        assert!(
+            missing.contains("monitor index 9 does not exist"),
+            "{missing}"
+        );
     }
 
     #[cfg(windows)]
@@ -911,7 +1141,7 @@ mod tests {
         // BitBlt cannot copy the screen. That is an environment limitation, not
         // a defect in the screenshot code path; skip instead of failing the
         // suite on machines with no desktop to capture.
-        if result.is_error && result.output.contains("BitBlt could not copy the screen") {
+        if result.is_error && result.output.contains("BitBlt could not copy") {
             eprintln!(
                 "skipping screenshot BMP assertion: no interactive desktop ({})",
                 result.output
@@ -991,6 +1221,67 @@ mod tests {
                 .trim()
                 .is_empty());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn monitors_reports_each_display_with_index_primary_and_rectangle() {
+        let tool = ComputerTool::new(Limits::default());
+        let result = tool.call(call(json!({"action": "monitors"})));
+        assert!(!result.is_error, "{}", result.output);
+        let count = result.meta.get("count").and_then(Value::as_u64).unwrap();
+        let rows = result
+            .meta
+            .get("monitors")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(rows.len() as u64, count);
+        assert!(count >= 1);
+        let mut primaries = 0;
+        for (position, row) in rows.iter().enumerate() {
+            assert_eq!(
+                row.get("index").and_then(Value::as_u64),
+                Some(position as u64),
+                "{row}"
+            );
+            assert!(
+                row.get("width").and_then(Value::as_i64).unwrap() > 0,
+                "{row}"
+            );
+            assert!(
+                row.get("height").and_then(Value::as_i64).unwrap() > 0,
+                "{row}"
+            );
+            if row.get("primary").and_then(Value::as_bool).unwrap() {
+                primaries += 1;
+                assert_eq!(row.get("x").and_then(Value::as_i64), Some(0), "{row}");
+                assert_eq!(row.get("y").and_then(Value::as_i64), Some(0), "{row}");
+            }
+        }
+        assert_eq!(primaries, 1, "exactly one display is primary");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn screenshot_with_an_unknown_monitor_is_an_error_without_writing() {
+        let dir = temp_dir();
+        let tool = ComputerTool::new(Limits::default());
+        let mut call = call(json!({"action": "screenshot", "monitor": 9999}));
+        call.workspace = dir.to_string_lossy().into_owned();
+        let result = tool.call(call);
+        assert!(result.is_error, "{}", result.output);
+        assert!(
+            result.output.contains("monitor index 9999 does not exist"),
+            "{}",
+            result.output
+        );
+        assert!(
+            !fs::read_dir(dir.join(".h-agent/screenshots"))
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(false),
+            "a rejected monitor must not leave a screenshot behind"
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(windows)]

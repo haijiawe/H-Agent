@@ -55,7 +55,7 @@ gate: cargo run -q -p archcheck --offline
 
 `pty` 只在 `Options.pty`（CLI 仅在 Windows `full-access` 设置）注册，`h-agent-exec` 的 ConPTY 会话提供 `start`/`write`/`resize`/`kill`/`status`。工具层维护最多 4 个进程内会话，输出写到 `<workspace>/.h-agent/pty/<id>.log`，8 MiB 封顶并按字节偏移分页；`parallel_safe=false`、无 deadline。Unix 上 `PtySession::start` 返回 typed unsupported。Windows enforcer 无法装进 pseudoconsole 的 `CreateProcessW`，所以受限模式不注册它，策略里还显式 `deny`，避免手写包把它放回来。
 
-`computer` 与 `pty` 同一道门：只有 Windows `full-access` 且没有远端文件面时注册。它把 Win32 的 GDI 抓屏、窗口枚举/聚焦和 `SendInput`/`mouse_event` 放在 `h-agent-exec::computer`（本 crate `forbid(unsafe_code)`），自己只做参数检查与报告。`windows` 列出可见顶层窗口的 handle、标题、进程号、矩形和最小化状态；`focus` 按 handle 尝试切前台，Windows 拒绝时如实报错。`screenshot` 写主屏 32 位 BMP 到 `<workspace>/.h-agent/screenshots/` 并返回 `path`/`width`/`height`，可交给 `read_image`；`move`/`click`/`scroll`/`type`/`key` 坐标是主屏物理像素，越界或 GDI/SendInput 失败都如实报错。多显示器与按窗口截图未实现。
+`computer` 与 `pty` 同一道门：只有 Windows `full-access` 且没有远端文件面时注册。它把 Win32 的 GDI 抓屏、显示器/窗口枚举、窗口聚焦和 `SendInput`/`mouse_event` 放在 `h-agent-exec::computer`（本 crate `forbid(unsafe_code)`），自己只做参数检查与报告。`monitors` 列出每块显示器的 `index`、`primary` 标记与虚拟桌面物理矩形（可含负原点）；`windows` 列出可见顶层窗口的 handle、标题、进程号、矩形和最小化状态；`focus` 按 handle 尝试切前台，Windows 拒绝时如实报错。`screenshot` 写主屏 32 位 BMP（传 `monitor` 抓指定显示器）到 `<workspace>/.h-agent/screenshots/`，`screenshot_window` 按 handle 写窗口 BMP（`PrintWindow`，含被遮挡窗口），均返回 `path`/`width`/`height`，可交给 `read_image`；`move`/`click`/`drag`/`scroll`/`type`/`key` 坐标是虚拟桌面物理像素，传 `monitor` 时坐标改为相对该显示器左上角且必须落在其中，越界或 GDI/SendInput 失败都如实报错。显示器索引在每次枚举按 x/y 排序后分配，不监听热插拔；仍仅支持 Windows。
 
 ## 目录
 
