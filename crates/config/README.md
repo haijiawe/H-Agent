@@ -39,7 +39,8 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
   `readTools` 中且被暴露的工具在运行时免审批，其余工具（写入和未分类）仍逐次审批；
   `readTools` 不允许与 `deniedTools` 重叠，位于 `allowedTools` 之外只是被隐藏。
   `mcp_presets` 模块提供 `MCP_PRESETS` / `mcp_preset(id)` / `McpPreset::entry`，内置
-  Google Workspace 的 Gmail、Calendar、People API 三个 MCP 预置与读写工具清单。
+  Google Workspace 的 Gmail、Calendar、People API 三个 MCP 预置与读写工具清单，以及
+  Microsoft 365 Work IQ 单端点预置 `m365-workiq`（`productivity` 类别，8 个只读 + 4 个写入工具）。
 - `SandboxAccessConfig`：`sandboxAccess` 对象，成员 `read`、`write`、`network`、
   `memoryMaxMb`、`pidsMax`、`cpuMax`、`netAllowlist`。
   `read`/`write` 是对沙箱默认授权的整体替换（显式空列表表示“什么都不额外授权”）；

@@ -97,6 +97,43 @@ fn fetch_turns_a_page_into_text_and_reports_the_status() {
 }
 
 #[test]
+fn fetch_sends_optional_headers_and_rejects_host_override() {
+    let base = serve(1, move |_, head| {
+        assert!(
+            head.contains("cookie: session=abc") || head.contains("Cookie: session=abc"),
+            "{head}"
+        );
+        assert!(
+            head.contains("Authorization: Bearer secret")
+                || head.contains("authorization: Bearer secret"),
+            "{head}"
+        );
+        response("200 OK", &[("Content-Type", "text/plain")], "private page")
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = tool.call(call(
+        "web_fetch",
+        json!({"url": base, "headers": {"Cookie": "session=abc", "Authorization": "Bearer secret"}}),
+    ));
+    assert!(!result.is_error, "{}", result.output);
+    assert!(result.output.contains("private page"));
+
+    for headers in [
+        json!({"Host": "evil.example"}),
+        json!({"Content-Length": "10"}),
+        json!({"X-Test": "bad\nvalue"}),
+        json!({"bad name": "x"}),
+    ] {
+        let rejected = tool.call(call(
+            "web_fetch",
+            json!({"url": "http://127.0.0.1:1/never", "headers": headers}),
+        ));
+        assert!(rejected.is_error, "{headers}");
+        assert_eq!(rejected.code, h_agent_tool::ERR_BAD_ARGS, "{headers}");
+    }
+}
+
+#[test]
 fn fetch_returns_a_non_success_status_as_data() {
     let base = serve(1, |_, _| {
         response("404 Not Found", &[("Content-Type", "text/plain")], "gone")
@@ -321,6 +358,77 @@ fn research(base: &str, key: &str) -> ResearchTool {
             fallbacks: Vec::new(),
         },
     )
+}
+
+#[test]
+fn research_auth_headers_reach_page_fetch_and_quality_is_reported() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let bytes = if head.starts_with("POST /search ") {
+                let results = format!(
+                    r#"{{"results":[{{"title":"Private Doc","url":"{origin}/private"}}]}}"#
+                );
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                assert!(
+                    head.contains("cookie: session=abc") || head.contains("Cookie: session=abc"),
+                    "page fetch must carry caller headers: {head}"
+                );
+                assert!(
+                    head.contains("Authorization: Bearer token")
+                        || head.contains("authorization: Bearer token"),
+                    "page fetch must carry authorization: {head}"
+                );
+                let body = "Substantive paragraph about the private topic. ".repeat(20);
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/html; charset=utf-8"), ("Connection", "close")],
+                    &format!(
+                        "<html><body><article><h1>Private</h1><p>{body}</p><p>{body}</p><p>{body}</p><time>2026-01-01</time></article></body></html>"
+                    ),
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let tool = research(&base, "");
+    let result = tool.call(call(
+        "research",
+        json!({
+            "query": "private",
+            "rounds": 1,
+            "headers": {"Cookie": "session=abc", "Authorization": "Bearer token"}
+        }),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(result.output.contains("Private Doc"), "{}", result.output);
+    assert!(result.output.contains("- Quality: "), "{}", result.output);
+    assert!(
+        result.output.contains("page-level heuristic"),
+        "{}",
+        result.output
+    );
+
+    let rejected = tool.call(call(
+        "research",
+        json!({"query": "private", "rounds": 1, "headers": {"Host": "evil.example"}}),
+    ));
+    assert!(rejected.is_error);
+    assert_eq!(rejected.code, h_agent_tool::ERR_BAD_ARGS);
 }
 
 #[test]

@@ -249,6 +249,63 @@ jobs:
             exit 1
           }
 
+      - name: Build DMG installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)"
+          bash scripts/install/macos-dmg.sh \
+            "target/release/${{ matrix.artifact }}" \
+            "target/release/${{ matrix.artifact }}.dmg" \
+            "${version}"
+
+      - name: Build MSI installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $env:Path = "$env:USERPROFILE\.dotnet\tools;$env:Path"
+          $versionLine = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $binary = (Resolve-Path "target/release/${{ matrix.artifact }}").Path
+          $msi = "target/release/h-agent-windows-amd64.msi"
+          Copy-Item scripts/install/wix/Product.wxs target/release/Product.wxs -Force
+          wix build target/release/Product.wxs -arch x64 -d "Version=$version" -d "BinaryPath=$binary" -o $msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath $msi)) { Write-Error 'MSI was not produced'; exit 1 }
+          Get-Item -LiteralPath $msi | Select-Object FullName, Length
+
+      - name: Sign MSI installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_PASSWORD)) {
+            Write-Error 'WINDOWS_PFX_BASE64 / WINDOWS_PFX_PASSWORD secrets are missing; refusing to publish an unsigned MSI.'
+            exit 1
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'h-agent-msi-codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_PFX_BASE64.Trim()))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { Write-Error 'signtool.exe (x64) not found under Windows Kits\10\bin'; exit 1 }
+          $msi = "target/release/h-agent-windows-amd64.msi"
+          & $signtool.FullName sign /f $pfx /p $env:WINDOWS_PFX_PASSWORD /fd sha256 /td sha256 /tr http://timestamp.digicert.com $msi
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool sign MSI failed with exit code $LASTEXITCODE"; exit 1 }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          $sig = Get-AuthenticodeSignature -FilePath $msi
+          if (-not $sig.SignerCertificate) { Write-Error 'no signer certificate embedded in MSI'; exit 1 }
+          if ($sig.SignerCertificate.Subject -notlike 'CN=HAIJIAWE*') { Write-Error "unexpected MSI signer: $($sig.SignerCertificate.Subject)"; exit 1 }
+          Write-Output "signed MSI by: $($sig.SignerCertificate.Subject) thumbprint=$($sig.SignerCertificate.Thumbprint) status=$($sig.Status)"
+
       - name: Build delta patch from previous release
         # Tags publish incremental patches named <asset>.patch so `h-agent update
         # --install` can fetch a small delta instead of the whole binary. A first
@@ -279,6 +336,14 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: target/release/${{ matrix.artifact }}
+          if-no-files-found: error
+
+      - name: Upload installer artifact
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ runner.os == 'Windows' && 'h-agent-windows-amd64.msi' || 'h-agent-darwin-arm64.dmg' }}
+          path: ${{ runner.os == 'Windows' && 'target/release/h-agent-windows-amd64.msi' || 'target/release/h-agent-darwin-arm64.dmg' }}
           if-no-files-found: error
 
       - name: Upload delta patch artifact

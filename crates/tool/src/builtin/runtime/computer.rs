@@ -62,8 +62,36 @@ struct ObservationState {
     /// Incremented after every successful observation. Zero means the model
     /// has not seen the desktop in this tool instance yet.
     generation: u64,
+    /// Display topology fingerprint observed alongside `generation`, so a
+    /// hotplug/removal invalidates coordinates taken on the old layout.
+    layout: Option<String>,
     /// The mutating action whose effect has not been observed yet.
     pending: Option<String>,
+}
+
+/// Stable fingerprint of the current monitor topology.
+fn monitors_layout(monitors: &[h_agent_exec::computer::Monitor]) -> String {
+    monitors
+        .iter()
+        .map(|monitor| {
+            format!(
+                "{}:{}:{},{},{},{}",
+                monitor.index,
+                if monitor.primary { 1 } else { 0 },
+                monitor.x,
+                monitor.y,
+                monitor.width,
+                monitor.height
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn current_monitors_layout() -> Option<String> {
+    h_agent_exec::computer::monitors()
+        .ok()
+        .map(|monitors| monitors_layout(&monitors))
 }
 
 #[derive(Default)]
@@ -511,29 +539,54 @@ impl ComputerTool {
                     format!("computer: {reason}"),
                 );
             }
-            let state = self.observation.lock();
-            if let Ok(state) = state {
-                if state.generation == 0 {
-                    let reason = "observe the desktop before acting: call monitors, windows, focus/screenshot or screenshot_window first, then act on what you saw";
-                    drop(state);
-                    self.record(call, &action, "observation", false, reason);
+            let mut state = match self.observation.lock() {
+                Ok(state) => state,
+                Err(_) => {
                     return ToolResult::error(
-                        COMPUTER_CODE_OBSERVE_FIRST,
-                        format!("computer: {reason}"),
-                    );
+                        COMPUTER_CODE_UNAVAILABLE,
+                        "computer: observation state lock poisoned",
+                    )
                 }
-                if let Some(pending) = &state.pending {
-                    let reason = format!(
-                        "the effect of {pending} has not been observed yet; take a screenshot (or list windows) before another input so you act on the actual state"
-                    );
-                    drop(state);
-                    self.record(call, &action, &reason, false, &reason);
-                    return ToolResult::error(
-                        COMPUTER_CODE_OBSERVE_FIRST,
-                        format!("computer: {reason}"),
-                    );
+            };
+            if state.generation > 0 {
+                if let (Some(previous), Some(now)) =
+                    (state.layout.as_deref(), current_monitors_layout())
+                {
+                    if previous != now {
+                        state.generation = 0;
+                        state.layout = None;
+                        state.pending = None;
+                        drop(state);
+                        let reason = "the display layout changed since the last observation (monitor hotplug or resolution change); observe the desktop again before sending input";
+                        self.record(call, &action, "monitors", false, reason);
+                        return ToolResult::error(
+                            COMPUTER_CODE_OBSERVE_FIRST,
+                            format!("computer: {reason}"),
+                        );
+                    }
                 }
             }
+            if state.generation == 0 {
+                let reason = "observe the desktop before acting: call monitors, windows, focus/screenshot or screenshot_window first, then act on what you saw";
+                drop(state);
+                self.record(call, &action, "observation", false, reason);
+                return ToolResult::error(
+                    COMPUTER_CODE_OBSERVE_FIRST,
+                    format!("computer: {reason}"),
+                );
+            }
+            if let Some(pending) = &state.pending {
+                let reason = format!(
+                    "the effect of {pending} has not been observed yet; take a screenshot (or list windows) before another input so you act on the actual state"
+                );
+                drop(state);
+                self.record(call, &action, &reason, false, &reason);
+                return ToolResult::error(
+                    COMPUTER_CODE_OBSERVE_FIRST,
+                    format!("computer: {reason}"),
+                );
+            }
+            drop(state);
             if call
                 .deadline
                 .is_some_and(|deadline| Instant::now() >= deadline)
@@ -627,9 +680,18 @@ impl ComputerTool {
             result.meta.insert("needsObservation".into(), json!(true));
         }
         if observing && !result.is_error {
+            let layout = current_monitors_layout();
             if let Ok(mut state) = self.observation.lock() {
                 state.generation += 1;
                 state.pending = None;
+                if layout.is_some() {
+                    state.layout = layout;
+                }
+            }
+        }
+        if action == "monitors" && !result.is_error {
+            if let Some(layout) = current_monitors_layout() {
+                result.meta.insert("layout".into(), json!(layout));
             }
         }
         result.meta.insert(
@@ -1384,6 +1446,39 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("scratch");
         path
+    }
+
+    #[test]
+    fn monitor_layout_fingerprint_changes_on_hotplug_or_resolution_change() {
+        use h_agent_exec::computer::Monitor;
+        let base = Monitor {
+            index: 0,
+            primary: true,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let fingerprint = monitors_layout(std::slice::from_ref(&base));
+        assert_eq!(monitors_layout(std::slice::from_ref(&base)), fingerprint);
+
+        let mut moved = base.clone();
+        moved.x = 1;
+        assert_ne!(monitors_layout(&[moved]), fingerprint);
+
+        let mut resized = base.clone();
+        resized.width = 2560;
+        assert_ne!(monitors_layout(&[resized]), fingerprint);
+
+        let extra = Monitor {
+            index: 1,
+            primary: false,
+            x: 1920,
+            y: 0,
+            width: 1280,
+            height: 1024,
+        };
+        assert_ne!(monitors_layout(&[base, extra]), fingerprint);
     }
 
     #[test]

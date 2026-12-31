@@ -30,8 +30,8 @@
 
 - **不发别的平台。** 特别地，**没有** `windows-arm64`、**没有** `linux-arm64`、**没有** `darwin-amd64`（Intel Mac）二进制。交叉编译目标（`x86_64-unknown-linux-gnu`、`aarch64-apple-darwin`）在开发机上只作为本地的**编译检查**存在（见 Makefile 的 `release` 目标）；两者都没有可用的目标链接器，而 `ring` 需要目标平台的 C 编译器，所以**不主张**有一个能跑起来的交叉链接二进制。`macos-latest` 是 Apple 芯片的 runner，因此只有 `darwin/arm64`。
 - **标签本身没有编译进二进制，但版本号和 commit 都来自构建输入。** `VERSION` 是 `env!("CARGO_PKG_VERSION")`；`COMMIT` 来自 `H_AGENT_BUILD_COMMIT`，发布工作流把它设成 tag 指向的 commit 的前 12 位，工作区构建则为 `"unknown"`。发布工作流会拒绝 tag 与 workspace 版本不一致的发布，并核对二进制确实报告了注入的 commit，避免 `v1.0.1` 的包自称别的版本或退回工作区构建。
-- **没有安装器、没有包管理源、没有自更新**子命令。升级就是下载一个新二进制。
-- **Windows 只有自签名，macOS 没有签名也没有公证。** `h-agent-windows-amd64.exe` 已用作者自签名证书签名（见 §7.1），但**不是**商业 CA / EV 证书：公共机器上仍会提示"未知发布者"，只有把该证书装入受信任根/受信任发布者后才被视为受信任。`h-agent-darwin-arm64` 未签名、未公证（见 §7）；Linux 二进制不涉及代码签名。
+- **没有包管理源、没有自更新子命令**；图形安装器正在 release 工作流中构建：Windows 产出 WiX MSI（安装到 Program Files、把安装目录加入系统 PATH、建开始菜单快捷方式，并用作者自签名证书签名），macOS 产出拖拽式 DMG（`H-Agent.app` 加 Applications 链接，ad-hoc 签名、不公证）。升级仍可下载新二进制；MSI 与 DMG 尚未在本地或真实 release 实跑。
+- **Windows 只有自签名，macOS 没有公证。** `h-agent-windows-amd64.exe` 与 `h-agent-windows-amd64.msi` 使用作者自签名证书签名（见 §7.1），但**不是**商业 CA / EV 证书：公共机器上仍会提示"未知发布者"，只有把该证书装入受信任根/受信任发布者后才被视为受信任。`h-agent-darwin-arm64` 与 `h-agent-darwin-arm64.dmg` 未用 Apple Developer ID 签名、未公证（DMG 内 app 仅 ad-hoc 签名，见 §7）；Linux 二进制不涉及代码签名。
 - **CI 里没有运行时/沙箱/性能认证。** 发布作业不跑 provider、工具、沙箱或长会话；那些和打包是两回事。
 
 ## 3. 版本字符串
@@ -142,8 +142,7 @@ Get-Content .\SHA256SUMS | ForEach-Object {
 也可以用 `-Url` / `--url` 直接下载发布产物到临时文件，核对必填的 `-Sha256` / `--sha256` 后再写入安装前缀
 （只接受 http/https，校验失败不会创建或覆盖目标）；或用 `-Version` / `--version` 传 tag 或 `latest`，
 脚本从 GitHub releases API 解析 tag、按平台选资产、抓取同一 tag 的 `SHA256SUMS` 并强制校验
-（`H_AGENT_INSTALL_API_BASE` / `H_AGENT_INSTALL_RELEASE_BASE` 可指向镜像）。没有打包好的图形安装器、
-签名安装包，也没有 `self-update` 命令。也可以手动下载你平台的产物、校验它（§5）、放进 `PATH`，然后
+（`H_AGENT_INSTALL_API_BASE` / `H_AGENT_INSTALL_RELEASE_BASE` 可指向镜像）。release 工作流另构建 Windows MSI（`h-agent-windows-amd64.msi`，WiX）与 macOS DMG（`h-agent-darwin-arm64.dmg`，`H-Agent.app` 拖入 Applications）；它们尚未实跑验证，Windows MSI 复用自签名证书，macOS app 仅 ad-hoc 签名且未公证。没有 `self-update` 命令。也可以手动下载你平台的产物、校验它（§5）、放进 `PATH`，然后
 （在 Unix 上）给它可执行权限：
 
 ```powershell
@@ -176,15 +175,15 @@ h-agent chat     # 交互式会话
 
 ### 回滚与备份
 
-发布没有安装器或数据库迁移，回滚就是换回上一版二进制；但新版本可能已经往数据目录写入了旧版本读不懂的内容，所以升级前先留一份备份：
+发布没有数据库迁移，回滚就是换回上一版二进制（MSI 可用安装包卸载/重装，DMG 替换 `.app`）；但新版本可能已经往数据目录写入了旧版本读不懂的内容，所以升级前先留一份备份：
 
 1. **升级前备份**：先停掉正在运行的宿主（有 daemon 时 `h-agent daemon stop`，或 Ctrl+C 结束 `h-agent web`）。把当前二进制另存为带版本号的名字（例如 `h-agent-1.0.1.exe`），再复制整个数据目录（`$H_AGENT_HOME`，未设置时是 `~/.h-agent` / `%USERPROFILE%\.h-agent`，至少包含 `config.json` 和保存会话日志的子目录）到带时间戳的备份目录。记下备份时间、原版本号（`h-agent --version`）和数据目录路径；本文不假定存在自动化备份系统。
 2. **回滚步骤**：停掉新版本；用上一版 release 的 `SHA256SUMS` 校验并恢复备份的二进制（Unix 上恢复可执行权限）；如果新版本运行过，删掉或移走当前数据目录，把升级前的数据目录备份复制回去；再启动并用 `h-agent --version` 和 `GET /healthz` 确认版本与存活状态。会话日志是升级时唯一需要跨版本保留的状态，配置文件里若手动改过 provider 设置，请自行确认是否保留新改动。
 
-## 7. 代码签名：Windows 自签名 / macOS 未签名
+## 7. 代码签名：Windows 自签名 / macOS 未签名（DMG 内 app 为 ad-hoc）
 
-- **Windows（`h-agent-windows-amd64.exe`）**：已用作者自签名代码签名证书（主体 `CN=HAIJIAWE, O=HAIJIAWE`）签名，带 DigiCert RFC 3161 时间戳（实现见 §7.1）。签名能证明发布者名并校验二进制未被篡改，但**不会消除 SmartScreen / 安全软件的"未知发布者"提示**——自签名证书的根不受公共信任，除非使用者手动把证书装入"受信任的根证书颁发机构"或"受信任的发布者"。旧版本（v1.0.1 及更早）未签名。
-- **macOS（`h-agent-darwin-arm64`）**：**没有代码签名、没有公证**。Windows 自签名证书不能用于 macOS，要消除 Gatekeeper 提示需要 Apple Developer ID 证书，见 §7.1。
+- **Windows（`h-agent-windows-amd64.exe` 与 `h-agent-windows-amd64.msi`）**：已用作者自签名代码签名证书（主体 `CN=HAIJIAWE, O=HAIJIAWE`）签名，带 DigiCert RFC 3161 时间戳（实现见 §7.1）。签名能证明发布者名并校验二进制未被篡改，但**不会消除 SmartScreen / 安全软件的"未知发布者"提示**——自签名证书的根不受公共信任，除非使用者手动把证书装入"受信任的根证书颁发机构"或"受信任的发布者"。旧版本（v1.0.1 及更早）未签名。
+- **macOS（`h-agent-darwin-arm64` 与 `h-agent-darwin-arm64.dmg`）**：**没有 Apple Developer ID 签名、没有公证**；DMG 里的 `H-Agent.app` 只做本地 ad-hoc 签名。Windows 自签名证书不能用于 macOS，要消除 Gatekeeper 提示需要 Apple Developer ID 证书，见 §7.1。
 
 **Windows（SmartScreen / 火绒等安全软件）**：从浏览器下载的 exe 带"来自网络"标记，即使已签名也可能先被拦截。先按 §5 核对 `SHA256SUMS`，确认一致后再放行：
 
@@ -203,7 +202,7 @@ chmod +x ./h-agent-darwin-arm64
 
 只在校验完校验和（§5）之后才这么做。
 
-### 7.1 Windows 自签名签名（已实现）与 macOS 签名（未实现）
+### 7.1 Windows 自签名签名（已实现，含 MSI）与 macOS 签名（未实现）
 
 **Windows（已实现，2026-12-25 接入）**：
 
@@ -244,4 +243,4 @@ chmod +x ./h-agent-darwin-arm64
 [51672924291](https://github.com/haijiawe/H-Agent/actions/runs/51672924291) 的
 `build h-agent-windows-amd64.exe` 作业里，`Sign binary (Windows)` 步骤成功（位于 `Verify binary (Windows)` 之后、`Upload binary artifact` 之前）。下载该作业产物 `h-agent-windows-amd64.exe` 在本机用 `Get-AuthenticodeSignature` 复核：`SignatureType=Authenticode`，签名者 `CN=HAIJIAWE, O=HAIJIAWE, E=3253932980@qq.com`，证书指纹 `12EE51CC57B562E1DD48FC68EE1323473AF2DB4C`，带 DigiCert RFC 3161 时间戳；由于证书根不受公共信任，链状态为 `UnknownError`（"证书链在不受信任的根处终止"），这是自签名证书的预期结果。
 
-**在开发者的 Windows 主机上从没验过**，因此不主张：Linux 和 macOS 二进制超出 `--version` 之外的执行、任何 `windows-arm64` / `linux-arm64` / `darwin-amd64` 产物（一个都没产出）、macOS 签名/公证（Windows 自签名已在上面的演练中验过）、安装器行为、自更新（两者都不存在）。本机用的是 MSVC 加 ASCII target 目录；CI 路径用的是在线 Cargo 加 `CARGO_TARGET_DIR=target`，而现在已知两条路都能产出二进制。
+**在开发者的 Windows 主机上从没验过**，因此不主张：Linux 和 macOS 二进制超出 `--version` 之外的执行、任何 `windows-arm64` / `linux-arm64` / `darwin-amd64` 产物（一个都没产出）、macOS 签名/公证（Windows 自签名已在上面的演练中验过）、MSI/DMG 安装器行为（已写入 release 工作流与 `scripts/install/`，但从未实际运行）、自更新（两者都不存在）。本机用的是 MSVC 加 ASCII target 目录；CI 路径用的是在线 Cargo 加 `CARGO_TARGET_DIR=target`，而现在已知两条路都能产出二进制。

@@ -1846,7 +1846,7 @@ h-agent mcp logout <server>
 
 `mcp preset list [--json]` 列出内置远程连接器预置。首批覆盖 Google Workspace 的托管
 MCP 服务器：`gws-gmail`（邮件）、`gws-calendar`（日历）与 `gws-contacts`（联系人，
-People API），各自带官方端点、只读工具与写入工具清单。`mcp preset install <id>` 添加
+People API），各自带官方端点、只读工具与写入工具清单；另含 `m365-workiq`，覆盖 Microsoft 365 Work IQ 单端点 `https://workiq.svc.cloud.microsoft/mcp`（`productivity` 类别，只读 `fetch`/`fetch_blob`/`call_function`/`ask`/`retrieve`/`list_agents`/`get_schema`/`search_paths`，写入 `create_entity`/`update_entity`/`delete_entity`/`do_action`，需要启用 Work IQ 的租户与 Entra 委托登录）。`mcp preset install <id>` 添加
 一条 `transport: "http"` 的条目，带 `oauth: {}`（或预注册时传
 `--oauth-client-id`/`--oauth-client-secret`）与官方 `readTools`。`--access read-only`
 （默认）把 `allowedTools` 设为只读清单、把写入清单写进 `deniedTools`；

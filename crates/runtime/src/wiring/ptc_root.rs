@@ -18,7 +18,7 @@ pub fn root_prompt(tools: &[ToolSpec]) -> String {
          写法：\n\n\
          - 提交一段 JavaScript，最后一个表达式的值就是工具结果（对象自动序列化为 JSON）。只返回结论和必要数据；结果超过 64 KiB 会被截断。\n\
          - `tools.<name>(args)` 返回 `{ok, output, code, meta?}`。调用失败默认返回 `ok:false`，把调用参数设为 `throwOnError:true` 时改为抛异常。\n\
-         - 参数不确定时，在同一脚本里调用 `help(\"工具名\")` 取该工具的完整参数 schema，`help()` 列出可用工具名。\n\
+         - 参数不确定时用 `help(\"工具名\")` 取完整 schema，`help()` 列出可用工具名。\n\
          - `phase(name, detail)` 与 `log(message, level)` 用来暴露进度；`remaining()` 返回剩余时间与调用次数。\n\
          - 多步任务写进一段脚本，循环、过滤、聚合都在脚本内完成；脚本内工具调用是同步的。\n\
          - 长任务用 `{runInBackground: true}` 启动，立即返回 `jobId`；之后用 `{job: id}` 查结果、`{cancel: id}` 停止、`{list: true}` 列出。脚本内不能递归调用 `run_script`。\n\

@@ -71,6 +71,68 @@ pub fn article_text(html: &str) -> String {
     to_text(&stripped)
 }
 
+/// Estimate how useful a fetched page is as a source, from 0 to 10.
+///
+/// This is a page-level heuristic over the raw HTML and the extracted prose,
+/// not a semantic judgement: prose length, paragraph and heading structure,
+/// semantic containers, publication hints, and a penalty for link-farm pages
+/// that are mostly anchors. `None` HTML (plain text, PDF) is scored only on
+/// the text length.
+pub fn page_quality(html: Option<&str>, text: &str) -> u8 {
+    let chars = text.chars().count();
+    let mut score: i32 = 0;
+    if chars >= 1_500 {
+        score += 3;
+    } else if chars >= 600 {
+        score += 2;
+    } else if chars >= 200 {
+        score += 1;
+    } else if chars < 120 {
+        score -= 2;
+    }
+    if let Some(html) = html {
+        let lower = html.to_ascii_lowercase();
+        let count = |needle: &str| lower.matches(needle).count();
+        if count("<article") > 0 {
+            score += 2;
+        } else if count("<main") > 0 {
+            score += 1;
+        }
+        if count("<h1") + count("<h2") > 0 {
+            score += 1;
+        }
+        if count("<h3") > 0 {
+            score += 1;
+        }
+        if count("<p") >= 3 {
+            score += 1;
+        }
+        if lower.contains("<time") || lower.contains("published_time") {
+            score += 1;
+        }
+        let anchors = count("<a ");
+        let paragraphs = count("<p").max(1);
+        if anchors > 40 && anchors > paragraphs * 8 {
+            score -= 2;
+        }
+        if lower.contains("<nav") && chars < 300 {
+            score -= 1;
+        }
+    } else if chars >= 1_500 {
+        score += 1;
+    }
+    score.clamp(0, 10) as u8
+}
+
+/// Human-readable bucket for a [`page_quality`] score.
+pub fn quality_label(score: u8) -> &'static str {
+    match score {
+        8..=10 => "high",
+        5..=7 => "medium",
+        _ => "low",
+    }
+}
+
 fn render_text(without_dropped: &str) -> String {
     let mut text = String::with_capacity(without_dropped.len());
     let mut chars = without_dropped.chars().peekable();
@@ -440,5 +502,27 @@ mod tests {
     fn article_text_falls_back_when_container_is_empty() {
         let html = "<article></article><main><p>Fallback body.</p></main>";
         assert_eq!(article_text(html), "Fallback body.");
+    }
+
+    #[test]
+    fn page_quality_rewards_structure_and_penalizes_link_farms() {
+        let body = "Substantive prose about a topic. ".repeat(40);
+        let good = format!(
+            "<article><h1>Title</h1><p>{body}</p><p>{body}</p><p>{body}</p><time>2026-01-01</time></article>"
+        );
+        let good_score = page_quality(Some(&good), &article_text(&good));
+        assert!(good_score >= 8, "good score: {good_score}");
+        assert_eq!(quality_label(good_score), "high");
+
+        let links = (0..60)
+            .map(|index| format!("<a href=\"/{index}\">link {index}</a>"))
+            .collect::<String>();
+        let farm = format!("<nav>{links}</nav><p>short</p>");
+        let farm_score = page_quality(Some(&farm), "short");
+        assert!(farm_score <= 2, "farm score: {farm_score}");
+        assert_eq!(quality_label(farm_score), "low");
+
+        assert!(page_quality(None, &body.repeat(4)) >= 4);
+        assert_eq!(page_quality(None, "tiny"), 0);
     }
 }

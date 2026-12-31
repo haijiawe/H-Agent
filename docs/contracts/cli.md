@@ -2221,7 +2221,13 @@ ask-everything behavior.
 `mcp preset list [--json]` prints the built-in remote connector presets. The
 first set covers Google Workspace's hosted MCP servers: `gws-gmail` (email),
 `gws-calendar` (calendar) and `gws-contacts` (contacts, People API), with each
-provider's documented endpoint, read-only tools and write tools. `mcp preset
+provider's documented endpoint, read-only tools and write tools. `m365-workiq`
+covers Microsoft 365 Work IQ's single hosted endpoint
+(`https://workiq.svc.cloud.microsoft/mcp`, category `productivity`): read tools
+`fetch`, `fetch_blob`, `call_function`, `ask`, `retrieve`, `list_agents`,
+`get_schema`, `search_paths` and write tools `create_entity`, `update_entity`,
+`delete_entity`, `do_action`; it requires a Work IQ-enabled tenant and delegated
+Entra sign-in. `mcp preset
 install <id>` adds one entry with `transport: "http"`, an `oauth: {}` block (or
 `--oauth-client-id`/`--oauth-client-secret` when pre-registered) and the
 documented `readTools`. `--access read-only` (the default) sets `allowedTools`

@@ -5,6 +5,7 @@
 //! nothing here decides that a non-2xx response is a failure: the status is data
 //! the model reads, the same way a shell exit code is.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use h_agent_llm::ToolSpec;
@@ -116,13 +117,18 @@ pub(crate) fn looks_like_pdf(content_type: Option<&str>, bytes: &[u8]) -> bool {
 /// GET one URL. `Ok` means the transport worked — the status may still be a
 /// 404, which is data; `Err` carries the transport message (DNS, TLS,
 /// connection, deadline) the caller turns into a tool error.
-pub(crate) fn fetch_page(
+/// GET one URL with caller-supplied request headers (for login-only sites,
+/// API keys, or an explicit Accept-Language). Header syntax is validated before
+/// the request; `h_agent_net::Client` still drops credentials when a redirect
+/// leaves the original origin.
+pub(crate) fn fetch_page_with_headers(
     client: &h_agent_net::Client,
     url: &str,
     raw: bool,
+    headers: &[(String, String)],
 ) -> std::result::Result<Fetched, String> {
     let response = client
-        .get(url)
+        .get_with_headers(url, headers)
         .map_err(|error| error.message().to_string())?;
     let content_type = response.header("content-type").map(str::to_string);
     let bytes = response.body.clone();
@@ -142,11 +148,51 @@ pub(crate) fn fetch_page(
     })
 }
 
+/// Validate an optional JSON object of request headers before a fetch.
+pub(crate) fn request_headers(
+    headers: Option<&BTreeMap<String, String>>,
+) -> std::result::Result<Vec<(String, String)>, String> {
+    let Some(headers) = headers else {
+        return Ok(Vec::new());
+    };
+    if headers.len() > 16 {
+        return Err("at most 16 headers are allowed".into());
+    }
+    let mut out = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        let name = name.trim();
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err(format!("invalid header name {name:?}"));
+        }
+        let lower = name.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "host" | "content-length" | "transfer-encoding" | "connection" | "upgrade"
+        ) {
+            return Err(format!("header {name:?} is managed by the HTTP client"));
+        }
+        if value.len() > 4096 || value.contains('\r') || value.contains('\n') {
+            return Err(format!("invalid value for header {name:?}"));
+        }
+        let value = value.trim();
+        if !value.is_empty() {
+            out.push((name.to_string(), value.to_string()));
+        }
+    }
+    Ok(out)
+}
+
 #[derive(serde::Deserialize)]
 struct FetchArgs {
     url: String,
     #[serde(default)]
     raw: bool,
+    #[serde(default)]
+    headers: Option<BTreeMap<String, String>>,
 }
 
 /// Fetch one URL and return it as text.
@@ -176,23 +222,18 @@ impl Tool for WebFetchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_fetch".to_string(),
-            description: "Fetch one URL over HTTP(S) and return its body as text.\n\n\
-When to use: read a page or an API response you already have the address of. When you \
-need to *find* an address, use web_search first: guessing a URL wastes a round trip.\n\n\
-HTML is reduced to text (tags removed, script and style bodies dropped, entities \
-decoded, blank lines collapsed). Anything else is returned as bytes decoded as UTF-8. \
-Pass raw=true to keep the HTML source.\n\n\
-Redirects are followed, up to five. A non-2xx status is not an error: the status line \
-is the first line of the output and the call succeeds, so read it. Only a transport \
-failure — DNS, TLS, connection, deadline — is an error.\n\n\
-The body is capped (2 MiB by default) and the output is capped by the limits, so a \
-huge page is truncated with the reason stated rather than silently cut."
+            description: "Fetch one http(s) URL and return its body as text. Use web_search first to find addresses. \
+HTML is reduced to text (tags/script/style dropped, entities decoded); `raw=true` keeps source. \
+Follows up to 5 redirects; non-2xx returns the status line as data, not an error; only transport \
+failures error. Body capped at 2 MiB; output capped by limits. Optional `headers` carry Cookie/\
+Authorization/API-key for login-only sites; credentials dropped cross-origin."
                 .to_string(),
             schema: json!({
                 "type":"object",
                 "properties":{
                     "url":{"type":"string","description":"Absolute http:// or https:// URL."},
-                    "raw":{"type":"boolean","description":"Return the body unmodified instead of extracting text from HTML. Defaults to false."}
+                    "raw":{"type":"boolean","description":"Return body unmodified instead of extracting text from HTML. Defaults to false."},
+                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key) for login-only sites; Host/body headers refused."}
                 },
                 "required":["url"],
                 "additionalProperties":false
@@ -212,7 +253,13 @@ huge page is truncated with the reason stated rather than silently cut."
             );
         }
 
-        let page = match fetch_page(&self.client, &args.url, args.raw) {
+        let headers = match request_headers(args.headers.as_ref()) {
+            Ok(headers) => headers,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("web_fetch: headers: {reason}"))
+            }
+        };
+        let page = match fetch_page_with_headers(&self.client, &args.url, args.raw, &headers) {
             Ok(page) => page,
             Err(message) => return Result::error(transport_code(&message), message),
         };

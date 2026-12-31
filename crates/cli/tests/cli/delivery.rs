@@ -765,7 +765,10 @@ fn mcp_preset_list_and_install_split_read_only_and_read_write_access() {
         .iter()
         .map(|preset| preset["id"].as_str().expect("id"))
         .collect();
-    assert_eq!(ids, vec!["gws-gmail", "gws-calendar", "gws-contacts"]);
+    assert_eq!(
+        ids,
+        vec!["gws-gmail", "gws-calendar", "gws-contacts", "m365-workiq"]
+    );
     let gmail = &presets[0];
     assert_eq!(gmail["category"], "email");
     assert_eq!(gmail["url"], "https://gmailmcp.googleapis.com/mcp/v1");

@@ -537,7 +537,14 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // so remote mode leaves it out.
     if options.browser && !files_remote {
         tools.push(Arc::new(BrowserCheck::new()));
-        tools.push(Arc::new(BrowserSessionTool::new(limits)));
+        let mut browser_session = BrowserSessionTool::new(limits);
+        if let Some(session) = &receipt_session {
+            browser_session = browser_session.with_receipts(
+                options.data_dir.join("receipts").join("browser_session"),
+                session,
+            );
+        }
+        tools.push(Arc::new(browser_session));
     }
 
     // A language server is a local platform capability with an explicit

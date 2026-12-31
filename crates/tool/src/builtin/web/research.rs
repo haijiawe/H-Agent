@@ -15,6 +15,7 @@
 //! read through the same text-layer reader `read_pdf` uses: a scanned PDF has
 //! no text to excerpt and is listed as failed rather than summarized.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use h_agent_llm::ToolSpec;
@@ -25,7 +26,10 @@ use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
-use super::web::{fetch_page, looks_like_html, looks_like_pdf, Hit, SearchConfig, WebSearchTool};
+use super::web::{
+    fetch_page_with_headers, looks_like_html, looks_like_pdf, request_headers, Hit, SearchConfig,
+    WebSearchTool,
+};
 
 /// Sources fetched when the model does not say how many.
 const DEFAULT_MAX_SOURCES: u32 = 4;
@@ -73,6 +77,8 @@ struct ResearchArgs {
     max_sources: Option<u32>,
     #[serde(default)]
     rounds: Option<u32>,
+    #[serde(default)]
+    headers: Option<BTreeMap<String, String>>,
 }
 
 /// The `research` tool.
@@ -121,6 +127,8 @@ enum Outcome {
         pdf_pages: Option<usize>,
         /// Same-site links found on the page, listed but not fetched.
         links: Vec<SiteLink>,
+        /// Page-level quality heuristic from 0 to 10.
+        quality: u8,
     },
     Failed(String),
 }
@@ -149,21 +157,15 @@ impl Tool for ResearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "research".to_string(),
-            description: "Run a small research pass: plan queries, search the web, fetch the top \
-distinct sources, and return a Markdown report whose sources each carry a URL, title, fetch \
-time and a short excerpt.\n\n\
-Use when the question needs several pages compared or cited, not one lookup. Pass \
-`queries` to set the plan; otherwise the query is split on `;`, newlines or `|` into \
-at most 4 searches.\n\n\
-Duplicate URLs and identical text collapse; government/education/reference-doc domains \
-are preferred by a URL heuristic, and fallback search backends are merged by URL with engines \
-listed per source. PDFs use their text layer; HTML keeps main article prose \
-(article/main preferred, nav/footer/aside/form dropped). \
-Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills \
-remaining sources; `rounds: 1` skips that. HTML sources list up to 5 \
-same-site links for a follow-up web_fetch (not fetched). A source \
-that cannot be opened is listed as failed with the reason and gets no excerpt — never summarize \
-or invent it. Pages are fetched without login; use browser_session for account-only sites."
+            description: "Research a question: plan up to 4 queries, search, fetch top distinct \
+sources, and return a Markdown report with URL, title, fetch time, excerpt and 0-10 page-quality \
+score per source. Pass `queries` for the plan; otherwise query splits on `;`, newlines or `|`. \
+Duplicate URLs/text collapse; government/education/reference domains are preferred by URL \
+heuristic; fallback backends merge by URL with engines listed. PDFs use their text layer; HTML \
+keeps article/main prose and lists up to 5 same-site links for web_fetch. Default 2 rounds: \
+round 2 derives up to 2 follow-ups from round-1 excerpts and fills remaining sources; `rounds:1` \
+skips it. Optional `headers` carry Cookie/Authorization/API-key for login-only sites (credentials \
+dropped cross-origin). Unopened sources are listed failed with reason and never summarized."
                 .to_string(),
             schema: json!({
                 "type":"object",
@@ -172,10 +174,11 @@ or invent it. Pages are fetched without login; use browser_session for account-o
                     "queries":{
                         "type":"array",
                         "items":{"type":"string"},
-                        "description":"Optional search plan: up to 4 distinct queries. Defaults to splitting query on ';', newlines or '|'."
+                        "description":"Optional plan: up to 4 distinct queries; default splits query on ';', newlines or '|'."
                     },
-                    "maxSources":{"type":"integer","description":"How many distinct results to fetch and excerpt. Defaults to 4; clamped to 1-8."},
-                    "rounds":{"type":"integer","description":"Search rounds, 1 or 2. Default 2 adds up to 2 follow-ups from round-1 excerpts."}
+                    "maxSources":{"type":"integer","description":"Distinct results to fetch and excerpt (default 4, 1-8)."},
+                    "rounds":{"type":"integer","description":"Search rounds: 1 or 2 (default 2)."},
+                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key) for login-only sites; Host/body headers refused."}
                 },
                 "required":["query"],
                 "additionalProperties":false
@@ -201,7 +204,13 @@ or invent it. Pages are fetched without login; use browser_session for account-o
             .unwrap_or(DEFAULT_MAX_SOURCES)
             .clamp(1, MAX_SOURCES) as usize;
         let rounds = args.rounds.unwrap_or(MAX_ROUNDS).clamp(1, MAX_ROUNDS);
-        self.run(query, &plan, max_sources, rounds)
+        let headers = match request_headers(args.headers.as_ref()) {
+            Ok(headers) => headers,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("research: headers: {reason}"))
+            }
+        };
+        self.run(query, &plan, max_sources, rounds, &headers)
     }
 }
 
@@ -245,7 +254,14 @@ impl ResearchTool {
         tools
     }
 
-    fn run(&self, query: &str, plan: &[String], max_sources: usize, rounds: u32) -> Result {
+    fn run(
+        &self,
+        query: &str,
+        plan: &[String],
+        max_sources: usize,
+        rounds: u32,
+        headers: &[(String, String)],
+    ) -> Result {
         let searchers = self.search_tools();
         let mut per_query: Vec<Vec<Candidate>> = Vec::with_capacity(plan.len());
         let mut search_failures: Vec<(String, String)> = Vec::new();
@@ -273,7 +289,7 @@ impl ResearchTool {
         let mut follow_ups: Vec<String> = Vec::new();
         let sources = if rounds <= 1 || max_sources == 1 {
             let picked = pick(&per_query, max_sources);
-            self.fetch_all(&picked)
+            self.fetch_all(&picked, headers)
         } else {
             // Reserve half of the source budget for round 2 so the follow-up
             // queries have somewhere to put what they find.
@@ -283,7 +299,7 @@ impl ResearchTool {
                 .iter()
                 .map(|candidate| url_key(&candidate.url))
                 .collect();
-            let mut sources = self.fetch_all(&picked);
+            let mut sources = self.fetch_all(&picked, headers);
             follow_ups = follow_up_queries(plan, &sources);
             let remaining = max_sources.saturating_sub(sources.len());
             if !follow_ups.is_empty() && remaining > 0 {
@@ -293,7 +309,7 @@ impl ResearchTool {
                     second_query.push(candidates);
                 }
                 let picked_second = pick_excluding(&second_query, remaining, &fetched_keys);
-                sources.extend(self.fetch_all(&picked_second));
+                sources.extend(self.fetch_all(&picked_second, headers));
             }
             sources
         };
@@ -307,12 +323,12 @@ impl ResearchTool {
         )
     }
 
-    fn fetch_all(&self, candidates: &[&Candidate]) -> Vec<Source> {
+    fn fetch_all(&self, candidates: &[&Candidate], headers: &[(String, String)]) -> Vec<Source> {
         let mut sources: Vec<Source> = Vec::with_capacity(candidates.len());
         let mut final_keys: Vec<(String, usize)> = Vec::new();
         let mut fingerprints: Vec<(String, usize)> = Vec::new();
         for candidate in candidates {
-            match fetch_page(&self.client, &candidate.url, false) {
+            match fetch_page_with_headers(&self.client, &candidate.url, false, headers) {
                 Ok(page) if (200..300).contains(&page.status) => {
                     let final_url = if page.url.trim().is_empty() {
                         candidate.url.clone()
@@ -332,9 +348,11 @@ impl ResearchTool {
                     // `page.body` has already been reduced to text; PDFs and
                     // plain-text bodies have no anchors to offer.
                     let raw = String::from_utf8_lossy(&page.bytes);
-                    let links = if !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
-                        && looks_like_html(page.content_type.as_deref(), &raw)
-                    {
+                    let is_html = !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
+                        && looks_like_html(page.content_type.as_deref(), &raw);
+                    let quality =
+                        h_agent_net::page_quality(if is_html { Some(&raw) } else { None }, &text);
+                    let links = if is_html {
                         in_site_links(&raw, &final_url, MAX_SITE_LINKS)
                     } else {
                         Vec::new()
@@ -380,6 +398,7 @@ impl ResearchTool {
                             duplicate_of: duplicate,
                             pdf_pages,
                             links,
+                            quality,
                         },
                     });
                 }
@@ -1110,6 +1129,7 @@ fn render(
             duplicate_of: None,
             pdf_pages,
             links,
+            quality,
         } = &source.outcome
         else {
             continue;
@@ -1126,6 +1146,10 @@ fn render(
             source.fetched_at
         ));
         output.push_str(&format!("- Status: ok (HTTP {status})\n"));
+        output.push_str(&format!(
+            "- Quality: {quality}/10 ({}; page-level heuristic)\n",
+            h_agent_net::quality_label(*quality)
+        ));
         if let Some(pages) = pdf_pages {
             output.push_str(&format!(
                 "- Format: PDF ({pages} page{})\n",
@@ -1466,6 +1490,7 @@ mod tests {
                 duplicate_of,
                 pdf_pages: None,
                 links: Vec::new(),
+                quality: 5,
             },
         }
     }

@@ -43,7 +43,7 @@ pub struct McpPreset {
     /// Stable identifier used by `h-agent mcp preset install <id>`.
     pub id: &'static str,
     pub title: &'static str,
-    /// Coarse capability family: `email`, `calendar` or `contacts`.
+    /// Coarse capability family: `email`, `calendar`, `contacts` or `productivity`.
     pub category: &'static str,
     pub description: &'static str,
     /// Provider's documented primary MCP endpoint.
@@ -191,6 +191,30 @@ pub const MCP_PRESETS: &[McpPreset] = &[
             "search_directory_people",
         ],
         write_tools: &[],
+    },
+    McpPreset {
+        id: "m365-workiq",
+        title: "Microsoft 365 (Work IQ)",
+        category: "productivity",
+        description: "Read mail, calendar, contacts, files and chats across Microsoft 365 through Work IQ's single hosted MCP endpoint; requires a Work IQ-enabled tenant and delegated Entra sign-in.",
+        url: "https://workiq.svc.cloud.microsoft/mcp",
+        docs_url: "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview",
+        read_tools: &[
+            "fetch",
+            "fetch_blob",
+            "call_function",
+            "ask",
+            "retrieve",
+            "list_agents",
+            "get_schema",
+            "search_paths",
+        ],
+        write_tools: &[
+            "create_entity",
+            "update_entity",
+            "delete_entity",
+            "do_action",
+        ],
     },
 ];
 

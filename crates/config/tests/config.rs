@@ -309,6 +309,14 @@ fn mcp_presets_cover_email_calendar_contacts_with_disjoint_read_and_write_tools(
     let contacts = mcp_preset("gws-contacts").expect("contacts preset");
     assert!(contacts.read_tools.contains(&"search_contacts"));
     assert!(contacts.write_tools.is_empty());
+    let workiq = mcp_preset("m365-workiq").expect("work iq preset");
+    assert_eq!(workiq.url, "https://workiq.svc.cloud.microsoft/mcp");
+    assert_eq!(workiq.category, "productivity");
+    assert!(workiq.read_tools.contains(&"fetch"));
+    assert!(workiq.read_tools.contains(&"search_paths"));
+    assert!(workiq.write_tools.contains(&"do_action"));
+    assert!(workiq.write_tools.contains(&"create_entity"));
+    assert!(!workiq.read_tools.contains(&"do_action"));
     assert!(h_agent_config::mcp_preset("GWS-GMAIL").is_some());
     assert!(h_agent_config::mcp_preset("missing").is_none());
 }

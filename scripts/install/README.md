@@ -31,4 +31,6 @@ sh scripts/install/install.sh --version latest
 下载场景已用本机回环 HTTP 实测：URL 匹配哈希成功、错哈希/缺哈希/参数互斥失败且不落盘目标；
 `-Version` / `--version` 的 latest 与指定 tag 在模拟 releases API + `SHA256SUMS` 下安装成功，缺 tag 失败且不创建目标。
 POSIX 脚本用 Git for Windows 的 `sh` 实测（Windows 上用 shim `uname` 模拟 Linux）。代理已用本机回环代理实测
-（PowerShell 与 POSIX 均通过显式 `-Proxy`/`--proxy` 下载校验成功，非法代理地址拒绝）。仍不提供 MSI/DMG 图形安装器。
+（PowerShell 与 POSIX 均通过显式 `-Proxy`/`--proxy` 下载校验成功，非法代理地址拒绝）。
+`wix/Product.wxs` 与 `macos-dmg.sh` 供 release 工作流产出 Windows MSI 与 macOS 拖拽式 DMG
+（临时目录生成/清理，DMG 用 ad-hoc 签名；两者尚未在本地或真实 release 实跑），不影响上面脚本的安装前缀路径。

@@ -181,6 +181,7 @@ impl Drop for Session {
 pub struct BrowserSessionTool {
     limits: Limits,
     session: Mutex<Option<Session>>,
+    receipts: Option<crate::receipt::Receipts>,
 }
 
 impl BrowserSessionTool {
@@ -188,7 +189,15 @@ impl BrowserSessionTool {
         Self {
             limits,
             session: Mutex::new(None),
+            receipts: None,
         }
+    }
+
+    /// Record keyed page actions so a crash retry does not repeat a click,
+    /// typed text, navigation or screenshot.
+    pub fn with_receipts(mut self, root: std::path::PathBuf, session: &str) -> Self {
+        self.receipts = Some(crate::receipt::Receipts::for_session(root, session));
+        self
     }
 
     fn with_session<T>(
@@ -228,24 +237,27 @@ impl Tool for BrowserSessionTool {
         h_agent_llm::ToolSpec {
             name: "browser_session".into(),
             description: "Drive one persistent headless browser for multi-step page work.\n\nActions: start (url), navigate (url), snapshot, click (selector), type (selector, text), press (key), screenshot (path), status, close.\n\nLocal to this harness process: restarting H loses the session. URL rules match browser_check — loopback or workspace file:// by default, ordinary http(s) only with allowRemote — and screenshots stay under the workspace. Use browser_check for a one-shot pass/fail check; use this only when several actions must share one page.".into(),
-            schema: json!({
-                "type": "object",
-                "required": ["action"],
-                "properties": {
-                    "action": {"type": "string", "enum": ["start", "navigate", "snapshot", "click", "type", "press", "screenshot", "status", "close"]},
-                    "url": {"type": "string", "description": "For start or navigate."},
-                    "allowRemote": {"type": "boolean", "description": "Allow an ordinary http(s) URL. Default false."},
-                    "selector": {"type": "string", "description": "CSS selector for click, type or snapshot."},
-                    "selectors": {"type": "array", "items": {"type": "string"}, "maxItems": 50, "description": "Selectors to report in snapshot."},
-                    "text": {"type": "string", "description": "Text for type."},
-                    "key": {"type": "string", "description": "Key name for press, e.g. Enter."},
-                    "path": {"type": "string", "description": "Workspace-relative PNG path."},
-                    "width": {"type": "integer", "minimum": 320, "maximum": 4096},
-                    "height": {"type": "integer", "minimum": 320, "maximum": 4096},
-                    "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000},
-                    "maxText": {"type": "integer", "minimum": 100, "maximum": 20000, "description": "Snapshot text cap. Default 20000."}
-                }
-            }),
+            schema: crate::receipt::with_key_property(
+                json!({
+                    "type": "object",
+                    "required": ["action"],
+                    "properties": {
+                        "action": {"type": "string", "enum": ["start", "navigate", "snapshot", "click", "type", "press", "screenshot", "status", "close"]},
+                        "url": {"type": "string", "description": "For start or navigate."},
+                        "allowRemote": {"type": "boolean", "description": "Allow an ordinary http(s) URL. Default false."},
+                        "selector": {"type": "string", "description": "CSS selector for click, type or snapshot."},
+                        "selectors": {"type": "array", "items": {"type": "string"}, "maxItems": 50, "description": "Selectors to report in snapshot."},
+                        "text": {"type": "string", "description": "Text for type."},
+                        "key": {"type": "string", "description": "Key name for press, e.g. Enter."},
+                        "path": {"type": "string", "description": "Workspace-relative PNG path."},
+                        "width": {"type": "integer", "minimum": 320, "maximum": 4096},
+                        "height": {"type": "integer", "minimum": 320, "maximum": 4096},
+                        "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000},
+                        "maxText": {"type": "integer", "minimum": 100, "maximum": 20000, "description": "Snapshot text cap. Default 20000."}
+                    }
+                }),
+                self.receipts.is_some(),
+            ),
         }
     }
 
@@ -275,7 +287,8 @@ impl Tool for BrowserSessionTool {
                 "browser_session: timeoutMs must be between 1000 and 60000",
             );
         }
-        match action.as_str() {
+        let run = || {
+            match action.as_str() {
             "start" => self.start(&call, timeout_ms),
             "navigate" => self.navigate(&call, timeout_ms),
             "snapshot" => self.snapshot(&call),
@@ -288,6 +301,83 @@ impl Tool for BrowserSessionTool {
             _ => Result::error(
                 ERR_BAD_ARGS,
                 format!("browser_session: unknown action {action:?}; want start, navigate, snapshot, click, type, press, screenshot, status, or close"),
+            ),
+        }
+        };
+        let key = call
+            .args
+            .get("idempotencyKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if key.is_empty() {
+            return run();
+        }
+        if !matches!(
+            action.as_str(),
+            "navigate" | "click" | "type" | "press" | "screenshot"
+        ) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "browser_session: idempotencyKey only applies to navigate, click, type, press and screenshot; session control and read-only actions are not recorded.",
+            );
+        }
+        let Some(receipts) = self.receipts.as_ref() else {
+            return Result::error(
+                crate::receipt::CODE_UNAVAILABLE,
+                "browser_session: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+            );
+        };
+        if !crate::receipt::valid_key(&key) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "browser_session: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+            );
+        }
+        let workspace_key = if call.workspace.trim().is_empty() {
+            "."
+        } else {
+            call.workspace.as_str()
+        };
+        let mut canonical = call.args.clone();
+        if let Some(object) = canonical.as_object_mut() {
+            object.remove("idempotencyKey");
+        }
+        let command = canonical.to_string();
+        let scope = format!("browser_session:local:{}", call.approved_escalation);
+        match receipts.begin(workspace_key, &key, &scope, &command) {
+            Ok(crate::receipt::Lookup::Fresh(claim)) => crate::receipt::Claim::finish_tool(
+                claim,
+                run(),
+                &format!("browser_session {action} finished"),
+                "Inspect the page with snapshot before using a new key.",
+            ),
+            Ok(crate::receipt::Lookup::Finished(mut result)) => {
+                result.meta.insert("idempotentReplay".into(), json!(true));
+                result
+            }
+            Ok(crate::receipt::Lookup::Ambiguous) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                format!(
+                    "browser_session: this idempotencyKey was claimed but no result was recorded; the {action} may have happened. Inspect the page before doing anything else. Nothing ran now. Use a new key only if you intend to repeat it."
+                ),
+            ),
+            Ok(crate::receipt::Lookup::Conflict) => Result::error(
+                crate::receipt::CODE_CONFLICT,
+                "browser_session: this idempotencyKey was already used for a different action request. Nothing ran now. Use a different key for this action.",
+            ),
+            Ok(crate::receipt::Lookup::Unreadable(reason)) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                format!(
+                    "browser_session: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. Inspect the page instead of guessing."
+                ),
+            ),
+            Err(err) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                format!(
+                    "browser_session: could not claim idempotencyKey: {err}. Nothing ran now."
+                ),
             ),
         }
     }
@@ -662,6 +752,95 @@ mod tests {
             assert!(result.is_error);
             assert_eq!(result.code, SESSION_CODE_MISSING);
         }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keyed_browser_actions_replay_from_receipt_without_a_browser() {
+        let dir = scratch("receipt");
+        let receipts_root = dir.join("receipts");
+        fs::create_dir_all(&receipts_root).expect("receipts");
+        let bare = BrowserSessionTool::new(Limits::default());
+        assert!(bare.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_none());
+        let keyed =
+            BrowserSessionTool::new(Limits::default()).with_receipts(receipts_root.clone(), "s1");
+        assert!(keyed.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_some());
+
+        let no_store = bare.call(call(
+            &dir,
+            json!({"action":"click","selector":"#go","idempotencyKey":"k-nav"}),
+        ));
+        assert_eq!(no_store.code, crate::receipt::CODE_UNAVAILABLE);
+        for action in ["start", "snapshot", "status", "close"] {
+            let rejected = keyed.call(call(
+                &dir,
+                json!({"action": action, "idempotencyKey": "k-other"}),
+            ));
+            assert_eq!(rejected.code, ERR_BAD_ARGS, "{action}");
+        }
+        let invalid_key = keyed.call(call(
+            &dir,
+            json!({"action":"click","selector":"#go","idempotencyKey":"a/b"}),
+        ));
+        assert_eq!(invalid_key.code, ERR_BAD_ARGS);
+
+        let workspace_key = dir.to_string_lossy().into_owned();
+        let receipts = crate::receipt::Receipts::for_session(receipts_root.clone(), "s1");
+        let command = json!({"action":"navigate","url":"https://example.test"}).to_string();
+        let claim = receipts
+            .begin(
+                &workspace_key,
+                "k-nav",
+                "browser_session:local:false",
+                &command,
+            )
+            .expect("claim");
+        let crate::receipt::Lookup::Fresh(claim) = claim else {
+            panic!("seeded key should be fresh");
+        };
+        let seeded = Result::ok("browser_session: navigated")
+            .with_meta("url", json!("https://example.test"));
+        claim.finish(&seeded).expect("finish");
+
+        let replay = keyed.call(call(
+            &dir,
+            json!({
+                "action":"navigate",
+                "url":"https://example.test",
+                "idempotencyKey":"k-nav"
+            }),
+        ));
+        assert!(!replay.is_error, "replay failed: {}", replay.output);
+        assert_eq!(replay.output, "browser_session: navigated");
+        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+        assert_eq!(replay.meta.get("url"), Some(&json!("https://example.test")));
+
+        let conflict = keyed.call(call(
+            &dir,
+            json!({"action":"click","selector":"#go","idempotencyKey":"k-nav"}),
+        ));
+        assert_eq!(conflict.code, crate::receipt::CODE_CONFLICT);
+
+        let stale = receipts
+            .begin(
+                &workspace_key,
+                "k-amb",
+                "browser_session:local:false",
+                &json!({"action":"click","selector":"#go"}).to_string(),
+            )
+            .expect("claim");
+        assert!(matches!(stale, crate::receipt::Lookup::Fresh(_)));
+        drop(stale);
+        let ambiguous = keyed.call(call(
+            &dir,
+            json!({"action":"click","selector":"#go","idempotencyKey":"k-amb"}),
+        ));
+        assert_eq!(ambiguous.code, crate::receipt::CODE_AMBIGUOUS);
+
         let _ = fs::remove_dir_all(dir);
     }
 
