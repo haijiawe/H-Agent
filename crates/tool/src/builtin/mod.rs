@@ -396,9 +396,29 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
                 write.with_receipts(options.data_dir.join("receipts").join("fs_write"), session);
         }
         let mut patch = FsApplyPatch::new();
+        let mut office_write = OfficeWriteTool::new();
+        let mut office_edit = OfficeEditTool::new();
+        let mut office_merge = OfficeMergeTool::new();
+        let mut office_split = OfficeSplitTool::new();
         if let Some(session) = &receipt_session {
             patch = patch.with_receipts(
                 options.data_dir.join("receipts").join("fs_apply_patch"),
+                session,
+            );
+            office_write = office_write.with_receipts(
+                options.data_dir.join("receipts").join("office_write"),
+                session,
+            );
+            office_edit = office_edit.with_receipts(
+                options.data_dir.join("receipts").join("office_edit"),
+                session,
+            );
+            office_merge = office_merge.with_receipts(
+                options.data_dir.join("receipts").join("office_merge"),
+                session,
+            );
+            office_split = office_split.with_receipts(
+                options.data_dir.join("receipts").join("office_split"),
                 session,
             );
         }
@@ -425,10 +445,10 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             Arc::new(DataQueryTool),
             Arc::new(ChartTool),
             Arc::new(OfficeReadTool),
-            Arc::new(OfficeWriteTool),
-            Arc::new(OfficeEditTool),
-            Arc::new(OfficeMergeTool),
-            Arc::new(OfficeSplitTool),
+            Arc::new(office_write),
+            Arc::new(office_edit),
+            Arc::new(office_merge),
+            Arc::new(office_split),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(EnvironmentTool),
