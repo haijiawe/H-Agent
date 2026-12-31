@@ -275,13 +275,51 @@ mod imp {
     use std::ffi::c_void;
     use std::fs;
     use std::path::Path;
-    use std::sync::Once;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{mpsc, Once};
+    use std::time::Duration;
 
     type Hdc = isize;
     type Hbitmap = isize;
     type Hgdiobj = isize;
     type Hwnd = isize;
     type Hmonitor = isize;
+    type Hinstance = isize;
+    type Lresult = isize;
+    type Wparam = usize;
+    type Lparam = isize;
+
+    const WM_DISPLAYCHANGE: u32 = 0x007E;
+    const WM_DEVICECHANGE: u32 = 0x0219;
+    const DBT_DEVICEARRIVAL: usize = 0x8000;
+    const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+    const DBT_DEVICEREMOVEPENDING: usize = 0x8003;
+    const DBT_DEVTYP_DEVICEINTERFACE: u32 = 5;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+    const DISPLAY_WATCHER_CLASS: &[u16] = &[
+        b'H' as u16,
+        b'A' as u16,
+        b'g' as u16,
+        b'e' as u16,
+        b'n' as u16,
+        b't' as u16,
+        b'D' as u16,
+        b'i' as u16,
+        b's' as u16,
+        b'p' as u16,
+        b'l' as u16,
+        b'a' as u16,
+        b'y' as u16,
+        b'W' as u16,
+        b'a' as u16,
+        b't' as u16,
+        b'c' as u16,
+        b'h' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        0,
+    ];
 
     const SM_CXSCREEN: i32 = 0;
     const SM_CYSCREEN: i32 = 1;
@@ -367,6 +405,69 @@ mod imp {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    struct WndClassExW {
+        size: u32,
+        style: u32,
+        window_proc: Option<extern "system" fn(Hwnd, u32, Wparam, Lparam) -> Lresult>,
+        class_extra: i32,
+        window_extra: i32,
+        instance: Hinstance,
+        icon: isize,
+        cursor: isize,
+        background: isize,
+        menu_name: *const u16,
+        class_name: *const u16,
+        small_icon: isize,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Msg {
+        hwnd: Hwnd,
+        message: u32,
+        wparam: Wparam,
+        lparam: Lparam,
+        time: u32,
+        point: Point,
+    }
+
+    #[repr(C)]
+    struct BroadcastHeader {
+        size: u32,
+        device_type: u32,
+        reserved: u32,
+    }
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct BroadcastDeviceInterface {
+        size: u32,
+        device_type: u32,
+        reserved: u32,
+        class_guid: Guid,
+        name: [u16; 1],
+    }
+
+    static DISPLAY_EVENTS: AtomicU64 = AtomicU64::new(0);
+    static DISPLAY_WATCHER_READY: AtomicBool = AtomicBool::new(false);
+    static DISPLAY_WATCHER_START: Once = Once::new();
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
     struct KeybdInput {
         vk: u16,
         scan: u16,
@@ -423,6 +524,32 @@ mod imp {
             param: isize,
         ) -> i32;
         fn GetMonitorInfoW(monitor: Hmonitor, info: *mut MonitorInfo) -> i32;
+        fn RegisterClassExW(class: *const WndClassExW) -> u16;
+        fn CreateWindowExW(
+            ex_style: u32,
+            class_name: *const u16,
+            window_name: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            parent: Hwnd,
+            menu: isize,
+            instance: Hinstance,
+            param: *mut c_void,
+        ) -> Hwnd;
+        fn DefWindowProcW(hwnd: Hwnd, message: u32, wparam: Wparam, lparam: Lparam) -> Lresult;
+        fn GetMessageW(message: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> i32;
+        fn TranslateMessage(message: *const Msg) -> i32;
+        fn DispatchMessageW(message: *const Msg) -> Lresult;
+        fn DestroyWindow(hwnd: Hwnd) -> i32;
+        fn RegisterDeviceNotificationW(
+            recipient: Hwnd,
+            filter: *const c_void,
+            flags: u32,
+        ) -> *mut c_void;
+        fn UnregisterDeviceNotification(handle: *mut c_void) -> i32;
     }
 
     #[link(name = "kernel32")]
@@ -436,6 +563,8 @@ mod imp {
             size: *mut u32,
         ) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
+        fn GetModuleHandleW(module_name: *const u16) -> Hinstance;
+        fn GetLastError() -> u32;
     }
 
     #[link(name = "gdi32")]
@@ -545,6 +674,152 @@ mod imp {
             monitor.index = index as u32;
         }
         Ok(found)
+    }
+
+    /// Count native display/device notifications on the hidden watcher window.
+    /// Both `WM_DISPLAYCHANGE` broadcasts and monitor-interface device
+    /// notifications are counted; unrelated device broadcasts are ignored.
+    fn note_display_event(message: u32, wparam: Wparam, lparam: Lparam) {
+        let monitor_device = message == WM_DEVICECHANGE
+            && matches!(
+                wparam,
+                DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | DBT_DEVICEREMOVEPENDING
+            )
+            && lparam != 0;
+        let relevant = if message == WM_DISPLAYCHANGE {
+            true
+        } else if monitor_device {
+            // SAFETY: for the three device wparams above Windows passes a
+            // live DEV_BROADCAST_HDR-compatible pointer; only its size and
+            // device type prefix are read, and only when the size covers it.
+            unsafe {
+                let header = &*(lparam as *const BroadcastHeader);
+                header.size >= std::mem::size_of::<BroadcastHeader>() as u32
+                    && header.device_type == DBT_DEVTYP_DEVICEINTERFACE
+            }
+        } else {
+            false
+        };
+        if relevant {
+            DISPLAY_EVENTS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    extern "system" fn display_wnd_proc(
+        hwnd: Hwnd,
+        message: u32,
+        wparam: Wparam,
+        lparam: Lparam,
+    ) -> Lresult {
+        note_display_event(message, wparam, lparam);
+        // SAFETY: every argument came from the message loop for this window.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// Create a hidden top-level window and pump its messages on a detached
+    /// thread. A message-only window (`HWND_MESSAGE`) would not receive the
+    /// `WM_DISPLAYCHANGE` broadcast, so an ordinary invisible popup is used.
+    /// Returns whether the watcher registered successfully.
+    fn run_display_watcher(ready: mpsc::Sender<bool>) {
+        // SAFETY: Win32 setup below follows the documented call order; the
+        // window and notification handle are released when the loop exits.
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            if instance == 0 {
+                let _ = ready.send(false);
+                return;
+            }
+            let class = WndClassExW {
+                size: std::mem::size_of::<WndClassExW>() as u32,
+                style: 0,
+                window_proc: Some(display_wnd_proc),
+                class_extra: 0,
+                window_extra: 0,
+                instance,
+                icon: 0,
+                cursor: 0,
+                background: 0,
+                menu_name: std::ptr::null(),
+                class_name: DISPLAY_WATCHER_CLASS.as_ptr(),
+                small_icon: 0,
+            };
+            let atom = RegisterClassExW(&class);
+            if atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                let _ = ready.send(false);
+                return;
+            }
+            let hwnd = CreateWindowExW(
+                0,
+                DISPLAY_WATCHER_CLASS.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                instance,
+                std::ptr::null_mut(),
+            );
+            if hwnd == 0 {
+                let _ = ready.send(false);
+                return;
+            }
+            let filter = BroadcastDeviceInterface {
+                size: std::mem::size_of::<BroadcastDeviceInterface>() as u32,
+                device_type: DBT_DEVTYP_DEVICEINTERFACE,
+                reserved: 0,
+                // GUID_DEVINTERFACE_MONITOR
+                // {E6F07B5F-EE97-4A90-B076-33F57BF4EAA7}
+                class_guid: Guid {
+                    data1: 0xE6F0_7B5F,
+                    data2: 0xEE97,
+                    data3: 0x4A90,
+                    data4: [0xB0, 0x76, 0x33, 0xF5, 0x7B, 0xF4, 0xEA, 0xA7],
+                },
+                name: [0],
+            };
+            let handle = RegisterDeviceNotificationW(
+                hwnd,
+                (&filter as *const BroadcastDeviceInterface).cast(),
+                0,
+            );
+            let _ = ready.send(!handle.is_null());
+            let mut message = Msg::default();
+            while GetMessageW(&mut message, 0, 0, 0) > 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if !handle.is_null() {
+                UnregisterDeviceNotification(handle);
+            }
+            DestroyWindow(hwnd);
+        }
+    }
+
+    /// Start the process-wide OS display watcher once and return
+    /// `(event_sequence, watcher_ready)`. `event_sequence` increases whenever
+    /// Windows reports a display change or monitor-interface device arrival,
+    /// removal, or removal-pending event.
+    pub fn display_event_state() -> (u64, bool) {
+        DISPLAY_WATCHER_START.call_once(|| {
+            let (sender, receiver) = mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("h-agent-display-events".into())
+                .spawn(move || run_display_watcher(sender));
+            let ready = match spawned {
+                Ok(_) => receiver
+                    .recv_timeout(Duration::from_millis(1000))
+                    .unwrap_or(false),
+                Err(_) => false,
+            };
+            DISPLAY_WATCHER_READY.store(ready, Ordering::Release);
+        });
+        (
+            DISPLAY_EVENTS.load(Ordering::SeqCst),
+            DISPLAY_WATCHER_READY.load(Ordering::Acquire),
+        )
     }
 
     /// Resolve `None` to the primary monitor or `Some(index)` to that display.
@@ -1299,6 +1574,41 @@ mod imp {
         }
 
         #[test]
+        fn display_event_watcher_is_ready_and_counts_native_messages() {
+            let (before, ready) = display_event_state();
+            assert!(ready, "hidden display watcher window should register");
+            note_display_event(WM_DISPLAYCHANGE, 0, 0);
+            let (after_resolution, _) = display_event_state();
+            assert!(after_resolution > before);
+
+            let monitor_header = BroadcastHeader {
+                size: std::mem::size_of::<BroadcastHeader>() as u32,
+                device_type: DBT_DEVTYP_DEVICEINTERFACE,
+                reserved: 0,
+            };
+            note_display_event(
+                WM_DEVICECHANGE,
+                DBT_DEVICEARRIVAL,
+                (&monitor_header as *const BroadcastHeader) as Lparam,
+            );
+            let (after_monitor, _) = display_event_state();
+            assert!(after_monitor > after_resolution);
+
+            let unrelated_header = BroadcastHeader {
+                size: std::mem::size_of::<BroadcastHeader>() as u32,
+                device_type: 2,
+                reserved: 0,
+            };
+            note_display_event(
+                WM_DEVICECHANGE,
+                DBT_DEVICEARRIVAL,
+                (&unrelated_header as *const BroadcastHeader) as Lparam,
+            );
+            let (after_unrelated, _) = display_event_state();
+            assert_eq!(after_unrelated, after_monitor);
+        }
+
+        #[test]
         fn focusing_the_window_already_in_front_is_accepted() {
             let foreground = unsafe { GetForegroundWindow() };
             if foreground == 0 || unsafe { IsWindowVisible(foreground) } == 0 {
@@ -1314,8 +1624,9 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{
     capture_monitor, capture_monitor_bytes, capture_primary, capture_primary_bytes, capture_window,
-    capture_window_bytes, click, drag, focus, foreground_window, monitors, move_to, press_key,
-    process_name, release_inputs, screen_size, scroll, type_text, window_by_handle, windows,
+    capture_window_bytes, click, display_event_state, drag, focus, foreground_window, monitors,
+    move_to, press_key, process_name, release_inputs, screen_size, scroll, type_text,
+    window_by_handle, windows,
 };
 
 #[cfg(not(windows))]
@@ -1330,6 +1641,10 @@ mod fallback {
 
     pub fn monitors() -> Result<Vec<super::Monitor>, String> {
         Err(UNSUPPORTED.into())
+    }
+
+    pub fn display_event_state() -> (u64, bool) {
+        (0, false)
     }
 
     pub fn capture_monitor(
@@ -1420,8 +1735,9 @@ mod fallback {
 #[cfg(not(windows))]
 pub use fallback::{
     capture_monitor, capture_monitor_bytes, capture_primary, capture_primary_bytes, capture_window,
-    capture_window_bytes, click, drag, focus, foreground_window, monitors, move_to, press_key,
-    process_name, release_inputs, screen_size, scroll, type_text, window_by_handle, windows,
+    capture_window_bytes, click, display_event_state, drag, focus, foreground_window, monitors,
+    move_to, press_key, process_name, release_inputs, screen_size, scroll, type_text,
+    window_by_handle, windows,
 };
 
 /// Capture the primary monitor as a 32-bit BMP. Returns its physical size.

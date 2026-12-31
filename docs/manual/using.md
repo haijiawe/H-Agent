@@ -203,8 +203,7 @@ pseudoconsole 属性的 `CreateProcessW`；Unix 沙箱也无法包裹直接 fork
 即使中途移动失败也会松开按键，`durationMs` 可省略（默认 350，范围 0..5000）；`scroll` 的
 `amount` 是滚轮格数（正数向上，±100 内），
 `key` 接受 `ENTER`、`TAB`、`ESC`、方向键、`F1`-`F12`、单字母/数字以及 `CTRL+S` 这类组合。
-GDI 或 `SendInput` 失败会返回 `computer_failed`，不会静默当成成功。显示器索引不监听热插拔，
-仍仅支持 Windows。`computer` 注册时，`skill` 工具会自动多提供一个未落盘的 `computer-use` 技能
+GDI 或 `SendInput` 失败会返回 `computer_failed`，不会静默当成成功。Windows 上进程首次需要显示事件时启动一个隐藏顶层窗口监听 `WM_DISPLAYCHANGE` 与显示器设备到达/移除，观察时同时记录显示器布局与事件序号；布局或 OS 事件变化后，下一次破坏性输入前会清空观察状态并要求重新观察（`computer_observe_first`），`monitors` 结果带 `meta.layout` 与 `meta.displayEvents`（`sequence`/`watcher`）。仍仅支持 Windows。`computer` 注册时，`skill` 工具会自动多提供一个未落盘的 `computer-use` 技能
 （即使没有安装任何技能根）；已安装的同名技能优先覆盖它，工作台不提供 `skill` 工具或 `computer`
 未注册时不会出现。
 

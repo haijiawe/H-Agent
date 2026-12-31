@@ -73,7 +73,10 @@ gate: make arch
   可选主屏或指定索引抓取。`windows` 用 `EnumWindows`/`GetWindowRect` 列出可见顶层窗口，
   `focus` 用 `AttachThreadInput` + `SetForegroundWindow` 尝试切前台，并以 `GetForegroundWindow`
   复核是否真的成功（Windows 可以拒绝）。Unix 上每个入口返回 `Err`，不会假装有桌面。
-  按窗口截图已实现（`PrintWindow`）；不做显示器热插拔监听，也不做截图压缩。
+  按窗口截图已实现（`PrintWindow`）。`display_event_state()` 首次调用会在进程内启动一个
+  隐藏顶层窗口线程，接收 `WM_DISPLAYCHANGE` 广播并通过 `RegisterDeviceNotificationW`
+  订阅 `GUID_DEVINTERFACE_MONITOR` 的到达/移除通知，返回单调递增的事件序号与监听是否就绪；
+  不做截图压缩。
 
 ## 依赖与边界
 

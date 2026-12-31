@@ -65,6 +65,10 @@ struct ObservationState {
     /// Display topology fingerprint observed alongside `generation`, so a
     /// hotplug/removal invalidates coordinates taken on the old layout.
     layout: Option<String>,
+    /// OS display/device notification sequence observed alongside `layout`,
+    /// so a watcher event invalidates coordinates even before the topology is
+    /// re-enumerated.
+    event_sequence: u64,
     /// The mutating action whose effect has not been observed yet.
     pending: Option<String>,
 }
@@ -549,21 +553,28 @@ impl ComputerTool {
                 }
             };
             if state.generation > 0 {
-                if let (Some(previous), Some(now)) =
-                    (state.layout.as_deref(), current_monitors_layout())
-                {
-                    if previous != now {
-                        state.generation = 0;
-                        state.layout = None;
-                        state.pending = None;
-                        drop(state);
-                        let reason = "the display layout changed since the last observation (monitor hotplug or resolution change); observe the desktop again before sending input";
-                        self.record(call, &action, "monitors", false, reason);
-                        return ToolResult::error(
-                            COMPUTER_CODE_OBSERVE_FIRST,
-                            format!("computer: {reason}"),
-                        );
-                    }
+                let (event_sequence, _) = h_agent_exec::computer::display_event_state();
+                let os_event = event_sequence != state.event_sequence;
+                let layout_changed = match (state.layout.as_deref(), current_monitors_layout()) {
+                    (Some(previous), Some(now)) => previous != now,
+                    _ => false,
+                };
+                if os_event || layout_changed {
+                    state.generation = 0;
+                    state.layout = None;
+                    state.event_sequence = 0;
+                    state.pending = None;
+                    drop(state);
+                    let reason = if layout_changed {
+                        "the display layout changed since the last observation (monitor hotplug or resolution change); observe the desktop again before sending input"
+                    } else {
+                        "Windows reported a display or monitor device change since the last observation; observe the desktop again before sending input"
+                    };
+                    self.record(call, &action, "monitors", false, reason);
+                    return ToolResult::error(
+                        COMPUTER_CODE_OBSERVE_FIRST,
+                        format!("computer: {reason}"),
+                    );
                 }
             }
             if state.generation == 0 {
@@ -681,9 +692,11 @@ impl ComputerTool {
         }
         if observing && !result.is_error {
             let layout = current_monitors_layout();
+            let (event_sequence, _) = h_agent_exec::computer::display_event_state();
             if let Ok(mut state) = self.observation.lock() {
                 state.generation += 1;
                 state.pending = None;
+                state.event_sequence = event_sequence;
                 if layout.is_some() {
                     state.layout = layout;
                 }
@@ -693,6 +706,11 @@ impl ComputerTool {
             if let Some(layout) = current_monitors_layout() {
                 result.meta.insert("layout".into(), json!(layout));
             }
+            let (sequence, watcher) = h_agent_exec::computer::display_event_state();
+            result.meta.insert(
+                "displayEvents".into(),
+                json!({"sequence": sequence, "watcher": watcher}),
+            );
         }
         result.meta.insert(
             "observationGeneration".into(),
@@ -1353,6 +1371,47 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn os_display_event_invalidates_observation_before_input() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-computer-display-event-{}-{}",
+            std::process::id(),
+            NEXT_SHOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let policy = ComputerPolicy {
+            allow_system_input: true,
+            mode: POLICY_MODE_ALLOW_ALL.into(),
+            ..Default::default()
+        };
+        crate::builtin::computer_policy::save_policy(&dir, policy).expect("save policy");
+        let tool = ComputerTool::new(Limits::default()).with_data_dir(dir.clone());
+
+        let layout = current_monitors_layout().expect("monitor layout");
+        let (sequence, ready) = h_agent_exec::computer::display_event_state();
+        assert!(ready, "OS display watcher should be ready");
+        {
+            let mut state = tool.observation.lock().expect("observation state");
+            state.generation = 1;
+            state.layout = Some(layout);
+            state.event_sequence = sequence.wrapping_add(1);
+            state.pending = None;
+        }
+
+        let result = tool.call(call(json!({"action": "click", "x": 1, "y": 1})));
+        assert!(result.is_error, "{}", result.output);
+        assert_eq!(result.code, COMPUTER_CODE_OBSERVE_FIRST);
+        assert!(
+            result.output.contains("display or monitor device change"),
+            "{}",
+            result.output
+        );
+        assert_eq!(tool.observation_generation(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_reports_the_desktop_without_focusing_anything() {
         let tool = ComputerTool::new(Limits::default());
         let result = tool.call(call(json!({"action": "windows"})));
@@ -1411,6 +1470,18 @@ mod tests {
             }
         }
         assert_eq!(primaries, 1, "exactly one display is primary");
+        assert!(result.meta.get("layout").and_then(Value::as_str).is_some());
+        let events = result
+            .meta
+            .get("displayEvents")
+            .and_then(Value::as_object)
+            .expect("displayEvents");
+        assert_eq!(
+            events.get("watcher").and_then(Value::as_bool),
+            Some(true),
+            "OS display watcher should be ready on Windows"
+        );
+        assert!(events.get("sequence").and_then(Value::as_u64).is_some());
     }
 
     #[cfg(windows)]
