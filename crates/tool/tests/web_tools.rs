@@ -145,6 +145,7 @@ fn duckduckgo_search_reads_redirect_links_and_snippets() {
             kind: h_agent_tool::SearchKind::DuckDuckGo,
             endpoint: format!("{base}/html/"),
             key: String::new(),
+            fallbacks: Vec::new(),
         },
     );
     let result = tool.call(call(
@@ -193,6 +194,7 @@ fn search_parses_bings_wrapped_result_links() {
             kind: h_agent_tool::SearchKind::Bing,
             endpoint: format!("{base}/search"),
             key: String::new(),
+            fallbacks: Vec::new(),
         },
     );
     let result = tool.call(call(
@@ -237,6 +239,7 @@ fn search_parses_a_results_list_and_sends_the_key() {
             kind: h_agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: "k3y".to_string(),
+            fallbacks: Vec::new(),
         },
     );
     let result = tool.call(call("web_search", json!({ "query": "anything" })));
@@ -272,6 +275,7 @@ fn search_reports_an_endpoint_that_is_not_json() {
             kind: h_agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: String::new(),
+            fallbacks: Vec::new(),
         },
     );
     let result = tool.call(call("web_search", json!({ "query": "anything" })));
@@ -295,6 +299,7 @@ fn search_turns_an_error_status_into_an_error_result() {
             kind: h_agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: String::new(),
+            fallbacks: Vec::new(),
         },
     );
     let result = tool.call(call("web_search", json!({ "query": "anything" })));
@@ -313,6 +318,7 @@ fn research(base: &str, key: &str) -> ResearchTool {
             kind: h_agent_tool::SearchKind::Json,
             endpoint: format!("{base}/search"),
             key: key.to_string(),
+            fallbacks: Vec::new(),
         },
     )
 }
@@ -418,6 +424,170 @@ fn research_searches_fetches_cites_and_marks_failures() {
     );
     assert_eq!(result.meta.get("count"), Some(&json!(2)));
     assert_eq!(result.meta.get("failed"), Some(&json!(1)));
+}
+
+#[test]
+fn research_merges_fallback_search_backends_by_url() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("addr"));
+    let server_origin = origin.clone();
+    let server = thread::spawn(move || {
+        for index in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let bytes = match index {
+                0 => {
+                    assert!(head.starts_with("POST /search "), "got {head}");
+                    response(
+                        "200 OK",
+                        &[("Content-Type", "application/json")],
+                        &format!(
+                            r#"{{"results":[{{"title":"Primary A","url":"{server_origin}/x"}}]}}"#
+                        ),
+                    )
+                }
+                1 => {
+                    assert!(head.starts_with("POST /search2 "), "got {head}");
+                    assert!(
+                        head.to_ascii_lowercase()
+                            .contains("authorization: bearer k2"),
+                        "fallback key must travel in its own header: {head}"
+                    );
+                    let body = json!({
+                        "results": [
+                            {"title": "A again", "url": format!("{server_origin}/x")},
+                            {"title": "Fallback B", "url": format!("{server_origin}/y")}
+                        ]
+                    })
+                    .to_string();
+                    response("200 OK", &[("Content-Type", "application/json")], &body)
+                }
+                2 => {
+                    assert!(head.starts_with("GET /x "), "got {head}");
+                    response(
+                        "200 OK",
+                        &[("Content-Type", "text/plain")],
+                        "alpha page body",
+                    )
+                }
+                _ => {
+                    assert!(head.starts_with("GET /y "), "got {head}");
+                    response(
+                        "200 OK",
+                        &[("Content-Type", "text/plain")],
+                        "beta page body",
+                    )
+                }
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let tool = ResearchTool::new(
+        h_agent_tool::DefaultLimits,
+        client(),
+        SearchConfig {
+            kind: h_agent_tool::SearchKind::Json,
+            endpoint: format!("{origin}/search"),
+            key: "k1".to_string(),
+            fallbacks: vec![h_agent_tool::SearchSource {
+                kind: h_agent_tool::SearchKind::Json,
+                endpoint: format!("{origin}/search2"),
+                key: "k2".to_string(),
+            }],
+        },
+    );
+    let result = tool.call(call(
+        "research",
+        json!({ "query": "multi", "rounds": 1, "maxSources": 2 }),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(out.contains("### [1] Primary A"), "{out}");
+    assert!(out.contains("### [2] Fallback B"), "{out}");
+    assert!(
+        out.contains("- Search engines: json, json#2\n"),
+        "the URL returned by both backends must name both: {out}"
+    );
+    assert!(
+        out.contains("beta page body") && out.contains("- Search engines: json#2\n"),
+        "the unique fallback hit comes from the second backend: {out}"
+    );
+    assert!(
+        !out.contains("### [3]"),
+        "the duplicate URL must be merged: {out}"
+    );
+    assert_eq!(result.meta.get("count"), Some(&json!(2)));
+}
+
+#[test]
+fn research_reports_one_failed_fallback_without_losing_the_other_backend() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("addr"));
+    let server_origin = origin.clone();
+    let server = thread::spawn(move || {
+        for index in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let bytes = match index {
+                0 => {
+                    assert!(head.starts_with("POST /search "), "got {head}");
+                    response(
+                        "200 OK",
+                        &[("Content-Type", "application/json")],
+                        &format!(
+                            r#"{{"results":[{{"title":"Primary A","url":"{server_origin}/x"}}]}}"#
+                        ),
+                    )
+                }
+                1 => {
+                    assert!(head.starts_with("POST /search2 "), "got {head}");
+                    response(
+                        "500 Internal Server Error",
+                        &[("Content-Type", "text/plain")],
+                        "fallback down",
+                    )
+                }
+                _ => {
+                    assert!(head.starts_with("GET /x "), "got {head}");
+                    response(
+                        "200 OK",
+                        &[("Content-Type", "text/plain")],
+                        "alpha page body",
+                    )
+                }
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let tool = ResearchTool::new(
+        h_agent_tool::DefaultLimits,
+        client(),
+        SearchConfig {
+            kind: h_agent_tool::SearchKind::Json,
+            endpoint: format!("{origin}/search"),
+            key: String::new(),
+            fallbacks: vec![h_agent_tool::SearchSource {
+                kind: h_agent_tool::SearchKind::Json,
+                endpoint: format!("{origin}/search2"),
+                key: String::new(),
+            }],
+        },
+    );
+    let result = tool.call(call("research", json!({ "query": "multi", "rounds": 1 })));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(out.contains("### [1] Primary A"), "{out}");
+    assert!(out.contains("## Search failures"), "{out}");
+    assert!(out.contains("\"multi [json#2]\""), "{out}");
+    assert!(out.contains("500"), "{out}");
 }
 
 #[test]

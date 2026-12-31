@@ -28,6 +28,17 @@ pub enum SearchKind {
     Bing,
 }
 
+/// One additional search backend that `research` queries beside the primary.
+#[derive(Clone, Debug)]
+pub struct SearchSource {
+    /// Wire shape the endpoint speaks.
+    pub kind: SearchKind,
+    /// Full URL of the endpoint. JSON uses `POST`; DuckDuckGo uses `GET`.
+    pub endpoint: String,
+    /// Sent as `Authorization: Bearer <key>` when non-empty.
+    pub key: String,
+}
+
 /// Where `web_search` sends its queries and what it authenticates with.
 #[derive(Clone, Debug)]
 pub struct SearchConfig {
@@ -37,6 +48,8 @@ pub struct SearchConfig {
     pub endpoint: String,
     /// Sent as `Authorization: Bearer <key>` when non-empty.
     pub key: String,
+    /// Extra providers `research` fans a query out to; empty for one backend.
+    pub fallbacks: Vec<SearchSource>,
 }
 
 /// Map a transport error to the code the model sees.

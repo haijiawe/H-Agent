@@ -928,30 +928,59 @@ impl Config {
         Ok(())
     }
 
-    fn validate_search_and_oauth(
-        &self,
-        custom_ids: &std::collections::BTreeSet<String>,
-    ) -> Result<()> {
-        match self.search.provider.trim().to_ascii_lowercase().as_str() {
+    fn validate_search_provider(provider: &str, endpoint: &str, path: &str) -> Result<()> {
+        match provider.to_ascii_lowercase().as_str() {
             "" | "json" | "generic" | "duckduckgo" | "ddg" | "bing" => {}
             other => {
                 return Err(Error::new(
                     ErrorKind::Invalid,
                     format!(
-                        "config: invalid search.provider {other:?} (want json|duckduckgo|bing)"
+                        "config: invalid {path}.provider {other:?} (want json|duckduckgo|bing)"
                     ),
                 ))
             }
         }
-        if matches!(
-            self.search.provider.trim().to_ascii_lowercase().as_str(),
-            "json" | "generic"
-        ) && self.search.endpoint.trim().is_empty()
+        if matches!(provider.to_ascii_lowercase().as_str(), "json" | "generic")
+            && endpoint.is_empty()
         {
             return Err(Error::new(
                 ErrorKind::Invalid,
-                "config: search.provider is json but search.endpoint is empty",
+                format!("config: {path}.provider is json but {path}.endpoint is empty"),
             ));
+        }
+        Ok(())
+    }
+
+    fn validate_search_and_oauth(
+        &self,
+        custom_ids: &std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        Self::validate_search_provider(
+            self.search.provider.trim(),
+            self.search.endpoint.trim(),
+            "search",
+        )?;
+        const MAX_SEARCH_FALLBACKS: usize = 4;
+        if self.search.fallbacks.len() > MAX_SEARCH_FALLBACKS {
+            return Err(Error::new(
+                ErrorKind::Invalid,
+                format!(
+                    "config: search.fallbacks has {} entries (maximum is {MAX_SEARCH_FALLBACKS})",
+                    self.search.fallbacks.len()
+                ),
+            ));
+        }
+        for (index, fallback) in self.search.fallbacks.iter().enumerate() {
+            let path = format!("search.fallbacks[{index}]");
+            let provider = fallback.provider.trim();
+            let endpoint = fallback.endpoint.trim();
+            if provider.is_empty() && endpoint.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::Invalid,
+                    format!("config: {path}.provider is empty (want json|duckduckgo|bing)"),
+                ));
+            }
+            Self::validate_search_provider(provider, endpoint, &path)?;
         }
         if self.oauth.is_configured() {
             validate_oauth(&self.oauth.resolved(), custom_ids)?;

@@ -949,6 +949,23 @@ pub struct SearchConfig {
     pub endpoint: String,
     /// Bearer token sent with the request. Empty means no `Authorization`.
     pub key: String,
+    /// Extra providers `research` queries beside the primary one. Each is one
+    /// level deep and uses the same provider/endpoint/key contract. `web_search`
+    /// itself keeps using only the primary provider.
+    pub fallbacks: Vec<SearchFallback>,
+}
+
+/// One additional search backend for `research` fan-out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SearchFallback {
+    /// `json` (or empty with an endpoint), `duckduckgo`, or `bing`.
+    pub provider: String,
+    /// Full URL of the endpoint; empty uses the provider default for the
+    /// built-in HTML providers and is refused for `json`.
+    pub endpoint: String,
+    /// Bearer token sent with the request. Empty means no `Authorization`.
+    pub key: String,
 }
 
 /// Cross-session memory recall.

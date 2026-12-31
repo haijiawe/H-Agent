@@ -94,6 +94,8 @@ struct Candidate {
     title: String,
     url: String,
     query: String,
+    /// Search backends that returned this URL, labelled in provider order.
+    engines: Vec<String>,
 }
 
 /// A same-site link announced by an HTML source.
@@ -126,6 +128,7 @@ struct Source {
     url: String,
     fetched_at: i64,
     query: String,
+    engines: Vec<String>,
     outcome: Outcome,
 }
 
@@ -150,7 +153,9 @@ time and a short excerpt.\n\n\
 When to use: the question needs several pages compared or cited, not one lookup. Pass \
 `queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
-Duplicate URLs and identical page text are collapsed; PDF sources are read from their text layer. \
+Duplicate URLs and identical page text are collapsed; when search fallbacks are configured every \
+query is sent to each backend and results are merged by URL, with the engines listed per source. \
+PDF sources are read from their text layer. \
 Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills the \
 remaining sources; `rounds: 1` for a single pass. HTML sources list up to 5 \
 same-site links (listed, not fetched) so a follow-up web_fetch can open the right page. A source \
@@ -198,29 +203,64 @@ or invent it. Pages are fetched without logging in; hand account-only sites to b
 }
 
 impl ResearchTool {
+    /// Primary backend followed by configured fallbacks, with stable labels
+    /// (`json`, `bing`, `duckduckgo`; a repeated kind gains `#2`, `#3`…).
+    fn search_tools(&self) -> Vec<(String, WebSearchTool)> {
+        let mut tools: Vec<(String, WebSearchTool)> = Vec::new();
+        let mut push = |kind: super::web::SearchKind, endpoint: String, key: String| {
+            let base = engine_label(kind);
+            let used = tools
+                .iter()
+                .filter(|(label, _)| {
+                    label.as_str() == base || label.starts_with(&format!("{base}#"))
+                })
+                .count();
+            let label = if used == 0 {
+                base.to_string()
+            } else {
+                format!("{base}#{}", used + 1)
+            };
+            let config = SearchConfig {
+                kind,
+                endpoint,
+                key,
+                fallbacks: Vec::new(),
+            };
+            tools.push((
+                label,
+                WebSearchTool::new(self.limits, Arc::clone(&self.client), config),
+            ));
+        };
+        push(
+            self.config.kind,
+            self.config.endpoint.clone(),
+            self.config.key.clone(),
+        );
+        for source in &self.config.fallbacks {
+            push(source.kind, source.endpoint.clone(), source.key.clone());
+        }
+        tools
+    }
+
     fn run(&self, query: &str, plan: &[String], max_sources: usize, rounds: u32) -> Result {
-        let search = WebSearchTool::new(self.limits, Arc::clone(&self.client), self.config.clone());
+        let searchers = self.search_tools();
         let mut per_query: Vec<Vec<Candidate>> = Vec::with_capacity(plan.len());
         let mut search_failures: Vec<(String, String)> = Vec::new();
         let mut first_error: Option<Result> = None;
         let mut searched = 0usize;
         for planned in plan {
-            match search.hits(planned, HITS_PER_QUERY) {
-                Ok(hits) => {
-                    searched += 1;
-                    per_query.push(candidates_for(planned, hits));
-                }
-                Err(error) => {
-                    search_failures.push((planned.clone(), error.output.clone()));
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                    per_query.push(Vec::new());
-                }
+            let (candidates, ok, error) = search_one(&searchers, planned, &mut search_failures);
+            if ok {
+                searched += 1;
             }
+            if first_error.is_none() {
+                first_error = error;
+            }
+            per_query.push(candidates);
         }
-        // Only when every search failed is the call itself an error: one dead
-        // query out of three still leaves a report worth returning.
+        // Only when every search failed on every backend is the call itself an
+        // error: one dead query out of three still leaves a report worth
+        // returning.
         if searched == 0 {
             if let Some(error) = first_error {
                 return error;
@@ -246,13 +286,8 @@ impl ResearchTool {
             if !follow_ups.is_empty() && remaining > 0 {
                 let mut second_query: Vec<Vec<Candidate>> = Vec::with_capacity(follow_ups.len());
                 for planned in &follow_ups {
-                    match search.hits(planned, HITS_PER_QUERY) {
-                        Ok(hits) => second_query.push(candidates_for(planned, hits)),
-                        Err(error) => {
-                            search_failures.push((planned.clone(), error.output.clone()));
-                            second_query.push(Vec::new());
-                        }
-                    }
+                    let (candidates, _, _) = search_one(&searchers, planned, &mut search_failures);
+                    second_query.push(candidates);
                 }
                 let picked_second = pick_excluding(&second_query, remaining, &fetched_keys);
                 sources.extend(self.fetch_all(&picked_second));
@@ -334,6 +369,7 @@ impl ResearchTool {
                         url: final_url,
                         fetched_at: h_agent_core::now_millis(),
                         query: candidate.query.clone(),
+                        engines: candidate.engines.clone(),
                         outcome: Outcome::Ok {
                             status: page.status,
                             excerpt: text,
@@ -352,26 +388,65 @@ impl ResearchTool {
     }
 }
 
-fn candidates_for(planned: &str, hits: Vec<Hit>) -> Vec<Candidate> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut list = Vec::new();
+fn engine_label(kind: super::web::SearchKind) -> &'static str {
+    match kind {
+        super::web::SearchKind::Json => "json",
+        super::web::SearchKind::DuckDuckGo => "duckduckgo",
+        super::web::SearchKind::Bing => "bing",
+    }
+}
+
+/// Query every backend once for one planned query, merging hits by normalized
+/// URL. A failure on one backend is recorded and does not discard the hits the
+/// others returned; the query counts as searched when at least one succeeded.
+fn search_one(
+    searchers: &[(String, WebSearchTool)],
+    planned: &str,
+    failures: &mut Vec<(String, String)>,
+) -> (Vec<Candidate>, bool, Option<Result>) {
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut any_ok = false;
+    let mut first_error: Option<Result> = None;
+    for (label, searcher) in searchers {
+        match searcher.hits(planned, HITS_PER_QUERY) {
+            Ok(hits) => {
+                any_ok = true;
+                merge_hits(planned, label, hits, &mut candidates);
+            }
+            Err(error) => {
+                failures.push((format!("{planned} [{label}]"), error.output.clone()));
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+    }
+    (candidates, any_ok, first_error)
+}
+
+fn merge_hits(planned: &str, label: &str, hits: Vec<Hit>, candidates: &mut Vec<Candidate>) {
     for Hit { title, url, .. } in hits {
         let url = url.trim().to_string();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             continue;
         }
         let key = url_key(&url);
-        if seen.contains(&key) {
+        if let Some(existing) = candidates
+            .iter_mut()
+            .find(|candidate| url_key(&candidate.url) == key)
+        {
+            if !existing.engines.iter().any(|engine| engine == label) {
+                existing.engines.push(label.to_string());
+            }
             continue;
         }
-        seen.push(key);
-        list.push(Candidate {
+        candidates.push(Candidate {
             title,
             url,
             query: planned.to_string(),
+            engines: vec![label.to_string()],
         });
     }
-    list
 }
 
 fn failed(candidate: &Candidate, reason: String) -> Source {
@@ -380,6 +455,7 @@ fn failed(candidate: &Candidate, reason: String) -> Source {
         url: candidate.url.clone(),
         fetched_at: h_agent_core::now_millis(),
         query: candidate.query.clone(),
+        engines: candidate.engines.clone(),
         outcome: Outcome::Failed(reason),
     }
 }
@@ -985,6 +1061,12 @@ fn render(
             ));
         }
         output.push_str(&format!("- Found via: {}\n", source.query));
+        if !source.engines.is_empty() {
+            output.push_str(&format!(
+                "- Search engines: {}\n",
+                source.engines.join(", ")
+            ));
+        }
         if !links.is_empty() {
             output.push_str("- More on this site (listed, not fetched):\n");
             for link in links {
@@ -1184,6 +1266,42 @@ mod tests {
     }
 
     #[test]
+    fn merging_hits_keeps_every_engine_that_returned_a_url() {
+        let mut candidates = Vec::new();
+        merge_hits(
+            "q",
+            "json",
+            vec![Hit {
+                title: "A".into(),
+                url: "https://a.example/x".into(),
+                snippet: String::new(),
+            }],
+            &mut candidates,
+        );
+        merge_hits(
+            "q",
+            "bing",
+            vec![
+                Hit {
+                    title: "A again".into(),
+                    url: "https://a.example/x#part".into(),
+                    snippet: String::new(),
+                },
+                Hit {
+                    title: "B".into(),
+                    url: "https://b.example/y".into(),
+                    snippet: String::new(),
+                },
+            ],
+            &mut candidates,
+        );
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].title, "A");
+        assert_eq!(candidates[0].engines, ["json", "bing"]);
+        assert_eq!(candidates[1].engines, ["bing"]);
+    }
+
+    #[test]
     fn picking_takes_one_source_from_each_query_before_a_second_from_any() {
         let per_query = vec![
             vec![
@@ -1191,17 +1309,20 @@ mod tests {
                     title: "a".into(),
                     url: "https://a.example".into(),
                     query: "q1".into(),
+                    engines: vec!["json".into()],
                 },
                 Candidate {
                     title: "a2".into(),
                     url: "https://a.example/2".into(),
                     query: "q1".into(),
+                    engines: vec!["json".into()],
                 },
             ],
             vec![Candidate {
                 title: "b".into(),
                 url: "https://b.example".into(),
                 query: "q2".into(),
+                engines: vec!["json".into()],
             }],
         ];
         let picked: Vec<&str> = pick(&per_query, 2)
@@ -1222,6 +1343,7 @@ mod tests {
             url: url.to_string(),
             fetched_at: 0,
             query: "q".to_string(),
+            engines: vec!["json".to_string()],
             outcome: Outcome::Ok {
                 status: 200,
                 excerpt: body.to_string(),
@@ -1239,6 +1361,7 @@ mod tests {
             url: url.to_string(),
             fetched_at: 0,
             query: "q".to_string(),
+            engines: vec!["json".to_string()],
             outcome: Outcome::Failed(reason.to_string()),
         }
     }

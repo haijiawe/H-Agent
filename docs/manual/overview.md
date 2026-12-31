@@ -190,6 +190,11 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   离开本机，不应由默认值替操作者决定。写一个空的 `"search": {}` 表示选择内置
   DuckDuckGo；完全不写这个段才没有工具。`provider:"json"` 却没有 `endpoint` 会在
   加载时报错，避免拼写错误静默变成“无搜索”。
+- `search.fallbacks`：可选数组（最多 4 项），每项与主搜索同样写 `provider`/`endpoint`/`key`，
+  代表 `research` 额外查询的后端。`research` 会把每条查询同时发给主后端与全部 fallback，
+  按归一化 URL 合并命中，并在来源下写 `- Search engines: json, bing` 之类标明命中它的后端；
+  单个后端失败只记入 `Search failures`，不影响其余后端的结果。`web_search` 仍只查主后端。
+  没有 `fallbacks` 时行为与单后端完全一致。
 - `memory.embedding`：默认不存在，`memory` 工具按词法打分。写成
   `{"endpoint":"https://api.example/v1/embeddings","model":"text-embedding-3-small",
   "apiKeyEnv":"OPENAI_API_KEY","timeoutSecs":20,"maxEntries":64}` 后，显式带 `query`

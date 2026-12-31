@@ -468,6 +468,86 @@ fn an_unknown_search_provider_is_refused() {
     );
 }
 
+#[test]
+fn search_fallbacks_parse_and_keep_per_backend_settings() {
+    let dir = TempDir::new("search-fallbacks");
+    let path = dir.file(
+        "config.json",
+        r#"{"search": {"provider": "duckduckgo", "fallbacks": [
+            {"provider": "bing"},
+            {"provider": "json", "endpoint": "https://search.example/api", "key": "k2"}
+        ]}}"#,
+    );
+    let config = load(&path);
+    config.validate().expect("valid fallbacks pass validation");
+    assert_eq!(config.search.fallbacks.len(), 2);
+    assert_eq!(config.search.fallbacks[0].provider, "bing");
+    assert!(config.search.fallbacks[0].endpoint.is_empty());
+    assert_eq!(config.search.fallbacks[1].provider, "json");
+    assert_eq!(
+        config.search.fallbacks[1].endpoint,
+        "https://search.example/api"
+    );
+    assert_eq!(config.search.fallbacks[1].key, "k2");
+}
+
+#[test]
+fn invalid_search_fallbacks_are_refused_with_their_index() {
+    let dir = TempDir::new("search-fallbacks-invalid");
+    let typo = load(&dir.file(
+        "typo.json",
+        r#"{"search": {"provider": "bing", "fallbacks": [{"provider": "ddg-html"}]}}"#,
+    ));
+    let error = typo.validate().expect_err("unknown fallback provider");
+    assert!(
+        error.message().contains("search.fallbacks[0].provider"),
+        "unexpected error: {}",
+        error.message()
+    );
+
+    let no_endpoint = load(&dir.file(
+        "no-endpoint.json",
+        r#"{"search": {"provider": "bing", "fallbacks": [{"provider": "json"}]}}"#,
+    ));
+    let error = no_endpoint
+        .validate()
+        .expect_err("JSON fallback needs endpoint");
+    assert!(
+        error
+            .message()
+            .contains("search.fallbacks[0].endpoint is empty"),
+        "unexpected error: {}",
+        error.message()
+    );
+
+    let empty = load(&dir.file(
+        "empty.json",
+        r#"{"search": {"provider": "bing", "fallbacks": [{}]}}"#,
+    ));
+    let error = empty.validate().expect_err("empty fallback is refused");
+    assert!(
+        error
+            .message()
+            .contains("search.fallbacks[0].provider is empty"),
+        "unexpected error: {}",
+        error.message()
+    );
+
+    let too_many = load(&dir.file(
+        "too-many.json",
+        r#"{"search": {"provider": "bing", "fallbacks": [
+            {"provider": "bing"}, {"provider": "bing"}, {"provider": "bing"},
+            {"provider": "bing"}, {"provider": "bing"}
+        ]}}"#,
+    ));
+    let error = too_many.validate().expect_err("fallbacks are bounded");
+    assert!(
+        error.message().contains("maximum is 4"),
+        "unexpected error: {}",
+        error.message()
+    );
+}
+
 // ---------------------------------------------------------------------------
 // sandboxAccess.network
 // ---------------------------------------------------------------------------

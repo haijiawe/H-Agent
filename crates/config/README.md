@@ -57,7 +57,7 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
 - `VerifyConfig`：`verify` 段。`afterEdit` 默认 `false`；开启后 `h-agent-cli` 在
   `fs_write`/`fs_edit`/`fs_apply_patch` 成功后自动调用 `verify`。`only` 默认 `test`，
   接受空（all）、`all`、`test`、`lint`、`build`；其他拼写在 `validate()` 报错。
-- `SearchConfig`：`provider`（空/`json`/`duckduckgo`/`bing`）、`endpoint`、`key`。
+- `SearchConfig`：`provider`（空/`json`/`duckduckgo`/`bing`）、`endpoint`、`key`，以及可选的 `fallbacks` 数组（最多 4 个 `{provider, endpoint, key}`，供 `research` 多源并行检索；每项单独校验 provider 与 JSON endpoint，错误信息带 `search.fallbacks[N]` 下标）。
   `duckduckgo` 与 `bing` 是免 key 的内置 HTML 页面；它们不会因为没有 endpoint 而消失。
   空 provider + 空 endpoint 仍然表示“没有 `web_search`”，默认不会把查询发出去。
 - `subscription`：内置订阅线路目录。每条线路固定 `id`、wire 协议、默认 base URL 和认证

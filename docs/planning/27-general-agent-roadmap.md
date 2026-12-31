@@ -68,7 +68,7 @@ agent-gaps 管“相对 DSH 的 agent 执行层”；这篇管“面对研究、
 | Provider/模型 | CLI 可登录、可切换、可 fallback；设置页可读快照、切换已有凭据线路/账号、写 API key、启动浏览器 OAuth、发一次最小真实探测、逐线路/账号查询模型目录；每条内置线路的每个账号有独立令牌文件 | 无（模型目录 2026-12-28 已落地；成本/上下文见用量总览） |
 | Office | 原生 `h-agent office` 已能读写并原地编辑 DOCX/XLSX/PPTX；DOCX 图片、页眉页脚、批注、模板填充、合并/拆分（CLI 与 `office_merge`/`office_split` 模型工具）、`office convert` 批量转换（本机 LibreOffice，文件/目录递归，PDF/PNG/DOCX/ODT/XLSX/ODS/PPTX/ODP），XLSX 列宽/表头/冻结/数字格式（`numberFormats`）、PPTX 备注/内嵌图片/表格与 `office_*` 工具面已落地，`office_edit` 支持同段落内跨 run 文本替换（2026-12-29）；`office merge` 已支持追加富部件 DOCX（图片/外部超链接/批注/页眉页脚复制部件并重绑关系、冲突样式导入 `MergedN_<styleId>`、批注 id 重编号、每文档独立节，2026-12-29；书签 id/名称重映射并同步内部锚点、脚注/尾注合并重编号、编号定义合并重编号、域与正文节内分节符原样保留、修订保留并全包统一重编号（正文/批注/脚注尾注/页眉页脚）、文本框与 AlternateContent 保留并补根命名空间、嵌入对象复制 `word/embeddings/*` 并重绑关系、图片项目符号重编号并复制图片，2026-12-30）；XLSX 合并（2026-12-30）与 PPTX 合并（2026-12-31）已落地（`office_merge` 按输出扩展分派；PPTX 同名版式复用、缺失版式连同母版/主题导入，复制图片/备注，拒绝图表/音视频/OLE）；`doctor` 报 native | 未知包部件与不支持的关系仍返回 `office_unsupported`；转换依赖本机 LibreOffice |
 | 数据 | `data_inspect` 描述表、`data_query` 过滤/分组/聚合/排序（均支持 CSV/TSV/JSON/JSONL/Markdown 与 SQLite 表/视图只读读取，SQLite 另支持单条只读 SQL）、`chart` 纯 Rust 写 SVG/PNG，可经 `present` 交付 | 无（PNG 图表 2026-12-28 已落地；PNG 文本限内置 ASCII 字体） |
-| 研究 | `web_search`/`web_fetch` + 浏览器可用 | 缺多源检索、正文抽取、去重、引用和报告编排 |
+| 研究 | 已落地 `research`（查询计划、两轮编排、正文降噪、URL 与正文去重、编号引用、PDF 文本层、同站链接；2026-12-31 起支持 `search.fallbacks` 多源并行检索与按 URL 合并） | 仍缺权威性排序、登录站点与 LLM 自主提问；正文抽取仅标签降噪而非 Readability |
 | 通信/日程 | 主要靠 MCP 自行配置 | 没有邮件、日历、联系人的预置连接器与权限模型 |
 | 记忆 | 能读、能召回、能写；已落地自动提取（带来源会话与置信度）、去重与近义归并、冲突替换（`supersedes`）、显式整理（`compact`）、物理清理（`purge` / `POST /api/memory/purge`，原子重写抹掉 forgotten/expired 并稠密重编号）、面板改写/搜索/历史记录/来源/置信度/过期显示与“清理历史”入口、作用域（`global`/`project`/`session`）、类型（`fact`/`todo`）与 TTL（`ttlSeconds`/`--ttl-seconds`）、召回解释（`GET /api/memory/explain` 与面板“为什么召回”：名次、命中词、原因码，词法打分与模型召回共用 `h-agent-server::memory_recall`）、项目知识索引（模型工具 `knowledge_search` 检索工作区文档、技能说明与历史会话，每条带来源/引用/行号/片段/命中词，不把整库塞进 system prompt） | 检索默认词法打分（向量检索是 `memory.embedding` 可选项）；启用后以 `<dataDir>/memory/embeddings.json` 作为有上限的派生向量缓存（模型+文本 FNV 哈希键、4096 项/16 MiB，不保存原文，跨查询与进程复用，损坏/不可写时重算），2026-12-30；仍不内置 embedding 模型或 ANN 索引 |
 | 多代理控制 | 后端 runner/team 已有；会话队列可查看/撤回/排序/暂停；worktree/checkpoint 有服务端路由与面板；会话页可新建子代理（one-shot/continuable，可选工具/交接单）、对 `continuable` 追加一轮、写取消标记、对已结束子代理一键重试（新子代理复用原指令/标签/模式/工具，2026-12-29），可派工/停止本进程启动的团队，团队停止会先写 runner 取消文件；子代理面板显示逐行计时与累计工时/轮数/进行中汇总；团队板对重启/崩溃后卡在 `in_progress` 的任务提供操作者「重新打开」（清空认领回 pending，2026-12-29）；服务端派工/重试团队默认带 5 分钟租约，runner 心跳续租、重跑自动回收过期认领，并先自动重新打开旧运行器留下的无租约 `in_progress` 认领（`Board::recover_unleased_claims`，记 `lastError`、推进 revision 使旧 owner 无法覆盖，2026-12-30） | Morrow 详情挂载按数据源提供的方法接线团队板写控件（派工/停止/重跑/入队/重试/重新打开），只注入读方法时不画写控件 |
@@ -706,6 +706,16 @@ token 的 `preset` 与线路不一致时请求被拒绝，而不是把旧 bearer
      排除已抓 URL 后补齐剩余来源；`rounds:1` 回退单轮，`meta.rounds` 标明实际轮次。第二轮
      查询失败记入 Search failures，不丢弃首轮结果。边界：这是词项驱动的后续查询，不是 LLM
      自主提问；仍不跟随站内链接、不登录。
+   - 已落地（2026-12-31，多源检索）：`config.search.fallbacks` 可配置最多 4 个额外后端
+     （`{provider, endpoint, key}`，provider 与 JSON endpoint 逐项校验，错误带
+     `search.fallbacks[N]` 下标；空 fallback 或超过 4 项拒绝加载）。`research` 对每条计划
+     查询与每条二轮后续查询依次请求主后端和全部 fallback，命中按 `url_key` 归一化 URL
+     合并，同一来源由多个后端命中时 `Search engines` 行按 `json`、`json#2`、`bing`
+     之类的稳定标签列出所有来源后端；单个后端失败只把 `"<查询> [<后端标签>]"` 记入
+     `Search failures`，其他后端结果照常抓取与编号，只有全部查询在所有后端都失败才返回
+     错误。`web_search` 仍只查主后端；未配置 fallback 时输出与单后端完全一致。
+     测试：`web_tools` 新增多后端 URL 合并/引擎标注与单 fallback 500 仍返回报告两项；
+     `config` 新增 fallback 解析与非法 provider/缺 endpoint/空项/超限四项校验测试。
 4. **通信/日程**
    - 先做 MCP 预置连接器：邮件、日历、联系人；权限按读写分开，发信/改日程必须
      审批。

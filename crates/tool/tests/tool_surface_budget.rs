@@ -163,6 +163,7 @@ fn surface() -> Vec<Arc<dyn Tool>> {
         kind: h_agent_tool::SearchKind::Json,
         endpoint: "http://127.0.0.1/search".to_string(),
         key: "budget".to_string(),
+        fallbacks: Vec::new(),
     };
 
     vec![

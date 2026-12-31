@@ -2395,25 +2395,45 @@ impl ToolFactory {
 pub(crate) fn search_config_from_config(
     cfg: &h_agent_config::Config,
 ) -> Option<h_agent_tool::SearchConfig> {
-    let provider = cfg.search.provider.trim().to_ascii_lowercase();
-    let configured = cfg.search.endpoint.trim();
-    let kind = match provider.as_str() {
-        "duckduckgo" | "ddg" => Some(h_agent_tool::SearchKind::DuckDuckGo),
-        "bing" => Some(h_agent_tool::SearchKind::Bing),
-        _ if !configured.is_empty() => Some(h_agent_tool::SearchKind::Json),
-        _ => None,
-    }?;
-    let endpoint = if !configured.is_empty() {
-        configured.to_string()
-    } else if kind == h_agent_tool::SearchKind::Bing {
-        "https://www.bing.com/search".to_string()
-    } else {
-        "https://html.duckduckgo.com/html/".to_string()
+    let resolve = |provider: &str,
+                   configured: &str,
+                   key: &str|
+     -> Option<(h_agent_tool::SearchKind, String, String)> {
+        let provider = provider.trim().to_ascii_lowercase();
+        let configured = configured.trim();
+        let kind = match provider.as_str() {
+            "duckduckgo" | "ddg" => Some(h_agent_tool::SearchKind::DuckDuckGo),
+            "bing" => Some(h_agent_tool::SearchKind::Bing),
+            _ if !configured.is_empty() => Some(h_agent_tool::SearchKind::Json),
+            _ => None,
+        }?;
+        let endpoint = if !configured.is_empty() {
+            configured.to_string()
+        } else if kind == h_agent_tool::SearchKind::Bing {
+            "https://www.bing.com/search".to_string()
+        } else {
+            "https://html.duckduckgo.com/html/".to_string()
+        };
+        Some((kind, endpoint, key.to_string()))
     };
+    let (kind, endpoint, key) =
+        resolve(&cfg.search.provider, &cfg.search.endpoint, &cfg.search.key)?;
+    let fallbacks = cfg
+        .search
+        .fallbacks
+        .iter()
+        .filter_map(|fallback| resolve(&fallback.provider, &fallback.endpoint, &fallback.key))
+        .map(|(kind, endpoint, key)| h_agent_tool::SearchSource {
+            kind,
+            endpoint,
+            key,
+        })
+        .collect();
     Some(h_agent_tool::SearchConfig {
         kind,
         endpoint,
-        key: cfg.search.key.clone(),
+        key,
+        fallbacks,
     })
 }
 

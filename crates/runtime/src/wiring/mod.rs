@@ -790,29 +790,54 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
         Ok(client) => {
             let client = Arc::new(client);
             tool_options.net = Some(Arc::clone(&client));
-            let endpoint = options.cfg.search.endpoint.trim();
-            let provider = options.cfg.search.provider.trim().to_ascii_lowercase();
-            let kind = if provider == "duckduckgo" || provider == "ddg" {
-                Some(h_agent_tool::SearchKind::DuckDuckGo)
-            } else if provider == "bing" {
-                Some(h_agent_tool::SearchKind::Bing)
-            } else if !endpoint.is_empty() {
-                Some(h_agent_tool::SearchKind::Json)
-            } else {
-                None
-            };
-            if let Some(kind) = kind {
-                let endpoint = if !endpoint.is_empty() {
-                    endpoint
+            let resolve = |provider: &str,
+                           endpoint: &str,
+                           key: &str|
+             -> Option<(h_agent_tool::SearchKind, String, String)> {
+                let provider = provider.trim().to_ascii_lowercase();
+                let endpoint = endpoint.trim();
+                let kind = if provider == "duckduckgo" || provider == "ddg" {
+                    Some(h_agent_tool::SearchKind::DuckDuckGo)
                 } else if provider == "bing" {
-                    "https://www.bing.com/search"
+                    Some(h_agent_tool::SearchKind::Bing)
+                } else if !endpoint.is_empty() {
+                    Some(h_agent_tool::SearchKind::Json)
                 } else {
-                    "https://html.duckduckgo.com/html/"
+                    None
+                }?;
+                let endpoint = if !endpoint.is_empty() {
+                    endpoint.to_string()
+                } else if provider == "bing" {
+                    "https://www.bing.com/search".to_string()
+                } else {
+                    "https://html.duckduckgo.com/html/".to_string()
                 };
+                Some((kind, endpoint, key.to_string()))
+            };
+            if let Some((kind, endpoint, key)) = resolve(
+                &options.cfg.search.provider,
+                &options.cfg.search.endpoint,
+                &options.cfg.search.key,
+            ) {
+                let fallbacks = options
+                    .cfg
+                    .search
+                    .fallbacks
+                    .iter()
+                    .filter_map(|fallback| {
+                        resolve(&fallback.provider, &fallback.endpoint, &fallback.key)
+                    })
+                    .map(|(kind, endpoint, key)| h_agent_tool::SearchSource {
+                        kind,
+                        endpoint,
+                        key,
+                    })
+                    .collect();
                 tool_options.search = Some(h_agent_tool::SearchConfig {
                     kind,
-                    endpoint: endpoint.to_string(),
-                    key: options.cfg.search.key.clone(),
+                    endpoint,
+                    key,
+                    fallbacks,
                 });
             }
         }
