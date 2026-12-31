@@ -25,6 +25,7 @@ use crate::builtin::computer_policy::{
     ComputerActivity, ComputerPolicy, POLICY_MODE_ALLOW_ALL,
 };
 use crate::contract::{Call, Result as ToolResult, CODE_IO_ERROR, ERR_BAD_ARGS};
+use crate::receipt::{self, Lookup, Receipts};
 use crate::truncate::Limits;
 use crate::Tool;
 
@@ -77,6 +78,7 @@ pub struct ComputerTool {
     data_dir: PathBuf,
     observation: Mutex<ObservationState>,
     ledger: Mutex<InputLedger>,
+    receipts: Option<Receipts>,
 }
 
 /// Create the workspace screenshot directory, or return the error result the
@@ -117,7 +119,15 @@ impl ComputerTool {
             data_dir: PathBuf::new(),
             observation: Mutex::new(ObservationState::default()),
             ledger: Mutex::new(InputLedger::default()),
+            receipts: None,
         }
+    }
+
+    /// Record keyed input actions so a crash retry replays instead of sending
+    /// the same click or keystroke to the desktop again.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
     }
 
     /// Release every held mouse button and modifier key. Called by the input
@@ -839,36 +849,116 @@ impl Tool for ComputerTool {
             name: "computer".into(),
             description: "Observe or drive the Windows desktop (full-access only). monitors lists every display with index, primary flag and physical virtual-desktop rectangle (negative origins allowed). windows lists visible top-level windows with handles, process ids, rectangles and minimized state; focus brings one to the foreground by handle (Windows may refuse for elevated windows). screenshot writes a 32-bit BMP of the primary screen (or monitor=<index>) under <workspace>/.h-agent/screenshots and returns its path; screenshot_window writes a 32-bit BMP of one window by handle (including occluded windows, via PrintWindow) and returns its path. move/click/drag/scroll/type/key act at physical virtual-desktop coordinates; with monitor=<index>, x/y (and drag from/to) are relative to that display's top-left and must be inside it. drag presses a button at fromX/fromY, moves in small steps to toX/toY and always releases it; release lifts every held button/modifier. Governance: system input is refused with computer_input_disabled unless allowSystemInput is enabled in the policy; control additionally requires the app to match authorizedApps (when set) or the window title to match authorizedWindows; the first input needs a prior observation (monitors/windows/focus/screenshot/screenshot_window), and after every input the next input requires a fresh observation (computer_observe_first) so you act on what is actually on screen. Dispatched input is recorded in the input ledger and is not proof the app reacted: observe the result. Failures are errors, never silent no-ops."
                 .into(),
-            schema: json!({
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["monitors", "windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key", "release"]
+            schema: receipt::with_key_property(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["monitors", "windows", "focus", "screenshot", "screenshot_window", "move", "click", "drag", "scroll", "type", "key", "release"]
+                        },
+                        "monitor": {"type": "integer", "description": "Monitor index from action=monitors: selects the display for screenshot, or switches pointer coordinates to be relative to its top-left."},
+                        "handle": {"type": "integer", "description": "Window handle from action=windows, for focus or screenshot_window."},
+                        "x": {"type": "integer", "description": "Physical x on the virtual desktop, or relative to monitor when monitor is set."},
+                        "y": {"type": "integer", "description": "Physical y on the virtual desktop, or relative to monitor when monitor is set."},
+                        "fromX": {"type": "integer", "description": "Drag start x on the virtual desktop or relative to monitor."},
+                        "fromY": {"type": "integer", "description": "Drag start y on the virtual desktop or relative to monitor."},
+                        "toX": {"type": "integer", "description": "Drag end x on the virtual desktop or relative to monitor."},
+                        "toY": {"type": "integer", "description": "Drag end y on the virtual desktop or relative to monitor."},
+                        "durationMs": {"type": "integer", "description": "Drag duration in milliseconds (0-5000, default 350)."},
+                        "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                        "double": {"type": "boolean", "description": "Click twice (default false)."},
+                        "amount": {"type": "integer", "description": "Wheel clicks for scroll; positive is up."},
+                        "text": {"type": "string", "description": "Text for type; up to 4096 UTF-16 units."},
+                        "key": {"type": "string", "description": "Key or combo for key, e.g. \"ENTER\", \"CTRL+S\"."}
                     },
-                    "monitor": {"type": "integer", "description": "Monitor index from action=monitors: selects the display for screenshot, or switches pointer coordinates to be relative to its top-left."},
-                    "handle": {"type": "integer", "description": "Window handle from action=windows, for focus or screenshot_window."},
-                    "x": {"type": "integer", "description": "Physical x on the virtual desktop, or relative to monitor when monitor is set."},
-                    "y": {"type": "integer", "description": "Physical y on the virtual desktop, or relative to monitor when monitor is set."},
-                    "fromX": {"type": "integer", "description": "Drag start x on the virtual desktop or relative to monitor."},
-                    "fromY": {"type": "integer", "description": "Drag start y on the virtual desktop or relative to monitor."},
-                    "toX": {"type": "integer", "description": "Drag end x on the virtual desktop or relative to monitor."},
-                    "toY": {"type": "integer", "description": "Drag end y on the virtual desktop or relative to monitor."},
-                    "durationMs": {"type": "integer", "description": "Drag duration in milliseconds (0-5000, default 350)."},
-                    "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                    "double": {"type": "boolean", "description": "Click twice (default false)."},
-                    "amount": {"type": "integer", "description": "Wheel clicks for scroll; positive is up."},
-                    "text": {"type": "string", "description": "Text for type; up to 4096 UTF-16 units."},
-                    "key": {"type": "string", "description": "Key or combo for key, e.g. \"ENTER\", \"CTRL+S\"."}
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            }),
+                    "required": ["action"],
+                    "additionalProperties": false
+                }),
+                self.receipts.is_some(),
+            ),
         }
     }
 
     fn call(&self, call: Call) -> ToolResult {
-        self.action(&call)
+        let key = call
+            .args
+            .get("idempotencyKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        if key.is_empty() {
+            return self.action(&call);
+        }
+        let action = call
+            .args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if !MUTATING_ACTIONS.contains(&action.as_str()) {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                "computer: idempotencyKey only applies to input actions (move, click, drag, scroll, type, key); observation, focus and release are not recorded.",
+            );
+        }
+        let Some(receipts) = self.receipts.as_ref() else {
+            return ToolResult::error(
+                receipt::CODE_UNAVAILABLE,
+                "computer: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+            );
+        };
+        if !receipt::valid_key(&key) {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                "computer: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+            );
+        }
+        let workspace_key = if call.workspace.trim().is_empty() {
+            "."
+        } else {
+            call.workspace.as_str()
+        };
+        let mut canonical = call.args.clone();
+        if let Some(object) = canonical.as_object_mut() {
+            object.remove("idempotencyKey");
+        }
+        let command = canonical.to_string();
+        let scope = format!("computer:local:{}", call.approved_escalation);
+        match receipts.begin(workspace_key, &key, &scope, &command) {
+            Ok(Lookup::Fresh(claim)) => receipt::Claim::finish_tool(
+                claim,
+                self.action(&call),
+                &format!("computer {action} finished"),
+                "Observe the desktop with a screenshot before using a new key.",
+            ),
+            Ok(Lookup::Finished(mut result)) => {
+                result.meta.insert("idempotentReplay".into(), json!(true));
+                result
+            }
+            Ok(Lookup::Ambiguous) => ToolResult::error(
+                receipt::CODE_AMBIGUOUS,
+                format!(
+                    "computer: this idempotencyKey was claimed but no result was recorded; the {action} input may have been sent. Observe the desktop before doing anything else. Nothing ran now. Use a new key only if you intend to repeat it."
+                ),
+            ),
+            Ok(Lookup::Conflict) => ToolResult::error(
+                receipt::CODE_CONFLICT,
+                "computer: this idempotencyKey was already used for a different input request. Nothing ran now. Use a different key for this action.",
+            ),
+            Ok(Lookup::Unreadable(reason)) => ToolResult::error(
+                receipt::CODE_AMBIGUOUS,
+                format!(
+                    "computer: the receipt for this idempotencyKey cannot be read ({reason}); the previous input outcome is unknown and nothing ran now. Observe the desktop instead of guessing."
+                ),
+            ),
+            Err(err) => ToolResult::error(
+                receipt::CODE_AMBIGUOUS,
+                format!("computer: could not claim idempotencyKey: {err}. Nothing ran now."),
+            ),
+        }
     }
 
     fn parallel_safe(&self) -> bool {
@@ -1294,5 +1384,100 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("scratch");
         path
+    }
+
+    #[test]
+    fn keyed_computer_inputs_replay_without_touching_desktop() {
+        let base = std::env::temp_dir().join(format!(
+            "agent-computer-receipt-{}-{}",
+            std::process::id(),
+            NEXT_SHOT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let workspace = base.join("ws");
+        let receipts_root = base.join("receipts");
+        fs::create_dir_all(&workspace).expect("workspace");
+        fs::create_dir_all(&receipts_root).expect("receipts root");
+
+        let bare = ComputerTool::new(Limits::default());
+        assert!(bare.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_none());
+        let keyed = ComputerTool::new(Limits::default())
+            .with_data_dir(workspace.clone())
+            .with_receipts(receipts_root.clone(), "s1");
+        assert!(keyed.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_some());
+
+        let with_workspace = |args: Value| {
+            let mut call = call(args);
+            call.workspace = workspace.to_string_lossy().into_owned();
+            call
+        };
+
+        // No store and bad keys fail before any desktop access; read-only
+        // actions are never recorded.
+        let no_store = bare.call(call(
+            json!({"action":"click","x":1,"y":1,"idempotencyKey":"k-click"}),
+        ));
+        assert_eq!(no_store.code, receipt::CODE_UNAVAILABLE);
+        for action in ["monitors", "windows", "focus", "screenshot", "release"] {
+            let rejected = keyed.call(with_workspace(json!({
+                "action": action, "idempotencyKey": "k-other"
+            })));
+            assert_eq!(rejected.code, ERR_BAD_ARGS, "{action}: {}", rejected.output);
+        }
+        let invalid_key = keyed.call(with_workspace(
+            json!({"action":"click","x":1,"y":1,"idempotencyKey":"a/b"}),
+        ));
+        assert_eq!(invalid_key.code, ERR_BAD_ARGS);
+
+        // Seed a finished click receipt and replay it: the tool must not reach
+        // Win32 input, and the result comes from disk.
+        let workspace_key = workspace.to_string_lossy().into_owned();
+        let request = json!({"action":"click","x":10,"y":20,"idempotencyKey":"k-click"});
+        let mut canonical = request.clone();
+        canonical
+            .as_object_mut()
+            .expect("object")
+            .remove("idempotencyKey");
+        let command = canonical.to_string();
+        let receipts = Receipts::for_session(receipts_root.clone(), "s1");
+        let claim = receipts
+            .begin(&workspace_key, "k-click", "computer:local:false", &command)
+            .expect("claim");
+        let Lookup::Fresh(claim) = claim else {
+            panic!("seeded key should be fresh");
+        };
+        let seeded = ToolResult::ok("computer: clicked 10,20").with_meta("x", json!(10));
+        claim.finish(&seeded).expect("finish seeded receipt");
+
+        let replay = keyed.call(with_workspace(request));
+        assert!(!replay.is_error, "replay failed: {}", replay.output);
+        assert_eq!(replay.output, "computer: clicked 10,20");
+        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+        assert_eq!(replay.meta.get("x"), Some(&json!(10)));
+
+        let conflict = keyed.call(with_workspace(
+            json!({"action":"click","x":10,"y":21,"idempotencyKey":"k-click"}),
+        ));
+        assert_eq!(conflict.code, receipt::CODE_CONFLICT);
+
+        let stale = receipts
+            .begin(
+                &workspace_key,
+                "k-amb",
+                "computer:local:false",
+                &json!({"action":"key","key":"ENTER"}).to_string(),
+            )
+            .expect("claim");
+        assert!(matches!(stale, Lookup::Fresh(_)));
+        drop(stale);
+        let ambiguous = keyed.call(with_workspace(
+            json!({"action":"key","key":"ENTER","idempotencyKey":"k-amb"}),
+        ));
+        assert_eq!(ambiguous.code, receipt::CODE_AMBIGUOUS);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

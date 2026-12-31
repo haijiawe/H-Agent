@@ -575,9 +575,12 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // Desktop input is not confinable, so it follows the terminal: Windows and
     // full-access only. Remote file mode has no local desktop to drive.
     if options.computer && options.remote_fs.is_none() {
-        tools.push(Arc::new(
-            ComputerTool::new(limits).with_data_dir(options.data_dir.clone()),
-        ));
+        let mut computer = ComputerTool::new(limits).with_data_dir(options.data_dir.clone());
+        if let Some(session) = &receipt_session {
+            computer =
+                computer.with_receipts(options.data_dir.join("receipts").join("computer"), session);
+        }
+        tools.push(Arc::new(computer));
     }
 
     if !files_remote {
