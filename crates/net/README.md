@@ -2,7 +2,7 @@
 dir: crates/net
 layer: L1
 role: blocking HTTP and HTTPS client, plus HTML to text
-public: [Client, ClientOptions, Response, Url, Roots, TlsStream, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
+public: [Client, ClientOptions, Response, Url, Roots, TlsStream, Connection, Head, Body, BodyMode, connect, connect_via, Proxy, read_head, read_bounded, parse_pem_certificates, parse_status, status_slug, to_text, article_text, host_without_port, port_from_authority, DEFAULT_TIMEOUT, DEFAULT_MAX_BYTES, MAX_REDIRECTS, ERR_ABORTED]
 may_import: [h-agent-core]
 must_not:
   - import any crate above L1
@@ -17,6 +17,8 @@ gate: cargo test -p h-agent-net --offline
 
 `to_text` 把 HTML 页面变成散文：丢掉从不承载文本的元素（`script`、`style`、`noscript`、`template`、`svg`、`iframe`），把块级标签变成换行，解码散文里真的会出现的实体，并折叠连续空行。
 
+`article_text` 在 `to_text` 之上做无 DOM 的正文抽取：优先取 `<article>`，否则取 `<main>`，都没有时丢弃 `nav`/`footer`/`aside`/`form` 等站点外壳再转文本；嵌套 `<article>` 只计外层，容器为空时回退到普通文本。它只决定保留哪些已有散文，不生成新文本，也不假装是完整 Readability。
+
 ## 目录
 
 | 目录 | 放什么 |
@@ -28,7 +30,7 @@ gate: cargo test -p h-agent-net --offline
 
 ## 公开面
 
-`Client` 的 `get`/`post`/`post_json`/`post_json_with_headers`；`ClientOptions`（`timeout`、`max_bytes`、`user_agent`、`max_redirects`、`ca_file`、`proxy`）；`Proxy`（`parse`、`address`、`authorization`）；`Response`（`status`、`headers`、`url`、`body`、`truncated`、`text()`、`header()`、`is_success()`、`error_summary()`）；`Url`（`parse`、`join`、`origin`、`request_target`、`absolute_target`）；信任根 `Roots` 与共享 TLS 流 `TlsStream`（`new`，由 `read`/`write` 驱动同一套握手与取消轮询）；`to_text`；`status_slug`；以及给需要直接讲线格式的测试用的底层 `connect`/`connect_via`/`read_head`/`Body`。
+`Client` 的 `get`/`post`/`post_json`/`post_json_with_headers`；`ClientOptions`（`timeout`、`max_bytes`、`user_agent`、`max_redirects`、`ca_file`、`proxy`）；`Proxy`（`parse`、`address`、`authorization`）；`Response`（`status`、`headers`、`url`、`body`、`truncated`、`text()`、`header()`、`is_success()`、`error_summary()`）；`Url`（`parse`、`join`、`origin`、`request_target`、`absolute_target`）；信任根 `Roots` 与共享 TLS 流 `TlsStream`（`new`，由 `read`/`write` 驱动同一套握手与取消轮询）；`to_text`；`article_text`；`status_slug`；以及给需要直接讲线格式的测试用的底层 `connect`/`connect_via`/`read_head`/`Body`。
 
 ## 依赖与边界
 
@@ -48,4 +50,4 @@ gate: cargo test -p h-agent-net --offline
 - 不要把状态码变成 `Err`；404 意味着什么由工具层决定。
 - 不要在仍然发送调用方凭据的情况下，跟随重定向到另一个 origin；只有浏览器形状的头可以跟过去。
 - 不要同时写默认请求头和调用方同名请求头：重复的 `User-Agent` 会让一些搜索站点直接 400。
-- 不要让 `to_text` 长成一个 HTML 解析器。它是散文提取器；真正的解析器是一项依赖，也是大得多的攻击面。
+- 不要让 `to_text` 或 `article_text` 长成一个 HTML 解析器。它们是无依赖的散文提取器；真正的解析器是一项依赖，也是大得多的攻击面。

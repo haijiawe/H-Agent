@@ -23,7 +23,7 @@ pub mod transport;
 // the directories are the map, not a breaking change to the public surface.
 pub use transport::{client, http, proxy, tls, url};
 
-pub use html::to_text;
+pub use html::{article_text, to_text};
 pub use transport::client::{
     read_bounded, Client, ClientOptions, Response, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT,
     MAX_REDIRECTS,

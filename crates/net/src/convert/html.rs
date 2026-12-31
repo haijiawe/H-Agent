@@ -38,7 +38,40 @@ const BLOCK_TAGS: [&str; 22] = [
 
 /// Convert a document to readable text.
 pub fn to_text(html: &str) -> String {
-    let without_dropped = drop_elements(html);
+    render_text(&drop_elements(html))
+}
+
+/// Optional roles whose elements are site chrome rather than article prose.
+const BOILERPLATE_TAGS: [&str; 4] = ["nav", "footer", "aside", "form"];
+
+/// Reduce an HTML page to its main prose, for research excerpts.
+///
+/// Semantic `<article>` blocks win; otherwise `<main>`; otherwise the document
+/// without site chrome (`nav`, `footer`, `aside`, `form`). This is a heuristic
+/// without a DOM dependency: it never invents text, it only chooses which
+/// existing prose survives, and falls back to [`to_text`] on pages with no
+/// recognized container. Inline tags and entities are rendered like [`to_text`].
+pub fn article_text(html: &str) -> String {
+    let cleaned = drop_elements(html);
+    for tag in ["article", "main"] {
+        let blocks = element_blocks(&cleaned, tag);
+        let mut rendered = Vec::new();
+        for block in blocks {
+            let stripped_block = drop_named_elements(block, &BOILERPLATE_TAGS);
+            let text = to_text(&stripped_block);
+            if !text.trim().is_empty() {
+                rendered.push(text);
+            }
+        }
+        if !rendered.is_empty() {
+            return rendered.join("\n\n");
+        }
+    }
+    let stripped = drop_named_elements(&cleaned, &BOILERPLATE_TAGS);
+    to_text(&stripped)
+}
+
+fn render_text(without_dropped: &str) -> String {
     let mut text = String::with_capacity(without_dropped.len());
     let mut chars = without_dropped.chars().peekable();
     let mut in_tag = false;
@@ -80,12 +113,17 @@ pub fn to_text(html: &str) -> String {
 
 /// Remove the content of elements that never hold prose.
 fn drop_elements(html: &str) -> String {
+    drop_named_elements(html, &DROPPED_ELEMENTS)
+}
+
+/// Remove every element named in `names`, including its body.
+fn drop_named_elements(html: &str, names: &[&str]) -> String {
     let mut out = String::with_capacity(html.len());
     let lower = html.to_ascii_lowercase();
     let mut index = 0usize;
     while index < html.len() {
         // Find the next opening tag of a dropped element.
-        let next = DROPPED_ELEMENTS
+        let next = names
             .iter()
             .filter_map(|name| {
                 let needle = format!("<{name}");
@@ -112,6 +150,70 @@ fn drop_elements(html: &str) -> String {
         }
     }
     out
+}
+
+/// Complete top-level `<tag>...</tag>` blocks in order. Nested blocks of the
+/// same name stay inside their outer block, so they are not counted twice.
+fn element_blocks<'a>(html: &'a str, tag: &str) -> Vec<&'a str> {
+    let lower = html.to_ascii_lowercase();
+    let open_prefix = format!("<{tag}");
+    let close_prefix = format!("</{tag}");
+    let mut blocks = Vec::new();
+    let mut cursor = 0usize;
+    let mut depth = 0usize;
+    let mut block_start = 0usize;
+
+    while cursor < lower.len() {
+        let next_open = next_tag(&lower, &open_prefix, cursor);
+        let next_close = next_tag(&lower, &close_prefix, cursor);
+        let open_first = match (next_open, next_close) {
+            (Some(open), Some(close)) => open < close,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if open_first {
+            let position = next_open.unwrap_or(cursor);
+            if depth == 0 {
+                block_start = position;
+            }
+            depth += 1;
+            cursor = position + open_prefix.len();
+        } else if let Some(position) = next_close {
+            cursor = position + close_prefix.len();
+            if depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(offset) = lower[cursor..].find('>') {
+                        let end = cursor + offset + 1;
+                        blocks.push(&html[block_start..end]);
+                        cursor = end;
+                    }
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    blocks
+}
+
+/// Position of the next `<prefix` whose name ends at a tag boundary.
+fn next_tag(lower: &str, prefix: &str, from: usize) -> Option<usize> {
+    let bytes = lower.as_bytes();
+    let mut cursor = from;
+    while cursor < lower.len() {
+        let offset = lower[cursor..].find(prefix)?;
+        let position = cursor + offset;
+        let after = position + prefix.len();
+        let boundary = bytes
+            .get(after)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>' || *byte == b'/');
+        if boundary {
+            return Some(position);
+        }
+        cursor = position + 1;
+    }
+    None
 }
 
 /// The local name of a tag, lowercased: `a href="x"` → `a`, `/p` → `p`.
@@ -298,5 +400,45 @@ mod tests {
     fn empty_input_is_empty_output() {
         assert_eq!(to_text(""), "");
         assert_eq!(to_text("<p></p>"), "");
+    }
+
+    #[test]
+    fn article_text_prefers_article_over_site_chrome() {
+        let html = "<html><body><nav>Home Pricing</nav><article><h1>Title</h1><p>Real prose.</p><nav>Share</nav></article><aside>Related links</aside><footer>Copyright</footer></body></html>";
+        let text = article_text(html);
+        assert!(text.contains("Title"));
+        assert!(text.contains("Real prose."));
+        assert!(!text.contains("Home Pricing"));
+        assert!(!text.contains("Share"));
+        assert!(!text.contains("Related links"));
+        assert!(!text.contains("Copyright"));
+    }
+
+    #[test]
+    fn article_text_uses_main_without_article() {
+        let html = "<header>Site</header><main><p>Main body.</p></main><aside>Ads</aside>";
+        let text = article_text(html);
+        assert_eq!(text, "Main body.");
+    }
+
+    #[test]
+    fn article_text_strips_boilerplate_without_semantic_containers() {
+        let html = "<div><nav>Menu</nav><div><p>Keep this.</p></div><form>Search</form><footer>Foot</footer><aside>Side</aside></div>";
+        assert_eq!(article_text(html), "Keep this.");
+    }
+
+    #[test]
+    fn article_text_does_not_double_count_nested_articles() {
+        let html = "<article><p>Outer</p><article><p>Inner</p></article></article><article><p>Second</p></article>";
+        let text = article_text(html);
+        assert_eq!(text.matches("Inner").count(), 1);
+        assert!(text.contains("Outer"));
+        assert!(text.contains("Second"));
+    }
+
+    #[test]
+    fn article_text_falls_back_when_container_is_empty() {
+        let html = "<article></article><main><p>Fallback body.</p></main>";
+        assert_eq!(article_text(html), "Fallback body.");
     }
 }

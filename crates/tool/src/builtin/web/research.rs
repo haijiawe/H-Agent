@@ -153,9 +153,9 @@ time and a short excerpt.\n\n\
 When to use: the question needs several pages compared or cited, not one lookup. Pass \
 `queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
-Duplicate URLs and identical page text are collapsed; when search fallbacks are configured every \
-query is sent to each backend and results are merged by URL, with the engines listed per source. \
-PDF sources are read from their text layer. \
+Duplicate URLs and identical page text collapse; fallback search backends are merged by URL \
+with engines listed per source. PDFs use their text layer; HTML keeps main article prose \
+(article/main preferred, nav/footer/aside/form dropped). \
 Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills the \
 remaining sources; `rounds: 1` for a single pass. HTML sources list up to 5 \
 same-site links (listed, not fetched) so a follow-up web_fetch can open the right page. A source \
@@ -468,15 +468,22 @@ type PageContent = (String, bool, Option<String>, Option<usize>);
 ///
 /// A PDF is read through the same text-layer reader `read_pdf` uses; its
 /// `Err` is the reason the source is listed as failed (encrypted, malformed,
-/// or a scan with no text layer). Anything else is the body as fetched, HTML
-/// already reduced to text by `fetch_page`.
+/// or a scan with no text layer). An HTML body is reduced to its main prose
+/// (`article`/`main`, otherwise without site chrome) from the raw bytes;
+/// anything else is the body as fetched.
 fn page_content(
     content_type: Option<&str>,
     bytes: &[u8],
     body: &str,
 ) -> std::result::Result<PageContent, String> {
     if !looks_like_pdf(content_type, bytes) {
-        let (text, clipped) = excerpt(body, EXCERPT_CHARS);
+        let raw = String::from_utf8_lossy(bytes);
+        let rendered = if looks_like_html(content_type, &raw) {
+            h_agent_net::article_text(&raw)
+        } else {
+            body.to_string()
+        };
+        let (text, clipped) = excerpt(&rendered, EXCERPT_CHARS);
         return Ok((text, clipped, None, None));
     }
     let document = extract_pdf_text(bytes, EXCERPT_CHARS)?;
@@ -1448,6 +1455,23 @@ endstream endobj\n\
 9 0 obj << /Title <FEFF4F60597D> >> endobj\n\
 trailer << /Root 1 0 R /Info 9 0 R >>\n\
 %%EOF\n";
+
+    #[test]
+    fn an_html_source_uses_main_prose_without_site_chrome() {
+        let html = "<html><body><nav>Home Pricing</nav><article><h1>AI news</h1><p>Body sentence.</p></article><aside>Related</aside><footer>Copyright</footer></body></html>";
+        let (text, clipped, _, _) = page_content(
+            Some("text/html"),
+            html.as_bytes(),
+            "Home Pricing AI news Body sentence. Related Copyright",
+        )
+        .expect("HTML is reduced to article text");
+        assert!(text.contains("AI news"), "{text}");
+        assert!(text.contains("Body sentence."), "{text}");
+        assert!(!text.contains("Home Pricing"), "{text}");
+        assert!(!text.contains("Related"), "{text}");
+        assert!(!text.contains("Copyright"), "{text}");
+        assert!(!clipped);
+    }
 
     #[test]
     fn a_pdf_source_is_read_from_its_text_layer() {
