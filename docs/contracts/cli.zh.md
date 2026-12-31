@@ -371,7 +371,7 @@ stdout/stderr 的分工是契约：
 `read_image`、`read_pdf`、`read_media`、`video_understand`、`data_inspect`、`data_query`、`chart`、`office_read`、`office_write`、`office_edit`、`office_merge`、`office_split`、`shell`、`todo_write`、`progress`、`environment`、`verify`、`present`、`worktree`、`checkpoint`、`repo_map`。
 调用者提供执行器时 `job` 加入，后台命令不能成为绕过沙箱的第二条路；提供会话日志时 `session_trace`
 与三个上下文工具加入；本机有 Node 22 与 Edge/Chrome/Chromium 时 `browser_check` 与 `browser_session`
-加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`H_AGENT_IMAGE_CMD` 非空时 `image_gen` 加入；设置 `H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD` 且至少设置 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_SMTP_HOST` 之一时 `email` 加入（可选 `H_AGENT_EMAIL_IMAP_PORT` 默认 993、`H_AGENT_EMAIL_SMTP_PORT` 默认 465；纯网络工具，`--ssh-fs` 下仍注册）；`pty` 只在 Windows/Unix 的 `full-access` 加入。
+加入；`lsp.servers` 至少有一个可用服务器时 `lsp` 加入；`H_AGENT_ASR_CMD` 非空时 `transcribe` 加入；`H_AGENT_IMAGE_CMD` 非空时 `image_gen` 加入；设置 `H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD` 且至少设置 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_SMTP_HOST` 之一时 `email` 加入（`H_AGENT_EMAIL_IMAP_SECURITY`/`H_AGENT_EMAIL_SMTP_SECURITY` 可选 `implicit` 默认或 `starttls`；端口隐式为 993/465、starttls 为 143/587，可由 `H_AGENT_EMAIL_IMAP_PORT`/`H_AGENT_EMAIL_SMTP_PORT` 覆盖；可选 `H_AGENT_EMAIL_CA_FILE` 追加可读 PEM 根证书；纯网络工具，`--ssh-fs` 下仍注册）；`pty` 只在 Windows/Unix 的 `full-access` 加入。
 `--ssh-fs` 下无条件集合成员不同：五个远端 `fs_*`、远端 `read_image`、远端 `read_media`、`environment`、`verify`、`present`、
 `progress`、`worktree`、`shell` 与 `todo_write`；`verify` 读远端清单并在同一主机执行声明命令；只有 SSH 主机探测到 Node 22 与 `/usr/bin/google-chrome` 时，
 `browser_check` 才加入，否则启动说明会写明原因。`checkpoint`、`repo_map`、`lsp`、`browser_session`、
@@ -469,7 +469,7 @@ ASR 已配置时默认开启；显式 `transcript: true` 但无音轨返回 `bad
 它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
 WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
 
-`email` 是本地 IMAP/SMTP 工具，动作只有 `list`、`search`、`read`、`send`。凭据只来自操作者环境（`H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD`，可选 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` 默认 993 与 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT` 默认 465），不进入 schema 或参数。只走隐式 TLS（不回退明文、不支持 STARTTLS）；`list`/`search`/`read` 用 `EXAMINE` 与 `BODY.PEEK` 不标记已读，`read` 解码 RFC 2047、multipart、base64/quoted-printable 并把 HTML 转为文本（截 20000 字符），`send` 接受 1–20 个去重 addr-spec 收件人、单行主题（非 ASCII 用 RFC 2047 UTF-8）与 ≤200000 字节的非空 UTF-8 正文。配置缺失或不合法返回 `email_unavailable`；网络、认证或协议失败返回 `email_failed`。三种模式策略均为 **ask**。边界：不支持 STARTTLS/明文、附件、草稿、删除/移动、HTML 发信与 IPv6 方括号主机；协议状态机用脚本化流测试，未做真实 TLS 邮箱联调。
+`email` 是本地 IMAP/SMTP 工具，动作只有 `list`、`search`、`read`、`send`。凭据只来自操作者环境（`H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD`，可选 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` 与 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`），不进入 schema 或参数。`H_AGENT_EMAIL_IMAP_SECURITY`/`H_AGENT_EMAIL_SMTP_SECURITY` 选择隐式 TLS（默认，端口 993/465）或显式 `starttls`（端口 143/587；IMAP 在 `LOGIN` 前发 `STARTTLS`，SMTP 升级后重发 `EHLO`）；不回退明文，服务器未宣告 SMTP `STARTTLS` 时拒绝。可选 `H_AGENT_EMAIL_CA_FILE` 在公网根之外追加可读 PEM 根证书，不可读或空包视为配置不完整、工具缺席。`list`/`search`/`read` 用 `EXAMINE` 与 `BODY.PEEK` 不标记已读，`read` 解码 RFC 2047、multipart、base64/quoted-printable 并把 HTML 转为文本（截 20000 字符），`send` 接受 1–20 个去重 addr-spec 收件人、单行主题（非 ASCII 用 RFC 2047 UTF-8）与 ≤200000 字节的非空 UTF-8 正文。配置缺失或不合法返回 `email_unavailable`；网络、认证或协议失败返回 `email_failed`。三种模式策略均为 **ask**。边界：不回退明文、不支持附件、草稿、删除/移动、HTML 发信与 IPv6 方括号主机；协议状态机（含 STARTTLS）用脚本化流测试，未做真实 TLS 邮箱联调。
 
 `workspace-write` 要么装上真的文件系统约束，要么拒绝启动；`shell` 之所以 allow，是因为
 边界由执行器守住，不是由审批弹窗守住。`job` 同理，且没有执行器时根本不注册；它的子进程

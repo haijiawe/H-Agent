@@ -132,6 +132,42 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// Upgrade a plain HTTP-scheme connection to TLS in place, for protocols
+    /// such as IMAP/SMTP `STARTTLS` that negotiate before wrapping the socket.
+    /// The same cancel flag and deadline apply; an already-TLS connection is
+    /// refused rather than double-wrapped.
+    pub fn upgrade_tls(
+        self,
+        host: &str,
+        roots: &Roots,
+        deadline: Option<Instant>,
+    ) -> Result<Connection> {
+        let Connection {
+            inner,
+            closed,
+            deadline: _,
+            absolute_form: _,
+            proxy_authorization: _,
+        } = self;
+        match inner {
+            Inner::Plain(tcp) => {
+                let tls = TlsStream::new(tcp, host, roots, closed.clone(), ERR_ABORTED, deadline)
+                    .map_err(|e| transport(&format!("TLS handshake failed: {e}")))?;
+                Ok(Connection {
+                    inner: Inner::Tls(Box::new(tls)),
+                    closed,
+                    deadline,
+                    absolute_form: false,
+                    proxy_authorization: None,
+                })
+            }
+            Inner::Tls(_) => Err(Error::new(
+                h_agent_core::ErrorKind::Invalid,
+                "net: connection already uses TLS".to_string(),
+            )),
+        }
+    }
+
     pub(crate) fn absolute_form(&self) -> bool {
         self.absolute_form
     }

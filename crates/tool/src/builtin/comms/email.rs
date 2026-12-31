@@ -1,11 +1,13 @@
-//! `email`: IMAP/SMTP mail through operator-configured implicit TLS endpoints.
+//! `email`: IMAP/SMTP mail through operator-configured endpoints.
 //!
 //! Credentials and hosts come from `H_AGENT_EMAIL_*` environment variables, never
 //! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at
-//! least one of `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`
-//! (optional `H_AGENT_EMAIL_IMAP_PORT` default 993 and
-//! `H_AGENT_EMAIL_SMTP_PORT` default 465). Every connection uses the public TLS
-//! roots through `h_agent_net`; there is no plaintext fallback and no STARTTLS.
+//! least one of `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`.
+//! `H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` choose
+//! `implicit` (default; ports 993/465) or `starttls` (ports 143/587); there is
+//! no plaintext fallback. Optional `H_AGENT_EMAIL_CA_FILE` adds private roots to
+//! the public TLS bundle. `H_AGENT_EMAIL_IMAP_PORT` / `H_AGENT_EMAIL_SMTP_PORT`
+//! override the security-specific defaults.
 //!
 //! Actions are `list`, `search` (latest headers in a mailbox), `read` (one UID's
 //! plain-text body) and `send` (plain-text UTF-8 mail). IMAP reads use
@@ -13,6 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,7 +33,9 @@ pub const CODE_EMAIL_FAILED: &str = "email_failed";
 pub const CODE_EMAIL_UNAVAILABLE: &str = "email_unavailable";
 
 const DEFAULT_IMAP_PORT: u16 = 993;
+const DEFAULT_IMAP_STARTTLS_PORT: u16 = 143;
 const DEFAULT_SMTP_PORT: u16 = 465;
+const DEFAULT_SMTP_STARTTLS_PORT: u16 = 587;
 const MAX_LIMIT: usize = 50;
 const DEFAULT_LIMIT: usize = 10;
 const MAX_RECIPIENTS: usize = 20;
@@ -40,6 +45,25 @@ const MAX_MESSAGE_BYTES: usize = 32 << 20;
 const MAX_MAILBOXES: usize = 200;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(90);
 
+/// How a mail connection obtains TLS: implicit TLS from byte zero (993/465)
+/// or an explicit `STARTTLS` upgrade after the plaintext greeting (143/587).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmailSecurity {
+    ImplicitTls,
+    StartTls,
+}
+
+impl EmailSecurity {
+    fn parse(value: Option<&str>) -> Option<Self> {
+        match value.map(str::trim).filter(|value| !value.is_empty()) {
+            None => Some(Self::ImplicitTls),
+            Some(value) if value.eq_ignore_ascii_case("implicit") => Some(Self::ImplicitTls),
+            Some(value) if value.eq_ignore_ascii_case("starttls") => Some(Self::StartTls),
+            Some(_) => None,
+        }
+    }
+}
+
 /// Operator-provided mail settings. Debug never prints the password.
 #[derive(Clone)]
 pub struct EmailConfig {
@@ -47,8 +71,11 @@ pub struct EmailConfig {
     pub password: String,
     pub imap_host: Option<String>,
     pub imap_port: u16,
+    pub imap_security: EmailSecurity,
     pub smtp_host: Option<String>,
     pub smtp_port: u16,
+    pub smtp_security: EmailSecurity,
+    pub ca_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for EmailConfig {
@@ -58,8 +85,11 @@ impl std::fmt::Debug for EmailConfig {
             .field("password", &"<redacted>")
             .field("imap_host", &self.imap_host)
             .field("imap_port", &self.imap_port)
+            .field("imap_security", &self.imap_security)
             .field("smtp_host", &self.smtp_host)
             .field("smtp_port", &self.smtp_port)
+            .field("smtp_security", &self.smtp_security)
+            .field("ca_file", &self.ca_file)
             .finish()
     }
 }
@@ -81,15 +111,32 @@ impl EmailConfig {
         if imap_host.is_none() && smtp_host.is_none() {
             return None;
         }
-        let imap_port = port_from_env("H_AGENT_EMAIL_IMAP_PORT", DEFAULT_IMAP_PORT)?;
-        let smtp_port = port_from_env("H_AGENT_EMAIL_SMTP_PORT", DEFAULT_SMTP_PORT)?;
+        let imap_security = EmailSecurity::parse(var("H_AGENT_EMAIL_IMAP_SECURITY").as_deref())?;
+        let smtp_security = EmailSecurity::parse(var("H_AGENT_EMAIL_SMTP_SECURITY").as_deref())?;
+        let imap_default = match imap_security {
+            EmailSecurity::ImplicitTls => DEFAULT_IMAP_PORT,
+            EmailSecurity::StartTls => DEFAULT_IMAP_STARTTLS_PORT,
+        };
+        let smtp_default = match smtp_security {
+            EmailSecurity::ImplicitTls => DEFAULT_SMTP_PORT,
+            EmailSecurity::StartTls => DEFAULT_SMTP_STARTTLS_PORT,
+        };
+        let imap_port = port_from_env("H_AGENT_EMAIL_IMAP_PORT", imap_default)?;
+        let smtp_port = port_from_env("H_AGENT_EMAIL_SMTP_PORT", smtp_default)?;
+        let ca_file = var("H_AGENT_EMAIL_CA_FILE").map(PathBuf::from);
+        if let Some(path) = &ca_file {
+            h_agent_net::Roots::from_option(Some(path)).ok()?;
+        }
         Some(Self {
             address,
             password,
             imap_host,
             imap_port,
+            imap_security,
             smtp_host,
             smtp_port,
+            smtp_security,
+            ca_file,
         })
     }
 }
@@ -150,10 +197,11 @@ impl Tool for EmailTool {
         h_agent_llm::ToolSpec {
             name: "email".into(),
             description: "Read or send mail through an operator-configured IMAP/SMTP account \
-                over implicit TLS (credentials come from H_AGENT_EMAIL_* environment variables, \
-                never from arguments). Actions: list (mailboxes), search (latest message \
-                headers in a mailbox), read (one UID's plain-text body), send (plain-text \
-                UTF-8 message). Reading uses EXAMINE/BODY.PEEK and never marks mail seen."
+                (credentials come from H_AGENT_EMAIL_* environment variables, never from \
+                arguments; implicit TLS or STARTTLS, no plaintext). Actions: list (mailboxes), \
+                search (latest message headers in a mailbox), read (one UID's plain-text body), \
+                send (plain-text UTF-8 message). Reading uses EXAMINE/BODY.PEEK and never \
+                marks mail seen."
                 .into(),
             schema: json!({
                 "type":"object",
@@ -421,7 +469,7 @@ impl EmailTool {
             return Result::error(ERR_BAD_ARGS, "email: body exceeds the size limit");
         }
         let message = build_message(&self.config.address, &recipients, subject, body);
-        let mut smtp = match SmtpSession::connect(host, self.config.smtp_port) {
+        let mut smtp = match SmtpSession::connect(&self.config, host) {
             Ok(session) => session,
             Err(reason) => return failed("email: SMTP connect failed", &reason),
         };
@@ -507,17 +555,55 @@ fn valid_address(address: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
 }
 
-fn connect_tls(host: &str, port: u16) -> std::result::Result<h_agent_net::Connection, String> {
+fn roots_for(config: &EmailConfig) -> std::result::Result<h_agent_net::Roots, String> {
+    h_agent_net::Roots::from_option(config.ca_file.as_deref())
+        .map_err(|err| format!("TLS roots: {}", err.message()))
+}
+
+fn connect_implicit(
+    config: &EmailConfig,
+    host: &str,
+    port: u16,
+) -> std::result::Result<h_agent_net::Connection, String> {
     if !valid_host(host) {
         return Err(format!("invalid mail host {host:?}"));
     }
     let url = h_agent_net::Url::parse(&format!("https://{host}:{port}/"))
         .map_err(|err| format!("invalid endpoint: {}", err.message()))?;
-    let roots = h_agent_net::Roots::public();
+    let roots = roots_for(config)?;
     let closed = Arc::new(AtomicBool::new(false));
     let deadline = Some(Instant::now() + CONNECT_DEADLINE);
     h_agent_net::connect(&url, &roots, closed, deadline)
-        .map_err(|err| format!("{}:{}: {}", host, port, err.message()))
+        .map_err(|err| format!("{host}:{port}: {}", err.message()))
+}
+
+fn connect_plain_with_roots(
+    config: &EmailConfig,
+    host: &str,
+    port: u16,
+) -> std::result::Result<(h_agent_net::Connection, h_agent_net::Roots), String> {
+    if !valid_host(host) {
+        return Err(format!("invalid mail host {host:?}"));
+    }
+    let url = h_agent_net::Url::parse(&format!("http://{host}:{port}/"))
+        .map_err(|err| format!("invalid endpoint: {}", err.message()))?;
+    let roots = roots_for(config)?;
+    let closed = Arc::new(AtomicBool::new(false));
+    let deadline = Some(Instant::now() + CONNECT_DEADLINE);
+    let connection = h_agent_net::connect(&url, &roots, closed, deadline)
+        .map_err(|err| format!("{host}:{port}: {}", err.message()))?;
+    Ok((connection, roots))
+}
+
+fn upgrade_connection(
+    connection: h_agent_net::Connection,
+    host: &str,
+    roots: &h_agent_net::Roots,
+) -> std::result::Result<h_agent_net::Connection, String> {
+    let deadline = Some(Instant::now() + CONNECT_DEADLINE);
+    connection
+        .upgrade_tls(host, roots, deadline)
+        .map_err(|err| format!("TLS upgrade for {host}: {}", err.message()))
 }
 
 fn imap_quote(value: &str) -> std::result::Result<String, String> {
@@ -549,31 +635,49 @@ impl ImapSession<h_agent_net::Connection> {
         if !valid_host(host) {
             return Err(format!("invalid IMAP host {host:?}"));
         }
-        let connection = connect_tls(host, config.imap_port)?;
-        Self::handshake(BufReader::new(connection), config)
+        match config.imap_security {
+            EmailSecurity::ImplicitTls => {
+                let connection = connect_implicit(config, host, config.imap_port)?;
+                Self::handshake(BufReader::new(connection), config)
+            }
+            EmailSecurity::StartTls => {
+                let (connection, roots) = connect_plain_with_roots(config, host, config.imap_port)?;
+                Self::handshake_starttls(BufReader::new(connection), config, |raw| {
+                    upgrade_connection(raw, host, &roots)
+                })
+            }
+        }
     }
 }
 
+fn read_imap_greeting<R: Read>(reader: &mut BufReader<R>) -> std::result::Result<bool, String> {
+    let mut greeting = Vec::new();
+    reader
+        .read_until(b'\n', &mut greeting)
+        .map_err(|err| format!("read greeting: {err}"))?;
+    let greeting = String::from_utf8_lossy(&greeting).to_string();
+    let upper = greeting.to_ascii_uppercase();
+    if upper.starts_with("* PREAUTH") {
+        return Ok(true);
+    }
+    if upper.starts_with("* OK") {
+        return Ok(false);
+    }
+    Err(format!("server refused greeting: {}", summarize(&greeting)))
+}
+
 impl<R: Read + Write> ImapSession<R> {
-    fn handshake(
-        mut reader: BufReader<R>,
+    fn authenticate(
+        reader: BufReader<R>,
         config: &EmailConfig,
+        preauth: bool,
     ) -> std::result::Result<Self, String> {
-        let mut greeting = Vec::new();
-        reader
-            .read_until(b'\n', &mut greeting)
-            .map_err(|err| format!("read greeting: {err}"))?;
-        let greeting = String::from_utf8_lossy(&greeting).to_string();
-        let upper = greeting.to_ascii_uppercase();
-        if !(upper.starts_with("* OK") || upper.starts_with("* PREAUTH")) {
-            return Err(format!("server refused greeting: {}", summarize(&greeting)));
-        }
         let mut session = Self {
             reader,
             password: config.password.clone(),
             tag: 0,
         };
-        if !upper.starts_with("* PREAUTH") {
+        if !preauth {
             let command = format!(
                 "LOGIN {} {}",
                 imap_quote(&config.address)?,
@@ -584,6 +688,38 @@ impl<R: Read + Write> ImapSession<R> {
                 .map_err(|err| format!("LOGIN failed (use an app password if required): {err}"))?;
         }
         Ok(session)
+    }
+
+    fn handshake(
+        mut reader: BufReader<R>,
+        config: &EmailConfig,
+    ) -> std::result::Result<Self, String> {
+        let preauth = read_imap_greeting(&mut reader)?;
+        Self::authenticate(reader, config, preauth)
+    }
+
+    fn handshake_starttls<R2: Read + Write>(
+        mut reader: BufReader<R>,
+        config: &EmailConfig,
+        upgrade: impl FnOnce(R) -> std::result::Result<R2, String>,
+    ) -> std::result::Result<ImapSession<R2>, String> {
+        let preauth = read_imap_greeting(&mut reader)?;
+        if preauth {
+            return Err("server pre-authenticated the session before STARTTLS".into());
+        }
+        let mut pre = ImapSession {
+            reader,
+            password: config.password.clone(),
+            tag: 0,
+        };
+        pre.command("STARTTLS")
+            .map_err(|err| format!("STARTTLS failed: {err}"))?;
+        if !pre.reader.buffer().is_empty() {
+            return Err("server sent unexpected bytes before the TLS handshake".into());
+        }
+        let raw = pre.reader.into_inner();
+        let tls = upgrade(raw)?;
+        ImapSession::<R2>::authenticate(BufReader::new(tls), config, false)
     }
 
     fn command(&mut self, command: &str) -> std::result::Result<ImapResponse, String> {
@@ -1163,13 +1299,31 @@ struct SmtpSession<R: Read + Write = h_agent_net::Connection> {
 }
 
 impl SmtpSession<h_agent_net::Connection> {
-    fn connect(host: &str, port: u16) -> std::result::Result<Self, String> {
+    fn connect(config: &EmailConfig, host: &str) -> std::result::Result<Self, String> {
         if !valid_host(host) {
             return Err(format!("invalid SMTP host {host:?}"));
         }
-        let connection = connect_tls(host, port)?;
-        Self::handshake(BufReader::new(connection))
+        match config.smtp_security {
+            EmailSecurity::ImplicitTls => {
+                let connection = connect_implicit(config, host, config.smtp_port)?;
+                Self::handshake(BufReader::new(connection))
+            }
+            EmailSecurity::StartTls => {
+                let (connection, roots) = connect_plain_with_roots(config, host, config.smtp_port)?;
+                Self::handshake_starttls(BufReader::new(connection), |raw| {
+                    upgrade_connection(raw, host, &roots)
+                })
+            }
+        }
     }
+}
+
+fn advertises_starttls(capabilities: &str) -> bool {
+    capabilities.lines().any(|line| {
+        line.get(4..)
+            .and_then(|rest| rest.split_whitespace().next())
+            .is_some_and(|keyword| keyword.eq_ignore_ascii_case("STARTTLS"))
+    })
 }
 
 impl<R: Read + Write> SmtpSession<R> {
@@ -1182,6 +1336,33 @@ impl<R: Read + Write> SmtpSession<R> {
         let domain = "localhost";
         session.command(&format!("EHLO {domain}"), &[250])?;
         Ok(session)
+    }
+
+    fn handshake_starttls<R2: Read + Write>(
+        mut reader: BufReader<R>,
+        upgrade: impl FnOnce(R) -> std::result::Result<R2, String>,
+    ) -> std::result::Result<SmtpSession<R2>, String> {
+        let (code, text) = read_reply(&mut reader)?;
+        if code != 220 {
+            return Err(format!("greeting rejected: {code} {}", summarize(&text)));
+        }
+        let mut pre = Self { reader };
+        let (_, capabilities) = pre.command("EHLO localhost", &[250])?;
+        if !advertises_starttls(&capabilities) {
+            return Err("server does not advertise STARTTLS".into());
+        }
+        pre.command("STARTTLS", &[220])
+            .map_err(|err| format!("STARTTLS failed: {err}"))?;
+        if !pre.reader.buffer().is_empty() {
+            return Err("server sent unexpected bytes before the TLS handshake".into());
+        }
+        let raw = pre.reader.into_inner();
+        let tls = upgrade(raw)?;
+        let mut post = SmtpSession {
+            reader: BufReader::new(tls),
+        };
+        post.command("EHLO localhost", &[250])?;
+        Ok(post)
     }
 
     fn command(
@@ -1302,15 +1483,24 @@ mod tests {
 
     struct MockStream {
         input: Cursor<Vec<u8>>,
-        output: Vec<u8>,
+        output: Arc<std::sync::Mutex<Vec<u8>>>,
     }
 
     impl MockStream {
         fn new(server: &str) -> Self {
+            Self::with_output(server, Arc::new(std::sync::Mutex::new(Vec::new())))
+        }
+
+        fn with_output(server: &str, output: Arc<std::sync::Mutex<Vec<u8>>>) -> Self {
             Self {
                 input: Cursor::new(server.as_bytes().to_vec()),
-                output: Vec::new(),
+                output,
             }
+        }
+
+        fn rendered(shared: &Arc<std::sync::Mutex<Vec<u8>>>) -> String {
+            let bytes = shared.lock().expect("mock log").clone();
+            String::from_utf8_lossy(&bytes).to_string()
         }
     }
 
@@ -1322,7 +1512,7 @@ mod tests {
 
     impl Write for MockStream {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.output.extend_from_slice(buf);
+            self.output.lock().expect("mock log").extend_from_slice(buf);
             Ok(buf.len())
         }
 
@@ -1337,9 +1527,108 @@ mod tests {
             password: "secret".into(),
             imap_host: Some("imap.example.com".into()),
             imap_port: 993,
+            imap_security: EmailSecurity::ImplicitTls,
             smtp_host: Some("smtp.example.com".into()),
             smtp_port: 465,
+            smtp_security: EmailSecurity::ImplicitTls,
+            ca_file: None,
         }
+    }
+
+    #[test]
+    fn parses_security_modes_and_starttls_capability() {
+        assert_eq!(EmailSecurity::parse(None), Some(EmailSecurity::ImplicitTls));
+        assert_eq!(
+            EmailSecurity::parse(Some("STARTTLS")),
+            Some(EmailSecurity::StartTls)
+        );
+        assert_eq!(
+            EmailSecurity::parse(Some("implicit")),
+            Some(EmailSecurity::ImplicitTls)
+        );
+        assert_eq!(EmailSecurity::parse(Some("plain")), None);
+        assert!(advertises_starttls(
+            "250-localhost\n250-STARTTLS\n250 AUTH LOGIN"
+        ));
+        assert!(!advertises_starttls(
+            "250-localhost\n250 AUTH LOGIN\n250 XSTARTTLS"
+        ));
+    }
+
+    #[test]
+    fn imap_starttls_upgrades_before_login_and_quotes_commands() {
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let post_log = Arc::clone(&log);
+        let session = ImapSession::handshake_starttls(
+            BufReader::new(MockStream::with_output(
+                "* OK ready\r\na1 OK begin TLS\r\n",
+                Arc::clone(&log),
+            )),
+            &config(),
+            move |_mock: MockStream| {
+                Ok::<MockStream, String>(MockStream::with_output("a1 OK logged in\r\n", post_log))
+            },
+        )
+        .expect("scripted IMAP STARTTLS");
+        drop(session.reader.into_inner());
+        let output = MockStream::rendered(&log);
+        let start = output.find("a1 STARTTLS\r\n").expect("STARTTLS command");
+        let login = output
+            .find("a1 LOGIN \"user@example.com\" \"secret\"\r\n")
+            .expect("LOGIN after TLS");
+        assert!(start < login, "{output}");
+    }
+
+    #[test]
+    fn smtp_starttls_reissues_ehlo_then_sends_mail() {
+        let pre = "220 smtp ready\r\n\
+                   250-localhost\r\n250 STARTTLS\r\n\
+                   220 2.0.0 Ready to start TLS\r\n";
+        let post = "250-localhost\r\n250 AUTH LOGIN\r\n\
+                    334 VXNlcm5hbWU6\r\n\
+                    334 UGFzc3dvcmQ6\r\n\
+                    235 2.7.0 Authentication successful\r\n\
+                    250 2.1.0 Ok\r\n\
+                    250 2.1.5 Ok\r\n\
+                    354 End data with <CR><LF>.<CR><LF>\r\n\
+                    250 2.0.0 Ok queued\r\n\
+                    221 Bye\r\n";
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let post_log = Arc::clone(&log);
+        let mut session = SmtpSession::handshake_starttls(
+            BufReader::new(MockStream::with_output(pre, Arc::clone(&log))),
+            move |_mock: MockStream| {
+                Ok::<MockStream, String>(MockStream::with_output(post, post_log))
+            },
+        )
+        .expect("scripted SMTP STARTTLS");
+        let recipients = vec!["to@example.com".to_string()];
+        let message = build_message("user@example.com", &recipients, "hi", "body");
+        session
+            .send_message("user@example.com", "secret", &recipients, &message)
+            .expect("scripted SMTP send after STARTTLS");
+        drop(session.reader.into_inner());
+        let output = MockStream::rendered(&log);
+        assert_eq!(output.matches("EHLO localhost\r\n").count(), 2, "{output}");
+        let start = output.find("STARTTLS\r\n").expect("STARTTLS command");
+        let auth = output.find("AUTH LOGIN\r\n").expect("AUTH LOGIN");
+        assert!(start < auth, "{output}");
+        assert!(
+            output.contains("MAIL FROM:<user@example.com>\r\n"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn smtp_starttls_refuses_a_server_that_does_not_advertise_it() {
+        let server = "220 smtp ready\r\n250-localhost\r\n250 AUTH LOGIN\r\n";
+        let error = SmtpSession::handshake_starttls(
+            BufReader::new(MockStream::new(server)),
+            |mock: MockStream| Ok::<MockStream, String>(mock),
+        )
+        .err()
+        .expect("STARTTLS must be advertised");
+        assert!(error.contains("does not advertise STARTTLS"), "{error}");
     }
 
     #[test]
@@ -1442,7 +1731,9 @@ mod tests {
             .command("EXAMINE \"My \\\"Box\\\"\"")
             .expect("scripted EXAMINE");
         assert!(response.text.contains("EXAMINE completed"));
-        let output = String::from_utf8_lossy(&session.reader.into_inner().output).to_string();
+        let output =
+            String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))
+                .to_string();
         assert!(
             output.contains("a1 LOGIN \"user@example.com\" \"secret\"\r\n"),
             "{output}"
@@ -1472,7 +1763,9 @@ mod tests {
         session
             .send_message("user@example.com", "secret", &recipients, &message)
             .expect("scripted SMTP send");
-        let output = String::from_utf8_lossy(&session.reader.into_inner().output).to_string();
+        let output =
+            String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))
+                .to_string();
         assert!(output.contains("AUTH LOGIN\r\n"), "{output}");
         assert!(
             output.contains("MAIL FROM:<user@example.com>\r\n"),

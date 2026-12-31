@@ -422,8 +422,11 @@ and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromi
 `H_AGENT_IMAGE_CMD` is set to a non-empty local image command; `email` joins when
 `H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at least one of
 `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST` are set (optional
-`H_AGENT_EMAIL_IMAP_PORT` default 993, `H_AGENT_EMAIL_SMTP_PORT` default 465; it is
-network-only and stays registered under `--ssh-fs`); `pty` joins only on
+`H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` `implicit` default
+or `starttls`; ports default 993/465 for implicit and 143/587 for starttls, with
+`H_AGENT_EMAIL_IMAP_PORT` / `H_AGENT_EMAIL_SMTP_PORT` overriding; optional
+`H_AGENT_EMAIL_CA_FILE` adds a readable PEM bundle; it is network-only and stays
+registered under `--ssh-fs`); `pty` joins only on
 Windows and Unix under `full-access`. Under `--ssh-fs` the unconditional set has different
 membership: the five remote `fs_*` tools, remote `read_image`, remote `read_media`, `environment`,
 `verify`, `present`, `progress`, `worktree`, `shell` and `todo_write`; `verify` reads the
@@ -552,19 +555,24 @@ or malformed command returns `image_unavailable`. The tool is absent when
 `email` is a local IMAP/SMTP tool with actions `list`, `search`, `read`, and
 `send`. Credentials come only from the operator environment
 (`H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD`, optional
-`H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` default 993 and
-`H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT` default 465) and never enter
-the schema or arguments. Connections are implicit TLS only (no plaintext, no
-STARTTLS); `list`/`search`/`read` use `EXAMINE` and `BODY.PEEK` so messages stay
-unread, `read` decodes RFC 2047, multipart, base64 and quoted-printable bodies and
+`H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` and
+`H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`) and never enter the schema
+or arguments. `H_AGENT_EMAIL_IMAP_SECURITY` and `H_AGENT_EMAIL_SMTP_SECURITY`
+choose `implicit` TLS (default, ports 993/465) or explicit `starttls` (ports
+143/587; IMAP `STARTTLS` before `LOGIN`, SMTP `STARTTLS` then a second `EHLO`);
+plaintext is never used and a server that does not advertise SMTP `STARTTLS` is
+rejected. Optional `H_AGENT_EMAIL_CA_FILE` extends the public roots with a
+readable PEM bundle, and an unreadable or empty bundle leaves the tool absent.
+`list`/`search`/`read` use `EXAMINE` and `BODY.PEEK` so messages stay unread,
+`read` decodes RFC 2047, multipart, base64 and quoted-printable bodies and
 converts HTML to text (capped at 20000 characters), and `send` accepts 1–20
 unique addr-spec recipients, a single-line subject (RFC 2047 UTF-8 when
 non-ASCII) and a non-empty UTF-8 body up to 200000 bytes. Missing or malformed
 configuration returns `email_unavailable`; network, auth or protocol failures
 return `email_failed`. Policy is **ask** in all three modes. Boundary: no
-STARTTLS/plaintext, attachments, drafts, delete/move, HTML mail or IPv6 bracket
-hosts; protocol state machines are tested over scripted streams, not a live TLS
-mailbox.
+plaintext fallback, attachments, drafts, delete/move, HTML mail or IPv6 bracket
+hosts; protocol state machines (including STARTTLS) are tested over scripted
+streams, not a live TLS mailbox.
 `video_understand` is the first-class video-evidence reader: it inspects a local
 MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV or MPEG-TS container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them

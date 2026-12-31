@@ -136,7 +136,7 @@ pub use data::{
     DataInspectTool, DataQueryTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED,
     DEFAULT_SAMPLE_ROWS, MAX_DATA_BYTES, MAX_SAMPLE_ROWS,
 };
-pub use email::{EmailConfig, EmailTool, CODE_EMAIL_FAILED, CODE_EMAIL_UNAVAILABLE};
+pub use email::{EmailConfig, EmailSecurity, EmailTool, CODE_EMAIL_FAILED, CODE_EMAIL_UNAVAILABLE};
 pub use environment::{
     EnvironmentLoad, EnvironmentManifest, EnvironmentTool, RemoteEnvironmentTool,
     CODE_BAD_ENVIRONMENT, CODE_UNSUPPORTED_ENVIRONMENT, ENVIRONMENT_PATH,
