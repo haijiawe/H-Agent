@@ -1,5 +1,5 @@
-//! Read-only desktop preview: the primary monitor plus the computer tool's
-//! last pointer and drag.
+//! Read-only desktop preview: all monitors plus the computer tool's last
+//! pointer and drag.
 //!
 //! The browser cannot capture the desktop or move the pointer; the process that
 //! serves the page can. As with the folder chooser and doctor report, the CLI
@@ -44,6 +44,18 @@ pub struct DragView {
     pub updated_ms: u64,
 }
 
+/// One display in the virtual desktop, as exposed by `GET /api/desktop/state`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorView {
+    pub index: u32,
+    pub primary: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// `GET /api/desktop/state`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,12 +63,14 @@ pub struct StateView {
     pub width: u32,
     pub height: u32,
     #[serde(default)]
+    pub monitors: Vec<MonitorView>,
+    #[serde(default)]
     pub pointer: Option<PointerView>,
     #[serde(default)]
     pub drag: Option<DragView>,
 }
 
-/// One captured frame of the primary monitor.
+/// One captured frame of a monitor (`None` is the primary).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     /// A 32-bit BMP exactly as Windows produced it.
@@ -67,10 +81,11 @@ pub struct Frame {
 
 /// The desktop half of the preview routes. Implemented by `h-agent-cli`.
 pub trait Source: Send + Sync {
-    /// Screen size and the last pointer/drag activity. Cheap; does not capture.
+    /// Screen size, monitors, and the last pointer/drag activity. Cheap; does
+    /// not capture.
     fn state(&self) -> Result<StateView, String>;
-    /// Capture the primary monitor now.
-    fn frame(&self) -> Result<Frame, String>;
+    /// Capture one monitor now; `None` is the primary monitor.
+    fn frame(&self, monitor: Option<u32>) -> Result<Frame, String>;
 }
 
 pub type AdminHandle = Arc<dyn Source>;
@@ -84,6 +99,14 @@ mod tests {
         let state = StateView {
             width: 1920,
             height: 1080,
+            monitors: vec![MonitorView {
+                index: 0,
+                primary: true,
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            }],
             pointer: None,
             drag: Some(DragView {
                 from_x: 1,
@@ -99,6 +122,8 @@ mod tests {
         };
         let value = serde_json::to_value(&state).expect("json");
         assert_eq!(value["width"], 1920);
+        assert_eq!(value["monitors"][0]["primary"], true);
+        assert_eq!(value["monitors"][0]["width"], 1920);
         assert_eq!(value["pointer"], serde_json::Value::Null);
         assert_eq!(value["drag"]["fromX"], 1);
         assert_eq!(value["drag"]["button"], "left");

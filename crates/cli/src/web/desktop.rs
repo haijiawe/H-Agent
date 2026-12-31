@@ -9,26 +9,52 @@
 
 use std::sync::Arc;
 
-use h_agent_server::desktop_route::{AdminHandle, DragView, Frame, PointerView, Source, StateView};
+use h_agent_server::desktop_route::{
+    AdminHandle, DragView, Frame, MonitorView, PointerView, Source, StateView,
+};
 
-/// Reads the local primary monitor and the in-process pointer activity.
+/// Reads the local monitors and the in-process pointer activity.
 #[derive(Default)]
 pub struct DesktopPreview;
 
 impl Source for DesktopPreview {
     fn state(&self) -> Result<StateView, String> {
         let (width, height) = h_agent_exec::computer::screen_size()?;
-        state_view(h_agent_exec::computer::activity(), width, height)
+        let monitors = h_agent_exec::computer::monitors()?
+            .into_iter()
+            .map(monitor_view)
+            .collect();
+        let mut state = state_view(h_agent_exec::computer::activity(), width, height)?;
+        state.monitors = monitors;
+        Ok(state)
     }
 
-    fn frame(&self) -> Result<Frame, String> {
-        let (bytes, width, height) = h_agent_exec::computer::capture_primary_bytes()?;
+    fn frame(&self, monitor: Option<u32>) -> Result<Frame, String> {
+        let (bytes, width, height) = match monitor {
+            None => h_agent_exec::computer::capture_primary_bytes()?,
+            Some(index) => {
+                let (bytes, width, height, _) =
+                    h_agent_exec::computer::capture_monitor_bytes(Some(index))?;
+                (bytes, width, height)
+            }
+        };
         let (width, height) = dimensions(width, height)?;
         Ok(Frame {
             bytes,
             width,
             height,
         })
+    }
+}
+
+fn monitor_view(monitor: h_agent_exec::computer::Monitor) -> MonitorView {
+    MonitorView {
+        index: monitor.index,
+        primary: monitor.primary,
+        x: monitor.x,
+        y: monitor.y,
+        width: monitor.width.max(0) as u32,
+        height: monitor.height.max(0) as u32,
     }
 }
 
@@ -72,6 +98,7 @@ fn state_view(
     Ok(StateView {
         width,
         height,
+        monitors: Vec::new(),
         pointer,
         drag,
     })
@@ -121,7 +148,26 @@ mod tests {
         let state = state_view(Activity::default(), 800, 600).expect("state");
         assert!(state.pointer.is_none());
         assert!(state.drag.is_none());
+        assert!(state.monitors.is_empty());
         assert!(state_view(Activity::default(), 0, 600).is_err());
         assert!(dimensions(-1, 10).is_err());
+    }
+
+    #[test]
+    fn monitors_keep_their_virtual_desktop_rectangle() {
+        let view = monitor_view(h_agent_exec::computer::Monitor {
+            index: 2,
+            primary: true,
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        });
+        assert_eq!(view.index, 2);
+        assert!(view.primary);
+        assert_eq!(
+            (view.x, view.y, view.width, view.height),
+            (-1920, 0, 1920, 1080)
+        );
     }
 }

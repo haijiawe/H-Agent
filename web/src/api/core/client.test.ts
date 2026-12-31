@@ -319,11 +319,15 @@ describe('desktop preview client', () => {
     const state = {
       width: 1920,
       height: 1080,
+      monitors: [
+        { index: 0, primary: false, x: -1920, y: 0, width: 1920, height: 1080 },
+        { index: 1, primary: true, x: 0, y: 0, width: 1920, height: 1080 },
+      ],
       pointer: { x: 10, y: 20, action: 'click', atMs: 5 },
       drag: null,
     };
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      if (String(input).endsWith('/frame')) {
+      if (String(input).includes('/frame')) {
         return new Response(new Uint8Array([0x42, 0x4d]), {
           status: 200,
           headers: { 'Content-Type': 'image/bmp', [HeaderVersion]: String(Version) },
@@ -335,6 +339,8 @@ describe('desktop preview client', () => {
 
     const decoded = await client.desktopState();
     expect(decoded.width).toBe(1920);
+    expect(decoded.monitors.map((monitor) => monitor.index)).toEqual([0, 1]);
+    expect(decoded.monitors[0]?.x).toBe(-1920);
     expect(decoded.pointer?.action).toBe('click');
     expect(fetchImpl.mock.calls[0]?.[0]).toBe('/api/desktop/state');
 
@@ -347,6 +353,9 @@ describe('desktop preview client', () => {
     expect((init?.headers as Record<string, string> | undefined)?.['Authorization']).toBe(
       'Bearer tok',
     );
+
+    await client.desktopFrame(1);
+    expect(fetchImpl.mock.calls[2]?.[0]).toBe('/api/desktop/frame?monitor=1');
   });
 
   it('surfaces a 501 as an ApiError with the server code', async () => {

@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use h_agent_server::api::{Call, Options, Reply};
-use h_agent_server::desktop_route::{AdminHandle, DragView, Frame, PointerView, Source, StateView};
+use h_agent_server::desktop_route::{
+    AdminHandle, DragView, Frame, MonitorView, PointerView, Source, StateView,
+};
 use h_agent_server::Server;
 
 const TOKEN: &str = "desktop-preview-test";
@@ -45,6 +47,24 @@ impl Source for FakeDesktop {
         Ok(StateView {
             width: 1920,
             height: 1080,
+            monitors: vec![
+                MonitorView {
+                    index: 0,
+                    primary: false,
+                    x: -1920,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+                MonitorView {
+                    index: 1,
+                    primary: true,
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                },
+            ],
             pointer: Some(PointerView {
                 x: 100,
                 y: 200,
@@ -65,9 +85,18 @@ impl Source for FakeDesktop {
         })
     }
 
-    fn frame(&self) -> Result<Frame, String> {
+    fn frame(&self, monitor: Option<u32>) -> Result<Frame, String> {
+        if let Some(index) = monitor {
+            if index > 1 {
+                return Err(format!("monitor {index} does not exist"));
+            }
+        }
+        let bytes = match monitor {
+            None => b"BMprimary".to_vec(),
+            Some(index) => format!("BMmonitor-{index}").into_bytes(),
+        };
         Ok(Frame {
-            bytes: b"BMframe".to_vec(),
+            bytes,
             width: 1920,
             height: 1080,
         })
@@ -81,7 +110,7 @@ impl Source for BrokenDesktop {
         Err("GetDC(NULL) returned no device context".into())
     }
 
-    fn frame(&self) -> Result<Frame, String> {
+    fn frame(&self, _monitor: Option<u32>) -> Result<Frame, String> {
         Err("BitBlt could not copy the screen".into())
     }
 }
@@ -109,6 +138,11 @@ fn state_reports_screen_size_pointer_and_drag_in_camel_case() {
     let body = reply.json().expect("state json");
     assert_eq!(body["width"], 1920);
     assert_eq!(body["height"], 1080);
+    assert_eq!(body["monitors"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["monitors"][0]["index"], 0);
+    assert_eq!(body["monitors"][0]["x"], -1920);
+    assert_eq!(body["monitors"][1]["primary"], true);
+    assert_eq!(body["monitors"][1]["width"], 1920);
     assert_eq!(body["pointer"]["x"], 100);
     assert_eq!(body["pointer"]["action"], "click");
     assert_eq!(body["pointer"]["atMs"], 42);
@@ -123,10 +157,28 @@ fn frame_streams_bmp_bytes_with_no_store_cache_headers() {
     let server = server(Some(Arc::new(FakeDesktop)));
     let reply = server.call(signed(&server, "/api/desktop/frame"));
     assert_eq!(reply.status, 200, "{}", body_text(&reply));
-    assert_eq!(reply.body, b"BMframe");
+    assert_eq!(reply.body, b"BMprimary");
     assert_eq!(reply.header("Content-Type"), Some("image/bmp"));
     assert_eq!(reply.header("Cache-Control"), Some("no-store"));
     assert_eq!(reply.header("X-Content-Type-Options"), Some("nosniff"));
+
+    let monitor = server.call(signed(&server, "/api/desktop/frame").query("monitor", "1"));
+    assert_eq!(monitor.status, 200, "{}", body_text(&monitor));
+    assert_eq!(monitor.body, b"BMmonitor-1");
+}
+
+#[test]
+fn frame_rejects_a_malformed_monitor_query_and_reports_an_unknown_one() {
+    let server = server(Some(Arc::new(FakeDesktop)));
+    for query in ["-1", "abc", "", "1.5"] {
+        let reply = server.call(signed(&server, "/api/desktop/frame").query("monitor", query));
+        assert_eq!(reply.status, 400, "{query}: {}", body_text(&reply));
+        assert_eq!(reply.json().expect("json")["error"]["code"], "bad_request");
+    }
+
+    let unknown = server.call(signed(&server, "/api/desktop/frame").query("monitor", "99"));
+    assert_eq!(unknown.status, 500, "{}", body_text(&unknown));
+    assert!(body_text(&unknown).contains("monitor 99 does not exist"));
 }
 
 #[test]

@@ -520,8 +520,7 @@ API 路由，仍需更新或重启宿主二进制。设置页的「插件」面�
 细节与未交付的部分（停靠 chrome、手稿页、完整设置页）见 [15-workbenches.md](../decisions/15-workbenches.md)。
 
 工作台右栏的**桌面**页签（构建台里从**面板 → 桌面投屏**打开抽屉）是只读投屏：仅本机 Windows 的 `full-access` Web 会话提供，走
-`GET /api/desktop/state` 与 `GET /api/desktop/frame` 轮询主屏 BMP（只读投屏固定主屏，与
-`computer` 可按 `monitor` 抓其他显示器无关）与 `computer`
+`GET /api/desktop/state` 与 `GET /api/desktop/frame` 轮询屏幕 BMP：`state` 列出全部显示器（`monitors`，含主屏标记与虚拟桌面坐标），面板右上角有多个显示器时可切换，`frame?monitor=N` 抓对应屏幕，不带参数仍抓主屏；叠层按所选显示器的虚拟矩形对齐，与 `computer` 工具的 `monitor` 参数一致；再叠上 `computer`
 工具的指针/拖拽活动，页面上画虚拟指针、点击脉冲和拖拽线。它不接收输入，点击与拖拽
 仍走模型工具调用及审批闸门；只读、远程会话或未接入桌面的进程打开该页时显示不可用说明。
 

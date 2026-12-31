@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/core/client';
 import type { DesktopState } from '../../api/workspace/desktop';
-import { mount, waitFor, type Mounted } from '../../test/render';
+import { interact, mount, waitFor, type Mounted } from '../../test/render';
 import { DesktopPanel } from './DesktopPanel';
 
 let live: Mounted | null = null;
@@ -11,6 +11,7 @@ let originalRevoke: typeof URL.revokeObjectURL | undefined;
 const STATE: DesktopState = {
   width: 1920,
   height: 1080,
+  monitors: [{ index: 0, primary: true, x: 0, y: 0, width: 1920, height: 1080 }],
   pointer: { x: 120, y: 240, action: 'click', atMs: 5 },
   drag: {
     fromX: 100,
@@ -97,6 +98,57 @@ describe('DesktopPanel', () => {
     expect(container.querySelector('[data-testid="desktop-overlay"]')?.getAttribute('viewBox')).toBe(
       '0 0 1920 1080',
     );
+  });
+
+  it('switches monitors and maps the overlay into the selected virtual rectangle', async () => {
+    const multi: DesktopState = {
+      width: 2560,
+      height: 1440,
+      monitors: [
+        { index: 0, primary: false, x: -1920, y: 0, width: 1920, height: 1080 },
+        { index: 1, primary: true, x: 0, y: 0, width: 2560, height: 1440 },
+      ],
+      pointer: { x: 120, y: 240, action: 'move', atMs: 5 },
+      drag: null,
+    };
+    const desktopState = vi.fn(async () => multi);
+    const desktopFrame = vi.fn(async (_monitor?: number) => new Blob(['BM'], { type: 'image/bmp' }));
+    live = mount(<DesktopPanel api={{ desktopState, desktopFrame }} />);
+
+    await waitFor(
+      () =>
+        live?.container.querySelector('[data-testid="desktop-monitor-select"]') !== null &&
+        live?.container.querySelector('[data-testid="desktop-overlay"]') !== null,
+    );
+    const container = live.container;
+    const select = container.querySelector(
+      '[data-testid="desktop-monitor-select"]',
+    ) as HTMLSelectElement;
+    expect(select.value).toBe('1');
+    expect(container.querySelector('[data-testid="desktop-size"]')?.textContent).toBe(
+      '2560 × 1440',
+    );
+    expect(container.querySelector('[data-testid="desktop-overlay"]')?.getAttribute('viewBox')).toBe(
+      '0 0 2560 1440',
+    );
+    await waitFor(() => desktopFrame.mock.calls.at(-1)?.[0] === 1);
+    expect(desktopFrame).toHaveBeenLastCalledWith(1);
+
+    interact(() => {
+      select.value = '0';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="desktop-overlay"]')?.getAttribute('viewBox') ===
+        '-1920 0 1920 1080',
+    );
+    expect(container.querySelector('[data-testid="desktop-size"]')?.textContent).toBe(
+      '1920 × 1080',
+    );
+    await waitFor(() => desktopFrame.mock.calls.at(-1)?.[0] === 0);
+    expect(desktopFrame).toHaveBeenLastCalledWith(0);
   });
 
   it('shows a non-permanent error and keeps the panel usable', async () => {

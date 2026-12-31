@@ -173,6 +173,7 @@ describe('MorrowHostShell board variant', () => {
     const stateSpy = vi.spyOn(AgentClient.prototype, 'desktopState').mockResolvedValue({
       width: 1280,
       height: 720,
+      monitors: [{ index: 0, primary: true, x: 0, y: 0, width: 1280, height: 720 }],
       pointer: null,
       drag: null,
     });

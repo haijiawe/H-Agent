@@ -460,6 +460,8 @@ export const ZH_CHROME: Record<string, string> = {
   "ui.desktop.loading": "正在读取桌面…",
   "ui.desktop.waiting": "等待画面…",
   "ui.desktop.frameAlt": "当前桌面画面",
+  "ui.desktop.monitor": "显示器",
+  "ui.desktop.primary": "主屏",
   "ui.desktop.note": "只读预览：指针与拖拽叠层由 computer 工具的实际动作绘制，输入仍走工具审批。",
   "ui.desktop.unavailable": "当前会话没有桌面投屏",
   "ui.desktop.unavailableHint": "仅本机 Windows 的完全访问会话提供；只读、远程会话或未接入桌面的进程不开放此页。",

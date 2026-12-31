@@ -1,4 +1,4 @@
-// Right-dock desktop preview: the primary monitor plus a read-only overlay
+// Right-dock desktop preview: any enumerated monitor plus a read-only overlay
 // of what the computer tool last did.
 //
 // The browser cannot capture a desktop or see the pointer; this panel polls the
@@ -20,7 +20,7 @@ const HIDDEN_POLL_MS = 900;
 /** What the panel needs from the HTTP client; optional so older fakes work. */
 export interface DesktopPanelApi {
   desktopState?(): Promise<DesktopState>;
-  desktopFrame?(): Promise<Blob>;
+  desktopFrame?(monitor?: number): Promise<Blob>;
 }
 
 export interface DesktopPanelProps {
@@ -49,6 +49,7 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
     api.desktopState === undefined ? 'unavailable' : 'loading',
   );
   const [state, setState] = useState<DesktopState | null>(null);
+  const [selectedMonitor, setSelectedMonitor] = useState<number | null>(null);
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [stateError, setStateError] = useState<string | null>(null);
   const [frameError, setFrameError] = useState<string | null>(null);
@@ -88,6 +89,16 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
         const next = await readState();
         if (cancelled) return;
         setState(next);
+        setSelectedMonitor((current) => {
+          if (current !== null && next.monitors.some((monitor) => monitor.index === current)) {
+            return current;
+          }
+          return (
+            next.monitors.find((monitor) => monitor.primary)?.index ??
+            next.monitors[0]?.index ??
+            null
+          );
+        });
         setPhase('ready');
         setStateError(null);
         scheduleState(STATE_POLL_MS);
@@ -110,7 +121,7 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
         return;
       }
       try {
-        const blob = await api.desktopFrame();
+        const blob = await api.desktopFrame(selectedMonitor ?? undefined);
         if (cancelled) return;
         if (typeof URL.createObjectURL === 'function') {
           const next = URL.createObjectURL(blob);
@@ -150,13 +161,22 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
       }
       setFrameUrl(null);
     };
-  }, [api]);
+  }, [api, selectedMonitor]);
 
+  const monitors = state?.monitors ?? [];
+  const monitor =
+    monitors.find((candidate) => candidate.index === selectedMonitor) ??
+    monitors.find((candidate) => candidate.primary) ??
+    monitors[0] ??
+    null;
+  const view = monitor !== null
+    ? monitor
+    : { x: 0, y: 0, width: state?.width ?? 0, height: state?.height ?? 0 };
   const pointer = state?.pointer ?? null;
   const drag = state?.drag ?? null;
-  const hasOverlay = state !== null && state.width > 0 && state.height > 0;
-  const pointerScale = hasOverlay ? Math.max(1, state.width / 480) : 1;
-  const lineWidth = hasOverlay ? Math.max(2, Math.max(state.width, state.height) / 360) : 2;
+  const hasOverlay = view.width > 0 && view.height > 0;
+  const pointerScale = hasOverlay ? Math.max(1, view.width / 480) : 1;
+  const lineWidth = hasOverlay ? Math.max(2, Math.max(view.width, view.height) / 360) : 2;
   const dragEnd = drag === null
     ? null
     : {
@@ -173,9 +193,26 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
     >
       <div className="desktop-toolbar">
         <span className="desktop-title">{ui('ui.desktop.title')}</span>
+        {monitors.length > 1 && (
+          <select
+            className="desktop-monitor-select"
+            data-testid="desktop-monitor-select"
+            aria-label={ui('ui.desktop.monitor')}
+            value={selectedMonitor ?? ''}
+            onChange={(event) => setSelectedMonitor(Number(event.target.value))}
+          >
+            {monitors.map((candidate) => (
+              <option key={candidate.index} value={candidate.index}>
+                {`${ui('ui.desktop.monitor')} ${candidate.index + 1}${
+                  candidate.primary ? ` (${ui('ui.desktop.primary')})` : ''
+                } — ${candidate.width} × ${candidate.height}`}
+              </option>
+            ))}
+          </select>
+        )}
         {hasOverlay && (
           <span className="desktop-meta" data-testid="desktop-size">
-            {`${state.width} × ${state.height}`}
+            {`${view.width} × ${view.height}`}
           </span>
         )}
         <span className="desktop-badge">
@@ -219,7 +256,7 @@ export function DesktopPanel({ api }: DesktopPanelProps): React.JSX.Element {
               <svg
                 className="desktop-overlay"
                 data-testid="desktop-overlay"
-                viewBox={`0 0 ${state.width} ${state.height}`}
+                viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
                 preserveAspectRatio="xMidYMid meet"
                 aria-hidden="true"
               >

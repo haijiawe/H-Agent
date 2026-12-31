@@ -3619,17 +3619,21 @@ h-agent session should discover and call. `daemon stop` knows the path directly.
 
 Read-only desktop preview for the local Windows full-access web session. The
 browser cannot capture the desktop or read the pointer, so the process serving
-the page captures the primary monitor and reports what the `computer` tool last
-did. Neither route accepts input: clicks and drags still go through tool calls
-and their approval gates.
+the page enumerates monitors, captures the selected one, and reports what the
+`computer` tool last did. Neither route accepts input: clicks and drags still go
+through tool calls and their approval gates.
 
-`GET /api/desktop/state` returns the physical screen size and the latest
-pointer/drag activity without taking a screenshot:
+`GET /api/desktop/state` returns the primary screen size, all monitors, and the
+latest pointer/drag activity without taking a screenshot:
 
 ```json
 {
   "width": 1920,
   "height": 1080,
+  "monitors": [
+    { "index": 0, "primary": false, "x": -1920, "y": 0, "width": 1920, "height": 1080 },
+    { "index": 1, "primary": true, "x": 0, "y": 0, "width": 1920, "height": 1080 }
+  ],
   "pointer": { "x": 120, "y": 240, "action": "click", "atMs": 1766000000000 },
   "drag": {
     "fromX": 100,
@@ -3645,15 +3649,25 @@ pointer/drag activity without taking a screenshot:
 }
 ```
 
-`pointer` is `null` before the `computer` tool touches the pointer; `drag` is
-`null` until a drag happens and is dropped roughly 1.6 seconds after release.
-`action` is `move`, `click`, `drag` or `scroll`; `button` is `left`, `right` or
-`middle`; `progress` runs from `0.0` at the press point to `1.0` at release.
+`monitors` lists every display with the same stable `index` the `monitor` tool
+uses; `x`/`y` are physical virtual-desktop coordinates (the primary monitor's
+top-left is `(0,0)`; other displays may have negative coordinates), and
+`width`/`height` are physical pixels. The top-level `width`/`height` remain the
+primary screen size; an older server without `monitors` is treated as an empty
+array. `pointer` is `null` before the `computer` tool touches the pointer;
+`drag` is `null` until a drag happens and is dropped roughly 1.6 seconds after
+release. `action` is `move`, `click`, `drag` or `scroll`; `button` is `left`,
+`right` or `middle`; `progress` runs from `0.0` at the press point to `1.0` at
+release.
 
-`GET /api/desktop/frame` captures the primary monitor and returns a 32-bit BMP
-(`Content-Type: image/bmp`, `Cache-Control: no-store`,
-`X-Content-Type-Options: nosniff`). Capture happens on each request; there is no
-background stream.
+`GET /api/desktop/frame` captures one screen per request and returns a 32-bit
+BMP (`Content-Type: image/bmp`, `Cache-Control: no-store`,
+`X-Content-Type-Options: nosniff`). Without a query it captures the primary
+monitor; `?monitor=N` captures the monitor with that `index` from `monitors`.
+There is no background stream. A `monitor` value that is not a non-negative
+integer (including negative, empty, fractional or non-numeric values) returns
+`400 bad_request`; an index that does not exist returns `500 internal` with the
+reason in `error.message`.
 
 Both routes answer `501 not_implemented` when this process has no desktop
 surface (an embedded server, a read-only session, or a remote session). A

@@ -785,8 +785,8 @@ export interface AgentApi {
    * unavailable note instead of guessing a frame.
    */
   desktopState?(): Promise<DesktopState>;
-  /** One BMP frame of the primary monitor; the page turns it into a blob URL. */
-  desktopFrame?(): Promise<Blob>;
+  /** One BMP frame of a monitor (primary when omitted); the page turns it into a blob URL. */
+  desktopFrame?(monitor?: number): Promise<Blob>;
   /** The model line this process started with; a read-only snapshot. */
   providers(): Promise<ProviderReport>;
   /** The same read-only environment report as `h-agent doctor`. */
@@ -1198,8 +1198,9 @@ export class AgentClient implements AgentApi {
     return this.request<unknown>('/api/desktop/state').then(parseDesktopState);
   }
 
-  desktopFrame(): Promise<Blob> {
-    return this.requestBlob('/api/desktop/frame', 'image/bmp');
+  desktopFrame(monitor?: number): Promise<Blob> {
+    const query = monitor === undefined ? '' : `?monitor=${encodeURIComponent(String(monitor))}`;
+    return this.requestBlob(`/api/desktop/frame${query}`, 'image/bmp');
   }
 
   listSessions(options: ListSessionsOptions = {}): Promise<SessionList> {

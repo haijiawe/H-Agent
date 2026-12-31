@@ -2978,15 +2978,19 @@ bundle 返回 `404`。成功卸载也会清理该名字保留的回滚快照。
 ### 4.99 `GET /api/desktop/state` 与 `GET /api/desktop/frame`
 
 本机 Windows 完全访问 Web 会话的只读桌面投屏。浏览器拿不到桌面截图，也看不到
-指针，所以由服务进程截取主屏，并报告 `computer` 工具最近一次动作。两条路由都不
+指针，所以由服务进程枚举显示器、截取所选屏幕，并报告 `computer` 工具最近一次动作。两条路由都不
 接收输入：点击与拖拽仍走工具调用及其审批闸门。
 
-`GET /api/desktop/state` 返回物理屏幕尺寸与最近的指针/拖拽活动，不截屏：
+`GET /api/desktop/state` 返回主屏物理尺寸、全部显示器和最近的指针/拖拽活动，不截屏：
 
 ```json
 {
   "width": 1920,
   "height": 1080,
+  "monitors": [
+    { "index": 0, "primary": false, "x": -1920, "y": 0, "width": 1920, "height": 1080 },
+    { "index": 1, "primary": true, "x": 0, "y": 0, "width": 1920, "height": 1080 }
+  ],
   "pointer": { "x": 120, "y": 240, "action": "click", "atMs": 1766000000000 },
   "drag": {
     "fromX": 100,
@@ -3002,13 +3006,19 @@ bundle 返回 `404`。成功卸载也会清理该名字保留的回滚快照。
 }
 ```
 
+`monitors` 按 `monitor` 工具相同的稳定 `index` 列出全部显示器；`x`/`y` 是虚拟桌面
+物理坐标，主屏左上角为 `(0,0)`，其他屏幕可以为负数；`width`/`height` 为物理像素。
+顶层 `width`/`height` 仍是主屏尺寸，老服务端没有 `monitors` 时视为空数组。
 `pointer` 在 `computer` 工具还没碰指针前为 `null`；`drag` 在发生拖拽前为 `null`，
 释放后约 1.6 秒被丢弃。`action` 取 `move`、`click`、`drag`、`scroll`；`button`
 取 `left`、`right`、`middle`；`progress` 从按下点的 `0.0` 到释放点的 `1.0`。
 
-`GET /api/desktop/frame` 每次请求截取一次主屏，返回 32 位 BMP
+`GET /api/desktop/frame` 每次请求截取一次屏幕，返回 32 位 BMP
 （`Content-Type: image/bmp`、`Cache-Control: no-store`、
-`X-Content-Type-Options: nosniff`）。没有后台推流。
+`X-Content-Type-Options: nosniff`）。不带查询参数时截主屏；`?monitor=N` 截
+`monitors` 中索引为 `N` 的显示器。没有后台推流。`monitor` 不是非负整数
+（含负数、空值、小数或非数字）返回 `400 bad_request`；索引不存在返回
+`500 internal`，`error.message` 带原因。
 
 没有桌面面的进程（嵌入的 server、只读会话或远程会话）两条路由都返回
 `501 not_implemented`。截屏失败返回 `500 internal`，`error.message` 带系统原因。

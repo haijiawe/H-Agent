@@ -629,7 +629,17 @@ impl Server {
                     )
                 }),
             (2, "GET") if segments[1] == "frame" => {
-                let frame = admin()?.frame().map_err(|message| {
+                let monitor = match request.query("monitor") {
+                    None => None,
+                    Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+                        ApiFailure::new(
+                            400,
+                            code::BAD_REQUEST,
+                            "monitor must be a non-negative integer",
+                        )
+                    })?),
+                };
+                let frame = admin()?.frame(monitor).map_err(|message| {
                     ApiFailure::new(
                         500,
                         code::INTERNAL,

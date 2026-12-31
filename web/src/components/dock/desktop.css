@@ -29,6 +29,17 @@
   font-weight: 600;
 }
 
+.desktop-monitor-select {
+  max-width: 190px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
 .desktop-meta {
   color: var(--text-muted);
   font-family: var(--ui-font-family-code);

@@ -1091,6 +1091,8 @@ export const EN_EXTRA_CHROME: Record<string, string> = {
   "ui.desktop.loading": "Reading the desktop…",
   "ui.desktop.waiting": "Waiting for a frame…",
   "ui.desktop.frameAlt": "Current desktop frame",
+  "ui.desktop.monitor": "Monitor",
+  "ui.desktop.primary": "primary",
   "ui.desktop.note": "Read-only preview: the pointer and drag overlay follow what the computer tool actually did; input still goes through tool approvals.",
   "ui.desktop.unavailable": "This session has no desktop preview",
   "ui.desktop.unavailableHint": "Only a local Windows full-access session offers it; read-only, remote sessions, or a process without a desktop surface do not expose this page.",

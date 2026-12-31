@@ -31,7 +31,7 @@ pub mod control_route;
 /// Private: a wire shape for one route, not part of this crate's boundary.
 #[path = "delivery/delivery_route.rs"]
 mod delivery_route;
-/// Read-only desktop preview: the primary monitor and the computer tool's
+/// Read-only desktop preview: all monitors and the computer tool's
 /// pointer activity. Public because `h-agent-cli` implements
 /// [`desktop_route::Source`] and hands it over in [`api::Options`].
 #[path = "admin/desktop_route.rs"]
