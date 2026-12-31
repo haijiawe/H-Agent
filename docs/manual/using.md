@@ -112,7 +112,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `computer` | Windows + `full-access`；多显示器枚举与按显示器抓屏、窗口枚举/聚焦与鼠标键盘输入 |
 | `web_fetch` | 配置了 `net` |
 | `web_search` | 配置了搜索提供方 |
-| `research` | 同 `web_search`（默认两轮编排：先读首轮来源，再最多 2 条后续查询补齐 `maxSources`，`rounds:1` 回退单轮；配置 `search.fallbacks` 时每条查询同时查主后端与最多 4 个 fallback，按 URL 合并命中并标 `Search engines`，单个后端失败不影响其余后端；产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败；HTML 来源先取正文（优先 `article`/`main`，否则去掉 `nav`/`footer`/`aside`/`form`）再节选，并另列最多 5 条同站链接，只列不抓，留给 `web_fetch` 跟进） |
+| `research` | 同 `web_search`（默认两轮编排：先读首轮来源，再最多 2 条后续查询补齐 `maxSources`，`rounds:1` 回退单轮；配置 `search.fallbacks` 时每条查询同时查主后端与最多 4 个 fallback，按 URL 合并命中并标 `Search engines`，合并后按域名类别预排序（政府/教育/军政/政府间域名优先，其次 Wikipedia 与参考文档，HTTPS 同类别加分，同分保持原顺序），单个后端失败不影响其余后端；产出带 URL/抓取时间/标题/节选的 Markdown 报告；PDF 来源读文本层并标出页数，扫描件/加密件记为失败；HTML 来源先取正文（优先 `article`/`main`，否则去掉 `nav`/`footer`/`aside`/`form`）再节选，并另列最多 5 条同站链接，只列不抓，留给 `web_fetch` 跟进） |
 | 子代理桥（`subagent` / `team`） | 注册了 runner |
 | `transcribe` | 本地面且配置了 `H_AGENT_ASR_CMD`（远端 `--ssh-fs` 不注册）；按字节 16 MiB / 时长 600s（`chunk_seconds` 10–3600）分段转写，输出每段起止秒与合并全文（40000 字符封顶并标截断），缺命令报 `asr_unavailable`、引擎失败报 `asr_failed`，受限模式下 ask / full-access allow |
 | `image_gen` | 本地面且配置了 `H_AGENT_IMAGE_CMD`（远端 `--ssh-fs` 不注册）；生成或编辑图片，模板必填 `{prompt}`/`{path}`（编辑需 `{input}`），临时文件校验通过才发布；缺命令报 `image_unavailable`、引擎/输出失败报 `image_failed`、已有目标报 `image_exists`；`workspace-write` ask、`read-only` deny、`full-access` allow |

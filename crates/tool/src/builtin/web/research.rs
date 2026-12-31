@@ -6,7 +6,9 @@
 //! to two follow-up queries from the first-round excerpts and fetch the
 //! remaining sources. It returns a Markdown dossier whose every source carries
 //! its URL, title and fetch time. It is deliberately not an autonomous agent:
-//! it does not follow links, log in, or rank pages by authority. Each HTML
+//! it does not follow links or log in; it prefers government, education and
+//! reference-documentation domains as a transparent heuristic, not a PageRank
+//! quality score. Each HTML
 //! source does list a few same-site links it found, for a `web_fetch` follow-up
 //! the model chooses explicitly. A source it cannot open is listed as failed
 //! with the reason; it never writes around a missing source. A fetched PDF is
@@ -150,17 +152,18 @@ impl Tool for ResearchTool {
             description: "Run a small research pass: plan queries, search the web, fetch the top \
 distinct sources, and return a Markdown report whose sources each carry a URL, title, fetch \
 time and a short excerpt.\n\n\
-When to use: the question needs several pages compared or cited, not one lookup. Pass \
-`queries` to set the plan; otherwise the query itself is split on `;`, newlines or `|` into \
+Use when the question needs several pages compared or cited, not one lookup. Pass \
+`queries` to set the plan; otherwise the query is split on `;`, newlines or `|` into \
 at most 4 searches.\n\n\
-Duplicate URLs and identical page text collapse; fallback search backends are merged by URL \
-with engines listed per source. PDFs use their text layer; HTML keeps main article prose \
+Duplicate URLs and identical text collapse; government/education/reference-doc domains \
+are preferred by a URL heuristic, and fallback search backends are merged by URL with engines \
+listed per source. PDFs use their text layer; HTML keeps main article prose \
 (article/main preferred, nav/footer/aside/form dropped). \
-Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills the \
-remaining sources; `rounds: 1` for a single pass. HTML sources list up to 5 \
-same-site links (listed, not fetched) so a follow-up web_fetch can open the right page. A source \
+Defaults to 2 rounds: round 2 adds up to 2 follow-up queries from round-1 excerpts and fills \
+remaining sources; `rounds: 1` skips that. HTML sources list up to 5 \
+same-site links for a follow-up web_fetch (not fetched). A source \
 that cannot be opened is listed as failed with the reason and gets no excerpt — never summarize \
-or invent it. Pages are fetched without logging in; hand account-only sites to browser_session."
+or invent it. Pages are fetched without login; use browser_session for account-only sites."
                 .to_string(),
             schema: json!({
                 "type":"object",
@@ -421,7 +424,69 @@ fn search_one(
             }
         }
     }
+    rank_candidates(&mut candidates);
     (candidates, any_ok, first_error)
+}
+
+/// Hosts whose documentation is treated as reference material below the
+/// government/education tier. Subdomains are included.
+const REFERENCE_DOC_HOSTS: [&str; 5] = [
+    "developer.mozilla.org",
+    "docs.python.org",
+    "doc.rust-lang.org",
+    "learn.microsoft.com",
+    "docs.github.com",
+];
+
+/// A small static URL preference used to order hits before picking sources.
+/// Tiers: 3 for government/education/military/intergovernmental domains,
+/// 2 for Wikipedia and reference documentation, 0 otherwise; HTTPS adds 1.
+/// It is a transparent domain-class heuristic, not a per-page quality score.
+fn authority_score(url: &str) -> u8 {
+    let lower = url.trim().to_ascii_lowercase();
+    let (rest, https) = if let Some(rest) = lower.strip_prefix("https://") {
+        (rest, true)
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        (rest, false)
+    } else {
+        return 0;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    let host = if let Some(inner) = authority.strip_prefix('[') {
+        inner.split_once(']').map(|(host, _)| host).unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host.trim_end_matches('.');
+    let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
+    let last = labels.last().copied().unwrap_or("");
+    let second_level_gov = labels.len() >= 2
+        && matches!(labels[labels.len() - 2], "gov" | "edu" | "ac" | "mil")
+        && last.len() == 2
+        && last.bytes().all(|byte| byte.is_ascii_alphabetic());
+    let tier = if matches!(last, "gov" | "edu" | "mil" | "int") || second_level_gov {
+        3
+    } else if host == "wikipedia.org"
+        || host.ends_with(".wikipedia.org")
+        || REFERENCE_DOC_HOSTS
+            .iter()
+            .any(|known| host == *known || host.ends_with(&format!(".{known}")))
+    {
+        2
+    } else {
+        0
+    };
+    tier * 10 + u8::from(https)
+}
+
+/// Order candidates by `authority_score`, highest first; ties keep the order
+/// the search backends and result pages returned.
+fn rank_candidates(candidates: &mut [Candidate]) {
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(authority_score(&candidate.url)));
 }
 
 fn merge_hits(planned: &str, label: &str, hits: Vec<Hit>, candidates: &mut Vec<Candidate>) {
@@ -1306,6 +1371,49 @@ mod tests {
         assert_eq!(candidates[0].title, "A");
         assert_eq!(candidates[0].engines, ["json", "bing"]);
         assert_eq!(candidates[1].engines, ["bing"]);
+    }
+
+    #[test]
+    fn authority_scores_prefer_governments_education_and_reference_docs() {
+        assert_eq!(authority_score("https://www.sec.gov/rules/final"), 31);
+        assert_eq!(authority_score("https://www.gov.uk/guidance"), 31);
+        assert_eq!(authority_score("https://mit.edu/research"), 31);
+        assert_eq!(authority_score("https://en.wikipedia.org/wiki/Rust"), 21);
+        assert_eq!(
+            authority_score("https://user:pass@Docs.Python.org:443/library/"),
+            21
+        );
+        assert_eq!(authority_score("https://learn.microsoft.com/windows/"), 21);
+        assert_eq!(authority_score("https://example.com/post"), 1);
+        assert_eq!(authority_score("http://example.com/post"), 0);
+        // IP literals, local hosts, IPv6 and non-HTTP schemes carry no tier.
+        assert_eq!(authority_score("http://127.0.0.1:8080/a"), 0);
+        assert_eq!(authority_score("https://localhost/a"), 1);
+        assert_eq!(authority_score("http://[::1]:8080/a"), 0);
+        assert_eq!(authority_score("ftp://example.gov/a"), 0);
+    }
+
+    #[test]
+    fn ranking_candidates_is_stable_inside_a_tier() {
+        let candidate = |title: &str, url: &str| Candidate {
+            title: title.into(),
+            url: url.into(),
+            query: "q".into(),
+            engines: vec!["json".into()],
+        };
+        let mut candidates = vec![
+            candidate("blog", "https://example.com/one"),
+            candidate("plain", "http://example.com/two"),
+            candidate("gov", "https://www.nih.gov/three"),
+            candidate("docs", "https://doc.rust-lang.org/four"),
+            candidate("blog2", "https://example.com/five"),
+        ];
+        rank_candidates(&mut candidates);
+        let titles: Vec<&str> = candidates
+            .iter()
+            .map(|candidate| candidate.title.as_str())
+            .collect();
+        assert_eq!(titles, ["gov", "docs", "blog", "blog2", "plain"]);
     }
 
     #[test]
