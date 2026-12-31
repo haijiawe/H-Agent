@@ -357,6 +357,11 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             remote_write = remote_write
                 .with_receipts(options.data_dir.join("receipts").join("fs_write"), session);
         }
+        let mut remote_worktree = RemoteWorktreeTool::new(limits, fs.clone());
+        if let Some(session) = &receipt_session {
+            remote_worktree = remote_worktree
+                .with_receipts(options.data_dir.join("receipts").join("worktree"), session);
+        }
         let mut remote_tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(RemoteFsRead::new(fs.clone())),
             Arc::new(remote_write),
@@ -370,7 +375,7 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
                 RemotePresentTool::new(limits, options.data_dir.clone(), fs.clone())
                     .with_receipts_option(receipt_session.as_deref(), &options.data_dir),
             ),
-            Arc::new(RemoteWorktreeTool::new(limits, fs.clone())),
+            Arc::new(remote_worktree),
             Arc::new(shell),
             Arc::new(TodoWriteTool::new(limits)),
             Arc::new(verify),

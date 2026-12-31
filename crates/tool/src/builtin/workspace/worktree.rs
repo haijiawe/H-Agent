@@ -671,11 +671,23 @@ impl WorktreeTool {
 pub struct RemoteWorktreeTool {
     limits: Limits,
     fs: RemoteFs,
+    receipts: Option<Receipts>,
 }
 
 impl RemoteWorktreeTool {
     pub fn new(limits: Limits, fs: RemoteFs) -> Self {
-        Self { limits, fs }
+        Self {
+            limits,
+            fs,
+            receipts: None,
+        }
+    }
+
+    /// Record keyed remote mutations so a crash retry replays instead of running
+    /// remote git a second time under the same name.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
     }
 
     fn effective_limits(&self) -> Limits {
@@ -975,22 +987,25 @@ Every failure is is_error and carries git's own message; read it before retrying
         ToolSpec {
             name: "worktree".to_string(),
             description,
-            schema: json!({
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["create", "list", "remove"],
-                        "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.h-agent/worktrees/, or remove one."
+            schema: receipt::with_key_property(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["create", "list", "remove"],
+                            "description": "What to do: create a remote worktree, list the ones under <remote-workspace>/.h-agent/worktrees/, or remove one."
+                        },
+                        "name": {
+                            "type": "string",
+                            "description": "Worktree name for create and remove: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\". It is both the directory name and the branch name."
+                        }
                     },
-                    "name": {
-                        "type": "string",
-                        "description": "Worktree name for create and remove: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\". It is both the directory name and the branch name."
-                    }
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            }),
+                    "required": ["action"],
+                    "additionalProperties": false
+                }),
+                self.receipts.is_some(),
+            ),
         }
     }
 
@@ -999,7 +1014,9 @@ Every failure is is_error and carries git's own message; read it before retrying
             Ok(args) => args,
             Err(result) => return result,
         };
-        match args.action.trim().to_ascii_lowercase().as_str() {
+        let action = args.action.trim().to_ascii_lowercase();
+        let key = args.idempotency_key.trim().to_string();
+        match action.as_str() {
             "create" | "remove" => {
                 if let Err(reason) = validate_name(&args.name) {
                     return Result::error(
@@ -1009,13 +1026,77 @@ Every failure is is_error and carries git's own message; read it before retrying
                         ),
                     );
                 }
-                if args.action.trim().eq_ignore_ascii_case("create") {
-                    self.create(&args.name)
-                } else {
-                    self.remove(&args.name)
+                let run = || {
+                    if action == "create" {
+                        self.create(&args.name)
+                    } else {
+                        self.remove(&args.name)
+                    }
+                };
+                if key.is_empty() {
+                    return run();
+                }
+                let Some(receipts) = self.receipts.as_ref() else {
+                    return Result::error(
+                        receipt::CODE_UNAVAILABLE,
+                        "worktree: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                    );
+                };
+                if !receipt::valid_key(&key) {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "worktree: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+                    );
+                }
+                let workspace_key = format!("{}:{}", self.fs.target(), self.fs.workspace());
+                let scope = format!("worktree:remote:{}", call.approved_escalation);
+                let command = json!({"action": action, "name": &args.name}).to_string();
+                match receipts.begin(&workspace_key, &key, &scope, &command) {
+                    Ok(Lookup::Fresh(claim)) => receipt::Claim::finish_tool(
+                        claim,
+                        run(),
+                        &format!("remote worktree {action} finished"),
+                        "Inspect {\"action\":\"list\"} before using a new key.",
+                    ),
+                    Ok(Lookup::Finished(mut result)) => {
+                        result
+                            .meta
+                            .insert("idempotentReplay".into(), json!(true));
+                        result
+                    }
+                    Ok(Lookup::Ambiguous) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: this idempotencyKey was claimed but no result was recorded; the remote {action} may have happened. Inspect {{\"action\":\"list\"}} before doing anything else. Nothing ran now. Use a new key only if you intend to repeat it."
+                        ),
+                    ),
+                    Ok(Lookup::Conflict) => Result::error(
+                        receipt::CODE_CONFLICT,
+                        "worktree: this idempotencyKey was already used for a different remote action or name. Nothing ran now. Use a different key for this operation.",
+                    ),
+                    Ok(Lookup::Unreadable(reason)) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: the receipt for this idempotencyKey cannot be read ({reason}); the previous remote outcome is unknown and nothing ran now. Inspect {{\"action\":\"list\"}} instead of guessing."
+                        ),
+                    ),
+                    Err(err) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: could not claim idempotencyKey: {err}. Nothing ran now."
+                        ),
+                    ),
                 }
             }
-            "list" => self.list(),
+            "list" => {
+                if !key.is_empty() {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "worktree: idempotencyKey only applies to create and remove; list is read-only.",
+                    );
+                }
+                self.list()
+            }
             other => Result::error(
                 ERR_BAD_ARGS,
                 format!(
@@ -2324,5 +2405,92 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&workspace);
         let _ = std::fs::remove_dir_all(&receipts_root);
+    }
+
+    #[test]
+    fn keyed_remote_worktree_replays_from_receipt_without_running_ssh() {
+        use crate::remote::RemoteShell;
+
+        let shell =
+            RemoteShell::new("user@example.invalid", "/srv/repo").expect("remote shell config");
+        let fs = RemoteFs::new(shell);
+        let workspace = Path::new("/srv/repo");
+        let bare = RemoteWorktreeTool::new(Limits::default(), fs.clone());
+        assert!(bare.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_none());
+
+        let root = scratch("remote-receipts");
+        let tool = RemoteWorktreeTool::new(Limits::default(), fs.clone())
+            .with_receipts(root.clone(), "s1");
+        assert!(tool.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_some());
+
+        // Invalid names and missing stores are refused before any SSH call.
+        let invalid = tool.call(call(
+            workspace,
+            json!({"action":"create","name":"../bad","idempotencyKey":"k-bad"}),
+        ));
+        assert_eq!(invalid.code, ERR_BAD_ARGS);
+        let no_store = bare.call(call(
+            workspace,
+            json!({"action":"create","name":"turn-1","idempotencyKey":"k-done"}),
+        ));
+        assert_eq!(no_store.code, receipt::CODE_UNAVAILABLE);
+
+        // Seed a completed receipt: the replay must come from disk without
+        // contacting the unreachable SSH host.
+        let workspace_key = format!("{}:{}", fs.target(), fs.workspace());
+        let receipts = Receipts::for_session(root.clone(), "s1");
+        let command = json!({"action":"create","name":"turn-1"}).to_string();
+        let claim = receipts
+            .begin(&workspace_key, "k-done", "worktree:remote:false", &command)
+            .expect("claim");
+        let Lookup::Fresh(claim) = claim else {
+            panic!("seeded key should be fresh");
+        };
+        let seeded = Result::ok("remote create output")
+            .with_meta("path", json!("/srv/repo/.h-agent/worktrees/turn-1"))
+            .with_meta("remote", json!(true))
+            .with_meta("name", json!("turn-1"));
+        claim.finish(&seeded).expect("finish seeded receipt");
+
+        let replay = tool.call(call(
+            workspace,
+            json!({"action":"create","name":"turn-1","idempotencyKey":"k-done"}),
+        ));
+        assert!(!replay.is_error, "replay failed: {}", replay.output);
+        assert_eq!(replay.output, "remote create output");
+        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+        assert_eq!(
+            replay.meta.get("path"),
+            Some(&json!("/srv/repo/.h-agent/worktrees/turn-1"))
+        );
+
+        let conflict = tool.call(call(
+            workspace,
+            json!({"action":"remove","name":"turn-1","idempotencyKey":"k-done"}),
+        ));
+        assert_eq!(conflict.code, receipt::CODE_CONFLICT);
+
+        let list_key = tool.call(call(
+            workspace,
+            json!({"action":"list","idempotencyKey":"k-list"}),
+        ));
+        assert_eq!(list_key.code, ERR_BAD_ARGS);
+
+        let stale = receipts
+            .begin(&workspace_key, "k-amb", "worktree:remote:false", &command)
+            .expect("claim");
+        assert!(matches!(stale, Lookup::Fresh(_)));
+        drop(stale);
+        let ambiguous = tool.call(call(
+            workspace,
+            json!({"action":"create","name":"turn-1","idempotencyKey":"k-amb"}),
+        ));
+        assert_eq!(ambiguous.code, receipt::CODE_AMBIGUOUS);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
