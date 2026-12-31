@@ -21,9 +21,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
+use crate::receipt::{Claim, Lookup, Receipts};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
@@ -180,11 +181,23 @@ struct EmailArgs {
 pub struct EmailTool {
     config: EmailConfig,
     limits: Limits,
+    receipts: Option<Receipts>,
 }
 
 impl EmailTool {
     pub fn new(limits: Limits, config: EmailConfig) -> Self {
-        Self { config, limits }
+        Self {
+            config,
+            limits,
+            receipts: None,
+        }
+    }
+
+    /// Attach a session-scoped receipt store; `send` then accepts
+    /// `idempotencyKey` and replays a finished send instead of mailing twice.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
     }
 }
 
@@ -194,6 +207,21 @@ impl Tool for EmailTool {
     }
 
     fn spec(&self) -> h_agent_llm::ToolSpec {
+        let mut schema = json!({
+            "type":"object",
+            "properties":{
+                "action":{"type":"string","enum":["list","search","read","send"],"description":"Mail operation."},
+                "mailbox":{"type":"string","description":"Mailbox name for search/read; default INBOX."},
+                "limit":{"type":"integer","minimum":1,"maximum":50,"description":"Number of latest messages for search; default 10."},
+                "uid":{"type":"string","description":"IMAP UID for read."},
+                "to":{"type":"array","items":{"type":"string"},"description":"Recipient addresses for send (plain addr-spec, at most 20)."},
+                "subject":{"type":"string","description":"Subject for send."},
+                "body":{"type":"string","description":"Plain-text UTF-8 body for send."}
+            },
+            "required":["action"],
+            "additionalProperties":false
+        });
+        schema = crate::receipt::with_key_property(schema, self.receipts.is_some());
         h_agent_llm::ToolSpec {
             name: "email".into(),
             description: "Read or send mail through an operator-configured IMAP/SMTP account \
@@ -203,36 +231,99 @@ impl Tool for EmailTool {
                 send (plain-text UTF-8 message). Reading uses EXAMINE/BODY.PEEK and never \
                 marks mail seen."
                 .into(),
-            schema: json!({
-                "type":"object",
-                "properties":{
-                    "action":{"type":"string","enum":["list","search","read","send"],"description":"Mail operation."},
-                    "mailbox":{"type":"string","description":"Mailbox name for search/read; default INBOX."},
-                    "limit":{"type":"integer","minimum":1,"maximum":50,"description":"Number of latest messages for search; default 10."},
-                    "uid":{"type":"string","description":"IMAP UID for read."},
-                    "to":{"type":"array","items":{"type":"string"},"description":"Recipient addresses for send (plain addr-spec, at most 20)."},
-                    "subject":{"type":"string","description":"Subject for send."},
-                    "body":{"type":"string","description":"Plain-text UTF-8 body for send."}
-                },
-                "required":["action"],
-                "additionalProperties":false
-            }),
+            schema,
         }
     }
 
     fn call(&self, call: Call) -> Result {
-        let args: EmailArgs = match decode_args(&call) {
-            Ok(args) => args,
-            Err(result) => return result,
+        let key = match call.args.get("idempotencyKey") {
+            None => "",
+            Some(Value::String(value)) => value.trim(),
+            Some(_) => {
+                return Result::error(ERR_BAD_ARGS, "email: idempotencyKey must be a string.");
+            }
         };
-        match args.action.as_str() {
-            "list" => self.list(),
-            "search" => self.search(&args),
-            "read" => self.read(&args),
-            "send" => self.send(&args),
-            other => Result::error(
+        let mut clean_call = call.clone();
+        if let Some(object) = clean_call.args.as_object_mut() {
+            object.remove("idempotencyKey");
+        }
+        let run = |call: &Call| -> Result {
+            let args: EmailArgs = match decode_args(call) {
+                Ok(args) => args,
+                Err(result) => return result,
+            };
+            match args.action.as_str() {
+                "list" => self.list(),
+                "search" => self.search(&args),
+                "read" => self.read(&args),
+                "send" => self.send(&args),
+                other => Result::error(
+                    ERR_BAD_ARGS,
+                    format!("email: unknown action {other:?}; use list, search, read or send"),
+                ),
+            }
+        };
+        if key.is_empty() {
+            return run(&clean_call);
+        }
+        let action = clean_call
+            .args
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if action != "send" {
+            return Result::error(
                 ERR_BAD_ARGS,
-                format!("email: unknown action {other:?}; use list, search, read or send"),
+                "email: idempotencyKey only applies to send; reading and listing are not recorded.",
+            );
+        }
+        let Some(receipts) = self.receipts.as_ref() else {
+            return Result::error(
+                crate::receipt::CODE_UNAVAILABLE,
+                "email: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+            );
+        };
+        if !crate::receipt::valid_key(key) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "email: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+            );
+        }
+        let workspace_key = if call.workspace.trim().is_empty() {
+            "."
+        } else {
+            call.workspace.as_str()
+        };
+        let command = clean_call.args.to_string();
+        let scope = format!("email:local:{}", call.approved_escalation);
+        match receipts.begin(workspace_key, key, &scope, &command) {
+            Ok(Lookup::Fresh(claim)) => Claim::finish_tool(
+                claim,
+                run(&clean_call),
+                "email send finished",
+                "Check the Sent mailbox before using a new key.",
+            ),
+            Ok(Lookup::Finished(mut result)) => {
+                result
+                    .meta
+                    .insert("idempotentReplay".into(), json!(true));
+                result
+            }
+            Ok(Lookup::Ambiguous) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                "email: this idempotencyKey was claimed but no result was recorded; the message may have been sent. Check the Sent mailbox before doing anything else. Nothing was sent now. Use a new key only if you intend to send again.",
+            ),
+            Ok(Lookup::Conflict) => Result::error(
+                crate::receipt::CODE_CONFLICT,
+                "email: this idempotencyKey was already used for a different send request. Nothing was sent now. Use a different key for this message.",
+            ),
+            Ok(Lookup::Unreadable(reason)) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                format!("email: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing was sent now. Check the Sent mailbox instead of guessing."),
+            ),
+            Err(err) => Result::error(
+                crate::receipt::CODE_AMBIGUOUS,
+                format!("email: could not claim idempotencyKey: {err}. Nothing was sent now."),
             ),
         }
     }
@@ -1811,5 +1902,58 @@ mod tests {
             "/ws",
         ));
         assert_eq!(result.code, CODE_EMAIL_UNAVAILABLE);
+    }
+
+    #[test]
+    fn send_receipt_replays_without_sending_twice_and_reads_reject_the_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-email-receipt-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|time| time.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut without_smtp = config();
+        without_smtp.smtp_host = None;
+        let tool = EmailTool::new(Limits::default(), without_smtp)
+            .with_receipts(dir.join("receipts"), "session-1");
+        assert!(
+            tool.spec().schema["properties"]
+                .get("idempotencyKey")
+                .is_some(),
+            "a receipted email tool must advertise the optional key"
+        );
+
+        let args = json!({
+            "action": "send",
+            "to": ["to@example.com"],
+            "subject": "hi",
+            "body": "x",
+            "idempotencyKey": "mail-1"
+        });
+        let first = tool.call(Call::new("c1", "email", args.clone(), "/ws"));
+        assert_eq!(first.code, CODE_EMAIL_UNAVAILABLE);
+        assert_eq!(first.meta.get("idempotentReplay"), Some(&json!(false)));
+
+        let replay = tool.call(Call::new("c2", "email", args, "/ws"));
+        assert_eq!(replay.code, CODE_EMAIL_UNAVAILABLE);
+        assert_eq!(replay.output, first.output);
+        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+
+        let list = tool.call(Call::new(
+            "c3",
+            "email",
+            json!({"action": "list", "idempotencyKey": "read-1"}),
+            "/ws",
+        ));
+        assert_eq!(list.code, ERR_BAD_ARGS);
+        assert!(
+            list.output.contains("only applies to send"),
+            "{}",
+            list.output
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use h_agent_llm::ToolSpec;
 use h_agent_mcp::{CallResult, Client, Content, ToolDef, Transport};
+use h_agent_tool::receipt::{IdempotentTool, Receipts};
 use h_agent_tool::{
     effective_limits, truncate, Call, Limits, Meta, Registry, Result as ToolResult, Tool,
     ACTION_ASK, CODE_TIMEOUT, ERR_BAD_ARGS,
@@ -125,6 +126,28 @@ impl Tool for McpTool {
             }
         }
     }
+}
+
+/// Put the idempotency wrapper in front of every MCP tool that is not declared
+/// read-only. Read-only tools keep their verbatim schema and arguments; write
+/// and unclassified tools accept `idempotencyKey` when this turn has a receipt
+/// store, and always reject an unknown-outcome retry instead of calling the
+/// remote server twice.
+pub(super) fn receipted_mcp_tool(
+    tool: McpTool,
+    receipts: Option<Receipts>,
+    read_only: bool,
+) -> Arc<dyn Tool> {
+    if read_only {
+        return Arc::new(tool);
+    }
+    let scope = format!("mcp:{}:{}", tool.server, tool.remote);
+    Arc::new(IdempotentTool::new(
+        tool,
+        receipts,
+        scope,
+        "Inspect the MCP server or remote resource state before retrying with a new key.",
+    ))
 }
 
 /// One MCP resource surface behind one tool per server.
@@ -353,6 +376,9 @@ pub(super) struct McpRefreshTool {
     /// Allow/deny lists from the server's config entry. Re-applied on every
     /// refresh so a tool hidden at startup cannot reappear after `list_changed`.
     pub(super) filter: super::McpToolFilter,
+    /// Receipt store shared by this server's non-read-only tools; `None`
+    /// when this turn has no session data directory.
+    pub(super) receipts: Option<Receipts>,
     pub(super) spec: ToolSpec,
     pub(super) limits: Limits,
 }
@@ -389,7 +415,12 @@ impl McpRefreshTool {
                 name: name.clone(),
                 limits: self.limits,
             };
-            let existed = self.registry.upsert_arc(Arc::new(tool)).is_some();
+            let tool = receipted_mcp_tool(
+                tool,
+                self.receipts.clone(),
+                self.filter.is_read_only(&remote),
+            );
+            let existed = self.registry.upsert_arc(tool).is_some();
             if !existed {
                 added.push(name.clone());
                 let rule = super::mcp_remote_tool_rule(&self.filter, &remote);

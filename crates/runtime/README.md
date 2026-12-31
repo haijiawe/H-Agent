@@ -29,7 +29,7 @@ gate: cargo run -q -p archcheck --offline
 
 这里是可复用 agent runtime 的装配层。CLI 仍然拥有命令、OAuth 登录和 memory 的
 产品接线；这个 crate 只接收已经配置好的 provider、workspace、data dir、approver、
-sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在一起，供其他宿主复用。
+sandbox、MCP auth 和可选 memory tool，负责把工具与桥接能力装在一起，供其他宿主复用。MCP 桥接对所有非只读远端工具（不在 `read_tools` 里的写工具与未分类工具）套上 `h-agent-tool` 的 `IdempotentTool`，共享 `<dataDir>/receipts/mcp/` 会话 store；只有本轮同时有会话日志和数据目录时才在 schema 广告 `idempotencyKey`，同一 key 的重放不会再次调用远端服务器，未完成认领返回 ambiguous，不同参数返回 conflict；`mcp__<server>__refresh` 后来新增的工具走同一包装路径，`read_tools` 里的只读工具保持原样。
 
 当前已经迁入 `bridges`、`context_tools`、`exec_sandbox`、`host` 和 `wiring`。CLI chat、Web 与 SDK
 都通过 `Host` 使用这套装配，并用 `RunnerChoice` 显式声明工具执行器：`RuntimeDefault`、`Disabled`

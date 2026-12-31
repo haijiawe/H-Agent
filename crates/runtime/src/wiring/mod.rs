@@ -1466,12 +1466,29 @@ pub(super) fn mcp_remote_tool_rule(filter: &McpToolFilter, remote: &str) -> &'st
     }
 }
 
+fn mcp_receipt_store(options: &BuildOptions<'_>) -> Option<h_agent_tool::receipt::Receipts> {
+    if options.data_dir.as_os_str().is_empty() {
+        return None;
+    }
+    let session = options
+        .log
+        .as_ref()?
+        .file_stem()?
+        .to_str()
+        .filter(|stem| !stem.is_empty())?;
+    Some(h_agent_tool::receipt::Receipts::for_session(
+        options.data_dir.join("receipts").join("mcp"),
+        session,
+    ))
+}
+
 fn register_remote_tools(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
     defs: Vec<h_agent_mcp::ToolDef>,
     filter: &McpToolFilter,
+    receipts: Option<h_agent_tool::receipt::Receipts>,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
     registry: &Arc<Registry>,
@@ -1504,12 +1521,13 @@ fn register_remote_tools(
             name: name.clone(),
             limits: options.limits,
         };
+        let tool = mcp::receipted_mcp_tool(tool, receipts.clone(), filter.is_read_only(&remote));
         // Documented read-only tools may run without a prompt; every other
         // remote tool (writes and unclassified tools) asks whatever the sandbox
         // mode says, because the call leaves this process. Remote rules are
         // prepended by `merge`, so they beat the mode defaults.
         let rule = mcp_remote_tool_rule(filter, &remote);
-        register_unique_with_rule(registry, Arc::new(tool), rule, notes, bridge_rules);
+        register_unique_with_rule(registry, tool, rule, notes, bridge_rules);
     }
     server_tools
 }
@@ -1747,6 +1765,7 @@ fn register_mcp_refresh(
     prompt_known: BTreeSet<String>,
     surfaces: McpSurfaces,
     filter: McpToolFilter,
+    receipts: Option<h_agent_tool::receipt::Receipts>,
     bridge_rules: &mut Vec<h_agent_tool::Rule>,
 ) {
     if owns_refresh {
@@ -1788,6 +1807,7 @@ fn register_mcp_refresh(
                 owns_prompt,
                 reserved: reserved.clone(),
                 filter: filter.clone(),
+                receipts,
                 spec: ToolSpec {
                     name: refresh_name.to_string(),
                     description,
@@ -1811,6 +1831,7 @@ fn register_mcp_servers(
     logger: &NoteLogger,
 ) -> BTreeSet<String> {
     // --- MCP ---------------------------------------------------------------
+    let mcp_receipts = mcp_receipt_store(options);
     let mut contributed: BTreeSet<String> = BTreeSet::new();
     for server in options.cfg.usable_mcp_servers() {
         let Some(prepared) = connect_mcp_server(options, &server, logger, notes) else {
@@ -1852,6 +1873,7 @@ fn register_mcp_servers(
             &handle,
             defs,
             &filter,
+            mcp_receipts.clone(),
             &mut contributed,
             notes,
             registry,
@@ -1900,6 +1922,7 @@ fn register_mcp_servers(
             prompt_known,
             surfaces,
             filter,
+            mcp_receipts.clone(),
             bridge_rules,
         );
     }

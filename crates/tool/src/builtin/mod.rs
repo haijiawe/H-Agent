@@ -107,6 +107,7 @@ use std::sync::Arc;
 use h_agent_exec::{Runner, Sandbox};
 
 use crate::asker::Asker;
+use crate::receipt::{IdempotentTool, Receipts};
 use crate::remote::RemoteShell;
 use crate::truncate::Limits;
 use crate::world::{ExecutionSurface, ExecutionWorld};
@@ -569,20 +570,43 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // workspace. Without a configured command the tool is absent; remote file
     // mode has no local audio to hand it, so it is omitted there too.
     if options.asr && options.remote_fs.is_none() {
-        tools.push(Arc::new(TranscribeTool));
+        let receipts = receipt_session.as_ref().map(|session| {
+            Receipts::for_session(
+                options.data_dir.join("receipts").join("transcribe"),
+                session,
+            )
+        });
+        tools.push(Arc::new(IdempotentTool::new(
+            TranscribeTool,
+            receipts,
+            "transcribe:local",
+            "Use a new key only if you intend to run the transcription again.",
+        )));
     }
 
     // The image adapter is the same shape: an operator-supplied local command
     // with an explicit prompt and output path. Remote file mode has no local
     // workspace to publish the image into, so it is omitted there too.
     if options.image_gen && options.remote_fs.is_none() {
-        tools.push(Arc::new(ImageGenTool));
+        let receipts = receipt_session.as_ref().map(|session| {
+            Receipts::for_session(options.data_dir.join("receipts").join("image_gen"), session)
+        });
+        tools.push(Arc::new(IdempotentTool::new(
+            ImageGenTool,
+            receipts,
+            "image_gen:local",
+            "Inspect the output path before using a new key.",
+        )));
     }
 
     // Mail does not touch the workspace, so it is available in remote file mode
     // too; registration itself still requires an operator-configured account.
     if let Some(config) = &options.email {
-        tools.push(Arc::new(EmailTool::new(limits, config.clone())));
+        let mut email = EmailTool::new(limits, config.clone());
+        if let Some(session) = &receipt_session {
+            email = email.with_receipts(options.data_dir.join("receipts").join("email"), session);
+        }
+        tools.push(Arc::new(email));
     }
 
     // A terminal is a real pseudoconsole, not a pipe pair. It is only offered

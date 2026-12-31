@@ -118,6 +118,8 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | `image_gen` | 本地面且配置了 `H_AGENT_IMAGE_CMD`（远端 `--ssh-fs` 不注册）；生成或编辑图片，模板必填 `{prompt}`/`{path}`（编辑需 `{input}`），临时文件校验通过才发布；缺命令报 `image_unavailable`、引擎/输出失败报 `image_failed`、已有目标报 `image_exists`；`workspace-write` ask、`read-only` deny、`full-access` allow |
 | `email` | 配置了 `H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD` 与至少一个 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_SMTP_HOST`（`H_AGENT_EMAIL_IMAP_SECURITY`/`H_AGENT_EMAIL_SMTP_SECURITY` 可选 `implicit` 默认 993/465 或 `starttls` 默认 143/587；可选 `H_AGENT_EMAIL_CA_FILE` 追加私有 PEM 根；`--ssh-fs` 下仍注册）；`list`/`search`/`read` 走 IMAP（`EXAMINE` 与 `BODY.PEEK`，不标已读），`send` 走 SMTP（`AUTH LOGIN`，纯文本 UTF-8 正文 base64），全程隐式 TLS 或 STARTTLS、不回退明文；凭据不进工具参数，所有模式 ask；不支持明文、附件/草稿/删除移动与真实账号联调 |
 
+外部动作幂等：MCP 非只读远端工具、`transcribe`、`image_gen` 与 `email send` 在本轮同时有会话日志和数据目录时接受可选 `idempotencyKey`（schema 只在有 receipt store 时出现该字段）。同 key 同请求重放返回记录并标 `meta.idempotentReplay=true`，不会再调用远端/外部引擎或再次发信；`started` 无结果返回 `idempotency_ambiguous`，不同请求复用 key 返回 `idempotency_conflict`，无 store 时带 key 返回 `idempotency_unavailable`。MCP 的 `read_tools` 只读工具与 `email` 的读/列/搜动作不接受 key。
+
 `job` 默认仍是进程内的：manifest 与日志留在 `.h-agent/jobs/`，harness 重启后只能把它们
 读成 `orphaned`。要在命令之间保住活句柄，显式启动一个工作区宿主：
 

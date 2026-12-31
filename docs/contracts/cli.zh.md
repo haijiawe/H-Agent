@@ -510,6 +510,18 @@ receipt 落在 `<dataDir>/receipts/present/`。第一次 handoff 在追加
 会以 `idempotency_unavailable` 被拒绝。重放不会重新检查文件是否还在、大小是否仍然相同；
 它返回记录下来的 handoff。
 
+外部动作工具在轮次同时有会话日志和数据目录时共用同一套幂等契约。MCP 桥接中的非只读工具
+（未被服务器 `read_tools` 列为只读的写工具与未分类工具）接受 `idempotencyKey`，receipt 落在
+`<dataDir>/receipts/mcp/`，作用域包含服务器名、远端工具名与 `approved_escalation`；key 在转发
+前被剥掉，绝不发送给 MCP 服务器；只读 MCP 工具保持原 schema 与参数、不套包装。`transcribe`
+与 `image_gen` 接受 key，receipt 分别落在 `<dataDir>/receipts/transcribe/` 和
+`<dataDir>/receipts/image_gen/`；`email` 只在 `send` 动作接受 key，receipt 落在
+`<dataDir>/receipts/email/`（`list`/`search`/`read` 拒绝 key）。同 key 同请求的重试返回记录并标
+`meta.idempotentReplay=true`，不再调用远端服务器或外部引擎；只找到 `started` 返回
+`idempotency_ambiguous`，不同请求复用 key 返回 `idempotency_conflict`，读不出来的 receipt 按
+ambiguous 处理，非字符串 key 返回 `bad_args`，没有 receipt store 的轮次带 key 返回
+`idempotency_unavailable`。没有 store 时 schema 不广告 `idempotencyKey`。
+
 `fs_edit` 在轮次同时有会话日志和数据目录时也接受 `idempotencyKey`，本地与远端工具集都是。
 key 的身份包含会话、workspace、路径、`old`、`new`、`replaceAll`，以及本地是否获批离开
 工作区，或远端主机与 workspace；receipt 落在 `<dataDir>/receipts/fs_edit/`。第一次调用在

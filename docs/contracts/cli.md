@@ -646,6 +646,24 @@ without a receipt store is `idempotency_unavailable`. Replays do not re-check
 that the file still exists or has the recorded size; they return the recorded
 handoff.
 
+External-action tools share the same idempotency contract when the turn has a
+session log and a data directory. Non-read-only MCP bridge tools (write and
+unclassified remote tools not listed in the server's `read_tools`) accept
+`idempotencyKey` with receipts under `<dataDir>/receipts/mcp/`, scoped by the
+server and remote tool name plus `approved_escalation`; the key is stripped
+before forwarding and is never sent to the MCP server. Read-only MCP tools keep
+their verbatim schema and are not wrapped. `transcribe` and `image_gen` accept
+the key with receipts under `<dataDir>/receipts/transcribe/` and
+`<dataDir>/receipts/image_gen/`; `email` accepts it only for action `send`
+under `<dataDir>/receipts/email/` (list/search/read reject it). A retry with the
+same key and request replays the recorded result with
+`meta.idempotentReplay=true` without calling the remote server or external
+provider again; a retry that finds only `started` is `idempotency_ambiguous`, a
+different request reusing the key is `idempotency_conflict`, an unreadable
+receipt is ambiguous, a non-string key is `bad_args`, and a keyed call without a
+receipt store is `idempotency_unavailable`. The schema advertises
+`idempotencyKey` only when a store exists.
+
 `fs_edit` also accepts `idempotencyKey` when the turn has a session log and a
 data directory, in both the local and the remote tool set. The key is scoped by
 session, workspace, path, `old`, `new`, `replaceAll`, and either the local

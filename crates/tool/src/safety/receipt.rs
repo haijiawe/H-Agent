@@ -23,9 +23,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use h_agent_core::sha256_hex;
+use h_agent_llm::ToolSpec;
 use serde::{Deserialize, Serialize};
 
-use crate::contract::Result as ToolResult;
+use crate::contract::{Call, Result as ToolResult, Tool, ERR_BAD_ARGS};
 
 const VERSION: u32 = 1;
 /// A receipt older than this is not evidence a live retry can rely on. Keeping
@@ -81,6 +82,7 @@ struct ReceiptFile {
 
 /// The receipt directory for one tool. The caller chooses the root under the
 /// data dir; every workspace and key becomes a hash, never a path segment.
+#[derive(Clone)]
 pub struct Receipts {
     root: PathBuf,
 }
@@ -343,6 +345,153 @@ pub fn with_key_property(mut schema: serde_json::Value, receipts: bool) -> serde
     schema
 }
 
+/// Wrap a tool whose calls leave this process or invoke an external provider
+/// with the same idempotency contract used by built-in mutation tools.
+///
+/// The wrapper advertises `idempotencyKey` only when a receipt store exists,
+/// validates and strips the key before delegating, replays finished receipts
+/// with `meta.idempotentReplay = true`, and refuses an ambiguous or conflicting
+/// key without running the inner tool.
+pub struct IdempotentTool<T> {
+    inner: T,
+    receipts: Option<Receipts>,
+    scope_prefix: String,
+    remedy: String,
+    name: String,
+    spec: ToolSpec,
+}
+
+impl<T: Tool> IdempotentTool<T> {
+    pub fn new(
+        inner: T,
+        receipts: Option<Receipts>,
+        scope_prefix: impl Into<String>,
+        remedy: impl Into<String>,
+    ) -> Self {
+        let mut spec = inner.spec();
+        let name = spec.name.clone();
+        if receipts.is_some() {
+            if let Some(object) = spec.schema.as_object_mut() {
+                object
+                    .entry("properties")
+                    .or_insert_with(|| serde_json::json!({}));
+            }
+            spec.schema = with_key_property(spec.schema, true);
+        }
+        Self {
+            inner,
+            receipts,
+            scope_prefix: scope_prefix.into(),
+            remedy: remedy.into(),
+            name,
+            spec,
+        }
+    }
+}
+
+impl<T: Tool> Tool for IdempotentTool<T> {
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+
+    fn call(&self, call: Call) -> ToolResult {
+        let key = match call.args.get("idempotencyKey") {
+            None => "",
+            Some(serde_json::Value::String(value)) => value.trim(),
+            Some(_) => {
+                return ToolResult::error(
+                    ERR_BAD_ARGS,
+                    format!("{}: idempotencyKey must be a string.", self.name),
+                );
+            }
+        };
+        let mut inner_call = call.clone();
+        if let Some(object) = inner_call.args.as_object_mut() {
+            object.remove("idempotencyKey");
+        }
+        if key.is_empty() {
+            return self.inner.call(inner_call);
+        }
+        let Some(receipts) = self.receipts.as_ref() else {
+            return ToolResult::error(
+                CODE_UNAVAILABLE,
+                format!(
+                    "{}: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                    self.name
+                ),
+            );
+        };
+        if !valid_key(key) {
+            return ToolResult::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "{}: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+                    self.name
+                ),
+            );
+        }
+        let workspace_key = if call.workspace.trim().is_empty() {
+            "."
+        } else {
+            call.workspace.as_str()
+        };
+        let command = inner_call.args.to_string();
+        let scope = format!("{}:{}", self.scope_prefix, call.approved_escalation);
+        match receipts.begin(workspace_key, key, &scope, &command) {
+            Ok(Lookup::Fresh(claim)) => {
+                let result = self.inner.call(inner_call);
+                claim.finish_tool(result, &format!("{} finished", self.name), &self.remedy)
+            }
+            Ok(Lookup::Finished(mut result)) => {
+                result
+                    .meta
+                    .insert("idempotentReplay".into(), serde_json::json!(true));
+                result
+            }
+            Ok(Lookup::Ambiguous) => ToolResult::error(
+                CODE_AMBIGUOUS,
+                format!(
+                    "{}: this idempotencyKey was claimed but no result was recorded; the effect may have happened. Inspect the external state before doing anything else. Nothing ran now. Use a new key only if you intend to repeat it.",
+                    self.name
+                ),
+            ),
+            Ok(Lookup::Conflict) => ToolResult::error(
+                CODE_CONFLICT,
+                format!(
+                    "{}: this idempotencyKey was already used for a different request. Nothing ran now. Use a different key for this action.",
+                    self.name
+                ),
+            ),
+            Ok(Lookup::Unreadable(reason)) => ToolResult::error(
+                CODE_AMBIGUOUS,
+                format!(
+                    "{}: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. Inspect the external state instead of guessing.",
+                    self.name
+                ),
+            ),
+            Err(err) => ToolResult::error(
+                CODE_AMBIGUOUS,
+                format!(
+                    "{}: could not claim idempotencyKey: {err}. Nothing ran now.",
+                    self.name
+                ),
+            ),
+        }
+    }
+
+    fn parallel_safe(&self) -> bool {
+        self.inner.parallel_safe()
+    }
+
+    fn untrusted(&self) -> bool {
+        self.inner.untrusted()
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        self.inner.timeout()
+    }
+}
+
 /// A key is one path-safe token. The file name is a hash anyway; bounding the
 /// syntax keeps error messages and logs from carrying newlines or huge values.
 pub fn valid_key(key: &str) -> bool {
@@ -599,6 +748,139 @@ mod tests {
                 .expect("replay"),
             Lookup::Finished(_)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct CountingTool {
+        runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        spec: ToolSpec,
+    }
+
+    impl CountingTool {
+        fn new(name: &str) -> (Self, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+            let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            (
+                Self {
+                    runs: std::sync::Arc::clone(&runs),
+                    seen: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+                    spec: ToolSpec {
+                        name: name.to_string(),
+                        description: "counts calls".into(),
+                        schema: serde_json::json!({"type": "object", "properties": {}}),
+                    },
+                },
+                runs,
+            )
+        }
+    }
+
+    impl Tool for CountingTool {
+        fn spec(&self) -> ToolSpec {
+            self.spec.clone()
+        }
+
+        fn call(&self, call: Call) -> ToolResult {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.seen.lock().expect("seen").push(call.args.clone());
+            ToolResult::ok(format!("ran with {}", call.args))
+        }
+    }
+
+    #[test]
+    fn idempotent_wrapper_offers_key_only_with_a_store_and_replays_finished_calls() {
+        let dir = scratch("wrapper");
+        let receipts = Receipts::new(dir.join("external"));
+        let (inner, runs) = CountingTool::new("external_call");
+        let tool = IdempotentTool::new(
+            inner,
+            Some(receipts),
+            "external:local",
+            "Inspect the provider before retrying.",
+        );
+        assert_eq!(
+            tool.spec().schema["properties"]["idempotencyKey"]["type"],
+            serde_json::json!("string")
+        );
+
+        let args = serde_json::json!({"op": "create", "value": 1, "idempotencyKey": "k-1"});
+        let first = tool.call(Call::new("c1", "external_call", args.clone(), "/w"));
+        assert!(!first.is_error, "{}", first.output);
+        assert_eq!(
+            first.meta.get("idempotentReplay"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            !first.output.contains("idempotencyKey"),
+            "the wrapper must strip the key before forwarding: {}",
+            first.output
+        );
+
+        let replay = tool.call(Call::new("c2", "external_call", args, "/w"));
+        assert!(!replay.is_error, "{}", replay.output);
+        assert_eq!(replay.output, first.output);
+        assert_eq!(
+            replay.meta.get("idempotentReplay"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let conflict = tool.call(Call::new(
+            "c3",
+            "external_call",
+            serde_json::json!({"op": "create", "value": 2, "idempotencyKey": "k-1"}),
+            "/w",
+        ));
+        assert!(conflict.is_error);
+        assert_eq!(conflict.code, CODE_CONFLICT);
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idempotent_wrapper_refuses_a_key_without_a_store_and_keeps_schema_clean() {
+        let (inner, runs) = CountingTool::new("external_call");
+        let tool = IdempotentTool::new(inner, None, "external:local", "Inspect external state.");
+        assert!(tool.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_none());
+        let result = tool.call(Call::new(
+            "c1",
+            "external_call",
+            serde_json::json!({"op": "create", "idempotencyKey": "k-1"}),
+            "/w",
+        ));
+        assert!(result.is_error);
+        assert_eq!(result.code, CODE_UNAVAILABLE);
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn idempotent_wrapper_treats_an_unfinished_claim_as_ambiguous() {
+        let dir = scratch("wrapper-ambiguous");
+        let receipts = Receipts::new(dir.join("external"));
+        let args = serde_json::json!({"op": "create"});
+        let _claim = match receipts
+            .begin("/w", "k-1", "external:local:false", &args.to_string())
+            .expect("begin")
+        {
+            Lookup::Fresh(claim) => claim,
+            _ => panic!("fresh"),
+        };
+        let (inner, runs) = CountingTool::new("external_call");
+        let tool = IdempotentTool::new(
+            inner,
+            Some(receipts),
+            "external:local",
+            "Inspect external state.",
+        );
+        let mut keyed = args;
+        keyed["idempotencyKey"] = serde_json::json!("k-1");
+        let result = tool.call(Call::new("c1", "external_call", keyed, "/w"));
+        assert!(result.is_error);
+        assert_eq!(result.code, CODE_AMBIGUOUS);
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

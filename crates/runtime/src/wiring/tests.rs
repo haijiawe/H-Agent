@@ -162,6 +162,67 @@ fn tool_over(answer: std::result::Result<CallResult, String>) -> (McpTool, Recor
     (tool, calls)
 }
 
+#[test]
+fn mcp_write_tool_receipt_replays_without_calling_the_server_twice() {
+    let dir = std::env::temp_dir().join(format!(
+        "agent-mcp-receipt-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let receipts = h_agent_tool::receipt::Receipts::new(dir.join("mcp"));
+    let (inner, calls) = tool_over(Ok(CallResult::default()));
+    let tool = super::mcp::receipted_mcp_tool(inner, Some(receipts), false);
+    assert_eq!(
+        tool.spec().schema["properties"]["idempotencyKey"]["type"],
+        json!("string")
+    );
+
+    let args = json!({"path": "a.txt", "idempotencyKey": "write-1"});
+    let first = tool.call(Call::new(
+        "c1",
+        "mcp__files__read_dot_file",
+        args.clone(),
+        "/w",
+    ));
+    assert!(!first.is_error, "{}", first.output);
+    assert_eq!(first.meta.get("idempotentReplay"), Some(&json!(false)));
+    assert_eq!(calls.lock().expect("calls").len(), 1);
+    assert!(
+        calls.lock().expect("calls")[0]
+            .1
+            .get("idempotencyKey")
+            .is_none(),
+        "the key must not leak to the remote server"
+    );
+
+    let replay = tool.call(Call::new("c2", "mcp__files__read_dot_file", args, "/w"));
+    assert!(!replay.is_error, "{}", replay.output);
+    assert_eq!(replay.output, first.output);
+    assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+    assert_eq!(calls.lock().expect("calls").len(), 1);
+
+    let conflict = tool.call(Call::new(
+        "c3",
+        "mcp__files__read_dot_file",
+        json!({"path": "b.txt", "idempotencyKey": "write-1"}),
+        "/w",
+    ));
+    assert!(conflict.is_error);
+    assert_eq!(conflict.code, h_agent_tool::receipt::CODE_CONFLICT);
+    assert_eq!(calls.lock().expect("calls").len(), 1);
+
+    let (inner, _) = tool_over(Ok(CallResult::default()));
+    let read_only = super::mcp::receipted_mcp_tool(inner, None, true);
+    assert!(read_only.spec().schema["properties"]
+        .get("idempotencyKey")
+        .is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One remote definition with a real input schema, so the bridge spec is
 /// not the empty fallback.
 fn mcp_def(name: &str) -> ToolDef {
@@ -225,6 +286,7 @@ fn a_refresh_replaces_the_live_registry_and_adds_an_ask_rule() {
         owns_prompt: false,
         reserved: BTreeSet::new(),
         filter: McpToolFilter::default(),
+        receipts: None,
         spec: ToolSpec {
             name: refresh_name.clone(),
             description: "refresh".into(),
@@ -315,6 +377,7 @@ fn a_refresh_rebuilds_resource_and_prompt_bridges_when_their_lists_change() {
         owns_prompt: true,
         reserved: BTreeSet::new(),
         filter: McpToolFilter::default(),
+        receipts: None,
         spec: ToolSpec {
             name: refresh_name.clone(),
             description: "refresh".into(),

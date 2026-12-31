@@ -32,7 +32,7 @@ pub mod policy;
 #[path = "ptc/mod.rs"]
 pub mod ptc;
 #[path = "safety/receipt.rs"]
-mod receipt;
+pub mod receipt;
 #[path = "execution/registry.rs"]
 pub mod registry;
 #[path = "execution/remote.rs"]
