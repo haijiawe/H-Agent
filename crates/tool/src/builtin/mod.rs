@@ -590,6 +590,10 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
         if !options.data_dir.as_os_str().is_empty() {
             worktree = worktree.with_extra_root(options.data_dir.join("worktrees"));
         }
+        if let Some(session) = &receipt_session {
+            worktree =
+                worktree.with_receipts(options.data_dir.join("receipts").join("worktree"), session);
+        }
         tools.push(Arc::new(worktree));
     }
 

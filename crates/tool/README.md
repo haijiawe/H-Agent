@@ -49,6 +49,8 @@ gate: cargo run -q -p archcheck --offline
 
 `fs_apply_patch` 在同一对条件下也接受 `idempotencyKey`，receipt 落在 `<dataDir>/receipts/fs_apply_patch/`。它先做纯语法解析，再认领 key，然后才读文件、建 checkpoint、逐个写；同 key 同 patch 的重放直接返回记录，不再解析 hunk，也不会再读或写文件。只找到 `started` 返回 `idempotency_ambiguous`，不同 patch 或 workspace 返回 `idempotency_conflict`；规划失败的结果会作为 `done` 记录，因为那次尝试确实没有写入。
 
+本地 `worktree` 的写动作（`create`/`remove`/`merge`/`reclaim`）在同一对条件下也接受 `idempotencyKey`，receipt 落在 `<dataDir>/receipts/worktree/`：名称校验通过后才认领 key，同 key 同动作与名字的重放返回记录并标 `meta.idempotentReplay=true`，不再运行 git；`started` 无结果返回 `idempotency_ambiguous`，不同动作或名字复用 key 返回 `idempotency_conflict`，无 store 时带 key 返回 `idempotency_unavailable`。只读 `list` 不接受 key，schema 只在有 store 时广告该字段；远端 `RemoteWorktreeTool` 尚未接 receipt。
+
 `repo_map` 是只读启发式结构图：按源码扩展名扫描，跳过 `.git`/`target`/`node_modules`/`bin`/`.h-agent`/`dist`/`build`/`.cache`/`vendor`，跳过二进制与超过 1 MiB 的单文件；用 regex 抽定义，按引用计数与 `focus` 邻近度排序。`maxFiles` 只限制展示，不提前停止扫描；扫描总预算 64 MiB / 20 秒，输出在 `Limits` 之外再有 16 KiB 默认上限。策略在三种模式都 `allow`，声明 20 秒 deadline，`parallel_safe=true`。
 
 `lsp` 的客户端在 `src/lsp/{protocol,client}.rs`：Content-Length 帧、initialize/initialized、同步请求、超时与 server 请求应答；`LspManager` 最多 4 个客户端、10 分钟空闲回收。`builtin/files/lsp.rs` 提供 `symbols`/`definition`/`references`/`hover`/`diagnostics`，位置是 1-based 行与 UTF-16 列。语言服务器只来自 `Options.lsp`（CLI 从 `lsp.servers` 的可用项构造），`read-only`/`workspace-write` 为 `ask`，`full-access` 为 `allow`；`diagnostics` 只走 pull，不支持就返回 `lsp_unsupported`。stderr 当前丢弃，不进日志。

@@ -217,22 +217,8 @@ fn office_failure(name: &str, error: OfficeError) -> ToolResult {
 }
 
 /// Advertise `idempotencyKey` only on tools that have a receipt store.
-fn with_idempotency_key(mut schema: serde_json::Value, receipts: bool) -> serde_json::Value {
-    if receipts {
-        if let Some(properties) = schema
-            .get_mut("properties")
-            .and_then(|value| value.as_object_mut())
-        {
-            properties.insert(
-                "idempotencyKey".into(),
-                json!({
-                    "type": "string",
-                    "description": "Optional call key: an identical retry replays the recorded result instead of running twice; reuse with a different request is refused."
-                }),
-            );
-        }
-    }
-    schema
+fn with_idempotency_key(schema: serde_json::Value, receipts: bool) -> serde_json::Value {
+    receipt::with_key_property(schema, receipts)
 }
 
 /// Run one mutating office call under an optional durable receipt key. Without

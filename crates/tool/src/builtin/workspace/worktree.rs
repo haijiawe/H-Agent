@@ -31,6 +31,7 @@ use crate::contract::{
     decode_args, Call, Result, CODE_DENIED, CODE_IO_ERROR, CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE,
     CODE_TIMEOUT, ERR_BAD_ARGS,
 };
+use crate::receipt::{self, Lookup, Receipts};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
@@ -78,6 +79,7 @@ pub struct WorktreeTool {
     /// subagent's isolated checkout lives. The tool can list, merge and reclaim
     /// those too, even though they sit outside the workspace.
     extra_root: Option<PathBuf>,
+    receipts: Option<Receipts>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +87,8 @@ struct WorktreeArgs {
     action: String,
     #[serde(default)]
     name: String,
+    #[serde(default, rename = "idempotencyKey")]
+    idempotency_key: String,
 }
 
 /// One entry of `git worktree list --porcelain`.
@@ -101,7 +105,15 @@ impl WorktreeTool {
             runner: None,
             sandbox: None,
             extra_root: None,
+            receipts: None,
         }
+    }
+
+    /// Record keyed mutations so a crash retry replays instead of running git
+    /// a second time under the same name.
+    pub fn with_receipts(mut self, root: PathBuf, session: &str) -> Self {
+        self.receipts = Some(Receipts::for_session(root, session));
+        self
     }
 
     /// Also manage the harness's subagent worktrees at `root`.
@@ -1101,22 +1113,25 @@ Every failure is is_error and carries git's own message; read it before retrying
         ToolSpec {
             name: "worktree".to_string(),
             description,
-            schema: json!({
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["create", "list", "remove", "merge", "reclaim"],
-                        "description": "What to do: create a worktree, list the ones under <workspace>/.h-agent/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
+            schema: receipt::with_key_property(
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["create", "list", "remove", "merge", "reclaim"],
+                            "description": "What to do: create a worktree, list the ones under <workspace>/.h-agent/worktrees/, remove one destructively, merge its branch into the current branch, or reclaim a clean already-merged one."
+                        },
+                        "name": {
+                            "type": "string",
+                            "description": "Worktree name for create and remove: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\". It is both the directory name and the branch name."
+                        }
                     },
-                    "name": {
-                        "type": "string",
-                        "description": "Worktree name for create and remove: 1-64 characters from A-Z a-z 0-9 . _ - , not \".\" or \"..\". It is both the directory name and the branch name."
-                    }
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            }),
+                    "required": ["action"],
+                    "additionalProperties": false
+                }),
+                self.receipts.is_some(),
+            ),
         }
     }
 
@@ -1129,7 +1144,9 @@ Every failure is is_error and carries git's own message; read it before retrying
             Ok(workspace) => workspace,
             Err(result) => return result,
         };
-        match args.action.trim().to_ascii_lowercase().as_str() {
+        let action = args.action.trim().to_ascii_lowercase();
+        let key = args.idempotency_key.trim().to_string();
+        match action.as_str() {
             "create" | "remove" | "merge" | "reclaim" => {
                 // Validation happens before any path is built or any process
                 // starts: a rejected name never reaches git as an argument.
@@ -1141,14 +1158,80 @@ Every failure is is_error and carries git's own message; read it before retrying
                         ),
                     );
                 }
-                match args.action.trim().to_ascii_lowercase().as_str() {
+                let run = || match action.as_str() {
                     "create" => self.create(&workspace, &args.name),
                     "remove" => self.remove(&workspace, &args.name),
                     "merge" => self.merge(&workspace, &args.name),
                     _ => self.reclaim(&workspace, &args.name),
+                };
+                if key.is_empty() {
+                    return run();
+                }
+                let Some(receipts) = self.receipts.as_ref() else {
+                    return Result::error(
+                        receipt::CODE_UNAVAILABLE,
+                        "worktree: idempotencyKey is not available in this turn: no receipt store is configured. Run without a key, or use a turn that has a data directory.",
+                    );
+                };
+                if !receipt::valid_key(&key) {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "worktree: idempotencyKey must be 1-128 characters from letters, digits, '.', '_', ':' or '-'.",
+                    );
+                }
+                let workspace_key = if call.workspace.is_empty() {
+                    "."
+                } else {
+                    call.workspace.as_str()
+                };
+                let scope = format!("worktree:local:{}", call.approved_escalation);
+                let command = json!({"action": action, "name": &args.name}).to_string();
+                match receipts.begin(workspace_key, &key, &scope, &command) {
+                    Ok(Lookup::Fresh(claim)) => receipt::Claim::finish_tool(
+                        claim,
+                        run(),
+                        &format!("worktree {action} finished"),
+                        "Inspect {\"action\":\"list\"} before using a new key.",
+                    ),
+                    Ok(Lookup::Finished(mut result)) => {
+                        result
+                            .meta
+                            .insert("idempotentReplay".into(), json!(true));
+                        result
+                    }
+                    Ok(Lookup::Ambiguous) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: this idempotencyKey was claimed but no result was recorded; the {action} may have happened. Inspect {{\"action\":\"list\"}} before doing anything else. Nothing ran now. Use a new key only if you intend to repeat it."
+                        ),
+                    ),
+                    Ok(Lookup::Conflict) => Result::error(
+                        receipt::CODE_CONFLICT,
+                        "worktree: this idempotencyKey was already used for a different action or name. Nothing ran now. Use a different key for this operation.",
+                    ),
+                    Ok(Lookup::Unreadable(reason)) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. Inspect {{\"action\":\"list\"}} instead of guessing."
+                        ),
+                    ),
+                    Err(err) => Result::error(
+                        receipt::CODE_AMBIGUOUS,
+                        format!(
+                            "worktree: could not claim idempotencyKey: {err}. Nothing ran now."
+                        ),
+                    ),
                 }
             }
-            "list" => self.list(&workspace),
+            "list" => {
+                if !key.is_empty() {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "worktree: idempotencyKey only applies to create, remove, merge and reclaim; list is read-only.",
+                    );
+                }
+                self.list(&workspace)
+            }
             other => Result::error(
                 ERR_BAD_ARGS,
                 format!(
@@ -2108,5 +2191,138 @@ mod tests {
             None,
             "nested paths are not worktree names"
         );
+    }
+
+    #[test]
+    fn keyed_worktree_calls_replay_ambig_and_reject_a_different_request() {
+        if !git_works() {
+            println!("skipping keyed_worktree_calls: git is not available");
+            return;
+        }
+        let workspace = scratch("keyed");
+        init_repo(&workspace);
+        let receipts_root = scratch("keyed-receipts");
+        let keyed = tool().with_receipts(receipts_root.clone(), "s1");
+
+        assert!(tool().spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_none());
+        assert!(keyed.spec().schema["properties"]
+            .get("idempotencyKey")
+            .is_some());
+
+        // A bad name is rejected before a key is claimed, so the same key still
+        // works for the corrected request.
+        let invalid = keyed.call(call(
+            &workspace,
+            json!({"action":"create","name":"../bad","idempotencyKey":"k-bad"}),
+        ));
+        assert_eq!(invalid.code, ERR_BAD_ARGS);
+        let created = keyed.call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-key","idempotencyKey":"k-bad"}),
+        ));
+        assert!(!created.is_error, "create failed: {}", created.output);
+        let worktree = workspace.join(".h-agent").join("worktrees").join("wt-key");
+        assert!(worktree.is_dir());
+
+        // Remove the checkout behind git's back: a replay must return the
+        // recorded create without running git a second time (which would fail
+        // with already_exists / a stale registration).
+        let _ = std::fs::remove_dir_all(&worktree);
+        let replay = keyed.call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-key","idempotencyKey":"k-bad"}),
+        ));
+        assert!(!replay.is_error, "replay failed: {}", replay.output);
+        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
+        assert!(!worktree.exists(), "replay must not recreate the worktree");
+
+        let conflict = keyed.call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-other","idempotencyKey":"k-bad"}),
+        ));
+        assert_eq!(conflict.code, receipt::CODE_CONFLICT);
+        assert!(!workspace
+            .join(".h-agent")
+            .join("worktrees")
+            .join("wt-other")
+            .exists());
+
+        // Invalid syntax and read-only list keys are refused without claiming.
+        let invalid_key = keyed.call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-other","idempotencyKey":"a/b"}),
+        ));
+        assert_eq!(invalid_key.code, ERR_BAD_ARGS);
+        let list_key = keyed.call(call(
+            &workspace,
+            json!({"action":"list","idempotencyKey":"k-list"}),
+        ));
+        assert_eq!(list_key.code, ERR_BAD_ARGS);
+
+        // No receipt store means keyed calls are refused and nothing runs.
+        let no_store = tool().call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-nostore","idempotencyKey":"k-n"}),
+        ));
+        assert_eq!(no_store.code, receipt::CODE_UNAVAILABLE);
+        assert!(!workspace
+            .join(".h-agent")
+            .join("worktrees")
+            .join("wt-nostore")
+            .exists());
+
+        // Claiming a key and stopping before a result leaves an ambiguous
+        // receipt: the retry must not run git again.
+        let probes =
+            WorktreeTool::new(Limits::default()).with_receipts(receipts_root.clone(), "s2");
+        let receipts = Receipts::for_session(receipts_root.clone(), "s2");
+        let probe_call = call(&workspace, json!({"action":"create","name":"wt-amb"}));
+        let workspace_key = probe_call.workspace.clone();
+        let claim = receipts
+            .begin(
+                &workspace_key,
+                "k-amb",
+                "worktree:local:false",
+                &json!({"action":"create","name":"wt-amb"}).to_string(),
+            )
+            .expect("claim should be fresh");
+        assert!(matches!(claim, Lookup::Fresh(_)));
+        drop(claim);
+        let ambiguous = probes.call(call(
+            &workspace,
+            json!({"action":"create","name":"wt-amb","idempotencyKey":"k-amb"}),
+        ));
+        assert_eq!(ambiguous.code, receipt::CODE_AMBIGUOUS);
+        assert!(!workspace
+            .join(".h-agent")
+            .join("worktrees")
+            .join("wt-amb")
+            .exists());
+
+        // Replaying a keyed remove after the checkout is already gone succeeds
+        // from the receipt instead of reporting "no worktree named ...".
+        let removed = keyed.call(call(
+            &workspace,
+            json!({"action":"remove","name":"wt-key","idempotencyKey":"k-remove"}),
+        ));
+        assert!(!removed.is_error, "remove failed: {}", removed.output);
+        let remove_replay = keyed.call(call(
+            &workspace,
+            json!({"action":"remove","name":"wt-key","idempotencyKey":"k-remove"}),
+        ));
+        assert!(
+            !remove_replay.is_error,
+            "remove replay: {}",
+            remove_replay.output
+        );
+        assert_eq!(
+            remove_replay.meta.get("idempotentReplay"),
+            Some(&json!(true))
+        );
+
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&receipts_root);
     }
 }

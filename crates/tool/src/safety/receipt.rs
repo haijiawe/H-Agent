@@ -322,6 +322,27 @@ fn classify(bytes: &[u8], workspace: &str, scope: &str, command: &str) -> Lookup
     }
 }
 
+/// Add the optional `idempotencyKey` property to a tool's JSON schema when
+/// that tool has a receipt store in this turn. Without a store the property is
+/// omitted so the model is not offered a key the call would reject.
+pub fn with_key_property(mut schema: serde_json::Value, receipts: bool) -> serde_json::Value {
+    if receipts {
+        if let Some(properties) = schema
+            .get_mut("properties")
+            .and_then(|value| value.as_object_mut())
+        {
+            properties.insert(
+                "idempotencyKey".into(),
+                serde_json::json!({
+                    "type": "string",
+                    "description": "Optional call key: an identical retry replays the recorded result instead of running twice; reuse with a different request is refused."
+                }),
+            );
+        }
+    }
+    schema
+}
+
 /// A key is one path-safe token. The file name is a hash anyway; bounding the
 /// syntax keeps error messages and logs from carrying newlines or huge values.
 pub fn valid_key(key: &str) -> bool {
