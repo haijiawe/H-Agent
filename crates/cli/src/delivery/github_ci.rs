@@ -1052,4 +1052,238 @@ mod tests {
         assert_eq!(comment_payload("hi"), json!({"body": "hi"}));
         assert_eq!(merge_payload("squash"), json!({"merge_method": "squash"}));
     }
+
+    struct Hit {
+        method: String,
+        target: String,
+        headers: Vec<(String, String)>,
+        body: String,
+    }
+
+    impl Hit {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        }
+    }
+
+    fn spawn_stub(
+        listener: std::net::TcpListener,
+        expected: usize,
+        reply: impl Fn(&Hit) -> (u16, &'static str, String) + Send + 'static,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<Hit>>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::sync::{Arc, Mutex};
+        let address = listener.local_addr().expect("local addr");
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&hits);
+        let handle = std::thread::spawn(move || {
+            for _ in 0..expected {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request line");
+                let mut parts = line.split_whitespace();
+                let method = parts.next().unwrap_or("").to_string();
+                let target = parts.next().unwrap_or("").to_string();
+                let mut headers = Vec::new();
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).expect("header");
+                    let trimmed = header.trim_end_matches(['\r', '\n']);
+                    if trimmed.is_empty() {
+                        break;
+                    }
+                    if let Some((key, value)) = trimmed.split_once(':') {
+                        headers.push((key.trim().to_ascii_lowercase(), value.trim().to_string()));
+                    }
+                }
+                let length = headers
+                    .iter()
+                    .find(|(key, _)| key == "content-length")
+                    .and_then(|(_, value)| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0_u8; length];
+                reader.read_exact(&mut body).expect("request body");
+                let hit = Hit {
+                    method,
+                    target,
+                    headers,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                };
+                let (status, reason, payload) = reply(&hit);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                )
+                .expect("write response");
+                stream.flush().expect("flush response");
+                recorded.lock().expect("hits lock").push(hit);
+            }
+        });
+        (format!("http://{address}"), hits, handle)
+    }
+
+    #[test]
+    fn github_ci_calls_travel_over_a_real_http_socket_and_keep_the_token_in_headers() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stub");
+        let (api, hits, server) = spawn_stub(listener, 10, |hit| {
+            let (method, path) = (hit.method.as_str(), hit.target.as_str());
+            match (method, path) {
+                ("GET", "/repos/o/r/pulls/12") => (
+                    200,
+                    "OK",
+                    json!({
+                        "number": 12, "title": "Add CI", "state": "open", "draft": true,
+                        "merged": false, "html_url": "https://x/pr/12",
+                        "head": {"ref": "feature/ci", "sha": "abc123"},
+                        "base": {"ref": "main"}
+                    })
+                    .to_string(),
+                ),
+                ("GET", p) if p.starts_with("/repos/o/r/commits/abc123/check-runs") => (
+                    200,
+                    "OK",
+                    json!({
+                        "total_count": 1,
+                        "check_runs": [{"name": "build", "status": "completed", "conclusion": "success", "details_url": "https://x/1", "started_at": "t0", "completed_at": "t1"}]
+                    })
+                    .to_string(),
+                ),
+                ("GET", "/repos/o/r/commits/abc123/status") => (
+                    200,
+                    "OK",
+                    json!({"state": "success", "statuses": [{"context": "lint", "state": "success", "target_url": "https://x/2"}]}).to_string(),
+                ),
+                ("GET", p) if p.starts_with("/repos/o/r/actions/runs?") => (
+                    200,
+                    "OK",
+                    json!({"workflow_runs": [{"id": 42, "name": "CI", "event": "push", "status": "completed", "conclusion": "success", "head_branch": "feature/ci", "head_sha": "abc123", "html_url": "https://x/run/42", "created_at": "c", "updated_at": "u"}]}).to_string(),
+                ),
+                ("GET", p) if p.starts_with("/repos/o/r/pulls/12/reviews") => (
+                    200,
+                    "OK",
+                    json!([
+                        {"user": {"login": "alice"}, "state": "APPROVED", "submitted_at": "t1"},
+                        {"user": {"login": "bob"}, "state": "CHANGES_REQUESTED", "submitted_at": "t2"}
+                    ])
+                    .to_string(),
+                ),
+                ("GET", "/repos/o/r/pulls/12/requested_reviewers") => (
+                    200,
+                    "OK",
+                    json!({"users": [{"login": "carol"}], "teams": [{"slug": "core"}]}).to_string(),
+                ),
+                ("POST", "/repos/o/r/actions/runs/42/rerun-failed-jobs") => {
+                    (201, "Created", "{}".to_string())
+                }
+                ("POST", "/repos/o/r/pulls/12/reviews") => (
+                    200,
+                    "OK",
+                    json!({"state": "APPROVED", "html_url": "https://x/review/1"}).to_string(),
+                ),
+                ("POST", "/repos/o/r/issues/12/comments") => (
+                    201,
+                    "Created",
+                    json!({"html_url": "https://x/comment/1"}).to_string(),
+                ),
+                ("PUT", "/repos/o/r/pulls/12/merge") => (
+                    200,
+                    "OK",
+                    json!({"merged": true, "sha": "merge123", "message": "ok"}).to_string(),
+                ),
+                _ => (
+                    500,
+                    "Internal Server Error",
+                    json!({"message": format!("unexpected {method} {path}")}).to_string(),
+                ),
+            }
+        });
+
+        let status = status(&api, "o/r", "", Some(12), "secret-token").expect("status");
+        assert_eq!(status.sha, "abc123");
+        assert_eq!(status.branch, "feature/ci");
+        assert_eq!(status.state, "success");
+        assert_eq!(status.checks.len(), 2);
+        assert_eq!(status.runs.len(), 1);
+        assert_eq!(status.runs[0].id, 42);
+        let pull = status.pr.expect("pr");
+        assert!(pull.draft);
+        assert_eq!(pull.reviews[0].author, "alice");
+        assert_eq!(pull.requested, ["carol", "team:core"]);
+
+        rerun(&api, "o/r", 42, true, "secret-token").expect("rerun");
+        let review_receipt =
+            review(&api, "o/r", 12, "approve", "", "secret-token").expect("review");
+        assert_eq!(review_receipt.state, "APPROVED");
+        assert_eq!(review_receipt.url, "https://x/review/1");
+        let comment_receipt = comment(&api, "o/r", 12, "ship it", "secret-token").expect("comment");
+        assert_eq!(comment_receipt.state, "created");
+        let merge_receipt = merge(&api, "o/r", 12, "squash", "secret-token").expect("merge");
+        assert_eq!(merge_receipt.state, "merged");
+        assert_eq!(merge_receipt.sha, "merge123");
+        server.join().expect("stub server");
+
+        let hits = hits.lock().expect("hits lock");
+        assert_eq!(hits.len(), 10);
+        assert!(hits.iter().all(|hit| {
+            hit.header("authorization") == Some("Bearer secret-token")
+                && hit.header("accept") == Some("application/vnd.github+json")
+                && hit.header("x-github-api-version") == Some("2022-11-28")
+        }));
+        assert!(hits
+            .iter()
+            .any(|hit| hit.target.starts_with("/repos/o/r/pulls/12/reviews?")));
+        let rerun_hit = hits
+            .iter()
+            .find(|hit| hit.method == "POST" && hit.target.ends_with("/rerun-failed-jobs"))
+            .expect("rerun hit");
+        assert_eq!(rerun_hit.body, "{}");
+        let review_hit = hits
+            .iter()
+            .find(|hit| hit.method == "POST" && hit.target == "/repos/o/r/pulls/12/reviews")
+            .expect("review hit");
+        assert_eq!(review_hit.body, json!({"event": "APPROVE"}).to_string());
+        let comment_hit = hits
+            .iter()
+            .find(|hit| hit.method == "POST" && hit.target == "/repos/o/r/issues/12/comments")
+            .expect("comment hit");
+        assert_eq!(comment_hit.body, json!({"body": "ship it"}).to_string());
+        let merge_hit = hits
+            .iter()
+            .find(|hit| hit.method == "PUT" && hit.target == "/repos/o/r/pulls/12/merge")
+            .expect("merge hit");
+        assert_eq!(
+            merge_hit.body,
+            json!({"merge_method": "squash"}).to_string()
+        );
+    }
+
+    #[test]
+    fn github_ci_http_errors_name_the_status_without_leaking_the_token() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stub");
+        let (api, hits, server) = spawn_stub(listener, 1, |_| {
+            (
+                401,
+                "Unauthorized",
+                json!({"message": "Bad credentials"}).to_string(),
+            )
+        });
+        let error = status(&api, "o/r", "main", None, "secret-token").expect_err("401 error");
+        assert!(error.contains("401"), "{error}");
+        assert!(error.contains("Bad credentials"), "{error}");
+        assert!(!error.contains("secret-token"), "token leaked into {error}");
+        server.join().expect("stub server");
+        let hits = hits.lock().expect("hits lock");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].target.starts_with("/repos/o/r/commits/main"));
+        assert_eq!(hits[0].header("authorization"), Some("Bearer secret-token"));
+    }
 }
