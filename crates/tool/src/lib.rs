@@ -53,21 +53,22 @@ pub use batch::{BatchCall, BATCH_MAX_CALLS, BATCH_TOOL, CODE_BATCH_NESTED, DEFAU
 pub use builtin::{
     all, dangerous, job_daemon_status, names, prune_jobs, serve_job_daemon, stop_job_daemon,
     AskUserTool, BrowserSessionTool, ChartTool, CheckpointTool, Dangerous, DataInspectTool,
-    DataQueryTool, EnvironmentLoad, EnvironmentManifest, EnvironmentTool, FsApplyPatch, FsEdit,
-    FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobDaemonPolicy, JobDaemonStatus, JobTool,
-    LspTool, OfficeEditTool, OfficeMergeTool, OfficeReadTool, OfficeSplitTool, OfficeWriteTool,
-    Options, PresentTool, PruneReport, PtyTool, ReadImageTool, ReadMediaTool, ReadPdfTool,
-    RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, ResearchTool, SearchConfig, SearchKind,
-    SearchSource, SessionTrace, ShellTool, TodoWriteTool, TranscribeTool, VideoUnderstandTool,
-    WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES, ASK_CODE_UNANSWERED,
-    CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT, CHECKPOINT_DUPLICATE,
-    CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE, CHECKPOINT_PARTIAL,
-    CHECKPOINT_TOO_LARGE, CODE_AMBIGUOUS, CODE_ASR_FAILED, CODE_ASR_UNAVAILABLE,
-    CODE_BAD_ENVIRONMENT, CODE_BINARY, CODE_CHART_EXISTS, CODE_OCR_FAILED, CODE_OCR_UNAVAILABLE,
-    CODE_PDF_ENCRYPTED, CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE, CODE_UNSUPPORTED_ENVIRONMENT,
-    DEFAULT_PDF_CHARS, ENVIRONMENT_PATH, GOAL_META_KEY, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED,
-    LSP_CODE_NO_SERVER, LSP_CODE_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES,
-    MAX_PDF_BYTES, MAX_PDF_CHARS, SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING,
+    DataQueryTool, EmailConfig, EmailTool, EnvironmentLoad, EnvironmentManifest, EnvironmentTool,
+    FsApplyPatch, FsEdit, FsGlob, FsGrep, FsRead, FsWrite, GoalEndTool, JobDaemonPolicy,
+    JobDaemonStatus, JobTool, LspTool, OfficeEditTool, OfficeMergeTool, OfficeReadTool,
+    OfficeSplitTool, OfficeWriteTool, Options, PresentTool, PruneReport, PtyTool, ReadImageTool,
+    ReadMediaTool, ReadPdfTool, RemoteBrowserCheck, RemoteReadMediaTool, RepoMapTool, ResearchTool,
+    SearchConfig, SearchKind, SearchSource, SessionTrace, ShellTool, TodoWriteTool, TranscribeTool,
+    VideoUnderstandTool, WebFetchTool, WebSearchTool, WorktreeTool, ALLOWED_MEDIA_TYPES,
+    ASK_CODE_UNANSWERED, CHECKPOINT_BAD_ID, CHECKPOINT_BAD_MANIFEST, CHECKPOINT_CORRUPT,
+    CHECKPOINT_DUPLICATE, CHECKPOINT_FAILED, CHECKPOINT_NOT_FOUND, CHECKPOINT_OUTSIDE,
+    CHECKPOINT_PARTIAL, CHECKPOINT_TOO_LARGE, CODE_AMBIGUOUS, CODE_ASR_FAILED,
+    CODE_ASR_UNAVAILABLE, CODE_BAD_ENVIRONMENT, CODE_BINARY, CODE_CHART_EXISTS, CODE_EMAIL_FAILED,
+    CODE_EMAIL_UNAVAILABLE, CODE_OCR_FAILED, CODE_OCR_UNAVAILABLE, CODE_PDF_ENCRYPTED,
+    CODE_PDF_MALFORMED, CODE_PDF_PAGE_RANGE, CODE_UNSUPPORTED_ENVIRONMENT, DEFAULT_PDF_CHARS,
+    ENVIRONMENT_PATH, GOAL_META_KEY, LSP_CODE_BAD_POSITION, LSP_CODE_FAILED, LSP_CODE_NO_SERVER,
+    LSP_CODE_UNSUPPORTED, MAX_ATTACH_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES, MAX_PDF_BYTES,
+    MAX_PDF_CHARS, SESSION_CODE_EXISTS, SESSION_CODE_FAILED, SESSION_CODE_MISSING,
     SESSION_CODE_RUNTIME, SHELL_CODE_BLOCKED, SHELL_CODE_EMPTY_COMMAND, SHELL_CODE_EXEC_FAILED,
     SHELL_CODE_SANDBOX, SHELL_CODE_SANDBOX_DENIED, SHELL_CODE_SANDBOX_FAILED, WEB_CODE_BAD_CONTENT,
 };
@@ -385,6 +386,23 @@ mod tests {
         let with_image = names(&options);
         assert!(with_image.contains(&"image_gen".to_string()));
         assert_eq!(with_image.len(), 28);
+    }
+
+    #[test]
+    fn email_requires_a_configured_account() {
+        let mut options = Options::new(DefaultLimits);
+        assert!(!names(&options).contains(&"email".to_string()));
+        options.email = Some(EmailConfig {
+            address: "user@example.com".into(),
+            password: "secret".into(),
+            imap_host: Some("imap.example.com".into()),
+            imap_port: 993,
+            smtp_host: None,
+            smtp_port: 465,
+        });
+        let with_email = names(&options);
+        assert!(with_email.contains(&"email".to_string()));
+        assert_eq!(with_email.len(), 28);
     }
 
     #[test]

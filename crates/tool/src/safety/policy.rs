@@ -422,6 +422,9 @@ const DECLARED: &[(&str, Class, &str)] = &[
     // reaches the public network, so it asks in the same modes as the two it
     // wraps rather than being smuggled in under their rule.
     ("research", Class::Network, ""),
+    // IMAP/SMTP reads or sends external mail; like other network tools every
+    // call asks, and the tool itself never accepts credentials in arguments.
+    ("email", Class::Network, ""),
     ("browser_check", Class::Network, ""),
     ("browser_session", Class::Network, ""),
     ("pty", Class::Desktop, ""),

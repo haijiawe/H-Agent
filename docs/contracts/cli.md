@@ -419,7 +419,11 @@ and the three context tools join when a session log is supplied; `browser_check`
 and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromium;
 `lsp` joins when `lsp.servers` has at least one usable server; `transcribe` joins when
 `H_AGENT_ASR_CMD` is set to a non-empty local ASR command; `image_gen` joins when
-`H_AGENT_IMAGE_CMD` is set to a non-empty local image command; `pty` joins only on
+`H_AGENT_IMAGE_CMD` is set to a non-empty local image command; `email` joins when
+`H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at least one of
+`H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST` are set (optional
+`H_AGENT_EMAIL_IMAP_PORT` default 993, `H_AGENT_EMAIL_SMTP_PORT` default 465; it is
+network-only and stays registered under `--ssh-fs`); `pty` joins only on
 Windows and Unix under `full-access`. Under `--ssh-fs` the unconditional set has different
 membership: the five remote `fs_*` tools, remote `read_image`, remote `read_media`, `environment`,
 `verify`, `present`, `progress`, `worktree`, `shell` and `todo_write`; `verify` reads the
@@ -501,6 +505,7 @@ and `subagent` bridges.
 | `lsp` | **ask** | **ask** | allow |
 | `transcribe` | **ask** | **ask** | allow |
 | `image_gen` | deny | **ask** | allow |
+| `email` | **ask** | **ask** | **ask** |
 | `pty` | deny | deny | allow |
 | `worktree` | deny | **ask** | allow |
 | `present` | allow | allow | allow |
@@ -544,6 +549,22 @@ exits, timeouts, oversized output and invalid bytes return `image_failed`, and
 an existing target without `overwrite: true` returns `image_exists`. Missing
 or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
+`email` is a local IMAP/SMTP tool with actions `list`, `search`, `read`, and
+`send`. Credentials come only from the operator environment
+(`H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD`, optional
+`H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` default 993 and
+`H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT` default 465) and never enter
+the schema or arguments. Connections are implicit TLS only (no plaintext, no
+STARTTLS); `list`/`search`/`read` use `EXAMINE` and `BODY.PEEK` so messages stay
+unread, `read` decodes RFC 2047, multipart, base64 and quoted-printable bodies and
+converts HTML to text (capped at 20000 characters), and `send` accepts 1–20
+unique addr-spec recipients, a single-line subject (RFC 2047 UTF-8 when
+non-ASCII) and a non-empty UTF-8 body up to 200000 bytes. Missing or malformed
+configuration returns `email_unavailable`; network, auth or protocol failures
+return `email_failed`. Policy is **ask** in all three modes. Boundary: no
+STARTTLS/plaintext, attachments, drafts, delete/move, HTML mail or IPv6 bracket
+hosts; protocol state machines are tested over scripted streams, not a live TLS
+mailbox.
 `video_understand` is the first-class video-evidence reader: it inspects a local
 MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV or MPEG-TS container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them

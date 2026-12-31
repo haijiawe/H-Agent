@@ -86,6 +86,9 @@ pub mod data;
 #[path = "charts/mod.rs"]
 pub mod charts;
 
+#[path = "comms/email.rs"]
+pub mod email;
+
 #[path = "office/mod.rs"]
 pub mod office;
 
@@ -133,6 +136,7 @@ pub use data::{
     DataInspectTool, DataQueryTool, CODE_DATA_MALFORMED, CODE_DATA_UNSUPPORTED,
     DEFAULT_SAMPLE_ROWS, MAX_DATA_BYTES, MAX_SAMPLE_ROWS,
 };
+pub use email::{EmailConfig, EmailTool, CODE_EMAIL_FAILED, CODE_EMAIL_UNAVAILABLE};
 pub use environment::{
     EnvironmentLoad, EnvironmentManifest, EnvironmentTool, RemoteEnvironmentTool,
     CODE_BAD_ENVIRONMENT, CODE_UNSUPPORTED_ENVIRONMENT, ENVIRONMENT_PATH,
@@ -267,6 +271,10 @@ pub struct Options {
     /// (`H_AGENT_IMAGE_CMD`). When set, `image_gen` registers; an unset command
     /// means the tool is absent rather than a call that always fails.
     pub image_gen: bool,
+    /// Operator-configured IMAP/SMTP account (`H_AGENT_EMAIL_*`). When absent the
+    /// `email` tool is not registered; credentials live only in this config and
+    /// are never accepted as tool arguments.
+    pub email: Option<EmailConfig>,
     /// Somewhere a human can be reached. Without it ask_user is not registered:
     /// a question nobody can answer must be a missing tool, not a failing one.
     pub asker: Option<Arc<dyn Asker>>,
@@ -569,6 +577,12 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     // workspace to publish the image into, so it is omitted there too.
     if options.image_gen && options.remote_fs.is_none() {
         tools.push(Arc::new(ImageGenTool));
+    }
+
+    // Mail does not touch the workspace, so it is available in remote file mode
+    // too; registration itself still requires an operator-configured account.
+    if let Some(config) = &options.email {
+        tools.push(Arc::new(EmailTool::new(limits, config.clone())));
     }
 
     // A terminal is a real pseudoconsole, not a pipe pair. It is only offered

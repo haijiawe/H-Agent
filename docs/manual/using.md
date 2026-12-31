@@ -116,6 +116,7 @@ CI 或挂载变更后先确认两边仍是同一棵活树。它不审批、不�
 | 子代理桥（`subagent` / `team`） | 注册了 runner |
 | `transcribe` | 本地面且配置了 `H_AGENT_ASR_CMD`（远端 `--ssh-fs` 不注册）；按字节 16 MiB / 时长 600s（`chunk_seconds` 10–3600）分段转写，输出每段起止秒与合并全文（40000 字符封顶并标截断），缺命令报 `asr_unavailable`、引擎失败报 `asr_failed`，受限模式下 ask / full-access allow |
 | `image_gen` | 本地面且配置了 `H_AGENT_IMAGE_CMD`（远端 `--ssh-fs` 不注册）；生成或编辑图片，模板必填 `{prompt}`/`{path}`（编辑需 `{input}`），临时文件校验通过才发布；缺命令报 `image_unavailable`、引擎/输出失败报 `image_failed`、已有目标报 `image_exists`；`workspace-write` ask、`read-only` deny、`full-access` allow |
+| `email` | 配置了 `H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD` 与至少一个 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_SMTP_HOST`（可选 `H_AGENT_EMAIL_IMAP_PORT` 默认 993、`H_AGENT_EMAIL_SMTP_PORT` 默认 465；`--ssh-fs` 下仍注册）；`list`/`search`/`read` 走 IMAP 隐式 TLS（`EXAMINE` 与 `BODY.PEEK`，不标已读），`send` 走 SMTP 隐式 TLS（`AUTH LOGIN`，纯文本 UTF-8 正文 base64）；凭据不进工具参数，所有模式 ask；不支持 STARTTLS/明文、附件/草稿/删除与真实账号联调 |
 
 `job` 默认仍是进程内的：manifest 与日志留在 `.h-agent/jobs/`，harness 重启后只能把它们
 读成 `orphaned`。要在命令之间保住活句柄，显式启动一个工作区宿主：

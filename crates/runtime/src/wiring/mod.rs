@@ -756,6 +756,20 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
         && std::env::var("H_AGENT_IMAGE_CMD")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
+    // The mail adapter reads H_AGENT_EMAIL_* once at wiring time. No account
+    // configured means no `email` tool; credentials never enter the schema.
+    tool_options.email = h_agent_tool::builtin::EmailConfig::from_env();
+    if tool_options.email.is_none()
+        && std::env::var("H_AGENT_EMAIL_ADDRESS")
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    {
+        notes.push(
+            "email tool disabled: set H_AGENT_EMAIL_PASSWORD and at least one of \
+             H_AGENT_EMAIL_IMAP_HOST / H_AGENT_EMAIL_SMTP_HOST"
+                .into(),
+        );
+    }
 
     // Language servers are named by the operator, never discovered on the
     // model's behalf. An empty list means no `lsp` tool at all.

@@ -155,9 +155,26 @@ pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> h_agent_core
         handle.write_all(bytes)?;
         handle.flush()?;
     }
-    if let Err(error) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error.into());
+    let mut attempts = 0;
+    loop {
+        match std::fs::rename(&temp, path) {
+            Ok(()) => return Ok(()),
+            // On Windows a concurrent reader can hold the destination open for
+            // a few milliseconds while a rename replaces it. Retry briefly
+            // before reporting the failure instead of failing a legitimate
+            // board write under contention.
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && attempts < 50 =>
+            {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error.into());
+            }
+        }
     }
-    Ok(())
 }
