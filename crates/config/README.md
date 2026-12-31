@@ -2,7 +2,7 @@
 dir: crates/config
 layer: L0
 role: config file, home directory, defaults, and MCP entry validation warnings
-public: [Config, SandboxAccessConfig, MCPServerConfig, MCPOAuthConfig, MCPConfig, MCPConfigError, SkillsConfig, SubagentConfig, SubagentProviderConfig, PluginsConfig, ExpertsConfig, TeamConfig, load, home_dir, default_path, plugin_root, expert_roots, subscription, SANDBOX_READ_ONLY, SANDBOX_WORKSPACE_WRITE, SANDBOX_FULL_ACCESS]
+public: [Config, SandboxAccessConfig, MCPServerConfig, MCPOAuthConfig, MCPConfig, MCPConfigError, SkillsConfig, SubagentConfig, SubagentProviderConfig, PluginsConfig, ExpertsConfig, TeamConfig, mcp_preset, MCP_PRESETS, McpPreset, McpPresetAccess, load, home_dir, default_path, plugin_root, expert_roots, subscription, SANDBOX_READ_ONLY, SANDBOX_WORKSPACE_WRITE, SANDBOX_FULL_ACCESS]
 may_import: [h-agent-core]
 must_not: [h-agent-exec, h-agent-sandbox, h-agent-session, h-agent-llm, h-agent-tool, h-agent-protocol, h-agent-server, h-agent-cli]
 gate: make arch
@@ -35,6 +35,11 @@ MCP 条目的错误不会让整份配置加载失败：坏条目被跳过并记�
   `subagent` 工具、退回子代理包默认（一次一个）和关闭 `team` 工具。三个字段都始终参与序列化，显式 0 不会在保存后
   被读成默认值。`MCPOAuthConfig` 的
   `oauth` 为空对象时表示让 CLI 做发现；它只放端点、client 和 scope，token 不在配置里。
+  MCP 条目支持 `allowedTools`/`deniedTools` 暴露白黑名单与 `readTools` 只读分类：
+  `readTools` 中且被暴露的工具在运行时免审批，其余工具（写入和未分类）仍逐次审批；
+  `readTools` 不允许与 `deniedTools` 重叠，位于 `allowedTools` 之外只是被隐藏。
+  `mcp_presets` 模块提供 `MCP_PRESETS` / `mcp_preset(id)` / `McpPreset::entry`，内置
+  Google Workspace 的 Gmail、Calendar、People API 三个 MCP 预置与读写工具清单。
 - `SandboxAccessConfig`：`sandboxAccess` 对象，成员 `read`、`write`、`network`、
   `memoryMaxMb`、`pidsMax`、`cpuMax`、`netAllowlist`。
   `read`/`write` 是对沙箱默认授权的整体替换（显式空列表表示“什么都不额外授权”）；

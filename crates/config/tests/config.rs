@@ -275,6 +275,142 @@ fn mcp_tool_allow_and_deny_lists_are_validated_and_deny_wins() {
 }
 
 #[test]
+fn mcp_presets_cover_email_calendar_contacts_with_disjoint_read_and_write_tools() {
+    use h_agent_config::{mcp_preset, MCP_PRESETS};
+    let categories: Vec<&str> = MCP_PRESETS.iter().map(|preset| preset.category).collect();
+    for expected in ["email", "calendar", "contacts"] {
+        assert!(
+            categories.contains(&expected),
+            "missing {expected}: {categories:?}"
+        );
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for preset in MCP_PRESETS {
+        assert!(ids.insert(preset.id), "duplicate preset id {}", preset.id);
+        assert!(preset.url.starts_with("https://"), "{}", preset.id);
+        assert!(!preset.read_tools.is_empty(), "{}", preset.id);
+        for read in preset.read_tools {
+            assert!(
+                !preset.write_tools.contains(read),
+                "{} lists {read} as both read and write",
+                preset.id
+            );
+        }
+    }
+    let gmail = mcp_preset("gws-gmail").expect("gmail preset");
+    assert!(gmail.read_tools.contains(&"search_threads"));
+    assert!(gmail.read_tools.contains(&"get_message"));
+    assert!(gmail.write_tools.contains(&"send_message"));
+    assert!(gmail.write_tools.contains(&"create_draft"));
+    let calendar = mcp_preset("gws-calendar").expect("calendar preset");
+    assert!(calendar.read_tools.contains(&"list_events"));
+    assert!(calendar.write_tools.contains(&"create_event"));
+    assert!(calendar.write_tools.contains(&"update_event"));
+    let contacts = mcp_preset("gws-contacts").expect("contacts preset");
+    assert!(contacts.read_tools.contains(&"search_contacts"));
+    assert!(contacts.write_tools.is_empty());
+    assert!(h_agent_config::mcp_preset("GWS-GMAIL").is_some());
+    assert!(h_agent_config::mcp_preset("missing").is_none());
+}
+
+#[test]
+fn mcp_preset_entries_split_read_only_and_read_write_access() {
+    use h_agent_config::{mcp_preset, McpPresetAccess};
+    let preset = mcp_preset("gws-calendar").expect("calendar preset");
+
+    let read_only = preset.entry("cal", McpPresetAccess::ReadOnly, "", "", "");
+    assert_eq!(read_only.url, preset.url);
+    assert_eq!(read_only.read_tools, preset.read_tools());
+    assert_eq!(read_only.allowed_tools, preset.read_tools());
+    assert_eq!(read_only.denied_tools, preset.write_tools());
+    assert!(read_only.allows_tool("list_events"));
+    assert!(read_only.is_read_only_tool("list_events"));
+    assert!(!read_only.allows_tool("create_event"));
+    assert!(
+        read_only.oauth.is_some(),
+        "authorization is delegated to mcp login"
+    );
+
+    let read_write = preset.entry(
+        "cal2",
+        McpPresetAccess::ReadWrite,
+        "https://calendar.example.test/mcp",
+        "client-id",
+        "client-secret",
+    );
+    assert_eq!(read_write.url, "https://calendar.example.test/mcp");
+    assert!(read_write.allowed_tools.is_empty());
+    assert!(read_write.denied_tools.is_empty());
+    assert!(read_write.allows_tool("create_event"));
+    assert!(read_write.is_read_only_tool("list_events"));
+    assert!(!read_write.is_read_only_tool("create_event"));
+    let oauth = read_write.oauth.as_ref().expect("oauth");
+    assert_eq!(oauth.client_id, "client-id");
+    assert_eq!(oauth.client_secret, "client-secret");
+
+    let dir = TempDir::new("mcp-preset-config");
+    let path = dir.file(
+        "config.json",
+        &serde_json::to_string(&serde_json::json!({
+            "mcp": {"servers": [read_only, read_write]}
+        }))
+        .expect("json"),
+    );
+    load(&path)
+        .validate()
+        .expect("preset entries are valid config");
+}
+
+#[test]
+fn mcp_read_tools_are_validated_and_limited_by_exposure_lists() {
+    let dir = TempDir::new("mcp-read-tools");
+    let good = load(&dir.file(
+        "good.json",
+        r#"{"mcp":{"servers":[{"name":"mail","url":"https://mcp.example.test/mcp","allowedTools":["search","send"],"readTools":["search"]}]}}"#,
+    ));
+    good.validate().expect("read tool is allowed");
+    assert!(good.mcp.servers[0].is_read_only_tool("search"));
+    assert!(!good.mcp.servers[0].is_read_only_tool("send"));
+
+    let denied = load(&dir.file(
+        "denied.json",
+        r#"{"mcp":{"servers":[{"name":"mail","url":"https://mcp.example.test/mcp","deniedTools":["search"],"readTools":["search"]}]}}"#,
+    ));
+    assert!(
+        denied
+            .mcp_warnings()
+            .iter()
+            .any(|line| line.contains("both readTools and deniedTools")),
+        "{:?}",
+        denied.mcp_warnings()
+    );
+    assert!(denied.usable_mcp_servers().is_empty());
+
+    let outside = load(&dir.file(
+        "outside.json",
+        r#"{"mcp":{"servers":[{"name":"mail","url":"https://mcp.example.test/mcp","allowedTools":["search"],"readTools":["send"]}]}}"#,
+    ));
+    outside
+        .validate()
+        .expect("a read classification on a hidden tool is ignored, not invalid");
+    assert!(outside.mcp.servers[0].allows_tool("search"));
+    assert!(!outside.mcp.servers[0].allows_tool("send"));
+
+    let duplicate = load(&dir.file(
+        "duplicate.json",
+        r#"{"mcp":{"servers":[{"name":"mail","url":"https://mcp.example.test/mcp","readTools":["search","search"]}]}}"#,
+    ));
+    assert!(
+        duplicate
+            .mcp_warnings()
+            .iter()
+            .any(|line| line.contains("readTools contains duplicate tool")),
+        "{:?}",
+        duplicate.mcp_warnings()
+    );
+}
+
+#[test]
 fn mcp_oauth_is_opt_in_and_rejects_plain_http_off_loopback() {
     let dir = TempDir::new("mcp-oauth");
     let good = dir.file(

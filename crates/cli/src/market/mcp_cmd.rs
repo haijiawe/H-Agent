@@ -13,7 +13,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use h_agent_config::MCPServerConfig;
+use h_agent_config::{mcp_preset, MCPServerConfig, McpPresetAccess, MCP_PRESETS};
 use serde_json::{json, Value};
 
 use crate::configio::{config_path, patch_root};
@@ -39,6 +39,8 @@ commands:
   disable <name>       set disabled=true
   install              add one server (fails on a duplicate name)
   import               import servers from another coding tool's user config
+  preset list          built-in remote connectors (currently Google Workspace)
+  preset install <id>  add a preset; --access read-only (default) or read-write
   update <name>        replace the editable fields of one server
   remove <name>        delete the entry
   log                  show recent connection attempts (newest first)
@@ -66,6 +68,9 @@ flags:
   --from <tool>        import source: codex, claude-code, kimi-code, zcode,
                        antigravity; repeatable (default: all)
   --dry-run            list what import would add without writing
+  --access <mode>      preset access: read-only (default) or read-write
+  --oauth-client-id <id>      preset OAuth client id (optional; default discovery)
+  --oauth-client-secret <s>   preset OAuth client secret (optional)
   -h, --help           this message
 
 exit codes: 0 ok, 1 failure, 2 usage
@@ -85,6 +90,9 @@ const VALUE_FLAGS: &[&str] = &[
     "deny-tool",
     "limit",
     "from",
+    "access",
+    "oauth-client-id",
+    "oauth-client-secret",
 ];
 
 #[derive(Debug, Default)]
@@ -104,6 +112,9 @@ struct Options {
     limit: usize,
     from: Vec<String>,
     dry_run: bool,
+    access: String,
+    oauth_client_id: String,
+    oauth_client_secret: String,
     positionals: Vec<String>,
 }
 
@@ -127,6 +138,7 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "disable" => set_enabled(true, &opt, &reordered, stdout, stderr),
         "install" => install(&opt, stdout, stderr),
         "import" => import_command(&opt, stdout, stderr),
+        "preset" => preset_command(&opt, stdout, stderr),
         "update" => update_command(&opt, &reordered, stdout, stderr),
         "remove" => remove(&opt, &reordered, stdout, stderr),
         "log" => log_command(&opt, stdout, stderr),
@@ -167,6 +179,9 @@ fn parse(args: &[String], stderr: &mut dyn Write) -> std::result::Result<Options
                 };
             }
             "from" => opt.from.push(parser.value(&flag)?),
+            "access" => opt.access = parser.value(&flag)?,
+            "oauth-client-id" => opt.oauth_client_id = parser.value(&flag)?,
+            "oauth-client-secret" => opt.oauth_client_secret = parser.value(&flag)?,
             "dry-run" if flag.inline.is_none() => opt.dry_run = true,
             "timeout-ms" => {
                 let value = parser.value(&flag)?;
@@ -700,6 +715,7 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
         timeout_ms: opt.timeout_ms,
         allowed_tools,
         denied_tools,
+        read_tools: Vec::new(),
         oauth: None,
         disabled: false,
     };
@@ -716,6 +732,209 @@ fn install(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32
     }) {
         Ok(()) => {
             let _ = writeln!(stdout, "installed {name}");
+            EXIT_OK
+        }
+        Err(message) => {
+            let _ = writeln!(stderr, "h-agent mcp: {message}");
+            EXIT_FAILURE
+        }
+    }
+}
+
+fn preset_view(preset: &h_agent_config::McpPreset) -> Value {
+    json!({
+        "id": preset.id,
+        "title": preset.title,
+        "category": preset.category,
+        "description": preset.description,
+        "url": preset.url,
+        "docsUrl": preset.docs_url,
+        "readTools": preset.read_tools,
+        "writeTools": preset.write_tools,
+    })
+}
+
+fn preset_command(opt: &Options, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    let positional: Vec<&str> = opt.positionals.iter().map(String::as_str).collect();
+    let start = positional
+        .iter()
+        .position(|word| *word == "preset")
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let rest = &positional[start..];
+    match rest.first().copied() {
+        Some("list") if rest.len() == 1 => preset_list(opt.json, stdout, stderr),
+        Some("install") => preset_install(opt, &rest[1..], stdout, stderr),
+        _ => {
+            let _ = writeln!(
+                stderr,
+                "h-agent mcp: preset needs `list` or `install <id>`\n\n{USAGE}"
+            );
+            EXIT_USAGE
+        }
+    }
+}
+
+fn preset_list(json: bool, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+    if json {
+        let presets: Vec<Value> = MCP_PRESETS.iter().map(preset_view).collect();
+        return crate::write_json(
+            stdout,
+            stderr,
+            "mcp preset list",
+            &json!({ "presets": presets }),
+        );
+    }
+    for preset in MCP_PRESETS {
+        let _ = writeln!(
+            stdout,
+            "{}\t{}\t{}\t{}",
+            preset.id, preset.category, preset.title, preset.url
+        );
+        let _ = writeln!(stdout, "  {}", preset.description);
+        let _ = writeln!(
+            stdout,
+            "  read: {} | write: {}",
+            preset.read_tools.join(", "),
+            if preset.write_tools.is_empty() {
+                "(none)".to_string()
+            } else {
+                preset.write_tools.join(", ")
+            }
+        );
+        let _ = writeln!(stdout, "  docs: {}", preset.docs_url);
+    }
+    EXIT_OK
+}
+
+fn preset_install(
+    opt: &Options,
+    args: &[&str],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let Some(id) = args.first().copied() else {
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: preset install needs a preset id (see `h-agent mcp preset list`)"
+        );
+        return EXIT_USAGE;
+    };
+    if args.len() > 1 {
+        let _ = writeln!(stderr, "h-agent mcp: preset install takes one preset id");
+        return EXIT_USAGE;
+    }
+    let Some(preset) = mcp_preset(id) else {
+        let known: Vec<&str> = MCP_PRESETS.iter().map(|preset| preset.id).collect();
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: unknown preset {id:?}; available: {}",
+            known.join(", ")
+        );
+        return EXIT_USAGE;
+    };
+    if !opt.commands.is_empty()
+        || !opt.args.is_empty()
+        || !opt.transport.trim().is_empty()
+        || !opt.env.is_empty()
+        || !opt.headers.is_empty()
+        || !opt.allowed_tools.is_empty()
+        || !opt.denied_tools.is_empty()
+        || opt.timeout_ms != 0
+        || opt.dry_run
+    {
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: preset install only accepts --name, --access, --url, --oauth-client-id, --oauth-client-secret and --json"
+        );
+        return EXIT_USAGE;
+    }
+    let name = if opt.name.trim().is_empty() {
+        preset.id
+    } else {
+        opt.name.trim()
+    };
+    if let Err(message) = validate_mcp_name(name) {
+        let _ = writeln!(stderr, "h-agent mcp: {message}");
+        return EXIT_USAGE;
+    }
+    let access_text = if opt.access.trim().is_empty() {
+        "read-only"
+    } else {
+        opt.access.trim()
+    };
+    let Some(access) = McpPresetAccess::parse(access_text) else {
+        let _ = writeln!(
+            stderr,
+            "h-agent mcp: --access must be read-only or read-write, got {access_text:?}"
+        );
+        return EXIT_USAGE;
+    };
+    let entry = preset.entry(
+        name,
+        access,
+        &opt.url,
+        &opt.oauth_client_id,
+        &opt.oauth_client_secret,
+    );
+    match patch_root(|root| {
+        let servers = servers_array(root)?;
+        if servers
+            .iter()
+            .any(|server| server.get("name").and_then(Value::as_str) == Some(name))
+        {
+            return Err(format!("an MCP server named {name:?} already exists"));
+        }
+        servers.push(serde_json::to_value(&entry).map_err(|error| error.to_string())?);
+        Ok(())
+    }) {
+        Ok(()) => {
+            if opt.json {
+                let reply = json!({
+                    "name": name,
+                    "preset": preset.id,
+                    "access": access.as_str(),
+                    "url": entry.url,
+                    "readTools": entry.read_tools,
+                    "writeTools": preset.write_tools,
+                    "hiddenWriteTools": entry.denied_tools.len(),
+                    "oauth": true,
+                });
+                return crate::write_json(stdout, stderr, "mcp preset install", &reply);
+            }
+            let _ = writeln!(
+                stdout,
+                "installed preset {} as {name} ({})",
+                preset.id,
+                access.as_str()
+            );
+            let _ = writeln!(stdout, "url: {}", entry.url);
+            let _ = writeln!(
+                stdout,
+                "read tools: {} listed (allowed without approval)",
+                entry.read_tools.len()
+            );
+            match access {
+                McpPresetAccess::ReadOnly => {
+                    let _ = writeln!(
+                        stdout,
+                        "write tools: {} hidden by read-only access",
+                        entry.denied_tools.len()
+                    );
+                }
+                McpPresetAccess::ReadWrite => {
+                    let _ = writeln!(
+                        stdout,
+                        "write tools: {} listed; writes and unclassified tools require approval",
+                        preset.write_tools.len()
+                    );
+                }
+            }
+            let _ = writeln!(
+                stdout,
+                "authorize: h-agent mcp login {name}  (uses the existing MCP OAuth token store and loopback callback; no built-in OAuth client)"
+            );
+            let _ = writeln!(stdout, "docs: {}", preset.docs_url);
             EXIT_OK
         }
         Err(message) => {

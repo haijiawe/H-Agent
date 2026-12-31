@@ -45,7 +45,8 @@ use h_agent_mcp::{Client, Server as McpServer};
 #[cfg(test)]
 use h_agent_skill::{Set as SkillSet, Skill};
 use h_agent_tool::{
-    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ASK,
+    Call, Decision, Executor, ExecutorOptions, Limits, Policy, Registry, Rules, Tool, ACTION_ALLOW,
+    ACTION_ASK,
 };
 #[cfg(test)]
 use h_agent_tool::{CODE_NOT_FOUND, CODE_OUTSIDE_WORKSPACE, CODE_TIMEOUT, ERR_BAD_ARGS};
@@ -1183,6 +1184,8 @@ fn register_plugins(
 pub(super) struct McpToolFilter {
     allowed: BTreeSet<String>,
     denied: BTreeSet<String>,
+    /// Documented read-only remote tools that may skip the approval prompt.
+    read_only: BTreeSet<String>,
 }
 
 impl McpToolFilter {
@@ -1190,7 +1193,12 @@ impl McpToolFilter {
         Self {
             allowed: server.allowed_tools.iter().cloned().collect(),
             denied: server.denied_tools.iter().cloned().collect(),
+            read_only: server.read_tools.iter().cloned().collect(),
         }
+    }
+
+    pub(super) fn is_read_only(&self, tool_name: &str) -> bool {
+        self.read_only.contains(tool_name.trim())
     }
 
     pub(super) fn allows(&self, tool_name: &str) -> bool {
@@ -1435,11 +1443,20 @@ fn connect_mcp_server(
     })
 }
 
+pub(super) fn mcp_remote_tool_rule(filter: &McpToolFilter, remote: &str) -> &'static str {
+    if filter.is_read_only(remote) {
+        ACTION_ALLOW
+    } else {
+        ACTION_ASK
+    }
+}
+
 fn register_remote_tools(
     options: &BuildOptions<'_>,
     server_name: &str,
     handle: &Arc<Mutex<Box<dyn Client>>>,
     defs: Vec<h_agent_mcp::ToolDef>,
+    filter: &McpToolFilter,
     contributed: &mut BTreeSet<String>,
     notes: &mut Notes,
     registry: &Arc<Registry>,
@@ -1472,10 +1489,12 @@ fn register_remote_tools(
             name: name.clone(),
             limits: options.limits,
         };
-        // Every remote tool asks, whatever the sandbox mode says: the call
-        // leaves this process and the operator should see it first. The rule is
-        // prepended by `merge`, so it beats the mode defaults.
-        register_unique_with_rule(registry, Arc::new(tool), ACTION_ASK, notes, bridge_rules);
+        // Documented read-only tools may run without a prompt; every other
+        // remote tool (writes and unclassified tools) asks whatever the sandbox
+        // mode says, because the call leaves this process. Remote rules are
+        // prepended by `merge`, so they beat the mode defaults.
+        let rule = mcp_remote_tool_rule(filter, &remote);
+        register_unique_with_rule(registry, Arc::new(tool), rule, notes, bridge_rules);
     }
     server_tools
 }
@@ -1817,6 +1836,7 @@ fn register_mcp_servers(
             &server_name,
             &handle,
             defs,
+            &filter,
             &mut contributed,
             notes,
             registry,

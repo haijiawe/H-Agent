@@ -756,6 +756,157 @@ fn mcp_update_and_log_round_trip_tool_access_and_connection_records() {
 }
 
 #[test]
+fn mcp_preset_list_and_install_split_read_only_and_read_write_access() {
+    let (code, stdout, stderr) = run_cli(&["mcp", "preset", "list", "--json"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let listed: serde_json::Value = serde_json::from_str(&stdout).expect("preset list json");
+    let presets = listed["presets"].as_array().expect("presets array");
+    let ids: Vec<&str> = presets
+        .iter()
+        .map(|preset| preset["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(ids, vec!["gws-gmail", "gws-calendar", "gws-contacts"]);
+    let gmail = &presets[0];
+    assert_eq!(gmail["category"], "email");
+    assert_eq!(gmail["url"], "https://gmailmcp.googleapis.com/mcp/v1");
+    assert!(gmail["readTools"]
+        .as_array()
+        .expect("read tools")
+        .iter()
+        .any(|tool| tool == "search_threads"));
+    assert!(gmail["writeTools"]
+        .as_array()
+        .expect("write tools")
+        .iter()
+        .any(|tool| tool == "send_message"));
+
+    let (code, stdout, stderr) = run_cli(&["mcp", "preset", "list"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(
+        stdout.contains("gws-calendar\tcalendar\tGoogle Calendar"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("read: get_event"), "{stdout}");
+
+    let dir = TempDir::new("mcp-preset-install");
+    let _home = AgentHome::set(&dir);
+    let (code, stdout, stderr) = run_cli(&["mcp", "preset", "install", "gws-calendar"]);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("installed preset gws-calendar as gws-calendar (read-only)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("h-agent mcp login gws-calendar"),
+        "{stdout}"
+    );
+    let raw = fs::read_to_string(dir.path.join("config.json")).expect("config");
+    let config: serde_json::Value = serde_json::from_str(&raw).expect("json");
+    let server = &config["mcp"]["servers"][0];
+    assert_eq!(server["transport"], "http");
+    assert_eq!(server["url"], "https://calendarmcp.googleapis.com/mcp/v1");
+    assert_eq!(server["oauth"], serde_json::json!({}));
+    assert!(server["readTools"]
+        .as_array()
+        .expect("readTools")
+        .iter()
+        .any(|tool| tool == "list_events"));
+    assert!(server["allowedTools"]
+        .as_array()
+        .expect("allowedTools")
+        .iter()
+        .any(|tool| tool == "list_events"));
+    assert!(!server["allowedTools"]
+        .as_array()
+        .expect("allowedTools")
+        .iter()
+        .any(|tool| tool == "create_event"));
+    assert!(server["deniedTools"]
+        .as_array()
+        .expect("deniedTools")
+        .iter()
+        .any(|tool| tool == "create_event"));
+    assert!(server["readTools"]
+        .as_array()
+        .expect("readTools")
+        .iter()
+        .all(|tool| tool != "send_message"));
+
+    let (code, _stdout, stderr) = run_cli(&["mcp", "preset", "install", "gws-calendar"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("already exists"), "{stderr}");
+
+    let (code, stdout, stderr) = run_cli(&[
+        "mcp",
+        "preset",
+        "install",
+        "gws-gmail",
+        "--name",
+        "mail",
+        "--access",
+        "read-write",
+        "--oauth-client-id",
+        "client-1",
+        "--oauth-client-secret",
+        "secret-1",
+        "--json",
+    ]);
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let reply: serde_json::Value = serde_json::from_str(&stdout).expect("reply json");
+    assert_eq!(reply["name"], "mail");
+    assert_eq!(reply["preset"], "gws-gmail");
+    assert_eq!(reply["access"], "read-write");
+    assert_eq!(reply["hiddenWriteTools"], 0);
+    assert!(reply["writeTools"]
+        .as_array()
+        .expect("write tools")
+        .iter()
+        .any(|tool| tool == "send_message"));
+    let raw = fs::read_to_string(dir.path.join("config.json")).expect("config");
+    let config: serde_json::Value = serde_json::from_str(&raw).expect("json");
+    let mail = config["mcp"]["servers"]
+        .as_array()
+        .expect("servers")
+        .iter()
+        .find(|server| server["name"] == "mail")
+        .expect("mail server");
+    assert_eq!(mail["url"], "https://gmailmcp.googleapis.com/mcp/v1");
+    assert!(mail.get("allowedTools").is_none());
+    assert!(mail.get("deniedTools").is_none());
+    assert_eq!(mail["oauth"]["clientId"], "client-1");
+    assert_eq!(mail["oauth"]["clientSecret"], "secret-1");
+    assert!(mail["readTools"]
+        .as_array()
+        .expect("readTools")
+        .iter()
+        .any(|tool| tool == "get_message"));
+    assert!(!mail["readTools"]
+        .as_array()
+        .expect("readTools")
+        .iter()
+        .any(|tool| tool == "send_message"));
+
+    let (code, _stdout, stderr) = run_cli(&[
+        "mcp",
+        "preset",
+        "install",
+        "gws-gmail",
+        "--name",
+        "x",
+        "--access",
+        "write",
+    ]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("--access must be read-only or read-write"),
+        "{stderr}"
+    );
+    let (code, _stdout, stderr) = run_cli(&["mcp", "preset", "install", "missing"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("unknown preset"), "{stderr}");
+}
+
+#[test]
 fn github_help_and_usage_errors() {
     let (code, stdout, stderr) = run_cli(&["github", "--help"]);
     assert_eq!(code, 0, "{stderr}");

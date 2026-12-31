@@ -2152,6 +2152,10 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
                    [--dry-run] [--json]
+h-agent mcp preset list [--json]
+h-agent mcp preset install <id> [--name <name>] [--access read-only|read-write]
+                                    [--url <url>] [--oauth-client-id <id>]
+                                    [--oauth-client-secret <secret>] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
@@ -2206,7 +2210,32 @@ lock, whole-config validation and backup.
 omitting them clears the previous rules. Matching is against the server's own
 `tools/list` name, an empty allow list allows everything, and the deny list
 always wins. Empty, duplicate or contradictory names are usage errors for the
-flags (and validation errors for `config.json`). `mcp log [--limit <n>] [--json]`
+flags (and validation errors for `config.json`). `readTools` is a per-entry list
+of documented read-only remote tool names: an exposed tool on that list is
+registered with an allow rule (no per-call approval prompt), while every other
+exposed tool — writes and unclassified tools — still asks before running. A read
+tool outside `allowedTools` or inside `deniedTools` is simply hidden (overlap
+with `deniedTools` is a validation error); entries without `readTools` keep the
+ask-everything behavior.
+
+`mcp preset list [--json]` prints the built-in remote connector presets. The
+first set covers Google Workspace's hosted MCP servers: `gws-gmail` (email),
+`gws-calendar` (calendar) and `gws-contacts` (contacts, People API), with each
+provider's documented endpoint, read-only tools and write tools. `mcp preset
+install <id>` adds one entry with `transport: "http"`, an `oauth: {}` block (or
+`--oauth-client-id`/`--oauth-client-secret` when pre-registered) and the
+documented `readTools`. `--access read-only` (the default) sets `allowedTools`
+to the read list and puts the write list in `deniedTools`; `--access read-write`
+exposes every advertised tool while only `readTools` skip approval, so sending
+mail or changing/deleting events still asks. `--name` overrides the entry name
+(default: preset id), `--url` overrides the endpoint. Installation does not
+bundle or run an OAuth client: authorize afterward with `h-agent mcp login
+<name>`, reusing the existing metadata discovery, token file storage and
+loopback callback. Preset install accepts only the flags shown above plus
+`--json`; unknown presets and invalid access values are usage errors, duplicate
+names exit `1`.
+
+`mcp log [--limit <n>] [--json]`
 reads `<dataDir>/mcp/connections.jsonl` newest first, default 20 and at most 200;
 runtime wiring and every real `probe` append a record, while secrets and header
 values are never logged.

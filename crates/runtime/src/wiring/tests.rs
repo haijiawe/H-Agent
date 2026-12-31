@@ -421,6 +421,35 @@ fn mcp_tool_filter_allows_all_by_default_and_applies_allow_then_deny() {
 }
 
 #[test]
+fn mcp_read_tools_skip_approval_while_writes_and_unclassified_tools_still_ask() {
+    let server = h_agent_config::MCPServerConfig {
+        name: "mail".into(),
+        url: "https://mcp.example.test/mcp".into(),
+        read_tools: vec!["search_threads".into(), "get_message".into()],
+        ..Default::default()
+    };
+    let filter = McpToolFilter::from_server(&server);
+    assert_eq!(
+        mcp_remote_tool_rule(&filter, "search_threads"),
+        h_agent_tool::ACTION_ALLOW
+    );
+    assert_eq!(
+        mcp_remote_tool_rule(&filter, "send_message"),
+        h_agent_tool::ACTION_ASK
+    );
+    assert_eq!(
+        mcp_remote_tool_rule(&filter, "future_unclassified_tool"),
+        h_agent_tool::ACTION_ASK
+    );
+    let plain = McpToolFilter::default();
+    assert_eq!(
+        mcp_remote_tool_rule(&plain, "search_threads"),
+        h_agent_tool::ACTION_ASK,
+        "servers without readTools keep the ask-everything behavior"
+    );
+}
+
+#[test]
 fn escapes_every_segment_into_a_policy_safe_name() {
     assert_eq!(escape_mcp_name("files"), "files");
     assert_eq!(escape_mcp_name("read_file"), "read__file");

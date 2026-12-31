@@ -116,6 +116,12 @@ pub struct MCPServerConfig {
     /// the `mcp__<server>__` prefix.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub denied_tools: Vec<String>,
+    /// Remote tool names that only read remote data. A listed tool is exposed
+    /// with an allow rule (subject to `allowed_tools`/`denied_tools`); every
+    /// other exposed tool still asks for approval before it runs. Presets set
+    /// this from the provider's documented read-only tool list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_tools: Vec<String>,
     /// OAuth for this HTTP server. `Some({})` asks for metadata discovery.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<MCPOAuthConfig>,

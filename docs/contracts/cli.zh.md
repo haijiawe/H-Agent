@@ -1791,6 +1791,10 @@ h-agent mcp install --name <name> [--transport stdio|http]
                             [--allow-tool <name>]... [--deny-tool <name>]...
 h-agent mcp import [--from <codex|claude-code|kimi-code|zcode|antigravity>]...
                    [--dry-run] [--json]
+h-agent mcp preset list [--json]
+h-agent mcp preset install <id> [--name <name>] [--access read-only|read-write]
+                                    [--url <url>] [--oauth-client-id <id>]
+                                    [--oauth-client-secret <secret>] [--json]
 h-agent mcp update <name> [--new-name <name>] [--transport stdio|http]
                            [--command <program>] [--arg <value>]...
                            [--url <url>] [--env <K=V>]... [--header <K=V>]...
@@ -1835,6 +1839,23 @@ h-agent mcp logout <server>
 每次 `install`/`update` 都会整体替换这两个列表，省略即清空旧规则。匹配服务器
 `tools/list` 的原始工具名，允许列表为空表示全部允许，禁用列表始终优先。工具名为空、
 重复或同时出现在两个列表里，命令行报用法错误，`config.json` 报校验错误。
+`readTools` 是每条条目的只读远程工具名清单：在暴露名单内且列入 `readTools` 的工具
+用放行规则注册（调用时不弹审批），其余暴露工具——写操作与未分类工具——运行前仍然
+审批。位于 `allowedTools` 之外或被 `deniedTools` 隐藏的条目只是不暴露（与 `deniedTools`
+重叠是校验错误）；没有 `readTools` 的条目保持每次调用都审批。
+
+`mcp preset list [--json]` 列出内置远程连接器预置。首批覆盖 Google Workspace 的托管
+MCP 服务器：`gws-gmail`（邮件）、`gws-calendar`（日历）与 `gws-contacts`（联系人，
+People API），各自带官方端点、只读工具与写入工具清单。`mcp preset install <id>` 添加
+一条 `transport: "http"` 的条目，带 `oauth: {}`（或预注册时传
+`--oauth-client-id`/`--oauth-client-secret`）与官方 `readTools`。`--access read-only`
+（默认）把 `allowedTools` 设为只读清单、把写入清单写进 `deniedTools`；
+`--access read-write` 暴露服务器宣告的全部工具，但只有 `readTools` 免审批，发信、改/删
+日程等写入与未分类工具仍会请求审批。`--name` 覆盖条目名（默认预置 id），`--url` 覆盖
+端点。安装不内置也不启动 OAuth 客户端：之后用 `h-agent mcp login <name>` 授权，复用现有
+元数据发现、token 文件存储与回环回调。预置安装只接受上面列出的参数与 `--json`；未知
+预置和非法 access 是用法错误，重名退出 `1`。
+
 `mcp log [--limit <n>] [--json]` 从 `<dataDir>/mcp/connections.jsonl` 读取，最新
 在前，默认 20 条、最多 200 条；运行时装配与每次真实 `probe` 都会追加记录，绝不记录
 密钥或请求头值。

@@ -429,6 +429,7 @@ pub(super) fn normalize_mcp_server(
         timeout_ms,
         allowed_tools: Vec::new(),
         denied_tools: Vec::new(),
+        read_tools: Vec::new(),
         oauth: None,
         disabled,
     })

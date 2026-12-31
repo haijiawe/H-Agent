@@ -392,7 +392,8 @@ impl McpRefreshTool {
             let existed = self.registry.upsert_arc(Arc::new(tool)).is_some();
             if !existed {
                 added.push(name.clone());
-                push_bridge_rule(&self.extra, h_agent_tool::Rule::new(name, "", ACTION_ASK));
+                let rule = super::mcp_remote_tool_rule(&self.filter, &remote);
+                push_bridge_rule(&self.extra, h_agent_tool::Rule::new(name, "", rule));
             }
         }
 

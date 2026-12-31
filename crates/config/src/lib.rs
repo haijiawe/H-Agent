@@ -22,7 +22,10 @@ use h_agent_core::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod mcp_log;
+pub mod mcp_presets;
 pub mod subscription;
+
+pub use mcp_presets::{mcp_preset, McpPreset, McpPresetAccess, MCP_PRESETS};
 
 pub use mcp_log::{
     append_mcp_connection_log, mcp_connection_log_path, read_mcp_connection_log,
@@ -1508,6 +1511,7 @@ impl Config {
         for (field, tools) in [
             ("allowedTools", &server.allowed_tools),
             ("deniedTools", &server.denied_tools),
+            ("readTools", &server.read_tools),
         ] {
             for tool in tools {
                 let name = tool.trim();
@@ -1530,7 +1534,15 @@ impl Config {
                     "{at}: tool {tool:?} is listed in both allowedTools and deniedTools"
                 ));
             }
+            if server.read_tools.iter().any(|read| read == tool) {
+                return Some(format!(
+                    "{at}: tool {tool:?} is listed in both readTools and deniedTools"
+                ));
+            }
         }
+        // A read tool outside `allowedTools` is not an error: narrowing the
+        // exposure list simply hides it, and its read classification no longer
+        // matters until the tool is exposed again.
         None
     }
 
@@ -1792,6 +1804,14 @@ impl MCPServerConfig {
             return false;
         }
         self.allowed_tools.is_empty() || self.allowed_tools.iter().any(|allowed| allowed == name)
+    }
+
+    /// Whether one remote tool is on this entry's declared read-only list.
+    /// Only classified read tools may skip the MCP approval prompt; every other
+    /// exposed tool (including writes and newly advertised unknown tools) asks.
+    pub fn is_read_only_tool(&self, tool_name: &str) -> bool {
+        let name = tool_name.trim();
+        self.read_tools.iter().any(|read| read == name)
     }
 }
 

@@ -991,6 +991,7 @@ pub fn import_selected(request: &McpImportRequest) -> std::result::Result<McpImp
                     timeout_ms: 0,
                     allowed_tools: Vec::new(),
                     denied_tools: Vec::new(),
+                    read_tools: Vec::new(),
                     oauth: None,
                     disabled: false,
                 };
