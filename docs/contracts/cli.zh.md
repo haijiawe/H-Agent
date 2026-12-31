@@ -122,7 +122,7 @@ agent <command> [flags]
 | `h-agent doctor --json` | — | stdout 上的 JSON 报告 | `0` 或 `1` |
 | `h-agent doctor --prune-profiles` | — | 删除旧版本创建的 Windows AppContainer profile，然后报告发生了什么 | `0` 或 `1` |
 | `h-agent doctor --fix` | — | 把修好的内容记在报告里，再报告修完后的检查状态 | `0` 或 `1` |
-| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` | `--json`、`--url`、`--timeout`、`--install`、`--asset`、`--patch`、`--sha256`、`--pubkey`、`--signature`、`--target`、`--rollback` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；默认只读，`--install`/`--rollback` 除外 | `0`、`1` 或 `2` |
+| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` / `h-agent update auto <status\|enable\|disable\|run>` | `--json`、`--url`、`--timeout`、`--proxy`、`--install`、`--asset`、`--patch`、`--sha256`、`--pubkey`、`--signature`、`--target`、`--rollback`；`auto` 另有 `--interval-hours`、`--install` | stdout 上一行人类可读状态或一个 JSON 对象；诊断输出到 stderr；默认只读，`--install`/`--rollback` 以及 `auto enable`/`disable` 注册调度器除外 | `0`、`1` 或 `2` |
 
 `h-agent session` 今天有五个已实现的子命令：`list`、`show`、`export`、`fork` 与
 `archive`。`resume` 不是子命令，恢复是 `h-agent chat --resume <id>`（§2.3），因为在
@@ -2458,6 +2458,17 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   成功空操作。不执行安装器、脚本或 shell，也不发送令牌。
 - **回滚**：`--rollback` 不访问网络，将 `<target>.bak` 恢复到 `<target>`；先把当前二进制
   挪开，若重命名失败则恢复原状。
+- **后台更新**：`h-agent update auto status|enable|disable|run` 管理当前用户的定时后台检查。
+  `enable` 接受 `--interval-hours <n>`（1–24，默认 24）和可选 `--install`，把当前可执行文件
+  注册为定时运行 `update auto run [--install]`（Windows 用 `schtasks` 任务 `H-Agent-AutoUpdate`；
+  macOS 写 `~/Library/LaunchAgents/com.h-agent.autoupdate.plist` 并 `launchctl load -w`；
+  Linux 写 systemd 用户单元 `h-agent-autoupdate.service`/`.timer` 并 `systemctl --user` 启用），
+  状态存于 `<home>/update/auto.json`（`enabled`、`intervalHours`、`install`、`platform`、
+  `taskName`、`lastRunAt`、`lastStatus`、`lastCurrent`、`lastLatest`、`lastLatestTag`、`lastError`）。
+  `status --json` 另报 `registered`、`scheduler`（`schtasks`/`launchd`/`systemd-user`）与 `statePath`；
+  `disable` 注销调度器并清 `enabled`。`run` 要求本地状态已启用，调用普通更新检查（配置了 `--install`
+  时安装）并记录结果或裁剪后的错误；`--json` 透传更新报告。调度器失败退出 `1`，用法错误退出 `2`；
+  只改当前用户的任务/单元，不需要提权或重启。
 - **退出码**：检查、安装或回滚完成即 `0`（有更新也是 `0`）；网络、HTTP、JSON、非 semver、
   缺校验和、校验和不匹配、缺签名、签名无效或文件系统失败为 `1`（诊断写 stderr，stdout 保持为空）；
   用法错误为 `2`。
@@ -2470,9 +2481,11 @@ stdout 只输出协议帧，诊断信息写到 stderr。
   校验和只保证完整性，不代表发布者认证。
   增量更新使用本地或发布方上传的 `<asset>.patch` 文件（`update patch` 生成；打标签发布时
   会相对上一版生成补丁）；补丁本身不单独签名，但重建字节必须在触碰目标前匹配发布校验和/签名。
-  没有 MSI/DMG/安装脚本打包或后台自动更新器；归档资产必须包含纯宿主二进制，
+  尚无 MSI/DMG/安装脚本打包；归档资产必须包含纯宿主二进制，
   不接受嵌套安装包或安装脚本；Windows 上运行中的二进制通过重命名替换，可能留下
-  `.old-<pid>` 文件直到下次重启。
+  `.old-<pid>` 文件直到下次重启。后台自动更新依赖操作系统当前用户的调度器
+  （schtasks/launchd/systemd 用户定时器）且要求用户会话存在：不是系统服务，
+  不执行 `enable` 不会安装定时任务，缺少 systemd 用户会话的 Linux 主机报告调度器失败。
 
 ---
 

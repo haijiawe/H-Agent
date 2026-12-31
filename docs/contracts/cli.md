@@ -129,7 +129,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent doctor --json` | — | JSON report on stdout | `0` or `1` |
 | `h-agent doctor --prune-profiles` | — | Deletes legacy Windows AppContainer profiles created by older builds, then reports what happened | `0` or `1` |
 | `h-agent doctor --fix` | — | Reports what it repaired, then reports the post-repair checks | `0` or `1` |
-| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` | `--json`, `--url`, `--timeout`, `--install`, `--asset`, `--patch`, `--sha256`, `--pubkey`, `--signature`, `--target`, `--rollback` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` | `0`, `1` or `2` |
+| `h-agent update [flags]` / `h-agent update patch <old> <new> <out>` / `h-agent update auto <status\|enable\|disable\|run>` | `--json`, `--url`, `--timeout`, `--proxy`, `--install`, `--asset`, `--patch`, `--sha256`, `--pubkey`, `--signature`, `--target`, `--rollback`; `auto` adds `--interval-hours`, `--install` | one human status line or one JSON object on stdout; diagnostics on stderr; read-only unless `--install`/`--rollback` or `auto enable`/`disable` scheduler registration | `0`, `1` or `2` |
 
 `h-agent session` has five implemented subcommands today: `list`, `show`, `export`,
 `fork` and `archive`. `resume` is not a subcommand: resuming is
@@ -3021,6 +3021,23 @@ roll back a release binary.
 - **Rollback**: `--rollback` restores `<target>.bak` over `<target>` without any
   network call, moving the current binary aside first and restoring it if the
   rename fails.
+- **Background**: `h-agent update auto status|enable|disable|run` manages a
+  per-user scheduled background check. `enable` takes `--interval-hours <n>`
+  (1–24, default 24) and optional `--install`, registers the current executable
+  to run `update auto run [--install]` (Windows Task Scheduler task
+  `H-Agent-AutoUpdate` via `schtasks`; macOS LaunchAgent
+  `~/Library/LaunchAgents/com.h-agent.autoupdate.plist` with `StartInterval`;
+  Linux systemd user units `h-agent-autoupdate.service`/`.timer` via
+  `systemctl --user`), and stores `{enabled, intervalHours, install, platform,
+  taskName, lastRunAt, lastStatus, lastCurrent, lastLatest, lastLatestTag,
+  lastError}` in `<home>/update/auto.json`. `status --json` reports those fields
+  plus `registered`, `scheduler` (`schtasks`, `launchd` or `systemd-user`) and
+  `statePath`; `disable` unregisters the scheduler and clears `enabled`. `run`
+  requires local state `enabled`, calls the normal update check (installing when
+  configured) and records the outcome or clipped error; `--json` forwards the
+  update report. Scheduler failures exit `1`, usage errors exit `2`. Scheduler
+  registration changes only the current user's task/units; no elevation or
+  reboot is required.
 - **Exit**: `0` when the check, install or rollback completes (also when an
   update is available), `1` on a network, HTTP, JSON, non-semver, missing
   checksum, checksum mismatch, missing or invalid signature or filesystem
@@ -3039,10 +3056,14 @@ roll back a release binary.
   creates it; release tags build patches against the previous release); the
   patch itself is not separately signed, but the reconstructed bytes must match
   release checksum/signature before touching the target. There is no
-  MSI/DMG/installer-script packaging or automatic background updater; archive
+  MSI/DMG/installer-script packaging yet; archive
   assets must contain a plain host binary, not nested packages
   or installer scripts, and a running Windows binary is replaced by rename and
-  may leave a `.old-<pid>` file until the next restart.
+  may leave a `.old-<pid>` file until the next restart. Background auto-update
+  relies on the operating system's per-user scheduler (schtasks/launchd/systemd
+  user timer) while the user session exists: it is not a system service, does
+  not install on a schedule without `enable`, and a Linux host without a
+  systemd user session reports a scheduler failure.
 
 ---
 
