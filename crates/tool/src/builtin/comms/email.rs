@@ -1,10 +1,14 @@
 //! `email`: IMAP/SMTP mail through operator-configured endpoints.
 //!
 //! Credentials and hosts come from `H_AGENT_EMAIL_*` environment variables, never
-//! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, either `H_AGENT_EMAIL_PASSWORD`
-//! or `H_AGENT_EMAIL_OAUTH_TOKEN`, and at least one of
-//! `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`. When an OAuth token is
-//! set, IMAP and SMTP authenticate with SASL XOAUTH2 instead of LOGIN/PLAIN.
+//! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, one of `H_AGENT_EMAIL_PASSWORD`,
+//! `H_AGENT_EMAIL_OAUTH_TOKEN`, or a refresh-token trio
+//! (`H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN`, `H_AGENT_EMAIL_OAUTH_TOKEN_URL`,
+//! `H_AGENT_EMAIL_OAUTH_CLIENT_ID`, optional `H_AGENT_EMAIL_OAUTH_CLIENT_SECRET`
+//! and `H_AGENT_EMAIL_OAUTH_SCOPE`), and at least one of
+//! `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`. A static OAuth token or
+//! a refreshed access token makes IMAP and SMTP authenticate with SASL XOAUTH2
+//! instead of LOGIN/PLAIN; refreshed tokens are cached in memory until near expiry.
 //! `H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` choose
 //! `implicit` (default; ports 993/465), `starttls` (ports 143/587) or an
 //! explicit `none` (ports 143/25; credentials in cleartext, only for local or
@@ -21,8 +25,13 @@
 //! `EXAMINE` and `BODY.PEEK`, so inspecting mail never marks it seen; mutating
 //! actions use `SELECT` and are subject to the tool policy's approval.
 
+#[path = "email/oauth.rs"]
+mod oauth;
 #[path = "email/query.rs"]
 mod query;
+#[cfg(test)]
+use oauth::oauth_form_encode;
+pub use oauth::OAuthRefreshConfig;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -93,6 +102,10 @@ pub struct EmailConfig {
     /// Optional OAuth bearer token used with SASL XOAUTH2 instead of password
     /// authentication. Never accepted as a tool argument or printed.
     pub oauth_token: Option<String>,
+    /// Optional OAuth refresh-token configuration. When `oauth_token` is absent,
+    /// each tool call exchanges the refresh token for a short-lived bearer token
+    /// (cached until near expiry) before opening IMAP/SMTP.
+    pub oauth_refresh: Option<OAuthRefreshConfig>,
     pub imap_host: Option<String>,
     pub imap_port: u16,
     pub imap_security: EmailSecurity,
@@ -111,6 +124,7 @@ impl std::fmt::Debug for EmailConfig {
                 "oauth_token",
                 &self.oauth_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("oauth_refresh", &self.oauth_refresh)
             .field("imap_host", &self.imap_host)
             .field("imap_port", &self.imap_port)
             .field("imap_security", &self.imap_security)
@@ -139,7 +153,35 @@ impl EmailConfig {
             Some(_) => return None,
             None => None,
         };
-        if password.is_none() && oauth_token.is_none() {
+        let oauth_refresh = match var("H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN") {
+            Some(refresh_token) if valid_oauth_token(&refresh_token) => {
+                let token_url =
+                    var("H_AGENT_EMAIL_OAUTH_TOKEN_URL").filter(|url| valid_http_url(url))?;
+                let client_id = var("H_AGENT_EMAIL_OAUTH_CLIENT_ID")
+                    .filter(|value| valid_oauth_token(value))?;
+                let client_secret = match var("H_AGENT_EMAIL_OAUTH_CLIENT_SECRET") {
+                    Some(secret) if valid_oauth_token(&secret) => Some(secret),
+                    Some(_) => return None,
+                    None => None,
+                };
+                let scope = var("H_AGENT_EMAIL_OAUTH_SCOPE");
+                if let Some(scope) = &scope {
+                    if !valid_oauth_token(scope) {
+                        return None;
+                    }
+                }
+                Some(OAuthRefreshConfig::new(
+                    token_url,
+                    client_id,
+                    client_secret,
+                    refresh_token,
+                    scope,
+                ))
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        if password.is_none() && oauth_token.is_none() && oauth_refresh.is_none() {
             return None;
         }
         let password = password.unwrap_or_default();
@@ -167,6 +209,7 @@ impl EmailConfig {
             address,
             password,
             oauth_token,
+            oauth_refresh,
             imap_host,
             imap_port,
             imap_security,
@@ -176,6 +219,32 @@ impl EmailConfig {
             ca_file,
         })
     }
+
+    /// Return a copy of this config whose `oauth_token` is a fresh bearer token
+    /// when a refresh-token flow is configured and no static token is present.
+    /// The refresh cache is shared by all clones of `OAuthRefreshConfig`, so
+    /// repeated calls only hit the token endpoint near expiry.
+    pub fn with_resolved_oauth(&self) -> std::result::Result<Self, String> {
+        let Some(refresh) = self.oauth_refresh.as_ref() else {
+            return Ok(self.clone());
+        };
+        if self.oauth_token.is_some() {
+            return Ok(self.clone());
+        }
+        let token = refresh.access_token(self.ca_file.as_deref())?;
+        let mut resolved = self.clone();
+        resolved.oauth_token = Some(token);
+        Ok(resolved)
+    }
+}
+
+fn valid_http_url(url: &str) -> bool {
+    if url.len() > 2048 || url.bytes().any(|byte| !(0x21..=0x7e).contains(&byte)) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://"))
+        && h_agent_net::Url::parse(url).is_ok()
 }
 
 /// OAuth bearer tokens are single-line printable ASCII; reject anything that
@@ -350,16 +419,25 @@ impl Tool for EmailTool {
                 Ok(args) => args,
                 Err(result) => return result,
             };
+            let config = match self.config.with_resolved_oauth() {
+                Ok(config) => config,
+                Err(reason) => return failed("email: OAuth token refresh failed", &reason),
+            };
+            let effective = EmailTool {
+                config,
+                limits: self.limits,
+                receipts: None,
+            };
             match args.action.as_str() {
-                "list" => self.list(),
-                "search" => self.search(&args),
-                "read" => self.read(&args),
-                "send" => self.send(&args, &call.workspace),
-                "draft" => self.draft(&args, &call.workspace),
-                "mark" => self.mark(&args),
-                "move" => self.move_message(&args),
-                "delete" => self.delete(&args),
-                "attachment" => self.attachment(&args, &call.workspace),
+                "list" => effective.list(),
+                "search" => effective.search(&args),
+                "read" => effective.read(&args),
+                "send" => effective.send(&args, &call.workspace),
+                "draft" => effective.draft(&args, &call.workspace),
+                "mark" => effective.mark(&args),
+                "move" => effective.move_message(&args),
+                "delete" => effective.delete(&args),
+                "attachment" => effective.attachment(&args, &call.workspace),
                 other => Result::error(
                     ERR_BAD_ARGS,
                     format!(

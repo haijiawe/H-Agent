@@ -41,11 +41,83 @@ impl Write for MockStream {
     }
 }
 
+fn spawn_token_server(
+    responses: Vec<(u16, &'static str)>,
+) -> (
+    String,
+    Arc<std::sync::Mutex<Vec<String>>>,
+    std::thread::JoinHandle<()>,
+) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind token server");
+    let address = listener.local_addr().expect("token address").to_string();
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&requests);
+    let server = std::thread::spawn(move || {
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().expect("accept token request");
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let head_end = loop {
+                let read = stream.read(&mut chunk).expect("read token request");
+                assert!(read > 0, "token client closed early");
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buffer[..head_end]).to_string();
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            while buffer.len() < head_end + length {
+                let read = stream.read(&mut chunk).expect("read token body");
+                assert!(read > 0, "token client closed before body");
+                buffer.extend_from_slice(&chunk[..read]);
+            }
+            let request_body =
+                String::from_utf8_lossy(&buffer[head_end..head_end + length]).to_string();
+            captured
+                .lock()
+                .expect("token log")
+                .push(format!("{head}\n{request_body}"));
+            let reason = match status {
+                200 => "OK",
+                400 => "Bad Request",
+                _ => "Error",
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write token response");
+        }
+    });
+    (format!("http://{address}/token"), requests, server)
+}
+
+fn refresh_config(token_url: String) -> OAuthRefreshConfig {
+    OAuthRefreshConfig::new(
+        token_url,
+        "client-id".into(),
+        Some("client-secret".into()),
+        "refresh-secret".into(),
+        Some("mail.read offline_access".into()),
+    )
+}
+
 fn config() -> EmailConfig {
     EmailConfig {
         address: "user@example.com".into(),
         password: "secret".into(),
         oauth_token: None,
+        oauth_refresh: None,
         imap_host: Some("imap.example.com".into()),
         imap_port: 993,
         imap_security: EmailSecurity::ImplicitTls,
@@ -152,6 +224,153 @@ fn smtp_starttls_refuses_a_server_that_does_not_advertise_it() {
     .err()
     .expect("STARTTLS must be advertised");
     assert!(error.contains("does not advertise STARTTLS"), "{error}");
+}
+
+#[test]
+fn oauth_refresh_config_redacts_secrets_and_encodes_form_fields() {
+    let mut cfg = config();
+    cfg.oauth_refresh = Some(refresh_config("https://login.example.com/token".into()));
+    let text = format!("{cfg:?}");
+    assert!(!text.contains("client-secret"), "{text}");
+    assert!(!text.contains("refresh-secret"), "{text}");
+    assert!(text.contains("refresh_token: \"<redacted>\""), "{text}");
+    assert!(
+        text.contains("client_secret: Some(\"<redacted>\")"),
+        "{text}"
+    );
+    let encoded = oauth_form_encode(&[
+        ("grant_type", "refresh_token"),
+        ("scope", "mail.read offline_access"),
+        ("raw", "a+b/c=d&e"),
+    ]);
+    assert_eq!(
+        encoded,
+        "grant_type=refresh_token&scope=mail.read%20offline_access&raw=a%2Bb%2Fc%3Dd%26e"
+    );
+    assert!(valid_http_url("https://login.example.com/token"));
+    assert!(valid_http_url("http://127.0.0.1:8080/token"));
+    assert!(!valid_http_url("ftp://login.example.com/token"));
+    assert!(!valid_http_url("https://login.example.com/has space"));
+}
+
+#[test]
+fn oauth_refresh_exchanges_token_once_and_reuses_the_cache() {
+    let (token_url, requests, server) = spawn_token_server(vec![(
+        200,
+        r#"{"access_token":"fresh-token-abc","token_type":"Bearer","expires_in":3600}"#,
+    )]);
+    let mut cfg = config();
+    cfg.password.clear();
+    cfg.oauth_refresh = Some(refresh_config(token_url));
+    let first = cfg.with_resolved_oauth().expect("first token exchange");
+    assert_eq!(first.oauth_token.as_deref(), Some("fresh-token-abc"));
+    let second = cfg.with_resolved_oauth().expect("cached token");
+    assert_eq!(second.oauth_token.as_deref(), Some("fresh-token-abc"));
+    server.join().expect("token server");
+    let requests = requests.lock().expect("token requests");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let request = &requests[0];
+    assert!(request.starts_with("POST /token HTTP/1.1"), "{request}");
+    assert!(request.contains("grant_type=refresh_token"), "{request}");
+    assert!(
+        request.contains("refresh_token=refresh-secret"),
+        "{request}"
+    );
+    assert!(request.contains("client_id=client-id"), "{request}");
+    assert!(request.contains("client_secret=client-secret"), "{request}");
+    assert!(
+        request.contains("scope=mail.read%20offline_access"),
+        "{request}"
+    );
+}
+
+#[test]
+fn oauth_refresh_reports_provider_errors_without_leaking_secrets() {
+    let (token_url, _requests, server) = spawn_token_server(vec![(
+        400,
+        r#"{"error":"invalid_grant","error_description":"refresh token revoked"}"#,
+    )]);
+    let mut cfg = config();
+    cfg.password.clear();
+    cfg.oauth_refresh = Some(refresh_config(token_url));
+    let error = cfg
+        .with_resolved_oauth()
+        .expect_err("rejected refresh must fail");
+    assert!(error.contains("invalid_grant"), "{error}");
+    assert!(error.contains("refresh token revoked"), "{error}");
+    assert!(!error.contains("refresh-secret"), "{error}");
+    assert!(!error.contains("client-secret"), "{error}");
+    server.join().expect("token server");
+
+    let (token_url, _requests, server) = spawn_token_server(vec![(
+        200,
+        r#"{"access_token":"abc","token_type":"MAC","expires_in":3600}"#,
+    )]);
+    let mut cfg = config();
+    cfg.password.clear();
+    cfg.oauth_refresh = Some(refresh_config(token_url));
+    let error = cfg
+        .with_resolved_oauth()
+        .expect_err("non-bearer token must fail");
+    assert!(error.contains("unsupported token_type"), "{error}");
+    server.join().expect("token server");
+}
+
+#[test]
+fn email_tool_refreshes_once_and_authenticates_imap_with_xoauth2() {
+    let (token_url, token_requests, token_server) = spawn_token_server(vec![(
+        200,
+        r#"{"access_token":"fresh-token-abc","token_type":"Bearer","expires_in":3600}"#,
+    )]);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind IMAP");
+    let port = listener.local_addr().expect("IMAP addr").port();
+    let imap = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept IMAP");
+            stream.write_all(b"* OK ready\r\n").expect("greeting");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("AUTHENTICATE");
+            assert_eq!(line.trim_end(), "a1 AUTHENTICATE XOAUTH2");
+            stream.write_all(b"+\r\n").expect("continuation");
+            line.clear();
+            reader.read_line(&mut line).expect("SASL response");
+            let decoded =
+                decode_base64_lenient(line.trim_end().as_bytes()).expect("base64 SASL response");
+            let payload = String::from_utf8(decoded).expect("utf8 payload");
+            assert!(
+                payload.ends_with("auth=Bearer fresh-token-abc\x01\x01"),
+                "{payload}"
+            );
+            stream.write_all(b"a1 OK logged in\r\n").expect("login ok");
+            line.clear();
+            reader.read_line(&mut line).expect("LIST");
+            assert_eq!(line.trim_end(), "a2 LIST \"\" \"*\"");
+            stream
+                .write_all(b"* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\na2 OK LIST completed\r\n")
+                .expect("LIST response");
+        }
+    });
+    let mut cfg = config();
+    cfg.password.clear();
+    cfg.oauth_refresh = Some(refresh_config(token_url));
+    cfg.imap_host = Some("127.0.0.1".into());
+    cfg.imap_port = port;
+    cfg.imap_security = EmailSecurity::Plaintext;
+    let tool = EmailTool::new(Limits::default(), cfg);
+    for call_id in ["list-1", "list-2"] {
+        let result = tool.call(Call::new(call_id, "email", json!({"action":"list"}), "/ws"));
+        assert!(!result.is_error, "{result:?}");
+        assert!(result.output.contains("INBOX"), "{}", result.output);
+    }
+    imap.join().expect("IMAP thread");
+    token_server.join().expect("token server");
+    let token_requests = token_requests.lock().expect("token requests");
+    assert_eq!(
+        token_requests.len(),
+        1,
+        "two tool calls within token lifetime must share the refreshed token"
+    );
 }
 
 #[test]
