@@ -100,6 +100,8 @@ pub mod browser_session;
 pub mod research;
 #[path = "web/web.rs"]
 pub mod web;
+#[path = "web/web_auth.rs"]
+pub mod web_auth;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -514,18 +516,22 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
     }
 
     if let Some(client) = &options.net {
-        tools.push(Arc::new(WebFetchTool::new(limits, Arc::clone(client))));
+        let mut web_fetch = WebFetchTool::new(limits, Arc::clone(client));
+        if !options.data_dir.as_os_str().is_empty() {
+            web_fetch = web_fetch.with_auth_dir(options.data_dir.clone());
+        }
+        tools.push(Arc::new(web_fetch));
         if let Some(search) = &options.search {
             tools.push(Arc::new(WebSearchTool::new(
                 limits,
                 Arc::clone(client),
                 search.clone(),
             )));
-            tools.push(Arc::new(ResearchTool::new(
-                limits,
-                Arc::clone(client),
-                search.clone(),
-            )));
+            let mut research = ResearchTool::new(limits, Arc::clone(client), search.clone());
+            if !options.data_dir.as_os_str().is_empty() {
+                research = research.with_auth_dir(options.data_dir.clone());
+            }
+            tools.push(Arc::new(research));
         }
     }
 

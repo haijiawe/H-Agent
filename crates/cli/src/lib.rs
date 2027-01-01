@@ -420,7 +420,7 @@ usage:
   h-agent trace <sessionId>      summarize one session log for debugging
   h-agent cost [flags]           aggregate tokens and optional cost across sessions
   h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h-agent auth <command>         log in to an OAuth provider (login|status|logout)
+  h-agent auth <command>         log in via OAuth or save a browser login (login|status|logout|browser)
   h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
@@ -546,7 +546,13 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
         "trace" => tracecmd::run(&args[1..], stdout, stderr),
         "cost" => costcmd::run(&args[1..], stdout, stderr),
         "cache" => cacheprobe::run(&args[1..], stdout, stderr),
-        "auth" => oauth::run(&args[1..], stdout, stderr),
+        "auth" => {
+            if args.get(1).map(String::as_str) == Some("browser") {
+                auth::browser::run(&args[2..], stdout, stderr)
+            } else {
+                oauth::run(&args[1..], stdout, stderr)
+            }
+        }
         "mcp" => {
             // `login`/`status`/`logout` have belonged to the OAuth helper since
             // before the roster existed; `list`/`enable`/`disable`/`install`

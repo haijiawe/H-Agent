@@ -115,7 +115,7 @@ agent <command> [flags]
 | `h-agent voice --status` | `--json` | 当前选择与可用的 STT/TTS Provider、偏好与准备状态 | `0` |
 | `h-agent voice --speak <text>` | `--out <wav>`、`--provider <id>`、`--voice <id>`、`--json` | 把单声道 PCM16 WAV 写入 `--out`；加 `--json` 输出 JSON 摘要 | `0`、`1` 或 `2` |
 | `h-agent sdk [flags]` | `--workspace`、`--data-dir`、`--model`、`--mode` | stdout 每行一个 JSON-RPC 2.0 帧，不输出其他内容；诊断输出到 stderr | `0`、`1` 或 `2` |
-| `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
+| `h-agent auth <command>` | — | stdout 上的登录 URL/码、状态行或登出确认（浏览器登录 profile 只输出元数据，不输出 cookie 值）；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent mcp <command>` | — | stdout 上的授权 URL、状态块或登出确认；诊断输出到 stderr | `0`、`1` 或 `2` |
 | `h-agent help` | `-h`, `--help`、完全不带参数 | stdout 上的用法文本 | `0` |
 | `h-agent doctor` | — | stdout 上给人读的检查报告 | `0` 或 `1` |
@@ -162,7 +162,7 @@ usage:
   h-agent trace <sessionId>      summarize one session log for debugging
   h-agent cost [flags]           aggregate tokens and optional cost across sessions
   h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h-agent auth <command>         log in to an OAuth provider (login|status|logout)
+  h-agent auth <command>         log in via OAuth or save a browser login (login|status|logout|browser)
   h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
@@ -1722,6 +1722,19 @@ Markdown，并把原因放进 `publish.error`；顶层 `error` 仍留给会话/g
 | `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | 跑 RFC 8628 设备授权；只配了 `authorizeUrl` 时跑回环授权码 + PKCE。`--manual-code` 使用提供方的 copy-code 回调，从 stdin 读 `code#state`，不绑定回环端口。等待前先打印 URL（和设备码）；`--no-browser` 不会尝试打开浏览器。`workbuddy` 与 `glm-coding-plan` 预置改用各自的浏览器流程；API-key 线路只保存 `H_AGENT_API_KEY`。`--account <name>` 选择内置线路里的一个已存账号；空名字是默认账号。 | `0` 已登录，`1` 提供方/IO 失败，`2` flag 错误 |
 | `status [--account <name>]` | 打印 `not logged in`，或 token 的过期时间/scope 与文件路径。不联网。 | `0`，token 文件读不了时 `1` |
 | `logout [--account <name>]` | 删除本线路、本账号的令牌文件；属于另一条线路的旧文件不会被删除。文件本来不存在也算 `0`。 | `0` 或 `1` |
+| `browser login <url> [--profile <name>] [--timeout <sec>] [--json]` | 用独立持久 profile（`<dataDir>/web-auth/browsers/<name>/`）打开可见 Chromium 窗口（Edge/Chrome/Chromium，可用 `H_AGENT_BROWSER` 覆盖）并访问 `<url>`，等操作者手动登录后按 Enter，经 CDP 导出 cookie 并原子写入 `<dataDir>/web-auth/<name>.json`（Unix `0600`，≤2 MiB、≤500 条）。`<name>` 默认 `default`，须匹配 `[A-Za-z0-9._-]{1,64}`（拒绝 `.`/`..` 等文件名）；`--timeout` 为 5–300 秒（默认 180）。绝不打印 cookie 值，摘要只含名称、来源 URL、保存时间、数量与跳过数。 | `0` 已保存，`1` 浏览器/CDP/IO 失败，`2` 参数或 URL 错误 |
+| `browser list [--json]` | 列出已保存 profile 的名称、cookie 数量、保存时间（UTC）和来源 URL；损坏文件跳过并在 stderr 警告，不泄漏 cookie 值。`--json` 输出 `{name, savedAt, sourceUrl, cookieCount}` 数组。 | `0` 或 `1` |
+| `browser logout <name> [--json]` | 删除 cookie profile 文件及其持久浏览器 profile 目录；未知 profile 返回 `1`。`--json` 输出 `{name, cookieFileRemoved, browserProfileRemoved}`。 | `0`、`1` 或 `2` |
+
+浏览器登录 profile 面向不支持 OAuth API、需要人工登录的站点。`web_fetch` 与
+`research` 接受可选 `auth` profile 名称：工具在联网前读取
+`<dataDir>/web-auth/<name>.json`，仅把 domain（host-only 或前导点域）、path、
+`secure`（仅 HTTPS）与过期时间都匹配目标 URL 的 cookie 拼成 `Cookie` 头发送；
+`research` 只在页面抓取时携带，搜索请求绝不携带。`auth` 与显式 `Cookie` 头互斥
+（`bad_args`）；profile 缺失或损坏在发请求前返回 `web_auth_unavailable`。HTTP 客户端
+跨源重定向仍丢弃凭证，结果 `meta.auth` 只记录 profile 名，cookie 值不会出现在工具
+输出、CLI 输出或诊断里。profile 文件是用户数据目录下的明文 JSON；需要同时删除已保存
+cookie 与浏览器数据时用 `auth browser logout`。
 
 配置：`oauth.preset` 可选 `crates/config/src/subscription/mod.rs` 里的任意内置订阅 id；
 OAuth 线路会填入该订阅登录的公开端点与 client id，目录同时为 `oauth.preset` 和

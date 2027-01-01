@@ -111,6 +111,7 @@ Markdown 在 `markdown` 字段里。
   `verifycmd` 读仓库清单并把每条命令交给同一个 `ShellTool`，因此沙箱与危险检查不会被绕过；
   `prcmd` 用 `tracecmd` 的只读日志读取器，git 查询带 `--no-optional-locks`，`--verify` 直接调用
   `verifycmd::run`，不另造一套验证路径。
+- `browser` 模块：`h-agent auth browser login|list|logout`。`login <url>` 用独立持久 profile 打开可见 Chromium，人工登录按 Enter 后由 `browser_helper.mjs --login` 经 CDP 导出 cookie，`web_auth` 校验并原子写入 `<dataDir>/web-auth/<name>.json`（Unix `0600`）；`list` 只输出元数据、`logout` 同时删除 cookie 文件与浏览器目录，所有输出都不含 cookie 值；`web_fetch`/`research` 以 `auth` 参数按域/path/secure/过期时间匹配发送 cookie，与显式 `Cookie` 头互斥。
 - `oauth` 模块：`h-agent auth login|status|logout`。设备码（RFC 8628）与回环授权码 +
   PKCE 两条流都由 `oauth` 配置驱动；`oauth.preset` 可填订阅目录里的任意 id。当前目录
   （`crates/config/src/subscription/mod.rs`）包含 Anthropic、OpenAI Codex、Kimi、xAI、

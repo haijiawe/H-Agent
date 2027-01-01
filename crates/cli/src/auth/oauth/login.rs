@@ -82,10 +82,11 @@ pub(super) fn copilot_base_from_token(proxy_ep: &str) -> String {
 pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
         let _ = stderr.write_all(
-            b"h-agent auth: want login, status or logout\n\
+            b"h-agent auth: want login, status, logout or browser\n\
               usage: h-agent auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
               \x20      h-agent auth status [--account <name>]\n\
               \x20      h-agent auth logout [--account <name>]\n\
+              \x20      h-agent auth browser <login|list|logout> [flags]\n\
               For API-key lines set H_AGENT_API_KEY before login (run `h-agent auth status` to see the line).\n",
         );
         return EXIT_USAGE;
@@ -128,7 +129,8 @@ pub fn run(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> i
             let _ = stdout.write_all(
                 b"usage: h-agent auth login [--device|--code] [--no-browser] [--manual-code] [--account <name>]\n\
                   \x20      h-agent auth status [--account <name>]\n\
-                  \x20      h-agent auth logout [--account <name>]\n",
+                  \x20      h-agent auth logout [--account <name>]\n\
+                  \x20      h-agent auth browser <login|list|logout> [flags]\n",
             );
             EXIT_OK
         }

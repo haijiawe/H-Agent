@@ -6,6 +6,7 @@
 //! the model reads, the same way a shell exit code is.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use h_agent_llm::ToolSpec;
@@ -14,6 +15,8 @@ use serde_json::{json, Value};
 use crate::contract::{decode_args, Call, Result, CODE_IO_ERROR, CODE_TIMEOUT, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
+
+use super::web_auth::{headers_with_auth, load_profile, WebAuthProfile, CODE_AUTH_UNAVAILABLE};
 
 /// The search endpoint answered with something that is not a result list.
 pub const WEB_CODE_BAD_CONTENT: &str = "bad_content";
@@ -193,17 +196,64 @@ struct FetchArgs {
     raw: bool,
     #[serde(default)]
     headers: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    auth: Option<String>,
+}
+
+/// Load a named browser-login profile for a tool that supports `auth`.
+pub(crate) fn load_auth_for_call(
+    auth_dir: Option<&std::path::Path>,
+    auth: Option<&str>,
+    headers: &[(String, String)],
+    tool: &str,
+) -> std::result::Result<Option<WebAuthProfile>, Result> {
+    let Some(name) = auth else {
+        return Ok(None);
+    };
+    if headers
+        .iter()
+        .any(|(header, _)| header.eq_ignore_ascii_case("cookie"))
+    {
+        return Err(Result::error(
+            ERR_BAD_ARGS,
+            format!("{tool}: `auth` and an explicit Cookie header cannot be combined"),
+        ));
+    }
+    let Some(dir) = auth_dir else {
+        return Err(Result::error(
+            CODE_AUTH_UNAVAILABLE,
+            format!("{tool}: browser login profiles need a data directory"),
+        ));
+    };
+    match load_profile(dir, name) {
+        Ok(profile) => Ok(Some(profile)),
+        Err(reason) => Err(Result::error(
+            CODE_AUTH_UNAVAILABLE,
+            format!("{tool}: auth profile {reason}"),
+        )),
+    }
 }
 
 /// Fetch one URL and return it as text.
 pub struct WebFetchTool {
     limits: Limits,
     client: Arc<h_agent_net::Client>,
+    auth_dir: Option<PathBuf>,
 }
 
 impl WebFetchTool {
     pub fn new(limits: Limits, client: Arc<h_agent_net::Client>) -> Self {
-        Self { limits, client }
+        Self {
+            limits,
+            client,
+            auth_dir: None,
+        }
+    }
+
+    /// Enable `auth` profiles stored under `<data_dir>/web-auth/`.
+    pub fn with_auth_dir(mut self, data_dir: PathBuf) -> Self {
+        self.auth_dir = Some(data_dir);
+        self
     }
 }
 
@@ -222,18 +272,19 @@ impl Tool for WebFetchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_fetch".to_string(),
-            description: "Fetch one http(s) URL and return its body as text. Use web_search first to find addresses. \
-HTML is reduced to text (tags/script/style dropped, entities decoded); `raw=true` keeps source. \
-Follows up to 5 redirects; non-2xx returns the status line as data, not an error; only transport \
-failures error. Body capped at 2 MiB; output capped by limits. Optional `headers` carry Cookie/\
-Authorization/API-key for login-only sites; credentials dropped cross-origin."
-                .to_string(),
+            description:
+                "Fetch one http(s) URL as text (HTML tags/script/style dropped, entities decoded; \
+`raw=true` keeps source). Follows 5 redirects; non-2xx returns status line as data, only transport \
+errors fail. Body capped 2 MiB. Optional `headers` (Cookie/Authorization/API-key) or `auth` (saved \
+`h-agent auth browser login` profile, matching cookies); cross-origin redirects drop credentials."
+                    .to_string(),
             schema: json!({
                 "type":"object",
                 "properties":{
                     "url":{"type":"string","description":"Absolute http:// or https:// URL."},
                     "raw":{"type":"boolean","description":"Return body unmodified instead of extracting text from HTML. Defaults to false."},
-                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key) for login-only sites; Host/body headers refused."}
+                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key); Host/body headers refused."},
+                    "auth":{"type":"string","description":"Saved browser-login profile name; cannot combine with Cookie header."}
                 },
                 "required":["url"],
                 "additionalProperties":false
@@ -259,6 +310,17 @@ Authorization/API-key for login-only sites; credentials dropped cross-origin."
                 return Result::error(ERR_BAD_ARGS, format!("web_fetch: headers: {reason}"))
             }
         };
+        let profile = match load_auth_for_call(
+            self.auth_dir.as_deref(),
+            args.auth.as_deref(),
+            &headers,
+            "web_fetch",
+        ) {
+            Ok(profile) => profile,
+            Err(result) => return result,
+        };
+        let now_secs = h_agent_core::now_millis() / 1000;
+        let headers = headers_with_auth(&headers, profile.as_ref(), &args.url, now_secs);
         let page = match fetch_page_with_headers(&self.client, &args.url, args.raw, &headers) {
             Ok(page) => page,
             Err(message) => return Result::error(transport_code(&message), message),
@@ -272,6 +334,9 @@ Authorization/API-key for login-only sites; credentials dropped cross-origin."
 
         let mut result = Result::ok(output).with_meta("status", json!(page.status));
         result = result.with_meta("url", json!(page.url));
+        if let Some(profile) = &profile {
+            result = result.with_meta("auth", json!(profile.name));
+        }
         if page.truncated || truncated {
             result = result.with_meta("truncated", json!(true));
         }

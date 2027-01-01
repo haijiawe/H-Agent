@@ -10,6 +10,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 
+use h_agent_tool::builtin::web_auth::{
+    save_profile, BrowserCookie, WebAuthProfile, CODE_AUTH_UNAVAILABLE,
+};
 use h_agent_tool::{
     Call, ResearchTool, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT,
 };
@@ -131,6 +134,185 @@ fn fetch_sends_optional_headers_and_rejects_host_override() {
         assert!(rejected.is_error, "{headers}");
         assert_eq!(rejected.code, h_agent_tool::ERR_BAD_ARGS, "{headers}");
     }
+}
+
+#[test]
+fn fetch_uses_saved_browser_login_profile_cookies() {
+    let dir = std::env::temp_dir().join(format!(
+        "h-agent-web-tools-auth-{}-{}",
+        std::process::id(),
+        h_agent_core::now_millis()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    save_profile(
+        &dir,
+        &WebAuthProfile {
+            version: 1,
+            name: "work".into(),
+            saved_at: 1,
+            source_url: "http://127.0.0.1/login".into(),
+            cookies: vec![
+                BrowserCookie {
+                    name: "session".into(),
+                    value: "secret".into(),
+                    domain: "127.0.0.1".into(),
+                    path: "/".into(),
+                    secure: false,
+                    http_only: true,
+                    expires: None,
+                    same_site: None,
+                },
+                BrowserCookie {
+                    name: "other".into(),
+                    value: "skip-me".into(),
+                    domain: "elsewhere.example.com".into(),
+                    path: "/".into(),
+                    secure: false,
+                    http_only: false,
+                    expires: None,
+                    same_site: None,
+                },
+            ],
+        },
+    )
+    .unwrap();
+    let base = serve(1, |_, head| {
+        let lower = head.to_ascii_lowercase();
+        assert!(lower.contains("cookie: session=secret"), "{head}");
+        assert!(
+            !lower.contains("skip-me"),
+            "unrelated cookie leaked: {head}"
+        );
+        response("200 OK", &[("Content-Type", "text/plain")], "private page")
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client()).with_auth_dir(dir.clone());
+    let result = tool.call(call(
+        "web_fetch",
+        json!({"url": format!("{base}/private"), "auth": "work"}),
+    ));
+    assert!(!result.is_error, "{}", result.output);
+    assert!(result.output.contains("private page"), "{}", result.output);
+    assert_eq!(result.meta.get("auth"), Some(&json!("work")));
+    assert!(!result.output.contains("secret"), "cookie value leaked");
+
+    let conflict = tool.call(call(
+        "web_fetch",
+        json!({
+            "url": "http://127.0.0.1:1/never",
+            "auth": "work",
+            "headers": {"Cookie": "a=b"}
+        }),
+    ));
+    assert!(conflict.is_error);
+    assert_eq!(conflict.code, h_agent_tool::ERR_BAD_ARGS);
+
+    for missing in ["missing", "../escape"] {
+        let result = tool.call(call(
+            "web_fetch",
+            json!({"url": "http://127.0.0.1:1/never", "auth": missing}),
+        ));
+        assert!(result.is_error, "{missing}");
+        assert_eq!(result.code, CODE_AUTH_UNAVAILABLE, "{}", result.output);
+    }
+    let bare = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = bare.call(call(
+        "web_fetch",
+        json!({"url": "http://127.0.0.1:1/never", "auth": "work"}),
+    ));
+    assert!(result.is_error);
+    assert_eq!(result.code, CODE_AUTH_UNAVAILABLE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn research_sends_profile_cookies_only_on_page_fetches() {
+    let dir = std::env::temp_dir().join(format!(
+        "h-agent-web-tools-research-auth-{}-{}",
+        std::process::id(),
+        h_agent_core::now_millis()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    save_profile(
+        &dir,
+        &WebAuthProfile {
+            version: 1,
+            name: "work".into(),
+            saved_at: 1,
+            source_url: "http://127.0.0.1/login".into(),
+            cookies: vec![BrowserCookie {
+                name: "session".into(),
+                value: "secret".into(),
+                domain: "127.0.0.1".into(),
+                path: "/".into(),
+                secure: false,
+                http_only: true,
+                expires: None,
+                same_site: None,
+            }],
+        },
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let lower = head.to_ascii_lowercase();
+            let bytes = if head.starts_with("POST /search ") {
+                assert!(
+                    !lower.contains("cookie:"),
+                    "search request must not carry profile cookies: {head}"
+                );
+                let results = format!(
+                    r#"{{"results":[{{"title":"Private Doc","url":"{origin}/private"}}]}}"#
+                );
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                assert!(lower.contains("cookie: session=secret"), "{head}");
+                let body = "Substantive paragraph about the private topic. ".repeat(20);
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "text/html; charset=utf-8"),
+                        ("Connection", "close"),
+                    ],
+                    &format!("<html><body><article><p>{body}</p></article></body></html>"),
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let tool = research(&base, "").with_auth_dir(dir.clone());
+    let result = tool.call(call(
+        "research",
+        json!({"query": "private", "rounds": 1, "maxSources": 1, "auth": "work"}),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(result.output.contains("Private Doc"), "{}", result.output);
+    assert_eq!(result.meta.get("auth"), Some(&json!("work")));
+    assert!(!result.output.contains("secret"), "cookie value leaked");
+
+    let conflict = tool.call(call(
+        "research",
+        json!({"query": "x", "auth": "work", "headers": {"Cookie": "a=b"}}),
+    ));
+    assert!(conflict.is_error);
+    assert_eq!(conflict.code, h_agent_tool::ERR_BAD_ARGS);
+    let missing = tool.call(call("research", json!({"query": "x", "auth": "missing"})));
+    assert!(missing.is_error);
+    assert_eq!(missing.code, CODE_AUTH_UNAVAILABLE);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

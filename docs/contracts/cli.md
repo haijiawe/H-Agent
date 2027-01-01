@@ -122,7 +122,7 @@ a bug, not contract. `h-agent` does not use exit code `1` for "unknown command".
 | `h-agent voice --status` | `--json` | selected and available STT/TTS providers, preferences, and preparation state | `0` |
 | `h-agent voice --speak <text>` | `--out <wav>`, `--provider <id>`, `--voice <id>`, `--json` | writes a mono PCM16 WAV to `--out`; JSON summary with `--json` | `0`, `1` or `2` |
 | `h-agent sdk [flags]` | `--workspace`, `--data-dir`, `--model`, `--mode` | one JSON-RPC 2.0 frame per line on stdout and nothing else; diagnostics on stderr | `0`, `1` or `2` |
-| `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
+| `h-agent auth <command>` | — | a login URL/code, a status line, or a logout confirmation on stdout; browser login profiles print only metadata (never cookie values); diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent mcp <command>` | — | an authorization URL, a status block, or a logout confirmation on stdout; diagnostics on stderr | `0`, `1` or `2` |
 | `h-agent help` | `-h`, `--help`, no arguments at all | usage text on stdout | `0` |
 | `h-agent doctor` | — | human-readable check report on stdout | `0` or `1` |
@@ -172,7 +172,7 @@ usage:
   h-agent trace <sessionId>      summarize one session log for debugging
   h-agent cost [flags]           aggregate tokens and optional cost across sessions
   h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h-agent auth <command>         log in to an OAuth provider (login|status|logout)
+  h-agent auth <command>         log in via OAuth or save a browser login (login|status|logout|browser)
   h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
@@ -2129,6 +2129,22 @@ supply the public client registration; otherwise the operator supplies it in
 | `login [--device\|--code] [--no-browser] [--manual-code] [--account <name>]` | Runs RFC 8628 device authorization, or the loopback authorization-code + PKCE flow when only `authorizeUrl` is set. `--manual-code` uses the provider's copy-code redirect and reads `code#state` from stdin instead of binding a loopback port. Prints the URL (and user code) before waiting; `--no-browser` never tries to open one. The `workbuddy` and `glm-coding-plan` presets use browser flows of their own; API-key lines store `H_AGENT_API_KEY`. `--account <name>` selects one stored account inside a built-in line; an empty name is the default account. | `0` logged in, `1` provider/IO failure, `2` bad flags |
 | `status [--account <name>]` | Prints `not logged in`, or the token's expiry/scope and file path. No network. | `0`, or `1` for an unreadable token file |
 | `logout [--account <name>]` | Removes this line and account's token file(s); a legacy file that belongs to another line is untouched. An absent file is still `0`. | `0` or `1` |
+| `browser login <url> [--profile <name>] [--timeout <sec>] [--json]` | Opens a visible Chromium window (Edge/Chrome/Chromium, override with `H_AGENT_BROWSER`) with a persistent profile under `<dataDir>/web-auth/browsers/<name>/` on `<url>`, asks the operator to sign in by hand and press Enter, then exports cookies over CDP and saves them atomically to `<dataDir>/web-auth/<name>.json` (Unix `0600`, ≤2 MiB, ≤500 cookies). `<name>` defaults to `default` and must match `[A-Za-z0-9._-]{1,64}` (`-`/`.` prefixes rejected for files); `--timeout` is 5–300 seconds (default 180). Cookie values are never printed; the summary reports name, source URL, saved time, count and skipped cookies. | `0` saved, `1` browser/CDP/IO failure, `2` bad flags or URL |
+| `browser list [--json]` | Lists saved profiles with name, cookie count, saved time (UTC) and source URL; corrupt files are skipped with a warning on stderr and never leak cookie values. `--json` emits an array of `{name, savedAt, sourceUrl, cookieCount}`. | `0` or `1` |
+| `browser logout <name> [--json]` | Removes the cookie profile file and its persistent browser profile directory. An unknown profile is `1`. `--json` reports `{name, cookieFileRemoved, browserProfileRemoved}`. | `0`, `1` or `2` |
+
+Browser login profiles are for sites with interactive sign-in rather than an OAuth
+API. `web_fetch` and `research` accept an optional `auth` profile name: the tool
+loads `<dataDir>/web-auth/<name>.json` before any network call and adds a
+`Cookie` header containing only cookies whose domain (host-only or leading-dot
+domain), path, `secure` (HTTPS only) and expiry match the target URL; `research`
+sends these cookies only on page fetches, never on search requests. `auth` and an
+explicit `Cookie` header are mutually exclusive (`bad_args`); a missing or
+corrupt profile fails with `web_auth_unavailable` before any request. Cookies are
+dropped on cross-origin redirects by the HTTP client, result `meta.auth` records
+only the profile name, and cookie values never appear in tool output, CLI output
+or diagnostics. Profile files are plaintext JSON in the user data directory;
+use `auth browser logout` to delete both saved cookies and browser storage.
 
 Configuration: `oauth.preset` selects any built-in subscription id from
 `crates/config/src/subscription/mod.rs` and fills that subscription's public endpoints

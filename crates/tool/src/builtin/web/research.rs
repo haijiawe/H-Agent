@@ -16,6 +16,7 @@
 //! no text to excerpt and is listed as failed rather than summarized.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use h_agent_llm::ToolSpec;
@@ -27,9 +28,10 @@ use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
 use super::web::{
-    fetch_page_with_headers, looks_like_html, looks_like_pdf, request_headers, Hit, SearchConfig,
-    WebSearchTool,
+    fetch_page_with_headers, load_auth_for_call, looks_like_html, looks_like_pdf, request_headers,
+    Hit, SearchConfig, WebSearchTool,
 };
+use super::web_auth::{headers_with_auth, WebAuthProfile};
 
 /// Sources fetched when the model does not say how many.
 const DEFAULT_MAX_SOURCES: u32 = 4;
@@ -79,6 +81,8 @@ struct ResearchArgs {
     rounds: Option<u32>,
     #[serde(default)]
     headers: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    auth: Option<String>,
 }
 
 /// The `research` tool.
@@ -86,6 +90,7 @@ pub struct ResearchTool {
     limits: Limits,
     client: Arc<h_agent_net::Client>,
     config: SearchConfig,
+    auth_dir: Option<PathBuf>,
 }
 
 impl ResearchTool {
@@ -94,7 +99,14 @@ impl ResearchTool {
             limits,
             client,
             config,
+            auth_dir: None,
         }
+    }
+
+    /// Enable `auth` profiles stored under `<data_dir>/web-auth/`.
+    pub fn with_auth_dir(mut self, data_dir: PathBuf) -> Self {
+        self.auth_dir = Some(data_dir);
+        self
     }
 }
 
@@ -157,15 +169,14 @@ impl Tool for ResearchTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "research".to_string(),
-            description: "Research a question: plan up to 4 queries, search, fetch top distinct \
-sources, and return a Markdown report with URL, title, fetch time, excerpt and 0-10 page-quality \
-score per source. Pass `queries` for the plan; otherwise query splits on `;`, newlines or `|`. \
-Duplicate URLs/text collapse; government/education/reference domains are preferred by URL \
-heuristic; fallback backends merge by URL with engines listed. PDFs use their text layer; HTML \
-keeps article/main prose and lists up to 5 same-site links for web_fetch. Default 2 rounds: \
-round 2 derives up to 2 follow-ups from round-1 excerpts and fills remaining sources; `rounds:1` \
-skips it. Optional `headers` carry Cookie/Authorization/API-key for login-only sites (credentials \
-dropped cross-origin). Unopened sources are listed failed with reason and never summarized."
+            description: "Research a question: plan up to 4 queries, search, fetch top distinct sources, \
+and return a Markdown report with URL, title, fetch time, excerpt and 0-10 quality score per source. \
+`queries` sets the plan; otherwise query splits on `;`, newlines or `|`. Duplicate URLs/text \
+collapse; government/education/reference domains rank higher; fallbacks merge by URL with engines. \
+PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
+Default 2 rounds (round 2 derives 2 follow-ups); `rounds:1` skips it. `headers` \
+(Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \
+search) supply credentials; cross-origin redirects drop them. Unopened sources are listed failed."
                 .to_string(),
             schema: json!({
                 "type":"object",
@@ -178,7 +189,8 @@ dropped cross-origin). Unopened sources are listed failed with reason and never 
                     },
                     "maxSources":{"type":"integer","description":"Distinct results to fetch and excerpt (default 4, 1-8)."},
                     "rounds":{"type":"integer","description":"Search rounds: 1 or 2 (default 2)."},
-                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key) for login-only sites; Host/body headers refused."}
+                    "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key); Host/body headers refused."},
+                    "auth":{"type":"string","description":"Saved browser-login profile; page fetches only; cannot combine with Cookie header."}
                 },
                 "required":["query"],
                 "additionalProperties":false
@@ -210,7 +222,23 @@ dropped cross-origin). Unopened sources are listed failed with reason and never 
                 return Result::error(ERR_BAD_ARGS, format!("research: headers: {reason}"))
             }
         };
-        self.run(query, &plan, max_sources, rounds, &headers)
+        let profile = match load_auth_for_call(
+            self.auth_dir.as_deref(),
+            args.auth.as_deref(),
+            &headers,
+            "research",
+        ) {
+            Ok(profile) => profile,
+            Err(result) => return result,
+        };
+        self.run(
+            query,
+            &plan,
+            max_sources,
+            rounds,
+            &headers,
+            profile.as_ref(),
+        )
     }
 }
 
@@ -261,6 +289,7 @@ impl ResearchTool {
         max_sources: usize,
         rounds: u32,
         headers: &[(String, String)],
+        auth: Option<&WebAuthProfile>,
     ) -> Result {
         let searchers = self.search_tools();
         let mut per_query: Vec<Vec<Candidate>> = Vec::with_capacity(plan.len());
@@ -289,7 +318,7 @@ impl ResearchTool {
         let mut follow_ups: Vec<String> = Vec::new();
         let sources = if rounds <= 1 || max_sources == 1 {
             let picked = pick(&per_query, max_sources);
-            self.fetch_all(&picked, headers)
+            self.fetch_all(&picked, headers, auth)
         } else {
             // Reserve half of the source budget for round 2 so the follow-up
             // queries have somewhere to put what they find.
@@ -299,7 +328,7 @@ impl ResearchTool {
                 .iter()
                 .map(|candidate| url_key(&candidate.url))
                 .collect();
-            let mut sources = self.fetch_all(&picked, headers);
+            let mut sources = self.fetch_all(&picked, headers, auth);
             follow_ups = follow_up_queries(plan, &sources);
             let remaining = max_sources.saturating_sub(sources.len());
             if !follow_ups.is_empty() && remaining > 0 {
@@ -309,26 +338,37 @@ impl ResearchTool {
                     second_query.push(candidates);
                 }
                 let picked_second = pick_excluding(&second_query, remaining, &fetched_keys);
-                sources.extend(self.fetch_all(&picked_second, headers));
+                sources.extend(self.fetch_all(&picked_second, headers, auth));
             }
             sources
         };
-        render(
+        let mut result = render(
             query,
             plan,
             &follow_ups,
             &sources,
             &search_failures,
             self.limits,
-        )
+        );
+        if let Some(profile) = auth {
+            result = result.with_meta("auth", json!(profile.name));
+        }
+        result
     }
 
-    fn fetch_all(&self, candidates: &[&Candidate], headers: &[(String, String)]) -> Vec<Source> {
+    fn fetch_all(
+        &self,
+        candidates: &[&Candidate],
+        headers: &[(String, String)],
+        auth: Option<&WebAuthProfile>,
+    ) -> Vec<Source> {
         let mut sources: Vec<Source> = Vec::with_capacity(candidates.len());
         let mut final_keys: Vec<(String, usize)> = Vec::new();
         let mut fingerprints: Vec<(String, usize)> = Vec::new();
+        let now_secs = h_agent_core::now_millis() / 1000;
         for candidate in candidates {
-            match fetch_page_with_headers(&self.client, &candidate.url, false, headers) {
+            let request_headers = headers_with_auth(headers, auth, &candidate.url, now_secs);
+            match fetch_page_with_headers(&self.client, &candidate.url, false, &request_headers) {
                 Ok(page) if (200..300).contains(&page.status) => {
                     let final_url = if page.url.trim().is_empty() {
                         candidate.url.clone()

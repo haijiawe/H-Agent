@@ -755,6 +755,210 @@ async function serveMode() {
   process.exit(0);
 }
 
+// ---------------------------------------------------------------------------
+// Interactive login mode (`--login`)
+// ---------------------------------------------------------------------------
+//
+// Opens a visible Chromium window with a persistent `--user-data-dir` on the
+// requested page, reports `ready`, then waits for a `finish` line on stdin.
+// On finish it exports all cookies over CDP and closes the browser. The Rust
+// side prompts the operator and stores only validated cookies under
+// `<dataDir>/web-auth/`.
+
+function writeLine(object) {
+  return new Promise((resolve) => {
+    process.stdout.write(`${JSON.stringify(object)}\n`, resolve);
+  });
+}
+
+async function loginMode() {
+  const readline = await import('node:readline');
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const queued = [];
+  let waiter = null;
+  rl.on('line', (line) => {
+    if (waiter) {
+      const resolve = waiter;
+      waiter = null;
+      resolve(line);
+    } else {
+      queued.push(line);
+    }
+  });
+  const nextLine = () =>
+    new Promise((resolve) => {
+      if (queued.length > 0) resolve(queued.shift());
+      else waiter = resolve;
+    });
+
+  let child = null;
+  let cdp = null;
+  let portFile = null;
+  let stderr = '';
+  let closed = false;
+
+  const cleanup = async () => {
+    if (closed) return;
+    closed = true;
+    if (cdp) {
+      try {
+        await cdp.send('Browser.close');
+      } catch {
+        // Best effort; killed below if it did not close.
+      }
+      cdp.close();
+      cdp = null;
+    }
+    if (child) {
+      const started = Date.now();
+      while (child.exitCode === null && Date.now() - started < 1500) {
+        await sleep(50);
+      }
+      if (child.exitCode === null) killTree(child);
+      child = null;
+    }
+    try {
+      if (portFile) fs.rmSync(portFile, { force: true });
+    } catch {
+      // Best effort.
+    }
+  };
+
+  try {
+    const raw = await nextLine();
+    let request;
+    try {
+      request = JSON.parse(raw);
+    } catch (error) {
+      fail('browser_login_failed', `bad login request JSON: ${error.message}`);
+    }
+    if (!request || request.action !== 'login') {
+      fail('browser_login_failed', 'login mode expects a login action first');
+    }
+    if (NODE_MAJOR < 22) {
+      fail(
+        'browser_runtime_missing',
+        `Node 22 or newer is required for global WebSocket; this is Node ${process.versions.node}`,
+      );
+    }
+    const profileDir = typeof request.profileDir === 'string' ? request.profileDir : '';
+    if (!profileDir) fail('browser_login_failed', 'login needs profileDir');
+    const url = typeof request.url === 'string' ? request.url : '';
+    if (!url) fail('browser_login_failed', 'login needs url');
+    const timeoutMs = Number.isInteger(request.timeoutMs) ? request.timeoutMs : 60_000;
+    const browser = findBrowser(request.browser);
+    fs.mkdirSync(profileDir, { recursive: true });
+    portFile = path.join(profileDir, 'DevToolsActivePort');
+    // A browser left over from a previous login may still hold the old port.
+    try {
+      fs.rmSync(portFile, { force: true });
+    } catch {
+      // Best effort.
+    }
+    child = spawn(
+      browser,
+      [
+        '--remote-debugging-port=0',
+        `--user-data-dir=${profileDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-features=Translate,MediaRouter',
+        '--window-size=1280,860',
+        url,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
+    );
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+      if (stderr.length > 16_000) stderr = stderr.slice(-16_000);
+    });
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (fs.existsSync(portFile)) break;
+      if (child.exitCode !== null) {
+        fail(
+          'browser_login_failed',
+          `browser exited ${child.exitCode}: ${stderr.trim().slice(-2000)}`,
+        );
+      }
+      await sleep(100);
+    }
+    if (!fs.existsSync(portFile)) {
+      fail(
+        'browser_login_failed',
+        `browser did not open a DevTools port: ${stderr.trim().slice(-2000)}`,
+      );
+    }
+    const [portLine] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+    const port = Number(portLine);
+    if (!Number.isInteger(port) || port <= 0) {
+      fail('browser_login_failed', `bad DevToolsActivePort: ${JSON.stringify(portLine)}`);
+    }
+    const target = await pageTarget(port, timeoutMs);
+    cdp = await connect(target.webSocketDebuggerUrl, timeoutMs);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.navigate', { url });
+    await sleep(500);
+    await writeLine({ ok: true, status: 'ready', browser, pid: child.pid });
+
+    const command = JSON.parse(await nextLine());
+    if (!command || command.action === 'close') {
+      await cleanup();
+      await writeLine({ ok: true, status: 'closed' });
+      return 0;
+    }
+    if (command.action !== 'finish') {
+      fail('browser_login_failed', `unknown login action ${JSON.stringify(command.action)}`);
+    }
+    let pageUrl = url;
+    let title = '';
+    try {
+      pageUrl = String(await cdp.evaluate('location.href'));
+      title = String(await cdp.evaluate('document.title || ""'));
+    } catch {
+      // The operator may have closed the window; still try to export cookies.
+    }
+    let cookies = [];
+    try {
+      await cdp.send('Network.enable');
+      const result = await cdp.send('Network.getAllCookies');
+      cookies = Array.isArray(result.cookies) ? result.cookies : [];
+    } catch {
+      const result = await cdp.send('Storage.getCookies');
+      cookies = Array.isArray(result.cookies) ? result.cookies : [];
+    }
+    const exported = cookies.map((cookie) => ({
+      name: String(cookie.name || ''),
+      value: String(cookie.value || ''),
+      domain: String(cookie.domain || ''),
+      path: String(cookie.path || '/'),
+      secure: cookie.secure === true,
+      httpOnly: cookie.httpOnly === true,
+      expires:
+        typeof cookie.expires === 'number' && Number.isFinite(cookie.expires) && cookie.expires > 0
+          ? cookie.expires
+          : null,
+      sameSite: typeof cookie.sameSite === 'string' ? cookie.sameSite : null,
+    }));
+    await cleanup();
+    await writeLine({ ok: true, status: 'done', url: pageUrl, title, cookies: exported });
+    return 0;
+  } catch (error) {
+    await cleanup();
+    await writeLine({
+      ok: false,
+      code: error.code || 'browser_login_failed',
+      message: error.message || String(error),
+    });
+    return 1;
+  }
+}
+
+if (process.argv.includes('--login')) {
+  process.exit(await loginMode());
+}
+
 // In `--serve` mode the helper stays alive and answers one JSON line per request.
 if (process.argv.includes('--serve')) {
   await serveMode();
