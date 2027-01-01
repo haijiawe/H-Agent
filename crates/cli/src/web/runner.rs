@@ -975,7 +975,10 @@ impl WebRunner {
         // Claim the session before any host object exists. If another live
         // process owns it, this fails here and no agent, MCP client or plugin
         // is built for a session this process cannot advance.
-        let lease = Arc::new(SessionLease::acquire(&self.env.data_dir, session_id)?);
+        let lease = Arc::new(SessionLease::acquire_configured(
+            &self.env.data_dir,
+            session_id,
+        )?);
         // Count only after the lease is ours: a refused claim built nothing, and
         // the counter is the witness for "dialled once per session".
         self.host_builds

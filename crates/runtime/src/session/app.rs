@@ -96,7 +96,7 @@ where
         return Ok(None);
     };
 
-    let lease = h_agent_session::SessionLease::acquire(data_dir, session_id)?;
+    let lease = h_agent_session::SessionLease::acquire_configured(data_dir, session_id)?;
     let Some((turn, steps)) = newest_open_turn(path)? else {
         drop(lease);
         return Ok(None);

@@ -1297,6 +1297,20 @@ never appended to the JSONL log, and deleting it does not change history.
 `--resume`, `--continue` and every round of a goal, so a chat and a web host (or
 two chats) cannot advance one session at the same time.
 
+Both commands choose the backend through `SessionLease::acquire_configured`: by
+default this is the local OS-lock lease above. Setting
+`H_AGENT_SESSION_LEASE_MODE=shared` (and optionally
+`H_AGENT_SESSION_LEASE_TTL_MS`, default `30000` milliseconds) on every host that
+shares `<dataDir>` switches to the shared-filesystem backend under
+`<dataDir>/leases/<sessionId>.shared/`. Each takeover atomically creates the next
+numbered epoch record with create-new, the owner refreshes its expiry through a
+heartbeat every third of the TTL, and another machine may take over only after
+the record is released or expires. Before every write `ensure_current()` checks
+the highest epoch, owner token, active state and expiry, so an expired or
+superseded host is fenced out. All hosts sharing a session must use the same mode
+and a filesystem where create-new and rename are atomic and visible; this is a
+TTL lease with epoch fencing, not consensus over an untrusted network.
+
 **Recovering after a crash.** A crash leaves its session `running`. Before it
 creates the session the browser opens, `h-agent web` folds every log and closes
 every newest turn that has no `turn/end` — not only the one for its workspace.

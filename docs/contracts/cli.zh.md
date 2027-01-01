@@ -1052,6 +1052,16 @@ token 文件坏了，命令在打印 URL 之前就失败。关掉浏览器标签
 `--continue` 和 goal 的每一轮，所以一个 chat 与一个 web 宿主（或两个 chat）不能同时推进
 同一个会话。
 
+两个命令都通过 `SessionLease::acquire_configured` 选择后端：默认是上面的本机 OS 锁租约。
+在所有共享 `<dataDir>` 的宿主上设置 `H_AGENT_SESSION_LEASE_MODE=shared`（可选
+`H_AGENT_SESSION_LEASE_TTL_MS`，默认 `30000` 毫秒）后改用
+`<dataDir>/leases/<sessionId>.shared/` 下的共享文件系统后端：每次接管用 create-new 原子创建
+下一个编号的 epoch 记录，持有者通过每 TTL/3 一次的心跳刷新过期时间，其他机器只有在记录被
+释放或过期后才能接管。每次写入前 `ensure_current()` 校验最高 epoch、owner token、活动状态
+与过期时间，过期或被取代的宿主因此被栅栏挡住。共享同一会话的所有宿主必须使用同一模式，
+且文件系统须保证 create-new 与 rename 原子且可见；这是带 epoch 栅栏的 TTL 租约，不是跨
+不可信网络的共识。
+
 **崩溃后的恢复。** 崩溃会让会话停在 `running`。在创建浏览器要打开的那个会话之前，
 `h-agent web` 会折叠每一份日志，把每一个缺少 `turn/end` 的最新轮次都关掉——不只是当前
 工作区的那一个。只修 409 冲突会让其余崩溃会话永远在侧栏里显示 `running`。对每个候选，

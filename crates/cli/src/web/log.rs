@@ -98,7 +98,7 @@ pub(super) fn recover_dead_turns(
 /// common case fail at startup with the lease sentence instead of accepting a
 /// URL and failing the first message.
 pub(super) fn ensure_session_available(data_dir: &Path, session_id: &str) -> Result<()> {
-    let lease = SessionLease::acquire(data_dir, session_id)?;
+    let lease = SessionLease::acquire_configured(data_dir, session_id)?;
     drop(lease);
     Ok(())
 }

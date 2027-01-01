@@ -51,9 +51,15 @@ gate: make arch
   追加只扫描新增尾部；未知版本仍按整份文件拒绝；`window(...)` 与全量 `visit_values`
   语义一致。缓存可随时丢弃，真相始终是日志文件本身。
 - `Options { sync_every, no_fsync }`：`sync_every` 为 0 或 1 表示每次追加都 fsync。
-- `SessionLease`：`acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
+- `SessionLease`：默认 `acquire(data_dir, session_id)` 在 `<data_dir>/leases/<id>.lease`
   上取 OS 文件锁并递增持久 epoch；`ensure_current()` 在每次写前复核 epoch，
-  `release()` 在旧句柄仍存活时先放锁。租约不是事件，日志仍是会话事实的唯一来源。
+  `release()` 在旧句柄仍存活时先放锁。跨机器共享同一 `data_dir` 时用
+  `acquire_shared(data_dir, session_id, ttl)`（或 `acquire_configured` 读取
+  `H_AGENT_SESSION_LEASE_MODE=shared` 与 `H_AGENT_SESSION_LEASE_TTL_MS`，默认 30000ms）：
+  在 `<data_dir>/leases/<id>.shared/` 下以 `create_new` 写不可变编号 epoch 记录
+  （owner token、`expires`、`state`），记录释放或过期后下一宿主创建下一编号；后台心跳每
+  `ttl/3` 原子刷新 `expires`，`ensure_current()` 校验最高 epoch、owner、状态与未过期，
+  `release()` 标记 released 并停心跳，旧宿主据此被 epoch 栅栏挡住。租约不是事件，日志仍是会话事实的唯一来源。
 - `history::registry::ProjectionRegistry`：把事件只分发一次给多个独立领域投影单元（`register`/`register_with`/`apply`/`get`/`get_mut`/`observed_seq`/`stats`/`reset`/`keys`）。每个 `Projection` 单元声明 `KEY`/`VERSION`，单个事件按单元记录的 `observedSeq` 跳过重复，某个单元出错只记录在 `ProjectionStats` 里并继续分发其他单元，`apply` 最后返回第一个错误；`TurnState`、`ApprovalProjection`、`UsageProjection`、`SessionMeta` 已按此接口接入，重复序号跳过前会通知单元（`on_duplicate`），因此 `SessionMeta.duplicates` 与独立折叠一致。
 - `Projection` / `Snapshot`：`apply(&Event)` 与 `snapshot()`；未知事件类型计入
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回

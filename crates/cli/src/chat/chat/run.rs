@@ -165,10 +165,11 @@ pub(super) fn run_inner(
     // one, and pursue a goal. Claim the same lease `h-agent web` claims so two
     // processes cannot advance one session at the same time. The guard lives
     // until this command returns, not merely until the first turn ends.
-    let _lease = match SessionLease::acquire(std::path::Path::new(&cfg.data_dir), &session_id) {
-        Ok(lease) => lease,
-        Err(error) => return Err(runtime_error_str(stderr, error.message())),
-    };
+    let _lease =
+        match SessionLease::acquire_configured(std::path::Path::new(&cfg.data_dir), &session_id) {
+            Ok(lease) => lease,
+            Err(error) => return Err(runtime_error_str(stderr, error.message())),
+        };
     if let Some(remote) = &remote {
         let result = if opts.ssh_fs {
             crate::remote::check_remote_workspace(remote)
