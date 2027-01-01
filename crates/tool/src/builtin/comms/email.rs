@@ -10,12 +10,17 @@
 //! override the security-specific defaults.
 //!
 //! Actions are `list`, `search` (latest headers in a mailbox), `read` (one UID's
-//! plain-text body) and `send` (plain-text UTF-8 mail). IMAP reads use
-//! `EXAMINE` and `BODY.PEEK`, so inspecting mail never marks it seen.
+//! plain-text body plus attachment summary), `send` (UTF-8 mail with optional
+//! workspace attachments), `draft` (append to Drafts), `mark` (read/unread),
+//! `move`, `delete` (UID EXPUNGE) and `attachment` (save one attachment inside
+//! the workspace). IMAP reads use `EXAMINE` and `BODY.PEEK`, so inspecting mail
+//! never marks it seen; mutating actions use `SELECT` and are subject to the
+//! tool policy's approval.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -42,6 +47,9 @@ const DEFAULT_LIMIT: usize = 10;
 const MAX_RECIPIENTS: usize = 20;
 const MAX_SUBJECT_CHARS: usize = 900;
 const MAX_BODY_BYTES: usize = 200_000;
+const MAX_ATTACHMENTS: usize = 10;
+const MAX_ATTACHMENT_BYTES: usize = 10 << 20;
+const MAX_OUTGOING_ATTACHMENT_BYTES: usize = 20 << 20;
 const MAX_MESSAGE_BYTES: usize = 32 << 20;
 const MAX_MAILBOXES: usize = 200;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(90);
@@ -176,6 +184,16 @@ struct EmailArgs {
     subject: Option<String>,
     #[serde(default)]
     body: Option<String>,
+    #[serde(default)]
+    attachments: Option<Vec<String>>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    seen: Option<bool>,
 }
 
 pub struct EmailTool {
@@ -210,13 +228,18 @@ impl Tool for EmailTool {
         let mut schema = json!({
             "type":"object",
             "properties":{
-                "action":{"type":"string","enum":["list","search","read","send"],"description":"Mail operation."},
-                "mailbox":{"type":"string","description":"Mailbox name for search/read; default INBOX."},
+                "action":{"type":"string","enum":["list","search","read","send","draft","mark","move","delete","attachment"],"description":"Mail operation."},
+                "mailbox":{"type":"string","description":"Mailbox name for search/read/mark/move/delete/attachment (default INBOX); for draft, the destination mailbox (default Drafts)."},
                 "limit":{"type":"integer","minimum":1,"maximum":50,"description":"Number of latest messages for search; default 10."},
-                "uid":{"type":"string","description":"IMAP UID for read."},
-                "to":{"type":"array","items":{"type":"string"},"description":"Recipient addresses for send (plain addr-spec, at most 20)."},
-                "subject":{"type":"string","description":"Subject for send."},
-                "body":{"type":"string","description":"Plain-text UTF-8 body for send."}
+                "uid":{"type":"string","description":"IMAP UID for read/mark/move/delete/attachment."},
+                "to":{"type":"array","items":{"type":"string"},"description":"Recipient addresses for send (1-20 plain addr-spec) or optional recipients for draft."},
+                "subject":{"type":"string","description":"Subject for send/draft."},
+                "body":{"type":"string","description":"Plain-text UTF-8 body for send/draft."},
+                "attachments":{"type":"array","items":{"type":"string"},"description":"Workspace-relative file paths to attach to send/draft (at most 10, 10 MiB each)."},
+                "name":{"type":"string","description":"Attachment filename to fetch for attachment action; omit when the message has exactly one attachment."},
+                "path":{"type":"string","description":"Workspace-relative destination file path for attachment action."},
+                "target":{"type":"string","description":"Destination mailbox for move."},
+                "seen":{"type":"boolean","description":"For mark: true marks the message read, false marks it unread."}
             },
             "required":["action"],
             "additionalProperties":false
@@ -227,8 +250,11 @@ impl Tool for EmailTool {
             description: "Read or send mail through an operator-configured IMAP/SMTP account \
                 (credentials come from H_AGENT_EMAIL_* environment variables, never from \
                 arguments; implicit TLS or STARTTLS, no plaintext). Actions: list (mailboxes), \
-                search (latest message headers in a mailbox), read (one UID's plain-text body), \
-                send (plain-text UTF-8 message). Reading uses EXAMINE/BODY.PEEK and never \
+                search (latest message headers in a mailbox), read (one UID's plain-text body \
+                plus attachment names/sizes), send (UTF-8 message with optional workspace \
+                attachments), draft (append to a mailbox, default Drafts), mark (read/unread), \
+                move (to target mailbox), delete (UID EXPUNGE) and attachment (save one \
+                attachment into the workspace). Reading uses EXAMINE/BODY.PEEK and never \
                 marks mail seen."
                 .into(),
             schema,
@@ -256,10 +282,17 @@ impl Tool for EmailTool {
                 "list" => self.list(),
                 "search" => self.search(&args),
                 "read" => self.read(&args),
-                "send" => self.send(&args),
+                "send" => self.send(&args, &call.workspace),
+                "draft" => self.draft(&args, &call.workspace),
+                "mark" => self.mark(&args),
+                "move" => self.move_message(&args),
+                "delete" => self.delete(&args),
+                "attachment" => self.attachment(&args, &call.workspace),
                 other => Result::error(
                     ERR_BAD_ARGS,
-                    format!("email: unknown action {other:?}; use list, search, read or send"),
+                    format!(
+                        "email: unknown action {other:?}; use list, search, read, send, draft, mark, move, delete or attachment"
+                    ),
                 ),
             }
         };
@@ -271,10 +304,13 @@ impl Tool for EmailTool {
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if action != "send" {
+        if !matches!(
+            action,
+            "send" | "draft" | "mark" | "move" | "delete" | "attachment"
+        ) {
             return Result::error(
                 ERR_BAD_ARGS,
-                "email: idempotencyKey only applies to send; reading and listing are not recorded.",
+                "email: idempotencyKey only applies to write actions (send, draft, mark, move, delete, attachment); reading and listing are not recorded.",
             );
         }
         let Some(receipts) = self.receipts.as_ref() else {
@@ -296,13 +332,22 @@ impl Tool for EmailTool {
         };
         let command = clean_call.args.to_string();
         let scope = format!("email:local:{}", call.approved_escalation);
+        let completed = match action {
+            "send" => "email send finished",
+            "draft" => "email draft finished",
+            "mark" => "email mark finished",
+            "move" => "email move finished",
+            "delete" => "email delete finished",
+            _ => "email attachment finished",
+        };
+        let remedy = match action {
+            "send" => "Check the Sent mailbox before using a new key.",
+            "draft" => "Check the Drafts mailbox before using a new key.",
+            "attachment" => "Check the destination file before using a new key.",
+            _ => "Inspect the mailbox before using a new key.",
+        };
         match receipts.begin(workspace_key, key, &scope, &command) {
-            Ok(Lookup::Fresh(claim)) => Claim::finish_tool(
-                claim,
-                run(&clean_call),
-                "email send finished",
-                "Check the Sent mailbox before using a new key.",
-            ),
+            Ok(Lookup::Fresh(claim)) => Claim::finish_tool(claim, run(&clean_call), completed, remedy),
             Ok(Lookup::Finished(mut result)) => {
                 result
                     .meta
@@ -311,19 +356,25 @@ impl Tool for EmailTool {
             }
             Ok(Lookup::Ambiguous) => Result::error(
                 crate::receipt::CODE_AMBIGUOUS,
-                "email: this idempotencyKey was claimed but no result was recorded; the message may have been sent. Check the Sent mailbox before doing anything else. Nothing was sent now. Use a new key only if you intend to send again.",
+                format!(
+                    "email: this idempotencyKey was claimed but no result was recorded; the {action} may have happened. {remedy} Nothing ran now. Use a new key only if you intend to repeat it."
+                ),
             ),
             Ok(Lookup::Conflict) => Result::error(
                 crate::receipt::CODE_CONFLICT,
-                "email: this idempotencyKey was already used for a different send request. Nothing was sent now. Use a different key for this message.",
+                format!(
+                    "email: this idempotencyKey was already used for a different mail request. Nothing ran now. Use a different key for this {action}."
+                ),
             ),
             Ok(Lookup::Unreadable(reason)) => Result::error(
                 crate::receipt::CODE_AMBIGUOUS,
-                format!("email: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing was sent now. Check the Sent mailbox instead of guessing."),
+                format!(
+                    "email: the receipt for this idempotencyKey cannot be read ({reason}); the previous outcome is unknown and nothing ran now. {remedy}"
+                ),
             ),
             Err(err) => Result::error(
                 crate::receipt::CODE_AMBIGUOUS,
-                format!("email: could not claim idempotencyKey: {err}. Nothing was sent now."),
+                format!("email: could not claim idempotencyKey: {err}. Nothing ran now."),
             ),
         }
     }
@@ -491,7 +542,7 @@ impl EmailTool {
                 format!("email: UID {uid_number} was not found in {mailbox}"),
             );
         };
-        let (headers, body) = message_text(raw);
+        let (headers, body, attachments) = parse_message(raw);
         let subject = headers.get("subject").cloned().unwrap_or_default();
         let from = headers.get("from").cloned().unwrap_or_default();
         let to = headers.get("to").cloned().unwrap_or_default();
@@ -499,18 +550,48 @@ impl EmailTool {
         let mut output = format!(
             "UID: {uid_number}\nMailbox: {mailbox}\nFrom: {from}\nTo: {to}\nDate: {date}\nSubject: {subject}\n\n{body}"
         );
+        if !attachments.is_empty() {
+            output.push_str(&format!("\n\nAttachments ({}):\n", attachments.len()));
+            for attachment in &attachments {
+                output.push_str(&format!(
+                    "- {} ({}, {} bytes)\n",
+                    attachment.name,
+                    empty_as_dash(&attachment.content_type),
+                    attachment.bytes.len()
+                ));
+            }
+        }
         if let Some(cut) = output.char_indices().nth(20_000).map(|(idx, _)| idx) {
             output.truncate(cut);
             output.push_str("\n… (truncated)");
         }
+        let attachment_meta: Vec<Value> = attachments
+            .iter()
+            .map(|attachment| {
+                json!({
+                    "name": attachment.name,
+                    "contentType": attachment.content_type,
+                    "bytes": attachment.bytes.len(),
+                })
+            })
+            .collect();
         success(
             output,
-            json!({"action":"read","mailbox":mailbox,"uid":uid_number.to_string(),"from":from,"to":to,"date":date,"subject":subject}),
+            json!({
+                "action":"read",
+                "mailbox":mailbox,
+                "uid":uid_number.to_string(),
+                "from":from,
+                "to":to,
+                "date":date,
+                "subject":subject,
+                "attachments":attachment_meta,
+            }),
             self.limits,
         )
     }
 
-    fn send(&self, args: &EmailArgs) -> Result {
+    fn send(&self, args: &EmailArgs, workspace: &str) -> Result {
         let Some(host) = &self.config.smtp_host else {
             return unavailable("send", "H_AGENT_EMAIL_SMTP_HOST is not configured");
         };
@@ -520,38 +601,14 @@ impl EmailTool {
                 "email: H_AGENT_EMAIL_ADDRESS must be a plain addr-spec such as user@example.com",
             );
         }
-        let recipients = match args.to.as_deref() {
-            Some(list) if !list.is_empty() && list.len() <= MAX_RECIPIENTS => {
-                let mut cleaned = Vec::new();
-                for recipient in list {
-                    let recipient = recipient.trim();
-                    if !valid_address(recipient) {
-                        return Result::error(
-                            ERR_BAD_ARGS,
-                            format!("email: invalid recipient address {recipient:?}"),
-                        );
-                    }
-                    if !cleaned.iter().any(|seen: &String| seen == recipient) {
-                        cleaned.push(recipient.to_string());
-                    }
-                }
-                cleaned
-            }
-            Some(_) => {
-                return Result::error(
-                    ERR_BAD_ARGS,
-                    format!("email: send needs 1-{MAX_RECIPIENTS} recipients in to"),
-                )
-            }
-            None => return Result::error(ERR_BAD_ARGS, "email: to is required for send"),
+        let recipients = match parse_recipients(args.to.as_deref(), true, "send") {
+            Ok(recipients) => recipients,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
         };
-        let subject = args.subject.as_deref().unwrap_or("").trim();
-        if subject.contains(['\r', '\n', '\0']) {
-            return Result::error(ERR_BAD_ARGS, "email: subject must be a single line");
-        }
-        if subject.chars().count() > MAX_SUBJECT_CHARS {
-            return Result::error(ERR_BAD_ARGS, "email: subject is too long");
-        }
+        let subject = match parse_subject(args) {
+            Ok(subject) => subject,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
         let body = args.body.as_deref().unwrap_or("");
         if body.trim().is_empty() {
             return Result::error(ERR_BAD_ARGS, "email: body is required for send");
@@ -559,7 +616,17 @@ impl EmailTool {
         if body.len() > MAX_BODY_BYTES {
             return Result::error(ERR_BAD_ARGS, "email: body exceeds the size limit");
         }
-        let message = build_message(&self.config.address, &recipients, subject, body);
+        let attachments = match load_outgoing_attachments(workspace, args.attachments.as_deref()) {
+            Ok(attachments) => attachments,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let message = build_message_with_attachments(
+            &self.config.address,
+            &recipients,
+            subject,
+            body,
+            &attachments,
+        );
         let mut smtp = match SmtpSession::connect(&self.config, host) {
             Ok(session) => session,
             Err(reason) => return failed("email: SMTP connect failed", &reason),
@@ -573,9 +640,10 @@ impl EmailTool {
             return failed("email: SMTP send failed", &reason);
         }
         let message_id = header_message_id(&message);
+        let names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
         success(
             format!(
-                "Sent message from {} to {} (subject: {}).\nMessage-ID: {}\n",
+                "Sent message from {} to {} (subject: {}).\nMessage-ID: {}\nAttachments: {}\n",
                 self.config.address,
                 recipients.join(", "),
                 if subject.is_empty() {
@@ -583,9 +651,310 @@ impl EmailTool {
                 } else {
                     subject
                 },
-                message_id
+                message_id,
+                if names.is_empty() {
+                    "0".to_string()
+                } else {
+                    names.join(", ")
+                }
             ),
-            json!({"action":"send","from":self.config.address,"to":recipients,"subject":subject,"messageId":message_id}),
+            json!({
+                "action":"send",
+                "from":self.config.address,
+                "to":recipients,
+                "subject":subject,
+                "messageId":message_id,
+                "attachments":names,
+            }),
+            self.limits,
+        )
+    }
+
+    fn draft(&self, args: &EmailArgs, workspace: &str) -> Result {
+        let Some(host) = &self.config.imap_host else {
+            return unavailable("draft", "H_AGENT_EMAIL_IMAP_HOST is not configured");
+        };
+        if !valid_address(&self.config.address) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "email: H_AGENT_EMAIL_ADDRESS must be a plain addr-spec such as user@example.com",
+            );
+        }
+        let recipients = match parse_recipients(args.to.as_deref(), false, "draft") {
+            Ok(recipients) => recipients,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let subject = match parse_subject(args) {
+            Ok(subject) => subject,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let body = args.body.as_deref().unwrap_or("");
+        if body.len() > MAX_BODY_BYTES {
+            return Result::error(ERR_BAD_ARGS, "email: body exceeds the size limit");
+        }
+        let attachments = match load_outgoing_attachments(workspace, args.attachments.as_deref()) {
+            Ok(attachments) => attachments,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        if recipients.is_empty()
+            && subject.is_empty()
+            && body.trim().is_empty()
+            && attachments.is_empty()
+        {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "email: draft needs at least one of to, subject, body or attachments",
+            );
+        }
+        let mailbox = args.mailbox.as_deref().unwrap_or("Drafts").trim();
+        if mailbox.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: mailbox must not be empty");
+        }
+        let mailbox_wire = match imap_quote(mailbox) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
+            }
+        };
+        let message = build_message_with_attachments(
+            &self.config.address,
+            &recipients,
+            subject,
+            body,
+            &attachments,
+        );
+        let mut session = match ImapSession::login(&self.config, host) {
+            Ok(session) => session,
+            Err(reason) => return failed("email: draft failed", &reason),
+        };
+        if let Err(reason) = session.append(&mailbox_wire, "\\Draft", message.as_bytes()) {
+            return failed("email: APPEND failed", &reason);
+        }
+        let message_id = header_message_id(&message);
+        let names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
+        success(
+            format!(
+                "Draft saved to {mailbox} (subject: {}).\nMessage-ID: {}\nAttachments: {}\n",
+                if subject.is_empty() {
+                    "(no subject)"
+                } else {
+                    subject
+                },
+                message_id,
+                if names.is_empty() {
+                    "0".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ),
+            json!({
+                "action":"draft",
+                "mailbox":mailbox,
+                "to":recipients,
+                "subject":subject,
+                "messageId":message_id,
+                "attachments":names,
+            }),
+            self.limits,
+        )
+    }
+
+    fn mark(&self, args: &EmailArgs) -> Result {
+        let Some(host) = &self.config.imap_host else {
+            return unavailable("mark", "H_AGENT_EMAIL_IMAP_HOST is not configured");
+        };
+        let mailbox = args.mailbox.as_deref().unwrap_or("INBOX").trim();
+        if mailbox.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: mailbox must not be empty");
+        }
+        let uid = match required_uid(args, "mark") {
+            Ok(uid) => uid,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let Some(seen) = args.seen else {
+            return Result::error(
+                ERR_BAD_ARGS,
+                "email: seen (true/false) is required for mark",
+            );
+        };
+        let mailbox_wire = match imap_quote(mailbox) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
+            }
+        };
+        let mut session = match ImapSession::login(&self.config, host) {
+            Ok(session) => session,
+            Err(reason) => return failed("email: mark failed", &reason),
+        };
+        if let Err(reason) = session.command(&format!("SELECT {mailbox_wire}")) {
+            return failed("email: SELECT failed", &reason);
+        }
+        let flag = if seen { "+" } else { "-" };
+        let command = format!("UID STORE {uid} {flag}FLAGS.SILENT (\\Seen)");
+        if let Err(reason) = session.command(&command) {
+            return failed("email: UID STORE failed", &reason);
+        }
+        success(
+            format!(
+                "Marked UID {uid} in {mailbox} as {}.\n",
+                if seen { "read" } else { "unread" }
+            ),
+            json!({"action":"mark","mailbox":mailbox,"uid":uid.to_string(),"seen":seen}),
+            self.limits,
+        )
+    }
+
+    fn move_message(&self, args: &EmailArgs) -> Result {
+        let Some(host) = &self.config.imap_host else {
+            return unavailable("move", "H_AGENT_EMAIL_IMAP_HOST is not configured");
+        };
+        let mailbox = args.mailbox.as_deref().unwrap_or("INBOX").trim();
+        if mailbox.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: mailbox must not be empty");
+        }
+        let uid = match required_uid(args, "move") {
+            Ok(uid) => uid,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let target = args.target.as_deref().unwrap_or("").trim();
+        if target.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: target mailbox is required for move");
+        }
+        let mailbox_wire = match imap_quote(mailbox) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
+            }
+        };
+        let target_wire = match imap_quote(target) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(
+                    ERR_BAD_ARGS,
+                    format!("email: invalid target mailbox: {reason}"),
+                )
+            }
+        };
+        let mut session = match ImapSession::login(&self.config, host) {
+            Ok(session) => session,
+            Err(reason) => return failed("email: move failed", &reason),
+        };
+        if let Err(reason) = session.command(&format!("SELECT {mailbox_wire}")) {
+            return failed("email: SELECT failed", &reason);
+        }
+        if let Err(reason) = session.command(&format!("UID MOVE {uid} {target_wire}")) {
+            return failed("email: UID MOVE failed", &reason);
+        }
+        success(
+            format!("Moved UID {uid} from {mailbox} to {target}.\n"),
+            json!({"action":"move","mailbox":mailbox,"uid":uid.to_string(),"target":target}),
+            self.limits,
+        )
+    }
+
+    fn delete(&self, args: &EmailArgs) -> Result {
+        let Some(host) = &self.config.imap_host else {
+            return unavailable("delete", "H_AGENT_EMAIL_IMAP_HOST is not configured");
+        };
+        let mailbox = args.mailbox.as_deref().unwrap_or("INBOX").trim();
+        if mailbox.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: mailbox must not be empty");
+        }
+        let uid = match required_uid(args, "delete") {
+            Ok(uid) => uid,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let mailbox_wire = match imap_quote(mailbox) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
+            }
+        };
+        let mut session = match ImapSession::login(&self.config, host) {
+            Ok(session) => session,
+            Err(reason) => return failed("email: delete failed", &reason),
+        };
+        if let Err(reason) = session.command(&format!("SELECT {mailbox_wire}")) {
+            return failed("email: SELECT failed", &reason);
+        }
+        if let Err(reason) = session.command(&format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"))
+        {
+            return failed("email: UID STORE failed", &reason);
+        }
+        if let Err(reason) = session.command(&format!("UID EXPUNGE {uid}")) {
+            return failed("email: UID EXPUNGE failed", &reason);
+        }
+        success(
+            format!("Deleted UID {uid} in {mailbox}.\n"),
+            json!({"action":"delete","mailbox":mailbox,"uid":uid.to_string()}),
+            self.limits,
+        )
+    }
+
+    fn attachment(&self, args: &EmailArgs, workspace: &str) -> Result {
+        let Some(host) = &self.config.imap_host else {
+            return unavailable("attachment", "H_AGENT_EMAIL_IMAP_HOST is not configured");
+        };
+        let mailbox = args.mailbox.as_deref().unwrap_or("INBOX").trim();
+        if mailbox.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: mailbox must not be empty");
+        }
+        let uid = match required_uid(args, "attachment") {
+            Ok(uid) => uid,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let path = args.path.as_deref().unwrap_or("");
+        if path.is_empty() {
+            return Result::error(ERR_BAD_ARGS, "email: path is required for attachment");
+        }
+        let mailbox_wire = match imap_quote(mailbox) {
+            Ok(value) => value,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
+            }
+        };
+        let mut session = match ImapSession::login(&self.config, host) {
+            Ok(session) => session,
+            Err(reason) => return failed("email: attachment failed", &reason),
+        };
+        if let Err(reason) = session.command(&format!("EXAMINE {mailbox_wire}")) {
+            return failed("email: EXAMINE failed", &reason);
+        }
+        let response = match session.command(&format!("UID FETCH {uid} (BODY.PEEK[])")) {
+            Ok(response) => response,
+            Err(reason) => return failed("email: UID FETCH failed", &reason),
+        };
+        let Some(raw) = response.literals.first() else {
+            return Result::error(
+                CODE_EMAIL_FAILED,
+                format!("email: UID {uid} was not found in {mailbox}"),
+            );
+        };
+        let (_, _, attachments) = parse_message(raw);
+        let selected = match select_attachment(&attachments, args.name.as_deref()) {
+            Ok(attachment) => attachment,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        let (relative, _) = match write_workspace_file(workspace, path, &selected.bytes) {
+            Ok(saved) => saved,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
+        success(
+            format!(
+                "Saved attachment {} from UID {uid} to {relative} ({} bytes).\n",
+                selected.name,
+                selected.bytes.len()
+            ),
+            json!({
+                "action":"attachment",
+                "mailbox":mailbox,
+                "uid":uid.to_string(),
+                "name":selected.name,
+                "contentType":selected.content_type,
+                "bytes":selected.bytes.len(),
+                "path":relative,
+            }),
             self.limits,
         )
     }
@@ -644,6 +1013,302 @@ fn valid_address(address: &str) -> bool {
         && domain
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
+fn parse_recipients(
+    list: Option<&[String]>,
+    required: bool,
+    action: &str,
+) -> std::result::Result<Vec<String>, String> {
+    let list = match list {
+        Some(list) => list,
+        None if required => {
+            return Err(format!("email: to is required for {action}"));
+        }
+        None => return Ok(Vec::new()),
+    };
+    if list.is_empty() {
+        if required {
+            return Err(format!(
+                "email: {action} needs 1-{MAX_RECIPIENTS} recipients in to"
+            ));
+        }
+        return Ok(Vec::new());
+    }
+    if list.len() > MAX_RECIPIENTS {
+        return Err(format!(
+            "email: {action} needs 1-{MAX_RECIPIENTS} recipients in to"
+        ));
+    }
+    let mut cleaned = Vec::new();
+    for recipient in list {
+        let recipient = recipient.trim();
+        if !valid_address(recipient) {
+            return Err(format!("email: invalid recipient address {recipient:?}"));
+        }
+        if !cleaned.iter().any(|seen: &String| seen == recipient) {
+            cleaned.push(recipient.to_string());
+        }
+    }
+    Ok(cleaned)
+}
+
+fn parse_subject(args: &EmailArgs) -> std::result::Result<&str, String> {
+    let subject = args.subject.as_deref().unwrap_or("").trim();
+    if subject.contains(['\r', '\n', '\0']) {
+        return Err("email: subject must be a single line".into());
+    }
+    if subject.chars().count() > MAX_SUBJECT_CHARS {
+        return Err("email: subject is too long".into());
+    }
+    Ok(subject)
+}
+
+fn required_uid(args: &EmailArgs, action: &str) -> std::result::Result<u64, String> {
+    let Some(uid) = args
+        .uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|uid| !uid.is_empty())
+    else {
+        return Err(format!("email: uid is required for {action}"));
+    };
+    if !uid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("email: uid must be a positive integer".into());
+    }
+    match uid.parse::<u64>() {
+        Ok(value) if value > 0 => Ok(value),
+        _ => Err("email: uid must be a positive integer".into()),
+    }
+}
+
+fn normalize_relative_path(raw: &str) -> std::result::Result<PathBuf, String> {
+    if raw.is_empty() || raw.contains('\0') {
+        return Err("path must not be empty or contain NUL".into());
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return Err(format!("path {raw:?} must be relative to the workspace"));
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => normalized.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "path {raw:?} must stay inside the workspace (no .. or roots)"
+                ));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(format!(
+            "path {raw:?} must name a file inside the workspace"
+        ));
+    }
+    Ok(normalized)
+}
+
+fn workspace_root(workspace: &str) -> PathBuf {
+    if workspace.trim().is_empty() {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(workspace)
+    }
+}
+
+fn load_outgoing_attachments(
+    workspace: &str,
+    paths: Option<&[String]>,
+) -> std::result::Result<Vec<OutgoingAttachment>, String> {
+    let Some(paths) = paths else {
+        return Ok(Vec::new());
+    };
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    if paths.len() > MAX_ATTACHMENTS {
+        return Err(format!(
+            "email: at most {MAX_ATTACHMENTS} attachments are allowed"
+        ));
+    }
+    let root = fs::canonicalize(workspace_root(workspace))
+        .map_err(|err| format!("email: cannot open workspace: {err}"))?;
+    let mut attachments = Vec::with_capacity(paths.len());
+    let mut total = 0usize;
+    for raw in paths {
+        let relative = normalize_relative_path(raw)
+            .map_err(|reason| format!("email: attachment {raw:?}: {reason}"))?;
+        let candidate = root.join(&relative);
+        let canonical = fs::canonicalize(&candidate)
+            .map_err(|err| format!("email: attachment {raw:?} cannot be read: {err}"))?;
+        if !canonical.starts_with(&root) {
+            return Err(format!(
+                "email: attachment {raw:?} resolves outside the workspace"
+            ));
+        }
+        let metadata = fs::metadata(&canonical)
+            .map_err(|err| format!("email: attachment {raw:?} cannot be inspected: {err}"))?;
+        if !metadata.is_file() {
+            return Err(format!("email: attachment {raw:?} is not a regular file"));
+        }
+        let size = metadata.len() as usize;
+        if size > MAX_ATTACHMENT_BYTES {
+            return Err(format!(
+                "email: attachment {raw:?} exceeds the {MAX_ATTACHMENT_BYTES}-byte limit"
+            ));
+        }
+        total = total.saturating_add(size);
+        if total > MAX_OUTGOING_ATTACHMENT_BYTES {
+            return Err(format!(
+                "email: attachments exceed the {MAX_OUTGOING_ATTACHMENT_BYTES}-byte total limit"
+            ));
+        }
+        let bytes = fs::read(&canonical)
+            .map_err(|err| format!("email: attachment {raw:?} cannot be read: {err}"))?;
+        let name = canonical
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "attachment".into());
+        let content_type = guess_content_type(&name).to_string();
+        attachments.push(OutgoingAttachment {
+            name,
+            content_type,
+            bytes,
+        });
+    }
+    Ok(attachments)
+}
+
+fn write_workspace_file(
+    workspace: &str,
+    raw: &str,
+    bytes: &[u8],
+) -> std::result::Result<(String, PathBuf), String> {
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(format!(
+            "attachment exceeds the {MAX_ATTACHMENT_BYTES}-byte save limit"
+        ));
+    }
+    let relative = normalize_relative_path(raw)?;
+    let root = fs::canonicalize(workspace_root(workspace))
+        .map_err(|err| format!("email: cannot open workspace: {err}"))?;
+    let components: Vec<String> = relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect();
+    let Some((file_name, parents)) = components.split_last() else {
+        return Err(format!("email: path {raw:?} must name a file"));
+    };
+    let mut parent = root.clone();
+    for component in parents {
+        let next = parent.join(component);
+        if next.exists() {
+            let canonical =
+                fs::canonicalize(&next).map_err(|err| format!("email: path {raw:?}: {err}"))?;
+            if !canonical.starts_with(&root) {
+                return Err(format!(
+                    "email: path {raw:?} resolves outside the workspace"
+                ));
+            }
+            if !canonical.is_dir() {
+                return Err(format!("email: path {raw:?} has a non-directory parent"));
+            }
+            parent = canonical;
+        } else {
+            fs::create_dir(&next).map_err(|err| format!("email: path {raw:?}: {err}"))?;
+            let canonical =
+                fs::canonicalize(&next).map_err(|err| format!("email: path {raw:?}: {err}"))?;
+            if !canonical.starts_with(&root) {
+                return Err(format!(
+                    "email: path {raw:?} resolves outside the workspace"
+                ));
+            }
+            parent = canonical;
+        }
+    }
+    let target = parent.join(file_name);
+    if target.exists() {
+        let canonical =
+            fs::canonicalize(&target).map_err(|err| format!("email: path {raw:?}: {err}"))?;
+        if !canonical.starts_with(&root) {
+            return Err(format!(
+                "email: path {raw:?} resolves outside the workspace"
+            ));
+        }
+        if !canonical.is_file() {
+            return Err(format!("email: path {raw:?} is not a regular file"));
+        }
+    }
+    fs::write(&target, bytes).map_err(|err| format!("email: cannot write {raw:?}: {err}"))?;
+    let display = relative.to_string_lossy().replace('\\', "/").to_string();
+    Ok((display, target))
+}
+
+fn select_attachment<'a>(
+    attachments: &'a [Attachment],
+    name: Option<&str>,
+) -> std::result::Result<&'a Attachment, String> {
+    if attachments.is_empty() {
+        return Err("email: this message has no attachments".into());
+    }
+    let requested = name.map(str::trim).filter(|name| !name.is_empty());
+    if let Some(requested) = requested {
+        if let Some(found) = attachments
+            .iter()
+            .find(|attachment| attachment.name.eq_ignore_ascii_case(requested))
+        {
+            return Ok(found);
+        }
+        let names: Vec<&str> = attachments
+            .iter()
+            .map(|attachment| attachment.name.as_str())
+            .collect();
+        return Err(format!(
+            "email: attachment {requested:?} was not found; available: {}",
+            names.join(", ")
+        ));
+    }
+    if attachments.len() == 1 {
+        return Ok(&attachments[0]);
+    }
+    let names: Vec<&str> = attachments
+        .iter()
+        .map(|attachment| attachment.name.as_str())
+        .collect();
+    Err(format!(
+        "email: message has {} attachments; specify name (available: {})",
+        attachments.len(),
+        names.join(", ")
+    ))
+}
+
+fn guess_content_type(name: &str) -> &'static str {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "txt" | "md" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
 }
 
 fn roots_for(config: &EmailConfig) -> std::result::Result<h_agent_net::Roots, String> {
@@ -828,6 +1493,71 @@ impl<R: Read + Write> ImapSession<R> {
         self.read_response(&tag)
     }
 
+    /// `APPEND` a literal message: the server must first answer with a `+`
+    /// continuation, then the raw message and final CRLF are written before
+    /// reading the tagged completion.
+    fn append(
+        &mut self,
+        mailbox_wire: &str,
+        flags: &str,
+        message: &[u8],
+    ) -> std::result::Result<(), String> {
+        if message.len() > MAX_MESSAGE_BYTES {
+            return Err("message exceeds the size limit".into());
+        }
+        if mailbox_wire.contains(['\r', '\n']) || flags.contains(['\r', '\n']) {
+            return Err("APPEND arguments contain a line break".into());
+        }
+        self.tag += 1;
+        let tag = format!("a{}", self.tag);
+        let wire = format!(
+            "{tag} APPEND {mailbox_wire} ({flags}) {{{}}}\r\n",
+            message.len()
+        );
+        {
+            let connection = self.reader.get_mut();
+            connection
+                .write_all(wire.as_bytes())
+                .map_err(|err| format!("write APPEND: {err}"))?;
+            connection
+                .flush()
+                .map_err(|err| format!("flush APPEND: {err}"))?;
+        }
+        let prefix = format!("{tag} ");
+        loop {
+            let mut line = Vec::new();
+            let read = self
+                .reader
+                .read_until(b'\n', &mut line)
+                .map_err(|err| format!("read APPEND continuation: {err}"))?;
+            if read == 0 {
+                return Err("connection closed before APPEND continuation".into());
+            }
+            let text = String::from_utf8_lossy(&line);
+            let trimmed = text.trim_end_matches(['\r', '\n']);
+            if trimmed.starts_with('+') {
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                return Err(summarize(rest).to_string());
+            }
+        }
+        {
+            let connection = self.reader.get_mut();
+            connection
+                .write_all(message)
+                .map_err(|err| format!("write APPEND literal: {err}"))?;
+            connection
+                .write_all(b"\r\n")
+                .map_err(|err| format!("write APPEND terminator: {err}"))?;
+            connection
+                .flush()
+                .map_err(|err| format!("flush APPEND literal: {err}"))?;
+        }
+        self.read_response(&tag)?;
+        Ok(())
+    }
+
     fn read_response(&mut self, tag: &str) -> std::result::Result<ImapResponse, String> {
         let mut text = String::new();
         let mut literals = Vec::new();
@@ -1005,16 +1735,50 @@ fn parse_headers(raw: &[u8]) -> BTreeMap<String, String> {
     headers
 }
 
+struct Attachment {
+    name: String,
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+#[cfg(test)]
 fn message_text(raw: &[u8]) -> (BTreeMap<String, String>, String) {
-    let (head, body) = split_header_body(raw);
-    let headers = parse_headers(head);
-    let text = render_entity(&headers, body, 0);
+    let (headers, text, _) = parse_message(raw);
     (headers, text)
 }
 
-fn render_entity(headers: &BTreeMap<String, String>, body: &[u8], depth: usize) -> String {
+/// Parse one raw RFC 5322 message into decoded headers, readable text body and
+/// attachments. Text parts without an attachment disposition feed the body
+/// (plain text preferred over HTML, like before); every other leaf part or a
+/// part with a filename becomes an attachment with decoded bytes.
+fn parse_message(raw: &[u8]) -> (BTreeMap<String, String>, String, Vec<Attachment>) {
+    let (head, body) = split_header_body(raw);
+    let headers = parse_headers(head);
+    let mut plain = Vec::new();
+    let mut html = Vec::new();
+    let mut attachments = Vec::new();
+    collect_entity(&headers, body, 0, &mut plain, &mut html, &mut attachments);
+    let text = if !plain.is_empty() {
+        plain.join("\n")
+    } else if !html.is_empty() {
+        html.join("\n")
+    } else {
+        "[no text part]".to_string()
+    };
+    (headers, text, attachments)
+}
+
+fn collect_entity(
+    headers: &BTreeMap<String, String>,
+    body: &[u8],
+    depth: usize,
+    plain: &mut Vec<String>,
+    html: &mut Vec<String>,
+    attachments: &mut Vec<Attachment>,
+) {
     if depth > 4 {
-        return "[message nesting too deep]".to_string();
+        plain.push("[message nesting too deep]".to_string());
+        return;
     }
     let content_type = headers
         .get("content-type")
@@ -1030,57 +1794,99 @@ fn render_entity(headers: &BTreeMap<String, String>, body: &[u8], depth: usize) 
         .get("content-transfer-encoding")
         .map(|value| value.trim().to_ascii_lowercase())
         .unwrap_or_else(|| "7bit".to_string());
+    let disposition = headers
+        .get("content-disposition")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let filename = attachment_filename(headers, &content_type);
     if mime.starts_with("multipart/") {
+        if disposition.starts_with("attachment")
+            || (filename.is_some() && !disposition.starts_with("inline"))
+        {
+            attachments.push(Attachment {
+                name: filename.unwrap_or_else(|| format!("attachment-{}", attachments.len() + 1)),
+                content_type: mime,
+                bytes: decode_transfer(body, &encoding),
+            });
+            return;
+        }
         let Some(boundary) = header_param(&content_type, "boundary") else {
-            return "[multipart message without a boundary]".to_string();
+            plain.push("[multipart message without a boundary]".to_string());
+            return;
         };
         let decoded = decode_transfer(body, &encoding);
-        let mut plain = Vec::new();
-        let mut html = Vec::new();
         for part in split_multipart(&decoded, &boundary) {
             let (part_head, part_body) = split_header_body(part);
             let part_headers = parse_headers(part_head);
-            let part_type = part_headers
-                .get("content-type")
-                .map(|value| {
-                    value
-                        .split(';')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase()
-                })
-                .unwrap_or_else(|| "text/plain".to_string());
-            if part_type.starts_with("multipart/") {
-                let nested = render_entity(&part_headers, part_body, depth + 1);
-                if part_type == "multipart/alternative" {
-                    html.push(nested);
-                } else {
-                    plain.push(nested);
-                }
-            } else if part_type == "text/html" {
-                html.push(render_entity(&part_headers, part_body, depth + 1));
-            } else if part_type.starts_with("text/") || part_type.is_empty() {
-                plain.push(render_entity(&part_headers, part_body, depth + 1));
-            }
+            collect_entity(
+                &part_headers,
+                part_body,
+                depth + 1,
+                plain,
+                html,
+                attachments,
+            );
         }
-        if !plain.is_empty() {
-            return plain.join("\n");
-        }
-        if !html.is_empty() {
-            return html.join("\n");
-        }
-        return "[no text part]".to_string();
+        return;
     }
     let decoded = decode_transfer(body, &encoding);
-    let text = String::from_utf8_lossy(&decoded).to_string();
-    if mime == "text/html" {
-        h_agent_net::to_text(&text)
+    let is_attachment = disposition.starts_with("attachment") || filename.is_some();
+    if is_attachment {
+        attachments.push(Attachment {
+            name: filename.unwrap_or_else(|| format!("attachment-{}", attachments.len() + 1)),
+            content_type: mime,
+            bytes: decoded,
+        });
+    } else if mime == "text/html" {
+        let text = String::from_utf8_lossy(&decoded);
+        html.push(h_agent_net::to_text(&text));
     } else if mime.starts_with("text/") || mime.is_empty() {
-        text
+        plain.push(String::from_utf8_lossy(&decoded).to_string());
     } else {
-        format!("[{} content omitted ({} bytes)]", mime, decoded.len())
+        attachments.push(Attachment {
+            name: format!("attachment-{}", attachments.len() + 1),
+            content_type: mime,
+            bytes: decoded,
+        });
     }
+}
+
+fn attachment_filename(headers: &BTreeMap<String, String>, content_type: &str) -> Option<String> {
+    let from_disposition = headers
+        .get("content-disposition")
+        .and_then(|value| encoded_header_param(value, "filename"));
+    let from_type = encoded_header_param(content_type, "name");
+    from_disposition
+        .or(from_type)
+        .filter(|name| !name.trim().is_empty())
+}
+
+fn encoded_header_param(value: &str, name: &str) -> Option<String> {
+    if let Some(raw) = header_param(value, &format!("{name}*")) {
+        return Some(decode_rfc2231(&raw));
+    }
+    header_param(value, name)
+}
+
+fn decode_rfc2231(raw: &str) -> String {
+    let payload = raw.splitn(3, '\'').nth(2).unwrap_or(raw);
+    let bytes = payload.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+            {
+                out.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
 }
 
 fn header_param(value: &str, name: &str) -> Option<String> {
@@ -1302,14 +2108,24 @@ fn encode_subject(subject: &str) -> String {
     words.join("\r\n ")
 }
 
-fn encode_body_base64(body: &str) -> String {
-    let encoded = h_agent_core::codec::base64_encode_padded(body.as_bytes());
+struct OutgoingAttachment {
+    name: String,
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+fn encode_base64_lines(bytes: &[u8]) -> String {
+    let encoded = h_agent_core::codec::base64_encode_padded(bytes);
     let mut out = String::with_capacity(encoded.len() + encoded.len() / 76 * 2);
     for chunk in encoded.as_bytes().chunks(76) {
         out.push_str(&String::from_utf8_lossy(chunk));
         out.push_str("\r\n");
     }
     out
+}
+
+fn encode_body_base64(body: &str) -> String {
+    encode_base64_lines(body.as_bytes())
 }
 
 fn message_domain(address: &str) -> &str {
@@ -1319,7 +2135,18 @@ fn message_domain(address: &str) -> &str {
         .unwrap_or("localhost")
 }
 
+#[cfg(test)]
 fn build_message(from: &str, to: &[String], subject: &str, body: &str) -> String {
+    build_message_with_attachments(from, to, subject, body, &[])
+}
+
+fn build_message_with_attachments(
+    from: &str,
+    to: &[String],
+    subject: &str,
+    body: &str,
+    attachments: &[OutgoingAttachment],
+) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -1334,13 +2161,60 @@ fn build_message(from: &str, to: &[String], subject: &str, body: &str) -> String
         message_domain(from)
     );
     let body = body.replace("\r\n", "\n").replace('\n', "\r\n");
-    format!(
-        "From: {from}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {message_id}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+    let common_headers = format!(
+        "From: {from}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {message_id}\r\nMIME-Version: 1.0\r\n",
         to.join(", "),
         encode_subject(subject),
-        http_date_now(),
-        encode_body_base64(&body)
-    )
+        http_date_now()
+    );
+    if attachments.is_empty() {
+        return format!(
+            "{common_headers}Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            encode_body_base64(&body)
+        );
+    }
+    let boundary = format!("=_h_agent_{}_{}", std::process::id(), nanos);
+    let mut out =
+        format!("{common_headers}Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n");
+    out.push_str(&format!(
+        "--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+        encode_base64_lines(body.as_bytes())
+    ));
+    for attachment in attachments {
+        let safe_name = safe_header_filename(&attachment.name);
+        let encoded_name = percent_encode_header(&attachment.name);
+        out.push_str(&format!(
+            "--{boundary}\r\nContent-Type: {}; name=\"{safe_name}\"\r\nContent-Disposition: attachment; filename=\"{safe_name}\"; filename*=UTF-8''{encoded_name}\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+            attachment.content_type,
+            encode_base64_lines(&attachment.bytes)
+        ));
+    }
+    out.push_str(&format!("--{boundary}--\r\n"));
+    out
+}
+
+fn safe_header_filename(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii() && !ch.is_ascii_control() && ch != '"' && ch != '\\' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn percent_encode_header(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 fn header_message_id(message: &str) -> String {
@@ -1387,6 +2261,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 struct SmtpSession<R: Read + Write = h_agent_net::Connection> {
     reader: BufReader<R>,
+    capabilities: String,
 }
 
 impl SmtpSession<h_agent_net::Connection> {
@@ -1417,15 +2292,43 @@ fn advertises_starttls(capabilities: &str) -> bool {
     })
 }
 
+fn advertises_auth(capabilities: &str, mechanism: &str) -> bool {
+    capabilities.lines().any(|line| {
+        let rest = line.get(4..).unwrap_or(line);
+        let mut tokens = rest.split_whitespace();
+        let mut saw_auth = false;
+        for token in tokens.by_ref() {
+            if saw_auth && token.eq_ignore_ascii_case(mechanism) {
+                return true;
+            }
+            if token.eq_ignore_ascii_case("AUTH") {
+                saw_auth = true;
+            } else if let Some(list) = token.strip_prefix("AUTH=") {
+                if list
+                    .split(',')
+                    .any(|item| item.eq_ignore_ascii_case(mechanism))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
 impl<R: Read + Write> SmtpSession<R> {
     fn handshake(mut reader: BufReader<R>) -> std::result::Result<Self, String> {
         let (code, text) = read_reply(&mut reader)?;
         if code != 220 {
             return Err(format!("greeting rejected: {code} {}", summarize(&text)));
         }
-        let mut session = Self { reader };
+        let mut session = Self {
+            reader,
+            capabilities: String::new(),
+        };
         let domain = "localhost";
-        session.command(&format!("EHLO {domain}"), &[250])?;
+        let (_, capabilities) = session.command(&format!("EHLO {domain}"), &[250])?;
+        session.capabilities = capabilities;
         Ok(session)
     }
 
@@ -1437,9 +2340,13 @@ impl<R: Read + Write> SmtpSession<R> {
         if code != 220 {
             return Err(format!("greeting rejected: {code} {}", summarize(&text)));
         }
-        let mut pre = Self { reader };
+        let mut pre = Self {
+            reader,
+            capabilities: String::new(),
+        };
         let (_, capabilities) = pre.command("EHLO localhost", &[250])?;
-        if !advertises_starttls(&capabilities) {
+        pre.capabilities = capabilities;
+        if !advertises_starttls(&pre.capabilities) {
             return Err("server does not advertise STARTTLS".into());
         }
         pre.command("STARTTLS", &[220])
@@ -1451,8 +2358,10 @@ impl<R: Read + Write> SmtpSession<R> {
         let tls = upgrade(raw)?;
         let mut post = SmtpSession {
             reader: BufReader::new(tls),
+            capabilities: String::new(),
         };
-        post.command("EHLO localhost", &[250])?;
+        let (_, capabilities) = post.command("EHLO localhost", &[250])?;
+        post.capabilities = capabilities;
         Ok(post)
     }
 
@@ -1486,9 +2395,16 @@ impl<R: Read + Write> SmtpSession<R> {
         message: &str,
     ) -> std::result::Result<(), String> {
         let auth = |value: &str| h_agent_core::codec::base64_encode_padded(value.as_bytes());
-        self.command("AUTH LOGIN", &[334])?;
-        self.command(&auth(from), &[334])?;
-        self.command(&auth(password), &[235])?;
+        let use_plain = advertises_auth(&self.capabilities, "PLAIN")
+            && !advertises_auth(&self.capabilities, "LOGIN");
+        if use_plain {
+            let payload = format!("\0{from}\0{password}");
+            self.command(&format!("AUTH PLAIN {}", auth(&payload)), &[235])?;
+        } else {
+            self.command("AUTH LOGIN", &[334])?;
+            self.command(&auth(from), &[334])?;
+            self.command(&auth(password), &[235])?;
+        }
         self.command(&format!("MAIL FROM:<{from}>"), &[250])?;
         if recipients.is_empty() {
             return Err("no recipients".into());
@@ -1568,392 +2484,5 @@ fn read_reply<R: Read>(reader: &mut BufReader<R>) -> std::result::Result<(u16, S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    struct MockStream {
-        input: Cursor<Vec<u8>>,
-        output: Arc<std::sync::Mutex<Vec<u8>>>,
-    }
-
-    impl MockStream {
-        fn new(server: &str) -> Self {
-            Self::with_output(server, Arc::new(std::sync::Mutex::new(Vec::new())))
-        }
-
-        fn with_output(server: &str, output: Arc<std::sync::Mutex<Vec<u8>>>) -> Self {
-            Self {
-                input: Cursor::new(server.as_bytes().to_vec()),
-                output,
-            }
-        }
-
-        fn rendered(shared: &Arc<std::sync::Mutex<Vec<u8>>>) -> String {
-            let bytes = shared.lock().expect("mock log").clone();
-            String::from_utf8_lossy(&bytes).to_string()
-        }
-    }
-
-    impl Read for MockStream {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.input.read(buf)
-        }
-    }
-
-    impl Write for MockStream {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.output.lock().expect("mock log").extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn config() -> EmailConfig {
-        EmailConfig {
-            address: "user@example.com".into(),
-            password: "secret".into(),
-            imap_host: Some("imap.example.com".into()),
-            imap_port: 993,
-            imap_security: EmailSecurity::ImplicitTls,
-            smtp_host: Some("smtp.example.com".into()),
-            smtp_port: 465,
-            smtp_security: EmailSecurity::ImplicitTls,
-            ca_file: None,
-        }
-    }
-
-    #[test]
-    fn parses_security_modes_and_starttls_capability() {
-        assert_eq!(EmailSecurity::parse(None), Some(EmailSecurity::ImplicitTls));
-        assert_eq!(
-            EmailSecurity::parse(Some("STARTTLS")),
-            Some(EmailSecurity::StartTls)
-        );
-        assert_eq!(
-            EmailSecurity::parse(Some("implicit")),
-            Some(EmailSecurity::ImplicitTls)
-        );
-        assert_eq!(EmailSecurity::parse(Some("plain")), None);
-        assert!(advertises_starttls(
-            "250-localhost\n250-STARTTLS\n250 AUTH LOGIN"
-        ));
-        assert!(!advertises_starttls(
-            "250-localhost\n250 AUTH LOGIN\n250 XSTARTTLS"
-        ));
-    }
-
-    #[test]
-    fn imap_starttls_upgrades_before_login_and_quotes_commands() {
-        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let post_log = Arc::clone(&log);
-        let session = ImapSession::handshake_starttls(
-            BufReader::new(MockStream::with_output(
-                "* OK ready\r\na1 OK begin TLS\r\n",
-                Arc::clone(&log),
-            )),
-            &config(),
-            move |_mock: MockStream| {
-                Ok::<MockStream, String>(MockStream::with_output("a1 OK logged in\r\n", post_log))
-            },
-        )
-        .expect("scripted IMAP STARTTLS");
-        drop(session.reader.into_inner());
-        let output = MockStream::rendered(&log);
-        let start = output.find("a1 STARTTLS\r\n").expect("STARTTLS command");
-        let login = output
-            .find("a1 LOGIN \"user@example.com\" \"secret\"\r\n")
-            .expect("LOGIN after TLS");
-        assert!(start < login, "{output}");
-    }
-
-    #[test]
-    fn smtp_starttls_reissues_ehlo_then_sends_mail() {
-        let pre = "220 smtp ready\r\n\
-                   250-localhost\r\n250 STARTTLS\r\n\
-                   220 2.0.0 Ready to start TLS\r\n";
-        let post = "250-localhost\r\n250 AUTH LOGIN\r\n\
-                    334 VXNlcm5hbWU6\r\n\
-                    334 UGFzc3dvcmQ6\r\n\
-                    235 2.7.0 Authentication successful\r\n\
-                    250 2.1.0 Ok\r\n\
-                    250 2.1.5 Ok\r\n\
-                    354 End data with <CR><LF>.<CR><LF>\r\n\
-                    250 2.0.0 Ok queued\r\n\
-                    221 Bye\r\n";
-        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let post_log = Arc::clone(&log);
-        let mut session = SmtpSession::handshake_starttls(
-            BufReader::new(MockStream::with_output(pre, Arc::clone(&log))),
-            move |_mock: MockStream| {
-                Ok::<MockStream, String>(MockStream::with_output(post, post_log))
-            },
-        )
-        .expect("scripted SMTP STARTTLS");
-        let recipients = vec!["to@example.com".to_string()];
-        let message = build_message("user@example.com", &recipients, "hi", "body");
-        session
-            .send_message("user@example.com", "secret", &recipients, &message)
-            .expect("scripted SMTP send after STARTTLS");
-        drop(session.reader.into_inner());
-        let output = MockStream::rendered(&log);
-        assert_eq!(output.matches("EHLO localhost\r\n").count(), 2, "{output}");
-        let start = output.find("STARTTLS\r\n").expect("STARTTLS command");
-        let auth = output.find("AUTH LOGIN\r\n").expect("AUTH LOGIN");
-        assert!(start < auth, "{output}");
-        assert!(
-            output.contains("MAIL FROM:<user@example.com>\r\n"),
-            "{output}"
-        );
-    }
-
-    #[test]
-    fn smtp_starttls_refuses_a_server_that_does_not_advertise_it() {
-        let server = "220 smtp ready\r\n250-localhost\r\n250 AUTH LOGIN\r\n";
-        let error = SmtpSession::handshake_starttls(
-            BufReader::new(MockStream::new(server)),
-            |mock: MockStream| Ok::<MockStream, String>(mock),
-        )
-        .err()
-        .expect("STARTTLS must be advertised");
-        assert!(error.contains("does not advertise STARTTLS"), "{error}");
-    }
-
-    #[test]
-    fn config_debug_redacts_password_and_validates_addresses() {
-        let text = format!("{:?}", config());
-        assert!(!text.contains("secret"), "{text}");
-        assert!(text.contains("<redacted>"), "{text}");
-        assert!(valid_address("user@example.com"));
-        assert!(!valid_address("User <user@example.com>"));
-        assert!(!valid_address("user@example.com\r\nBcc: x@example.com"));
-        assert!(!valid_address("user@localhost"));
-    }
-
-    #[test]
-    fn parses_imap_list_and_search_responses() {
-        let list = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n\
-                    * LIST (\\Sent) NIL Sent\r\n\
-                    * LIST (\\Drafts) \"/\" \"My \\\"Quoted\\\" Mail\"\r\n";
-        let names: Vec<String> = list.lines().filter_map(parse_list_line).collect();
-        assert_eq!(names, vec!["INBOX", "Sent", "My \"Quoted\" Mail"]);
-        let search = "* SEARCH 2 7 15\r\na3 OK UID SEARCH completed\r\n";
-        assert_eq!(parse_search_uids(search), vec![2, 7, 15]);
-        assert_eq!(literal_size("* 1 FETCH (BODY[] {42}\r\n"), Some(42));
-        assert_eq!(literal_size("* 1 FETCH (BODY[] {42+}\r\n"), Some(42));
-        assert_eq!(literal_size("a1 OK done\r\n"), None);
-    }
-
-    #[test]
-    fn decodes_rfc2047_quoted_printable_and_base64_bodies() {
-        assert_eq!(decode_rfc2047("=?UTF-8?B?5L2g5aW9?="), "你好");
-        assert_eq!(decode_rfc2047("=?UTF-8?Q?Hello_World?="), "Hello World");
-        assert_eq!(decode_rfc2047("plain subject"), "plain subject");
-        let decoded = decode_quoted_printable(b"line=20one=\r\n=E4=BD=A0");
-        assert_eq!(String::from_utf8_lossy(&decoded), "line one你");
-        let b64 = h_agent_core::codec::base64_encode_padded(b"hello world");
-        assert_eq!(decode_coalesced(&b64), b"hello world");
-    }
-
-    fn decode_coalesced(text: &str) -> Vec<u8> {
-        decode_base64_lenient(text.as_bytes()).unwrap_or_default()
-    }
-
-    #[test]
-    fn extracts_plain_multipart_and_html_body_text() {
-        let plain = b"From: a@example.com\r\nSubject: hi\r\n\r\nhello body\r\n";
-        let (headers, body) = message_text(plain);
-        assert_eq!(headers.get("subject").map(String::as_str), Some("hi"));
-        assert_eq!(body, "hello body\r\n");
-
-        let base64_body = h_agent_core::codec::base64_encode_padded(b"encoded text");
-        let encoded = format!(
-            "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{base64_body}"
-        );
-        let (_, body) = message_text(encoded.as_bytes());
-        assert_eq!(body, "encoded text");
-
-        let html = b"Content-Type: text/html\r\n\r\n<p>Hello <b>HTML</b></p>";
-        let (_, body) = message_text(html);
-        assert!(body.contains("Hello HTML"), "{body}");
-
-        let multipart = b"Content-Type: multipart/alternative; boundary=\"b1\"\r\n\r\n\
---b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nplain part\r\n\
---b1\r\nContent-Type: text/html\r\n\r\n<p>html part</p>\r\n\
---b1--\r\n";
-        let (_, body) = message_text(multipart);
-        assert_eq!(body, "plain part");
-    }
-
-    #[test]
-    fn builds_utf8_message_with_encoded_subject_and_dot_stuffing() {
-        let message = build_message(
-            "user@example.com",
-            &["to@example.com".to_string()],
-            "你好",
-            ".dot line\nsecond",
-        );
-        assert!(message.contains("To: to@example.com\r\n"), "{message}");
-        assert!(message.contains("Subject: =?UTF-8?B?"), "{message}");
-        assert!(
-            message.contains("Content-Transfer-Encoding: base64"),
-            "{message}"
-        );
-        assert!(header_message_id(&message).starts_with('<'), "{message}");
-        let body_start = message.find("\r\n\r\n").expect("body separator") + 4;
-        let decoded =
-            decode_base64_lenient(&message.as_bytes()[body_start..]).expect("body base64");
-        assert_eq!(String::from_utf8_lossy(&decoded), ".dot line\r\nsecond");
-        assert_eq!(dot_stuff(".a\r\n..b\r\nc"), "..a\r\n...b\r\nc");
-    }
-
-    #[test]
-    fn imap_handshake_and_commands_quote_login_and_mailbox() {
-        let server = "* OK ready\r\n\
-                      a1 OK logged in\r\n\
-                      a2 OK [READ-ONLY] EXAMINE completed\r\n";
-        let mut session =
-            ImapSession::handshake(BufReader::new(MockStream::new(server)), &config())
-                .expect("scripted IMAP login");
-        let response = session
-            .command("EXAMINE \"My \\\"Box\\\"\"")
-            .expect("scripted EXAMINE");
-        assert!(response.text.contains("EXAMINE completed"));
-        let output =
-            String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))
-                .to_string();
-        assert!(
-            output.contains("a1 LOGIN \"user@example.com\" \"secret\"\r\n"),
-            "{output}"
-        );
-        assert!(
-            output.contains("a2 EXAMINE \"My \\\"Box\\\"\"\r\n"),
-            "{output}"
-        );
-    }
-
-    #[test]
-    fn smtp_auth_and_data_flow_over_scripted_stream() {
-        let server = "220 smtp ready\r\n\
-                      250-localhost\r\n250 AUTH LOGIN\r\n\
-                      334 VXNlcm5hbWU6\r\n\
-                      334 UGFzc3dvcmQ6\r\n\
-                      235 2.7.0 Authentication successful\r\n\
-                      250 2.1.0 Ok\r\n\
-                      250 2.1.5 Ok\r\n\
-                      354 End data with <CR><LF>.<CR><LF>\r\n\
-                      250 2.0.0 Ok queued\r\n\
-                      221 Bye\r\n";
-        let mut session = SmtpSession::handshake(BufReader::new(MockStream::new(server)))
-            .expect("scripted SMTP greeting");
-        let recipients = vec!["to@example.com".to_string()];
-        let message = build_message("user@example.com", &recipients, "hi", ".dot line");
-        session
-            .send_message("user@example.com", "secret", &recipients, &message)
-            .expect("scripted SMTP send");
-        let output =
-            String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))
-                .to_string();
-        assert!(output.contains("AUTH LOGIN\r\n"), "{output}");
-        assert!(
-            output.contains("MAIL FROM:<user@example.com>\r\n"),
-            "{output}"
-        );
-        assert!(output.contains("RCPT TO:<to@example.com>\r\n"), "{output}");
-        assert!(output.contains("DATA\r\n"), "{output}");
-        assert!(output.contains("Subject: hi\r\n"), "{output}");
-        assert!(
-            output.contains("Content-Transfer-Encoding: base64\r\n"),
-            "{output}"
-        );
-        assert!(output.contains("\r\nLmRvdCBsaW5l\r\n"), "{output}");
-        assert!(!output.contains("secret"), "{output}");
-        assert!(output.contains("QUIT\r\n"), "{output}");
-    }
-
-    #[test]
-    fn email_tool_rejects_bad_args_before_network_access() {
-        let tool = EmailTool::new(Limits::default(), config());
-        assert_eq!(tool.spec().name, "email");
-        let call = Call::new("c1", "email", json!({"action":"read"}), "/ws");
-        let result = tool.call(call);
-        assert!(result.is_error, "{result:?}");
-        assert_eq!(result.code, ERR_BAD_ARGS);
-
-        let call = Call::new(
-            "c2",
-            "email",
-            json!({"action":"send","to":["bad\r\nBcc: x@example.com"],"subject":"hi","body":"x"}),
-            "/ws",
-        );
-        let result = tool.call(call);
-        assert_eq!(result.code, ERR_BAD_ARGS);
-
-        let mut no_smtp = config();
-        no_smtp.smtp_host = None;
-        let tool = EmailTool::new(Limits::default(), no_smtp);
-        let result = tool.call(Call::new(
-            "c3",
-            "email",
-            json!({"action":"send","to":["to@example.com"],"subject":"hi","body":"x"}),
-            "/ws",
-        ));
-        assert_eq!(result.code, CODE_EMAIL_UNAVAILABLE);
-    }
-
-    #[test]
-    fn send_receipt_replays_without_sending_twice_and_reads_reject_the_key() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-email-receipt-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|time| time.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut without_smtp = config();
-        without_smtp.smtp_host = None;
-        let tool = EmailTool::new(Limits::default(), without_smtp)
-            .with_receipts(dir.join("receipts"), "session-1");
-        assert!(
-            tool.spec().schema["properties"]
-                .get("idempotencyKey")
-                .is_some(),
-            "a receipted email tool must advertise the optional key"
-        );
-
-        let args = json!({
-            "action": "send",
-            "to": ["to@example.com"],
-            "subject": "hi",
-            "body": "x",
-            "idempotencyKey": "mail-1"
-        });
-        let first = tool.call(Call::new("c1", "email", args.clone(), "/ws"));
-        assert_eq!(first.code, CODE_EMAIL_UNAVAILABLE);
-        assert_eq!(first.meta.get("idempotentReplay"), Some(&json!(false)));
-
-        let replay = tool.call(Call::new("c2", "email", args, "/ws"));
-        assert_eq!(replay.code, CODE_EMAIL_UNAVAILABLE);
-        assert_eq!(replay.output, first.output);
-        assert_eq!(replay.meta.get("idempotentReplay"), Some(&json!(true)));
-
-        let list = tool.call(Call::new(
-            "c3",
-            "email",
-            json!({"action": "list", "idempotencyKey": "read-1"}),
-            "/ws",
-        ));
-        assert_eq!(list.code, ERR_BAD_ARGS);
-        assert!(
-            list.output.contains("only applies to send"),
-            "{}",
-            list.output
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "email/tests.rs"]
+mod tests;

@@ -469,7 +469,7 @@ ASR 已配置时默认开启；显式 `transcript: true` 但无音轨返回 `bad
 它仍是读，所以沿用同一行。Gemini 原生收音频和视频，OpenAI Chat/Responses 原生收
 WAV/MP3 音频；Anthropic 与 OpenAI 的视频路径会在提示词里写一条明确的 omission 注记。
 
-`email` 是本地 IMAP/SMTP 工具，动作只有 `list`、`search`、`read`、`send`。凭据只来自操作者环境（`H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD`，可选 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` 与 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`），不进入 schema 或参数。`H_AGENT_EMAIL_IMAP_SECURITY`/`H_AGENT_EMAIL_SMTP_SECURITY` 选择隐式 TLS（默认，端口 993/465）或显式 `starttls`（端口 143/587；IMAP 在 `LOGIN` 前发 `STARTTLS`，SMTP 升级后重发 `EHLO`）；不回退明文，服务器未宣告 SMTP `STARTTLS` 时拒绝。可选 `H_AGENT_EMAIL_CA_FILE` 在公网根之外追加可读 PEM 根证书，不可读或空包视为配置不完整、工具缺席。`list`/`search`/`read` 用 `EXAMINE` 与 `BODY.PEEK` 不标记已读，`read` 解码 RFC 2047、multipart、base64/quoted-printable 并把 HTML 转为文本（截 20000 字符），`send` 接受 1–20 个去重 addr-spec 收件人、单行主题（非 ASCII 用 RFC 2047 UTF-8）与 ≤200000 字节的非空 UTF-8 正文。配置缺失或不合法返回 `email_unavailable`；网络、认证或协议失败返回 `email_failed`。三种模式策略均为 **ask**。边界：不回退明文、不支持附件、草稿、删除/移动、HTML 发信与 IPv6 方括号主机；协议状态机（含 STARTTLS）用脚本化流测试，未做真实 TLS 邮箱联调。
+`email` 是本地 IMAP/SMTP 工具，动作为 `list`、`search`、`read`、`send`、`draft`、`mark`、`move`、`delete`、`attachment`。凭据只来自操作者环境（`H_AGENT_EMAIL_ADDRESS`、`H_AGENT_EMAIL_PASSWORD`，可选 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` 与 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`），不进入 schema 或参数。`H_AGENT_EMAIL_IMAP_SECURITY`/`H_AGENT_EMAIL_SMTP_SECURITY` 选择隐式 TLS（默认，端口 993/465）或显式 `starttls`（端口 143/587；IMAP 在 `LOGIN` 前发 `STARTTLS`，SMTP 升级后重发 `EHLO`）；不回退明文，服务器未宣告 SMTP `STARTTLS` 时拒绝。可选 `H_AGENT_EMAIL_CA_FILE` 在公网根之外追加可读 PEM 根证书，不可读或空包视为配置不完整、工具缺席。`list`/`search`/`read`/`attachment` 用 `EXAMINE` 与 `BODY.PEEK` 不标记已读，`read` 解码 RFC 2047、multipart、base64/quoted-printable 并把 HTML 转为文本（截 20000 字符），同时列出附件名/类型/字节数（`meta.attachments`）；`send` 接受 1–20 个去重 addr-spec 收件人、单行主题（非 ASCII 用 RFC 2047 UTF-8）、≤200000 字节的非空 UTF-8 正文与可选工作区 `attachments`（最多 10 个、各 ≤10 MiB、合计 ≤20 MiB，`multipart/mixed` base64，文件名附 RFC 2231 UTF-8 `filename*`）；SMTP 在服务器仅宣告 `AUTH PLAIN` 时用 `AUTH PLAIN`，否则 `AUTH LOGIN`；`draft` 校验可选 `to`/`subject`/`body`/`attachments`（至少一项）后 `APPEND` 到默认 `Drafts`（带 `\Draft` 标记）；`mark` 要求显式 `seen` 布尔并用 `SELECT` + `UID STORE <uid> ±FLAGS.SILENT (\Seen)`；`move` 用 `SELECT` + `UID MOVE <uid> <target>`；`delete` 用 `SELECT` + `UID STORE +FLAGS.SILENT (\Deleted)` + `UID EXPUNGE`（要求 UIDPLUS）；`attachment` 按 `name`（不区分大小写，单附件可省）从 UID 选一个附件保存到工作区相对 `path`，拒绝绝对路径/`..`/逃逸，≤10 MiB。附件名支持 RFC 2231 `filename*` 百分号解码；配置缺失或不合法返回 `email_unavailable`；网络、认证或协议失败返回 `email_failed`。三种模式策略均为 **ask**。边界：不回退明文、无 HTML 发信、`search` 只取最新摘要不支持查询条件、`move`/`delete` 依赖服务器支持 `UID MOVE`/`UID EXPUNGE`、不支持 IPv6 方括号主机；协议状态机（含 STARTTLS、AUTH PLAIN、APPEND literal 与附件往返）用脚本化流测试，未做真实 TLS 邮箱联调。
 
 `workspace-write` 要么装上真的文件系统约束，要么拒绝启动；`shell` 之所以 allow，是因为
 边界由执行器守住，不是由审批弹窗守住。`job` 同理，且没有执行器时根本不注册；它的子进程
@@ -515,7 +515,7 @@ receipt 落在 `<dataDir>/receipts/present/`。第一次 handoff 在追加
 `<dataDir>/receipts/mcp/`，作用域包含服务器名、远端工具名与 `approved_escalation`；key 在转发
 前被剥掉，绝不发送给 MCP 服务器；只读 MCP 工具保持原 schema 与参数、不套包装。`transcribe`
 与 `image_gen` 接受 key，receipt 分别落在 `<dataDir>/receipts/transcribe/` 和
-`<dataDir>/receipts/image_gen/`；`email` 只在 `send` 动作接受 key，receipt 落在
+`<dataDir>/receipts/image_gen/`；`email` 的写动作（`send`/`draft`/`mark`/`move`/`delete`/`attachment`）接受 key，receipt 落在
 `<dataDir>/receipts/email/`（`list`/`search`/`read` 拒绝 key）。同 key 同请求的重试返回记录并标
 `meta.idempotentReplay=true`，不再调用远端服务器或外部引擎；只找到 `started` 返回
 `idempotency_ambiguous`，不同请求复用 key 返回 `idempotency_conflict`，读不出来的 receipt 按

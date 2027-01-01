@@ -552,8 +552,8 @@ exits, timeouts, oversized output and invalid bytes return `image_failed`, and
 an existing target without `overwrite: true` returns `image_exists`. Missing
 or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_IMAGE_CMD` is unset and does not register under `--ssh-fs`.
-`email` is a local IMAP/SMTP tool with actions `list`, `search`, `read`, and
-`send`. Credentials come only from the operator environment
+`email` is a local IMAP/SMTP tool with actions `list`, `search`, `read`,
+`send`, `draft`, `mark`, `move`, `delete`, and `attachment`. Credentials come only from the operator environment
 (`H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD`, optional
 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` and
 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`) and never enter the schema
@@ -563,16 +563,32 @@ choose `implicit` TLS (default, ports 993/465) or explicit `starttls` (ports
 plaintext is never used and a server that does not advertise SMTP `STARTTLS` is
 rejected. Optional `H_AGENT_EMAIL_CA_FILE` extends the public roots with a
 readable PEM bundle, and an unreadable or empty bundle leaves the tool absent.
-`list`/`search`/`read` use `EXAMINE` and `BODY.PEEK` so messages stay unread,
-`read` decodes RFC 2047, multipart, base64 and quoted-printable bodies and
-converts HTML to text (capped at 20000 characters), and `send` accepts 1–20
-unique addr-spec recipients, a single-line subject (RFC 2047 UTF-8 when
-non-ASCII) and a non-empty UTF-8 body up to 200000 bytes. Missing or malformed
+`list`/`search`/`read`/`attachment` use `EXAMINE` and `BODY.PEEK` so messages
+stay unread, `read` decodes RFC 2047, multipart, base64 and quoted-printable
+bodies and converts HTML to text (capped at 20000 characters), and lists
+attachment names/types/sizes in output and `meta.attachments`; `send` accepts
+1–20 unique addr-spec recipients, a single-line subject (RFC 2047 UTF-8 when
+non-ASCII), a non-empty UTF-8 body up to 200000 bytes, and optional
+workspace-relative `attachments` (at most 10 files, 10 MiB each and 20 MiB
+total, emitted as `multipart/mixed` base64 with RFC 2231 UTF-8 `filename*`);
+SMTP uses `AUTH PLAIN` when only PLAIN is advertised, otherwise `AUTH LOGIN`.
+`draft` validates optional `to`/`subject`/`body`/`attachments` (at least one)
+and `APPEND`s to default `Drafts` with `\Draft`; `mark` requires explicit
+boolean `seen` and uses `SELECT` plus
+`UID STORE <uid> ±FLAGS.SILENT (\Seen)`; `move` uses `SELECT` plus
+`UID MOVE <uid> <target>`; `delete` uses `SELECT` plus
+`UID STORE +FLAGS.SILENT (\Deleted)` and `UID EXPUNGE` (requires UIDPLUS);
+`attachment` selects one attachment by case-insensitive `name` (optional when
+there is exactly one) and saves it to workspace-relative `path`, rejecting
+absolute paths, `..`, and symlink escapes, up to 10 MiB. Attachment names
+support RFC 2231 `filename*` percent decoding. Missing or malformed
 configuration returns `email_unavailable`; network, auth or protocol failures
 return `email_failed`. Policy is **ask** in all three modes. Boundary: no
-plaintext fallback, attachments, drafts, delete/move, HTML mail or IPv6 bracket
-hosts; protocol state machines (including STARTTLS) are tested over scripted
-streams, not a live TLS mailbox.
+plaintext fallback, no HTML mail, `search` only returns latest headers with no
+query syntax, `move`/`delete` require server `UID MOVE`/`UID EXPUNGE`, no IPv6
+bracket hosts; protocol state machines (including STARTTLS, AUTH PLAIN, APPEND
+literal and attachment round trips) are tested over scripted streams, not a
+live TLS mailbox.
 `video_understand` is the first-class video-evidence reader: it inspects a local
 MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV or MPEG-TS container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them
@@ -654,8 +670,9 @@ server and remote tool name plus `approved_escalation`; the key is stripped
 before forwarding and is never sent to the MCP server. Read-only MCP tools keep
 their verbatim schema and are not wrapped. `transcribe` and `image_gen` accept
 the key with receipts under `<dataDir>/receipts/transcribe/` and
-`<dataDir>/receipts/image_gen/`; `email` accepts it only for action `send`
-under `<dataDir>/receipts/email/` (list/search/read reject it). A retry with the
+`<dataDir>/receipts/image_gen/`; `email` accepts it for write actions
+(`send`/`draft`/`mark`/`move`/`delete`/`attachment`) under
+`<dataDir>/receipts/email/` (list/search/read reject it). A retry with the
 same key and request replays the recorded result with
 `meta.idempotentReplay=true` without calling the remote server or external
 provider again; a retry that finds only `started` is `idempotency_ambiguous`, a
