@@ -17,7 +17,7 @@ gate: cargo test -p h-agent-net --offline
 
 `to_text` 把 HTML 页面变成散文：丢掉从不承载文本的元素（`script`、`style`、`noscript`、`template`、`svg`、`iframe`），把块级标签变成换行，解码散文里真的会出现的实体，并折叠连续空行。
 
-`article_text` 在 `to_text` 之上做无依赖的正文抽取：先建一棵容错元素树（忽略不配对闭合标签，未闭合元素在祖先闭合处收尾），优先取最外层 `<article>`，否则 `<main>`，嵌套同标签只计外层；都没有时先丢弃 `nav`/`footer`/`aside`/`form` 等站点外壳，再按 Readability 风格给候选块打分——段落（`p`/`pre`/`blockquote`）字数、逗号数、段落数、class/id 正负线索与链接密度，选出主正文块，从而把侧栏链接、评论区和页面外壳留在外面。没有足够段落（不足 60 字）时回退到去外壳后的整页文本；容器为空时也会继续回退。它只决定保留哪些已有散文，不生成新文本，也不假装是完整 Readability（不执行脚本、不解析 Shadow DOM）。
+`article_text` 在 `to_text` 之上做无依赖的静态 Readability 正文抽取：先建一棵容错元素树（记录父节点，忽略不配对闭合标签，未闭合元素在祖先闭合处收尾），移除注释与 `script`/`style`/`noscript`/`template`/`svg`/`iframe`，并丢弃 `nav`/`footer`/`aside`/`form` 站点外壳，优先取最外层 `<article>`，否则 `<main>`，嵌套同标签只计外层；渲染选定容器时过滤其内部的 `button`/`select`/`textarea`/表单等标签以及 class/id 负向控件（share/related/comments/ads 等）。都没有时按 Readability 段落传播打分：对每个 `p`/`pre`/`blockquote` 段落计算 `1 + 逗号数 + min(字数/100, 3)`，加到父容器并把一半加到祖父容器；每个候选块（`article`/`main`/`div`/`section`/`td`/`th`/`blockquote`/`pre`/`body`）先得标签基础分与 class/id 权重（只解析 `class`/`id` 属性，不把 `href` 等无关属性当线索），再按链接密度降权；负向标签容器让位于任意非负向候选。选中主候选后聚合合格兄弟块（同 class、达到主分 20% 或正向 class 且段落达标），从而拼接被拆到兄弟容器的正文；没有足够段落（不足 60 字）时回退旧结构启发式，再回退去外壳后的整页文本。它只决定保留哪些已有散文，不生成新文本；仍是静态 HTML 抽取，不执行脚本，因此脚本生成的 DOM 与 Shadow DOM 不在范围内。
 
 ## 目录
 

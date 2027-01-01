@@ -46,23 +46,26 @@ const BOILERPLATE_TAGS: [&str; 4] = ["nav", "footer", "aside", "form"];
 
 /// Reduce an HTML page to its main prose, for research excerpts.
 ///
-/// The extraction is a dependency-free Readability-style heuristic over a small
-/// tolerant element tree built from the cleaned document:
+/// The extraction is a dependency-free static Readability implementation over
+/// a tolerant element tree:
 ///
-/// 1. Semantic `<article>` blocks win; otherwise `<main>`; outermost matching
-///    elements are rendered in document order and nested ones are not counted
-///    twice.
-/// 2. Without a semantic container, every candidate block (`div`, `section`,
-///    `td`, `body`, `p`, …) is scored from its paragraph prose (text inside
-///    `p`/`pre`/`blockquote`), comma count, paragraph count, class/id hints and
-///    link density; heavily linked or comment-like blocks are penalized.
-///    The highest-scoring candidate becomes the article body, so sibling site
-///    chrome and link lists outside the prose block are left behind.
-/// 3. If no block carries a real paragraph, strip the remaining site chrome
-///    and fall back to [`to_text`], preserving the old behaviour for pages
-///    with no recognizable article structure.
+/// 1. Script/style/template/comments are removed, then global site chrome
+///    (`nav`, `footer`, `aside`, `form`) is stripped.
+/// 2. Semantic `<article>` blocks win; otherwise `<main>`; outermost matching
+///    elements are rendered in document order with negative class/id widgets
+///    (share, related, comments, ads) removed from inside them.
+/// 3. Without a semantic container, paragraph prose is scored and propagated
+///    to parent and grandparent containers with Readability tag weights,
+///    paragraph content score (commas + length) and class/id hints. The best
+///    candidate plus qualifying siblings (same section split across sibling
+///    blocks, matching class, or comparable score) becomes the article body;
+///    negatively labelled containers lose to any non-negative candidate.
+/// 4. If no block carries enough paragraph prose, the earlier structural
+///    heuristic is tried, then the whole cleaned page is rendered as a last
+///    resort for pages without recognizable article structure.
 ///
-/// It never invents text, only chooses which existing prose survives.
+/// It never invents text, only chooses which existing prose survives. It does
+/// not execute scripts, so script-built DOMs and Shadow DOM are out of scope.
 pub fn article_text(html: &str) -> String {
     let cleaned = drop_elements(html);
     let stripped = drop_named_elements(&cleaned, &BOILERPLATE_TAGS);
@@ -70,8 +73,7 @@ pub fn article_text(html: &str) -> String {
     for tag in ["article", "main"] {
         let mut rendered = Vec::new();
         for id in outermost_elements(&nodes, tag) {
-            let node = &nodes[id];
-            let text = to_text(&stripped[node.inner_start..node.inner_end]);
+            let text = render_cleaned_subtree(&stripped, &nodes, id);
             if !text.trim().is_empty() {
                 rendered.push(text);
             }
@@ -80,11 +82,16 @@ pub fn article_text(html: &str) -> String {
             return rendered.join("\n\n");
         }
     }
-    if let Some(id) = select_main_block(&stripped, &nodes) {
-        let node = &nodes[id];
-        let text = to_text(&stripped[node.inner_start..node.inner_end]);
-        if !text.trim().is_empty() {
-            return text;
+    if let Some(blocks) = select_readability_blocks(&stripped, &nodes) {
+        let mut rendered = Vec::new();
+        for id in blocks {
+            let text = render_cleaned_subtree(&stripped, &nodes, id);
+            if !text.trim().is_empty() {
+                rendered.push(text);
+            }
+        }
+        if !rendered.is_empty() {
+            return rendered.join("\n\n");
         }
     }
     to_text(&stripped)
@@ -194,7 +201,27 @@ fn render_text(without_dropped: &str) -> String {
 
 /// Remove the content of elements that never hold prose.
 fn drop_elements(html: &str) -> String {
-    drop_named_elements(html, &DROPPED_ELEMENTS)
+    drop_named_elements(&drop_comments(html), &DROPPED_ELEMENTS)
+}
+
+/// Remove `<!-- ... -->` comments so their text never reaches extraction.
+fn drop_comments(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut index = 0usize;
+    while index < html.len() {
+        let Some(offset) = html[index..].find("<!--") else {
+            out.push_str(&html[index..]);
+            break;
+        };
+        let start = index + offset;
+        out.push_str(&html[index..start]);
+        let after = start + 4;
+        match html[after..].find("-->") {
+            Some(end) => index = after + end + 3,
+            None => break,
+        }
+    }
+    out
 }
 
 /// Remove every element named in `names`, including its body.
@@ -244,8 +271,10 @@ const VOID_TAGS: [&str; 14] = [
 /// allocating a copy of its whole subtree.
 struct ElementNode<'a> {
     tag: String,
-    /// Raw attributes after the tag name (used only for class/id hints).
+    /// Raw attributes after the tag name (used for class/id hints).
     attrs: &'a str,
+    /// Parent node id; the root is its own parent.
+    parent: usize,
     /// Offset of the opening `<`.
     open_start: usize,
     /// Offset just after the opening tag.
@@ -264,6 +293,7 @@ fn parse_tree(html: &str) -> Vec<ElementNode<'_>> {
     let mut nodes = vec![ElementNode {
         tag: "#root".to_string(),
         attrs: "",
+        parent: 0,
         open_start: 0,
         inner_start: 0,
         inner_end: html.len(),
@@ -327,6 +357,7 @@ fn parse_tree(html: &str) -> Vec<ElementNode<'_>> {
         nodes.push(ElementNode {
             tag: name.clone(),
             attrs,
+            parent,
             open_start: tag_start,
             inner_start: cursor,
             inner_end: html.len(),
@@ -466,17 +497,86 @@ fn element_stats(
 fn is_candidate_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "div" | "section" | "td" | "th" | "blockquote" | "pre" | "body" | "p"
+        "article" | "main" | "div" | "section" | "td" | "th" | "blockquote" | "pre" | "body"
     )
+}
+
+/// Elements removed from inside an extracted article even when they sit in a
+/// semantic `<article>` block.
+const CONTENT_DROP_TAGS: [&str; 13] = [
+    "script", "style", "noscript", "template", "svg", "iframe", "nav", "footer", "aside", "form",
+    "button", "select", "textarea",
+];
+
+/// Extract only `class` and `id` attribute values so an unrelated attribute
+/// such as `href="/article/content"` cannot influence scoring.
+fn class_id_text(attrs: &str) -> String {
+    let bytes = attrs.as_bytes();
+    let mut out = String::new();
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        while cursor < bytes.len() && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b'/')
+        {
+            cursor += 1;
+        }
+        let name_start = cursor;
+        while cursor < bytes.len()
+            && (bytes[cursor].is_ascii_alphanumeric()
+                || matches!(bytes[cursor], b'-' | b'_' | b':'))
+        {
+            cursor += 1;
+        }
+        if cursor == name_start {
+            cursor = (cursor + 1).min(bytes.len());
+            continue;
+        }
+        let name = &attrs[name_start..cursor];
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= bytes.len() || bytes[cursor] != b'=' {
+            continue;
+        }
+        cursor += 1;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        let value_start;
+        let value_end;
+        if cursor < bytes.len() && matches!(bytes[cursor], b'"' | b'\'') {
+            let quote = bytes[cursor];
+            cursor += 1;
+            value_start = cursor;
+            while cursor < bytes.len() && bytes[cursor] != quote {
+                cursor += 1;
+            }
+            value_end = cursor;
+            if cursor < bytes.len() {
+                cursor += 1;
+            }
+        } else {
+            value_start = cursor;
+            while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            value_end = cursor;
+        }
+        if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") {
+            out.push(' ');
+            out.push_str(&attrs[value_start..value_end]);
+        }
+    }
+    out
 }
 
 /// Readability-style class/id hints: prose containers get a small bonus, while
 /// comments, navigation, sidebars, ads and share widgets are pushed down.
 fn class_weight(attrs: &str) -> f64 {
-    const POSITIVE: [&str; 10] = [
-        "article", "content", "entry", "main", "post", "prose", "story", "markdown", "body", "text",
+    const POSITIVE: [&str; 12] = [
+        "article", "content", "entry", "hentry", "main", "page", "post", "prose", "story",
+        "markdown", "body", "text",
     ];
-    const NEGATIVE: [&str; 16] = [
+    const NEGATIVE: [&str; 26] = [
         "comment",
         "footer",
         "sidebar",
@@ -493,26 +593,233 @@ fn class_weight(attrs: &str) -> f64 {
         "modal",
         "banner",
         "cookie",
+        "sponsor",
+        "skyscraper",
+        "disqus",
+        "shoutbox",
+        "supplemental",
+        "pagination",
+        "pager",
+        "gdpr",
+        "rss",
+        "extra",
     ];
-    let lower = attrs.to_ascii_lowercase();
-    let positive = POSITIVE
-        .iter()
-        .filter(|token| lower.contains(**token))
-        .count()
-        .min(2) as f64;
-    let negative = NEGATIVE
-        .iter()
-        .filter(|token| lower.contains(**token))
-        .count()
-        .min(2) as f64;
+    let lower = class_id_text(attrs).to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    let matches = |words: &[&str]| -> usize {
+        tokens
+            .iter()
+            .filter(|token| {
+                words.iter().any(|word| {
+                    **token == *word || (token.len() > word.len() && token.starts_with(word))
+                })
+            })
+            .count()
+    };
+    let positive = matches(&POSITIVE).min(2) as f64;
+    let negative = matches(&NEGATIVE).min(2) as f64;
     positive * 25.0 - negative * 150.0
 }
 
-/// Pick the highest-scoring prose block when the page has no `<article>` or
-/// `<main>`. A block without at least 60 characters of paragraph prose is not
-/// a real article container and returns `None`, leaving the whole cleaned page
-/// as the fallback.
-fn select_main_block(html: &str, nodes: &[ElementNode<'_>]) -> Option<usize> {
+fn is_better_candidate(
+    candidate: (usize, f64, usize),
+    current: Option<(usize, f64, usize)>,
+) -> bool {
+    match current {
+        None => true,
+        Some((_, best_score, best_chars)) => {
+            candidate.1 > best_score + 0.001
+                || ((candidate.1 - best_score).abs() <= 0.001 && candidate.2 < best_chars)
+        }
+    }
+}
+
+fn candidate_base_score(node: &ElementNode<'_>) -> f64 {
+    let tag_score = match node.tag.as_str() {
+        "article" | "main" => 10.0,
+        "div" | "section" => 5.0,
+        "pre" | "td" | "th" | "blockquote" => 3.0,
+        "address" | "ol" | "ul" | "dl" | "dd" | "dt" | "li" | "form" => -3.0,
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => -5.0,
+        _ => 0.0,
+    };
+    tag_score + class_weight(node.attrs)
+}
+
+fn should_drop_in_content(node: &ElementNode<'_>) -> bool {
+    CONTENT_DROP_TAGS.contains(&node.tag.as_str()) || class_weight(node.attrs) < -50.0
+}
+
+/// Render a subtree with negative class/id widgets removed, then reduce the
+/// filtered markup to text.
+fn render_cleaned_subtree(html: &str, nodes: &[ElementNode<'_>], id: usize) -> String {
+    let mut filtered = String::new();
+    append_cleaned_children(html, nodes, id, &mut filtered);
+    to_text(&filtered)
+}
+
+fn append_cleaned_children(html: &str, nodes: &[ElementNode<'_>], id: usize, out: &mut String) {
+    let root = &nodes[id];
+    let end = root.inner_end.min(html.len());
+    let mut cursor = root.inner_start.min(end);
+    for &child in &root.children {
+        let child_node = &nodes[child];
+        if child_node.open_start < cursor || child_node.open_start > end {
+            continue;
+        }
+        out.push_str(&html[cursor..child_node.open_start]);
+        let child_end = child_node.close_end.min(end).max(cursor);
+        cursor = child_end;
+        if should_drop_in_content(child_node) {
+            continue;
+        }
+        if child_node.children.is_empty() {
+            out.push_str(&html[child_node.open_start..child_end]);
+        } else {
+            let inner_start = child_node.inner_start.min(end).max(child_node.open_start);
+            out.push_str(&html[child_node.open_start..inner_start]);
+            append_cleaned_children(html, nodes, child, out);
+            let close_start = child_node.inner_end.min(end).max(inner_start);
+            let close_end = child_node.close_end.min(end).max(close_start);
+            out.push_str(&html[close_start..close_end]);
+        }
+    }
+    if cursor < end {
+        out.push_str(&html[cursor..end]);
+    }
+}
+
+/// Pick the article body plus qualifying sibling blocks using classic
+/// Readability paragraph propagation. Falls back to the structural heuristic
+/// for pages whose prose is not wrapped in paragraph tags.
+fn select_readability_blocks(html: &str, nodes: &[ElementNode<'_>]) -> Option<Vec<usize>> {
+    let mut memo = vec![None; nodes.len()];
+    let mut scores: Vec<Option<f64>> = vec![None; nodes.len()];
+    for id in 1..nodes.len() {
+        if is_candidate_tag(&nodes[id].tag) {
+            scores[id] = Some(candidate_base_score(&nodes[id]));
+        }
+    }
+    for id in 1..nodes.len() {
+        if !matches!(nodes[id].tag.as_str(), "p" | "pre" | "blockquote") {
+            continue;
+        }
+        let stats = element_stats(html, nodes, id, &mut memo);
+        if stats.text_chars < 25 {
+            continue;
+        }
+        let density = if stats.text_chars > 0 {
+            stats.link_chars as f64 / stats.text_chars as f64
+        } else {
+            0.0
+        };
+        if density > 0.5 {
+            continue;
+        }
+        let content_score = 1.0 + stats.commas as f64 + (stats.text_chars as f64 / 100.0).min(3.0);
+        let parent = nodes[id].parent;
+        if parent == 0 {
+            continue;
+        }
+        if is_candidate_tag(&nodes[parent].tag) {
+            *scores[parent].get_or_insert(0.0) += content_score;
+        }
+        let grandparent = nodes[parent].parent;
+        if grandparent != 0 && is_candidate_tag(&nodes[grandparent].tag) {
+            *scores[grandparent].get_or_insert(0.0) += content_score * 0.5;
+        }
+    }
+    let mut best_positive: Option<(usize, f64, usize)> = None;
+    let mut best_any: Option<(usize, f64, usize)> = None;
+    for id in 1..nodes.len() {
+        let Some(mut score) = scores[id] else {
+            continue;
+        };
+        let node = &nodes[id];
+        let stats = element_stats(html, nodes, id, &mut memo);
+        if stats.para_chars < 60 {
+            continue;
+        }
+        let text = stats.text_chars as f64;
+        let density = if text > 0.0 {
+            stats.link_chars as f64 / text
+        } else {
+            0.0
+        };
+        if density > 0.5 {
+            score *= 0.2;
+        } else if density > 0.25 {
+            score -= 25.0;
+        }
+        let candidate = (id, score, stats.text_chars);
+        if is_better_candidate(candidate, best_any) {
+            best_any = Some(candidate);
+        }
+        if class_weight(node.attrs) >= 0.0 && is_better_candidate(candidate, best_positive) {
+            best_positive = Some(candidate);
+        }
+    }
+    if let Some((primary, _, _)) = best_positive.or(best_any) {
+        let blocks = aggregate_siblings(html, nodes, &scores, &mut memo, primary);
+        return Some(blocks);
+    }
+    select_main_block_heuristic(html, nodes).map(|id| vec![id])
+}
+
+/// Include sibling blocks around the top candidate: same class name, a score
+/// at least 20% of the best candidate, or an uncounted positive-class block.
+fn aggregate_siblings(
+    html: &str,
+    nodes: &[ElementNode<'_>],
+    scores: &[Option<f64>],
+    memo: &mut Vec<Option<ElementStats>>,
+    primary: usize,
+) -> Vec<usize> {
+    let parent = nodes[primary].parent;
+    if parent == 0 {
+        return vec![primary];
+    }
+    let primary_class = class_id_text(nodes[primary].attrs).trim().to_string();
+    let threshold = (scores[primary].unwrap_or(0.0).max(0.0) * 0.2).max(10.0);
+    let mut blocks = Vec::new();
+    for &sibling in &nodes[parent].children {
+        if sibling == primary {
+            blocks.push(sibling);
+            continue;
+        }
+        let node = &nodes[sibling];
+        if should_drop_in_content(node) || class_weight(node.attrs) < 0.0 {
+            continue;
+        }
+        let stats = element_stats(html, nodes, sibling, memo);
+        if stats.text_chars < 80 {
+            continue;
+        }
+        let score = scores[sibling].unwrap_or(0.0);
+        let same_class = !primary_class.is_empty()
+            && class_id_text(node.attrs)
+                .trim()
+                .eq_ignore_ascii_case(&primary_class);
+        if score >= threshold
+            || same_class
+            || (stats.para_chars >= 60 && class_weight(node.attrs) > 0.0)
+        {
+            blocks.push(sibling);
+        }
+    }
+    if blocks.is_empty() {
+        vec![primary]
+    } else {
+        blocks
+    }
+}
+
+/// Earlier structural heuristic kept as a fallback when no paragraph-scored
+/// container exists (for example prose in bare text blocks).
+fn select_main_block_heuristic(html: &str, nodes: &[ElementNode<'_>]) -> Option<usize> {
     let mut memo = vec![None; nodes.len()];
     let mut best: Option<(usize, f64, usize)> = None;
     for id in 1..nodes.len() {
@@ -830,6 +1137,85 @@ mod tests {
             format!("<html><body><div class=\"entry\"><p>{paragraph}<p>{paragraph}</body></html>");
         let text = article_text(&html);
         assert!(text.contains(paragraph));
+    }
+
+    #[test]
+    fn class_weight_reads_only_class_and_id_attributes() {
+        assert_eq!(class_weight("href=\"/article/main/content\""), 0.0);
+        assert_eq!(class_weight("data-tag=\"sidebar\""), 0.0);
+        assert!(class_weight("class=\"post-content\"") > 0.0);
+        let mixed = class_weight("id=\"comments\" class=\"article\"");
+        assert!(mixed < 0.0, "{mixed}");
+        let values = class_id_text("class=\"post-content\" id='main' href=\"/x\"");
+        assert!(values.contains("post-content"), "{values}");
+        assert!(values.contains("main"), "{values}");
+        assert!(!values.contains("/x"), "{values}");
+    }
+
+    #[test]
+    fn readability_joins_article_siblings_and_drops_inline_widgets() {
+        let first = "The first paragraph explains the main subject with enough commas, clauses, and concrete detail to look like real editorial prose rather than navigation or boilerplate.";
+        let second = "The second paragraph continues the same report from a sibling container, carrying additional context, names, and numbers that belong in the extracted article.";
+        let html = format!(
+            "<html><body><div id=\"page\">\
+             <div class=\"share-tools\">Share on social</div>\
+             <div class=\"post-content\"><h1>Deep Dive</h1><p>{first}</p>\
+             <div class=\"related-posts\">Related link spam</div></div>\
+             <div class=\"post-content\"><p>{second}</p></div>\
+             <div class=\"sidebar\">Sidebar junk</div>\
+             </div></body></html>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains("Deep Dive"), "{text}");
+        assert!(text.contains(first), "{text}");
+        assert!(text.contains(second), "{text}");
+        assert!(!text.contains("Share on social"), "{text}");
+        assert!(!text.contains("Related link spam"), "{text}");
+        assert!(!text.contains("Sidebar junk"), "{text}");
+    }
+
+    #[test]
+    fn readability_prefers_positive_candidate_even_when_comments_have_more_text() {
+        let comment = "A visitor comment repeats the same complaint over and over, with commas, clauses, and enough length to accumulate paragraph score.";
+        let entry = "The short editorial entry still contains a real, comma-heavy paragraph with concrete facts and should win over a negatively labelled comment block.";
+        let comments = format!("<div class=\"comments\"><p>{comment}</p><p>{comment}</p><p>{comment}</p><p>{comment}</p></div>");
+        let html = format!(
+            "<html><body><div class=\"entry\"><p>{entry}</p></div>{comments}</body></html>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains(entry), "{text}");
+        assert!(!text.contains(comment), "{text}");
+    }
+
+    #[test]
+    fn readability_ignores_comments_scripts_and_dropped_inside_article_widgets() {
+        let prose = "Static HTML prose with commas, clauses, and enough specific wording remains after comments and scripts are discarded during extraction.";
+        let html = format!(
+            "<html><body><!-- fake comment prose that must never appear -->\
+             <article><h1>Title</h1><p>{prose}</p>\
+             <div class=\"share-widget\">Share buttons</div>\
+             <script>document.write('script built text')</script>\
+             <form>Subscribe form</form></article></body></html>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains("Title"), "{text}");
+        assert!(text.contains(prose), "{text}");
+        assert!(!text.contains("fake comment prose"), "{text}");
+        assert!(!text.contains("Share buttons"), "{text}");
+        assert!(!text.contains("script built text"), "{text}");
+        assert!(!text.contains("Subscribe form"), "{text}");
+    }
+
+    #[test]
+    fn readability_does_not_boost_containers_from_unrelated_href_keywords() {
+        let prose = "Readable prose sits inside the story container with commas, clauses, and enough detail to be selected as the article body.";
+        let html = format!(
+            "<div class=\"layout\"><a href=\"/article/main/content\">Link label</a>\
+             <div class=\"story\"><p>{prose}</p></div></div>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains(prose), "{text}");
+        assert!(!text.contains("Link label"), "{text}");
     }
 
     #[test]
