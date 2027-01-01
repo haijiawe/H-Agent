@@ -214,8 +214,11 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   本次召回回退到词法排序，并在结果的
   `meta.retrieval` 写 `lexical-fallback`、`meta.retrievalError` 写原因。系统提示里的
   自动记忆注入仍然只走词法，避免每一轮都发网络请求。配置了但环境变量缺失时，
-  `memory` 工具仍能用，`meta.retrievalNote` 会说明 embedding 为什么没参与。向量名次仍用
-  精确余弦对小候选集（默认最近 64 条、上限 512 条）线性扫描，尚未实现 ANN 索引。
+  `memory` 工具仍能用，`meta.retrievalNote` 会说明 embedding 为什么没参与。向量名次在候选数
+  小于 96（默认 64 条）时仍用精确余弦线性扫描；当操作者把 `maxEntries` 调到 96 及以上时，
+  对当前窗口使用确定性多表 LSH 近似检索（固定种子稀疏带符号随机投影生成 8 张 8-bit 表，
+  查询只对同桶候选做精确余弦，未命中条目按原顺序排在候选之后；候选为空、查询为零向量
+  或维度不符时回退全量精确扫描），不持久化索引文件。
 - `memory.autoExtract`：默认 `true`。每个**完成**的回合结束后，`chat` 与 `web` 会再用
   同一个 provider 做一次不带工具的结构化调用，从“用户说了什么 + 助手最后说了什么”
   里提取最多 3 条持久偏好/项目事实；低于 0.75 置信度、疑似密钥、空文本、与现有条目

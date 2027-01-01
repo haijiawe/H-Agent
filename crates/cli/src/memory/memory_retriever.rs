@@ -8,7 +8,9 @@
 //! section is configured, the two rankings are fused with Reciprocal Rank
 //! Fusion (RRF): an entry that both scorers place near the top outranks an
 //! entry only one of them found. A failed remote embedding request falls back
-//! to lexical ranking instead of making recall unavailable.
+//! to lexical ranking instead of making recall unavailable. Vector ranking
+//! stays exact cosine below 96 candidates (including the default 64 window) and
+//! switches to the deterministic multi-table LSH index in `memory_ann` above it.
 //!
 //! The split matters for the same reason `docs/planning/agent-gaps.md` keeps the event
 //! log as the only truth: a hidden vector store would be a second place where
@@ -26,6 +28,7 @@ use h_agent_protocol::MemoryEntry;
 use serde_json::Value;
 
 use crate::local_embedding::{embed as local_embed, LOCAL_DIMENSION};
+use crate::memory_ann::{AnnIndex, ANN_MIN_CANDIDATES};
 
 /// Rank one recall. `Err` is advisory: the caller falls back to lexical
 /// ranking and records why, because a broken embedding endpoint must not make
@@ -393,22 +396,60 @@ impl Retriever for EmbeddingRetriever {
         let query_vector = vectors
             .first()
             .ok_or_else(|| "embedding response is missing the query vector".to_string())?;
-        let mut scored = Vec::with_capacity(head.len());
         for (index, entry) in head.iter().enumerate() {
             let vector = vectors
                 .get(index + 1)
                 .ok_or_else(|| format!("embedding response is missing entry {}", entry.id))?;
-            scored.push((index, cosine(query_vector, vector)?));
+            if vector.len() != query_vector.len() {
+                return Err(format!(
+                    "embedding dimensions differ: {} vs {}",
+                    query_vector.len(),
+                    vector.len()
+                ));
+            }
         }
-        scored.sort_by(|left, right| {
-            right
-                .1
-                .partial_cmp(&left.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| head[right.0].seq.cmp(&head[left.0].seq))
-        });
+        let mut ranked_indices = Vec::with_capacity(head.len());
+        let mut scored: Vec<(usize, f32)> = Vec::with_capacity(head.len());
+        if head.len() >= ANN_MIN_CANDIDATES {
+            let entry_vectors = &vectors[1..];
+            let index = AnnIndex::build(entry_vectors);
+            let candidates = index.candidates(query_vector);
+            let mut seen = vec![false; head.len()];
+            for position in candidates {
+                if seen[position] {
+                    continue;
+                }
+                seen[position] = true;
+                scored.push((position, cosine(query_vector, &entry_vectors[position])?));
+            }
+            scored.sort_by(|left, right| {
+                right
+                    .1
+                    .partial_cmp(&left.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| head[right.0].seq.cmp(&head[left.0].seq))
+            });
+            ranked_indices.extend(scored.iter().map(|(position, _)| *position));
+            ranked_indices.extend(
+                (0..head.len())
+                    .filter(|position| !seen[*position])
+                    .collect::<Vec<_>>(),
+            );
+        } else {
+            for index in 0..head.len() {
+                scored.push((index, cosine(query_vector, &vectors[index + 1])?));
+            }
+            scored.sort_by(|left, right| {
+                right
+                    .1
+                    .partial_cmp(&left.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| head[right.0].seq.cmp(&head[left.0].seq))
+            });
+            ranked_indices.extend(scored.iter().map(|(index, _)| *index));
+        }
         let mut ordered = Vec::with_capacity(entries.len());
-        ordered.extend(scored.iter().map(|(index, _)| head[*index].clone()));
+        ordered.extend(ranked_indices.iter().map(|index| head[*index].clone()));
         ordered.extend_from_slice(&entries[..split]);
         entries.clone_from_slice(&ordered);
         Ok(())
@@ -782,6 +823,33 @@ mod tests {
         assert_eq!(retriever.label(), "hybrid-rrf");
         let mut entries = vec![entry("a", 1, "the build uses MSVC")];
         assert!(retriever.rank(&mut entries, "compiler").is_err());
+    }
+
+    #[test]
+    fn large_candidate_sets_use_the_ann_path_and_keep_the_exact_match_first() {
+        let mut cfg = Config::defaults();
+        cfg.memory.embedding.endpoint = "local".to_string();
+        cfg.memory.embedding.model = "local-hash-v1".to_string();
+        cfg.memory.embedding.api_key_env.clear();
+        cfg.memory.embedding.max_entries = 200;
+        let retriever = EmbeddingRetriever::new(&cfg, None).expect("local retriever");
+        let mut entries = Vec::new();
+        for seq in 1..=160u64 {
+            if seq == 40 {
+                entries.push(entry("target", seq, "deploy on Fridays is forbidden"));
+            } else {
+                entries.push(entry(
+                    &format!("filler-{seq}"),
+                    seq,
+                    &format!("filler fact number {seq} about topic {seq}"),
+                ));
+            }
+        }
+        assert!(entries.len() >= ANN_MIN_CANDIDATES);
+        retriever
+            .rank(&mut entries, "deploy on Fridays is forbidden")
+            .expect("ANN local rank");
+        assert_eq!(entries[0].id, "target");
     }
 
     #[test]
