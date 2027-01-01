@@ -602,6 +602,7 @@ name = "h-agent-session"
 version = "1.0.1"
 dependencies = [
  "h-agent-core",
+ "h-agent-net",
  "rusqlite",
  "serde",
  "serde_json",

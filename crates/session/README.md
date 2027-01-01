@@ -3,7 +3,7 @@ dir: crates/session
 layer: L2
 role: session log store, projection, compaction, decision watching, and fork
 public: [Store, StoreLock, Tail, visit_values, read_values_after, read_values_before, Options, Projection, Snapshot, SessionMeta, SessionLease, DecisionWatcher, Decision, ForkOptions, ForkResult, fork, CompactPlan, Summarizer, TruncatingSummarizer, plan_compaction, compact, compact_log, last_compacted_span, DEFAULT_KEEP_TURNS, DEFAULT_SUMMARY_BYTES, TurnTrace, TraceStage, TraceGap, StageCost, AttemptSummary]
-may_import: [h-agent-core, h-agent-config]
+may_import: [h-agent-core, h-agent-config, h-agent-net]
 must_not: [h-agent-llm, h-agent-tool, h-agent-protocol, h-agent-server, h-agent-cli]
 gate: make arch
 ---
@@ -60,6 +60,8 @@ gate: make arch
   （owner token、`expires`、`state`），记录释放或过期后下一宿主创建下一编号；后台心跳每
   `ttl/3` 原子刷新 `expires`，`ensure_current()` 校验最高 epoch、owner、状态与未过期，
   `release()` 标记 released 并停心跳，旧宿主据此被 epoch 栅栏挡住。租约不是事件，日志仍是会话事实的唯一来源。
+- `log::lease_rpc` 与 `SessionLease::acquire_rpc`：设置 `H_AGENT_SESSION_LEASE_MODE=rpc`
+  与 `H_AGENT_SESSION_LEASE_URL`（可选 `H_AGENT_SESSION_LEASE_TOKEN`/`H_AGENT_SESSION_LEASE_CA_FILE`）后走 HTTP 协调器。协议是 `POST /lease/acquire|renew|verify|release` JSON；随附独立二进制 `h-agent-lease-coordinator [--bind host:port]`（默认 `127.0.0.1:8790`）运行 `LeaseCoordinator` + `serve_lease_http`。协调器用单互斥锁串行发放单调 epoch、TTL 过期与释放，客户端每 TTL/3 心跳续租，`ensure_current()` 调 `/lease/verify` 校验 owner/epoch/active/未过期并 fail closed；可配 bearer token（常量时间比较）。边界：单协调器内存状态（重启即清空并挡住全部宿主直到重新获取），明文 HTTP 仅限回环/可信内网，需要 TLS 或 SSH 隧道；不是 Raft 等共识集群。
 - `history::registry::ProjectionRegistry`：把事件只分发一次给多个独立领域投影单元（`register`/`register_with`/`apply`/`get`/`get_mut`/`observed_seq`/`stats`/`reset`/`keys`）。每个 `Projection` 单元声明 `KEY`/`VERSION`，单个事件按单元记录的 `observedSeq` 跳过重复，某个单元出错只记录在 `ProjectionStats` 里并继续分发其他单元，`apply` 最后返回第一个错误；`TurnState`、`ApprovalProjection`、`UsageProjection`、`SessionMeta` 已按此接口接入，重复序号跳过前会通知单元（`on_duplicate`），因此 `SessionMeta.duplicates` 与独立折叠一致。
 - `Projection` / `Snapshot`：`apply(&Event)` 与 `snapshot()`；未知事件类型计入
   `counters.skipped`，重复序号计入 `counters.duplicates`，已知类型的坏 payload 返回

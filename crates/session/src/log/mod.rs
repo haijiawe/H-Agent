@@ -5,6 +5,7 @@ pub mod compact;
 pub mod fork;
 pub mod index;
 pub mod lease;
+pub mod lease_rpc;
 pub mod migrate;
 pub mod repair;
 pub mod sqlite;

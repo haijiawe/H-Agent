@@ -14,6 +14,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::lease_rpc::{
+    RpcEndpoint, SESSION_LEASE_CA_FILE_ENV, SESSION_LEASE_TOKEN_ENV, SESSION_LEASE_URL_ENV,
+};
+
 /// The on-disk header for a local OS-lock session lease.
 const LEASE_MAGIC: &str = "agent-session-lease-v1";
 /// The on-disk header for one epoch file in a shared-filesystem lease.
@@ -52,6 +56,13 @@ enum LeaseBackend {
     },
     Shared {
         dir: PathBuf,
+        owner: String,
+        ttl_ms: u64,
+        stop: Mutex<Option<Sender<()>>>,
+    },
+    Rpc {
+        endpoint: RpcEndpoint,
+        session: String,
         owner: String,
         ttl_ms: u64,
         stop: Mutex<Option<Sender<()>>>,
@@ -165,9 +176,43 @@ impl SessionLease {
                 let ttl_ms = parse_shared_ttl(raw_ttl.as_deref())?;
                 Self::acquire_shared(data_dir, session_id, Duration::from_millis(ttl_ms))
             }
+            Some(value) if value.eq_ignore_ascii_case("rpc") => {
+                let raw_ttl = std::env::var(SESSION_LEASE_TTL_ENV).ok();
+                let ttl_ms = parse_shared_ttl(raw_ttl.as_deref())?;
+                let url = std::env::var(SESSION_LEASE_URL_ENV)
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        lease_error(
+                            h_agent_core::ErrorKind::Invalid,
+                            format!(
+                                "lease: {SESSION_LEASE_MODE_ENV}=rpc needs {SESSION_LEASE_URL_ENV}"
+                            ),
+                        )
+                    })?;
+                let token = std::env::var(SESSION_LEASE_TOKEN_ENV)
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty());
+                let ca_file = std::env::var(SESSION_LEASE_CA_FILE_ENV)
+                    .ok()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from);
+                Self::acquire_rpc(
+                    session_id,
+                    &url,
+                    token.as_deref(),
+                    ca_file.as_deref(),
+                    Duration::from_millis(ttl_ms),
+                )
+            }
             Some(other) => Err(lease_error(
                 h_agent_core::ErrorKind::Invalid,
-                format!("lease: unknown {SESSION_LEASE_MODE_ENV} {other:?}; use local or shared"),
+                format!(
+                    "lease: unknown {SESSION_LEASE_MODE_ENV} {other:?}; use local, shared or rpc"
+                ),
             )),
         }
     }
@@ -262,6 +307,91 @@ impl SessionLease {
         ))
     }
 
+    /// Claim `session_id` from an HTTP lease coordinator (`H_AGENT_SESSION_LEASE_URL`).
+    ///
+    /// The coordinator serializes acquire/takeover and fences stale epochs; a
+    /// background thread renews the lease every `ttl/3`. `ensure_current()`
+    /// verifies the epoch with the coordinator before every write. The
+    /// coordinator is a single in-memory authority, not a consensus cluster.
+    pub fn acquire_rpc(
+        session_id: &str,
+        url: &str,
+        token: Option<&str>,
+        ca_file: Option<&Path>,
+        ttl: Duration,
+    ) -> h_agent_core::Result<Self> {
+        if !is_safe_session_id(session_id) {
+            return Err(lease_error(
+                h_agent_core::ErrorKind::Invalid,
+                format!("lease: session id {session_id:?} is not a safe file name"),
+            ));
+        }
+        let ttl_ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX);
+        if ttl_ms == 0 {
+            return Err(lease_error(
+                h_agent_core::ErrorKind::Invalid,
+                "lease: rpc lease ttl must be at least 1 ms".to_string(),
+            ));
+        }
+        let endpoint = RpcEndpoint::new(
+            url,
+            token.map(str::to_string),
+            ca_file.map(Path::to_path_buf),
+        )?;
+        let owner = owner_token();
+        let response = endpoint.call(
+            "acquire",
+            &serde_json::json!({
+                "session": session_id,
+                "owner": owner,
+                "ttlMs": ttl_ms,
+            }),
+        )?;
+        let epoch = response
+            .get("epoch")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|epoch| *epoch > 0)
+            .ok_or_else(|| {
+                lease_error(
+                    h_agent_core::ErrorKind::Conflict,
+                    format!("lease rpc: acquire response has no valid epoch: {response}"),
+                )
+            })?;
+        let (stop_tx, stop_rx) = mpsc::channel();
+        if let Err(error) = spawn_rpc_heartbeat(
+            endpoint.clone(),
+            session_id.to_string(),
+            owner.clone(),
+            epoch,
+            ttl_ms,
+            stop_rx,
+        ) {
+            let _ = endpoint.call(
+                "release",
+                &serde_json::json!({
+                    "session": session_id,
+                    "owner": owner,
+                    "epoch": epoch,
+                }),
+            );
+            return Err(lease_error(
+                h_agent_core::ErrorKind::Io,
+                format!("lease: could not start rpc heartbeat thread: {error}"),
+            ));
+        }
+        Ok(Self {
+            path: PathBuf::from(format!("rpc:{}", endpoint.url())),
+            epoch,
+            backend: LeaseBackend::Rpc {
+                endpoint,
+                session: session_id.to_string(),
+                owner,
+                ttl_ms,
+                stop: Mutex::new(Some(stop_tx)),
+            },
+        })
+    }
+
     /// The generation this host owns. Every successful takeover increments it.
     pub fn epoch(&self) -> u64 {
         self.epoch
@@ -301,6 +431,27 @@ impl SessionLease {
                 record.state = LeaseState::Released;
                 record.expires_at_ms = 0;
                 let _ = replace_shared_record(&self.path, &record);
+            }
+            LeaseBackend::Rpc {
+                endpoint,
+                session,
+                owner,
+                stop,
+                ..
+            } => {
+                let sender = {
+                    let mut guard = stop.lock().unwrap_or_else(|poison| poison.into_inner());
+                    guard.take()
+                };
+                drop(sender);
+                let _ = endpoint.call(
+                    "release",
+                    &serde_json::json!({
+                        "session": session,
+                        "owner": owner,
+                        "epoch": self.epoch,
+                    }),
+                );
             }
         }
     }
@@ -407,6 +558,43 @@ impl SessionLease {
                 }
                 Ok(())
             }
+            LeaseBackend::Rpc {
+                endpoint,
+                session,
+                owner,
+                ..
+            } => {
+                let response = endpoint
+                    .call(
+                        "verify",
+                        &serde_json::json!({
+                            "session": session,
+                            "owner": owner,
+                            "epoch": self.epoch,
+                        }),
+                    )
+                    .map_err(|error| {
+                        lease_error(
+                            h_agent_core::ErrorKind::Conflict,
+                            format!("lease: could not verify rpc lease: {}", error.message()),
+                        )
+                    })?;
+                let epoch = response
+                    .get("epoch")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                if epoch != self.epoch {
+                    return Err(lease_error(
+                        h_agent_core::ErrorKind::Conflict,
+                        format!(
+                            "lease: rpc lease moved from epoch {} to {epoch}; \
+                             this host no longer owns the session",
+                            self.epoch
+                        ),
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -424,6 +612,13 @@ impl fmt::Debug for LeaseBackend {
             LeaseBackend::Shared { dir, ttl_ms, .. } => f
                 .debug_struct("Shared")
                 .field("dir", dir)
+                .field("ttl_ms", ttl_ms)
+                .finish(),
+            LeaseBackend::Rpc {
+                endpoint, ttl_ms, ..
+            } => f
+                .debug_struct("Rpc")
+                .field("endpoint", endpoint)
                 .field("ttl_ms", ttl_ms)
                 .finish(),
         }
@@ -724,6 +919,38 @@ fn spawn_heartbeat(
     Ok(())
 }
 
+fn spawn_rpc_heartbeat(
+    endpoint: RpcEndpoint,
+    session: String,
+    owner: String,
+    epoch: u64,
+    ttl_ms: u64,
+    stop: Receiver<()>,
+) -> std::io::Result<()> {
+    let interval = Duration::from_millis((ttl_ms / 3).max(20));
+    std::thread::Builder::new()
+        .name("h-agent-lease-rpc".into())
+        .spawn(move || loop {
+            match stop.recv_timeout(interval) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    let body = serde_json::json!({
+                        "session": session,
+                        "owner": owner,
+                        "epoch": epoch,
+                        "ttlMs": ttl_ms,
+                    });
+                    match endpoint.call("renew", &body) {
+                        Ok(_) => {}
+                        Err(error) if error.kind() == h_agent_core::ErrorKind::Conflict => break,
+                        Err(_) => {}
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// Refresh our own epoch record if it is still ours and active. Returns false
 /// when the file disappeared, changed owner/state, or became unreadable so the
 /// heartbeat thread stops instead of recreating a stolen lease.
@@ -749,7 +976,7 @@ fn renew_shared_lease(path: &Path, epoch: u64, owner: &str, ttl_ms: u64) -> bool
     true
 }
 
-fn is_safe_session_id(session_id: &str) -> bool {
+pub(crate) fn is_safe_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id != "."
         && session_id != ".."
@@ -934,6 +1161,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn spawn_test_rpc_coordinator() -> (
+        String,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<std::io::Result<()>>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind rpc coordinator");
+        let address = listener.local_addr().expect("coordinator address");
+        let coordinator = std::sync::Arc::new(super::super::lease_rpc::LeaseCoordinator::new());
+        let shutdown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread_shutdown = std::sync::Arc::clone(&shutdown);
+        let server = std::thread::spawn(move || {
+            super::super::lease_rpc::serve_lease_http(
+                listener,
+                coordinator,
+                None,
+                Some(thread_shutdown),
+            )
+        });
+        (format!("http://{address}"), shutdown, server)
+    }
+
+    #[test]
+    fn rpc_lease_serializes_hosts_fences_stale_epochs_and_renews() {
+        let (url, shutdown, server) = spawn_test_rpc_coordinator();
+        let first =
+            SessionLease::acquire_rpc("rpc_s1", &url, None, None, Duration::from_millis(180))
+                .expect("first rpc host claims the lease");
+        assert_eq!(first.epoch(), 1);
+        first.ensure_current().expect("fresh rpc lease is current");
+
+        let refused =
+            SessionLease::acquire_rpc("rpc_s1", &url, None, None, Duration::from_millis(180))
+                .expect_err("a second host must not own a live rpc lease");
+        assert_eq!(refused.kind(), ErrorKind::Conflict);
+
+        // Sleep past one TTL without contacting the coordinator from the test:
+        // the background heartbeat must have renewed the lease.
+        std::thread::sleep(Duration::from_millis(280));
+        first
+            .ensure_current()
+            .expect("rpc heartbeat kept the lease alive past its ttl");
+
+        first.release();
+        let stale = first
+            .ensure_current()
+            .expect_err("a released rpc host must not write before anyone takes over");
+        assert_eq!(stale.kind(), ErrorKind::Conflict);
+
+        let second =
+            SessionLease::acquire_rpc("rpc_s1", &url, None, None, Duration::from_millis(500))
+                .expect("a released rpc lease can be taken over immediately");
+        assert_eq!(second.epoch(), 2);
+        second
+            .ensure_current()
+            .expect("replacement rpc lease is current");
+        let stale = first
+            .ensure_current()
+            .expect_err("the old rpc epoch must be fenced out after takeover");
+        assert_eq!(stale.kind(), ErrorKind::Conflict);
+        assert!(
+            stale.message().contains("moved from epoch 1 to 2"),
+            "{}",
+            stale.message()
+        );
+        drop(second);
+
+        shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.join().expect("coordinator thread").expect("serve");
+    }
+
     #[test]
     fn shared_lease_excludes_other_hosts_and_fences_the_old_one() {
         let dir = scratch("shared_exclusive");
@@ -992,7 +1289,9 @@ mod tests {
                 drop(sender);
                 (owner.clone(), *ttl_ms)
             }
-            LeaseBackend::Local { .. } => panic!("expected shared backend"),
+            LeaseBackend::Local { .. } | LeaseBackend::Rpc { .. } => {
+                panic!("expected shared backend")
+            }
         };
 
         // Simulate a crashed host whose heartbeat is gone and whose record has

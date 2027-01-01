@@ -1,6 +1,7 @@
 [package]
 name = "h-agent-cli"
 description = "the H-Agent CLI binary: argument parsing, help, doctor"
+default-run = "h-agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +10,10 @@ license.workspace = true
 [[bin]]
 name = "h-agent"
 path = "src/main.rs"
+
+[[bin]]
+name = "h-agent-lease-coordinator"
+path = "src/lease_coordinator.rs"
 
 [dependencies]
 h-agent-core = { path = "../core" }
