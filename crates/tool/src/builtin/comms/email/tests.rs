@@ -45,6 +45,7 @@ fn config() -> EmailConfig {
     EmailConfig {
         address: "user@example.com".into(),
         password: "secret".into(),
+        oauth_token: None,
         imap_host: Some("imap.example.com".into()),
         imap_port: 993,
         imap_security: EmailSecurity::ImplicitTls,
@@ -127,7 +128,7 @@ fn smtp_starttls_reissues_ehlo_then_sends_mail() {
     let recipients = vec!["to@example.com".to_string()];
     let message = build_message("user@example.com", &recipients, "hi", "body");
     session
-        .send_message("user@example.com", "secret", &recipients, &message)
+        .send_message("user@example.com", "secret", None, &recipients, &message)
         .expect("scripted SMTP send after STARTTLS");
     drop(session.reader.into_inner());
     let output = MockStream::rendered(&log);
@@ -158,10 +159,241 @@ fn config_debug_redacts_password_and_validates_addresses() {
     let text = format!("{:?}", config());
     assert!(!text.contains("secret"), "{text}");
     assert!(text.contains("<redacted>"), "{text}");
+    let mut oauth = config();
+    oauth.oauth_token = Some("ya29.super-secret-token".into());
+    let text = format!("{oauth:?}");
+    assert!(!text.contains("super-secret-token"), "{text}");
+    assert!(text.contains("oauth_token: Some(\"<redacted>\")"), "{text}");
+    assert!(valid_oauth_token("ya29.token-123_456"));
+    assert!(!valid_oauth_token(""));
+    assert!(!valid_oauth_token("has space"));
+    assert!(!valid_oauth_token("line\r\nbreak"));
     assert!(valid_address("user@example.com"));
     assert!(!valid_address("User <user@example.com>"));
     assert!(!valid_address("user@example.com\r\nBcc: x@example.com"));
     assert!(!valid_address("user@localhost"));
+}
+
+fn oauth_config() -> EmailConfig {
+    let mut cfg = config();
+    cfg.password.clear();
+    cfg.oauth_token = Some("token-123".into());
+    cfg
+}
+
+#[test]
+fn imap_xoauth2_uses_continuation_and_encodes_sasl_payload() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = "* OK ready\r\n+ \r\na1 OK logged in\r\n";
+    let session = ImapSession::handshake(
+        BufReader::new(MockStream::with_output(server, Arc::clone(&log))),
+        &oauth_config(),
+    )
+    .expect("scripted XOAUTH2 handshake");
+    drop(session.reader.into_inner());
+    let output = MockStream::rendered(&log);
+    assert!(output.contains("a1 AUTHENTICATE XOAUTH2\r\n"), "{output}");
+    assert!(!output.contains("LOGIN"), "{output}");
+    let decoded = output
+        .lines()
+        .find_map(|line| {
+            decode_base64_lenient(line.as_bytes()).filter(|bytes| bytes.starts_with(b"user="))
+        })
+        .expect("base64 SASL response line");
+    assert_eq!(
+        String::from_utf8(decoded).expect("utf8 payload"),
+        "user=user@example.com\x01auth=Bearer token-123\x01\x01"
+    );
+}
+
+#[test]
+fn imap_xoauth2_acknowledges_error_challenge_before_rejecting() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = "* OK ready\r\n+ \r\n+ eyJzdGF0dXMiOiI0MDAifQ==\r\na1 NO AUTHENTICATE failed\r\n";
+    let error = match ImapSession::handshake(
+        BufReader::new(MockStream::with_output(server, Arc::clone(&log))),
+        &oauth_config(),
+    ) {
+        Ok(_) => panic!("rejected token must fail"),
+        Err(error) => error,
+    };
+    assert!(error.contains("AUTHENTICATE failed"), "{error}");
+    let output = MockStream::rendered(&log);
+    let auth_line = output
+        .find("a1 AUTHENTICATE XOAUTH2\r\n")
+        .expect("AUTHENTICATE command");
+    let response = output
+        .find("\r\n\r\n")
+        .expect("empty ack after error challenge");
+    assert!(auth_line < response, "{output}");
+}
+
+#[test]
+fn smtp_xoauth2_uses_initial_response_and_sends_mail() {
+    let server = "220 smtp ready\r\n250-localhost\r\n250 AUTH XOAUTH2 LOGIN\r\n\
+                    235 2.7.0 Authentication successful\r\n\
+                    250 2.1.0 Ok\r\n250 2.1.5 Ok\r\n354 End data\r\n\
+                    250 2.0.0 Ok queued\r\n221 Bye\r\n";
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut session = SmtpSession::handshake(BufReader::new(MockStream::with_output(
+        server,
+        Arc::clone(&log),
+    )))
+    .expect("scripted SMTP handshake");
+    let recipients = vec!["to@example.com".to_string()];
+    let message = build_message("user@example.com", &recipients, "hi", "body");
+    session
+        .send_message(
+            "user@example.com",
+            "",
+            Some("token-123"),
+            &recipients,
+            &message,
+        )
+        .expect("scripted XOAUTH2 SMTP send");
+    drop(session.reader.into_inner());
+    let output = MockStream::rendered(&log);
+    let auth_line = output
+        .lines()
+        .find(|line| line.starts_with("AUTH XOAUTH2 "))
+        .expect("AUTH XOAUTH2 line");
+    let encoded = auth_line.trim_start_matches("AUTH XOAUTH2 ");
+    let decoded = decode_base64_lenient(encoded.as_bytes()).expect("base64 SASL payload");
+    assert_eq!(
+        String::from_utf8(decoded).expect("utf8 payload"),
+        "user=user@example.com\x01auth=Bearer token-123\x01\x01"
+    );
+    assert!(!output.contains("AUTH LOGIN"), "{output}");
+    assert!(output.contains("MAIL FROM:<user@example.com>"), "{output}");
+}
+
+#[test]
+fn smtp_xoauth2_error_challenge_sends_empty_ack_and_no_mail() {
+    let server = "220 smtp ready\r\n250-localhost\r\n250 AUTH XOAUTH2\r\n\
+                    334 eyJzdGF0dXMiOiI0MDAifQ==\r\n\
+                    535 5.7.8 Authentication credentials invalid\r\n";
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut session = SmtpSession::handshake(BufReader::new(MockStream::with_output(
+        server,
+        Arc::clone(&log),
+    )))
+    .expect("scripted SMTP handshake");
+    let recipients = vec!["to@example.com".to_string()];
+    let message = build_message("user@example.com", &recipients, "hi", "body");
+    let error = match session.send_message(
+        "user@example.com",
+        "",
+        Some("token-123"),
+        &recipients,
+        &message,
+    ) {
+        Ok(()) => panic!("rejected token must fail"),
+        Err(error) => error,
+    };
+    assert!(error.contains("XOAUTH2 rejected"), "{error}");
+    drop(session.reader.into_inner());
+    let output = MockStream::rendered(&log);
+    assert!(output.contains("AUTH XOAUTH2 "), "{output}");
+    assert!(output.ends_with("\r\n\r\n"), "{output}");
+    assert!(!output.contains("MAIL FROM"), "{output}");
+}
+
+#[test]
+fn oauth_accounts_authenticate_imap_and_send_smtp_over_plaintext_loopback() {
+    let imap_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind IMAP");
+    let imap_port = imap_listener.local_addr().expect("addr").port();
+    let imap = std::thread::spawn(move || {
+        let (mut stream, _) = imap_listener.accept().expect("accept IMAP");
+        stream.write_all(b"* OK ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("AUTHENTICATE");
+        assert_eq!(line.trim_end(), "a1 AUTHENTICATE XOAUTH2");
+        stream.write_all(b"+\r\n").expect("continuation");
+        line.clear();
+        reader.read_line(&mut line).expect("SASL response");
+        let decoded =
+            decode_base64_lenient(line.trim_end().as_bytes()).expect("base64 SASL response");
+        assert_eq!(
+            String::from_utf8(decoded).expect("utf8 payload"),
+            "user=user@example.com\x01auth=Bearer token-123\x01\x01"
+        );
+        stream.write_all(b"a1 OK logged in\r\n").expect("login ok");
+    });
+    let mut imap_cfg = oauth_config();
+    imap_cfg.imap_host = Some("127.0.0.1".into());
+    imap_cfg.imap_port = imap_port;
+    imap_cfg.imap_security = EmailSecurity::Plaintext;
+    let session = ImapSession::login(&imap_cfg, "127.0.0.1").expect("OAuth IMAP login");
+    drop(session);
+    imap.join().expect("IMAP thread");
+
+    let smtp_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind SMTP");
+    let smtp_port = smtp_listener.local_addr().expect("addr").port();
+    let smtp = std::thread::spawn(move || {
+        let (mut stream, _) = smtp_listener.accept().expect("accept SMTP");
+        stream.write_all(b"220 smtp ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("EHLO");
+        assert!(line.starts_with("EHLO "), "{line}");
+        stream
+            .write_all(b"250-localhost\r\n250 AUTH XOAUTH2\r\n")
+            .expect("ehlo ok");
+        line.clear();
+        reader.read_line(&mut line).expect("AUTH XOAUTH2");
+        let encoded = line
+            .trim_end()
+            .strip_prefix("AUTH XOAUTH2 ")
+            .expect("AUTH XOAUTH2 initial response");
+        let decoded = decode_base64_lenient(encoded.as_bytes()).expect("base64 SASL payload");
+        assert_eq!(
+            String::from_utf8(decoded).expect("utf8 payload"),
+            "user=user@example.com\x01auth=Bearer token-123\x01\x01"
+        );
+        stream
+            .write_all(b"235 2.7.0 Authentication successful\r\n")
+            .expect("auth ok");
+        line.clear();
+        reader.read_line(&mut line).expect("MAIL FROM");
+        assert!(line.starts_with("MAIL FROM:<user@example.com>"), "{line}");
+        stream.write_all(b"250 2.1.0 Ok\r\n").expect("mail ok");
+        line.clear();
+        reader.read_line(&mut line).expect("RCPT TO");
+        assert!(line.starts_with("RCPT TO:<to@example.com>"), "{line}");
+        stream.write_all(b"250 2.1.5 Ok\r\n").expect("rcpt ok");
+        line.clear();
+        reader.read_line(&mut line).expect("DATA");
+        assert_eq!(line.trim_end(), "DATA");
+        stream.write_all(b"354 End data\r\n").expect("data prompt");
+        loop {
+            line.clear();
+            reader.read_line(&mut line).expect("message line");
+            if line == ".\r\n" || line == ".\n" {
+                break;
+            }
+        }
+        stream
+            .write_all(b"250 2.0.0 Ok queued\r\n")
+            .expect("queued");
+        line.clear();
+        reader.read_line(&mut line).expect("QUIT");
+        assert_eq!(line.trim_end(), "QUIT");
+        stream.write_all(b"221 Bye\r\n").expect("bye");
+    });
+    let mut smtp_cfg = oauth_config();
+    smtp_cfg.smtp_host = Some("127.0.0.1".into());
+    smtp_cfg.smtp_port = smtp_port;
+    smtp_cfg.smtp_security = EmailSecurity::Plaintext;
+    let tool = EmailTool::new(Limits::default(), smtp_cfg);
+    let result = tool.call(Call::new(
+        "oauth-send",
+        "email",
+        json!({"action":"send","to":["to@example.com"],"subject":"hi","body":"x"}),
+        "/ws",
+    ));
+    assert!(!result.is_error, "{result:?}");
+    smtp.join().expect("SMTP thread");
 }
 
 #[test]
@@ -281,7 +513,7 @@ fn smtp_auth_and_data_flow_over_scripted_stream() {
     let recipients = vec!["to@example.com".to_string()];
     let message = build_message("user@example.com", &recipients, "hi", ".dot line");
     session
-        .send_message("user@example.com", "secret", &recipients, &message)
+        .send_message("user@example.com", "secret", None, &recipients, &message)
         .expect("scripted SMTP send");
     let output =
         String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))
@@ -695,7 +927,7 @@ fn smtp_uses_auth_plain_when_only_plain_is_advertised() {
     let recipients = vec!["to@example.com".to_string()];
     let message = build_message("user@example.com", &recipients, "hi", "body");
     session
-        .send_message("user@example.com", "secret", &recipients, &message)
+        .send_message("user@example.com", "secret", None, &recipients, &message)
         .expect("scripted SMTP PLAIN send");
     let output =
         String::from_utf8_lossy(&session.reader.into_inner().output.lock().expect("mock log"))

@@ -1,8 +1,10 @@
 //! `email`: IMAP/SMTP mail through operator-configured endpoints.
 //!
 //! Credentials and hosts come from `H_AGENT_EMAIL_*` environment variables, never
-//! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at
-//! least one of `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`.
+//! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, either `H_AGENT_EMAIL_PASSWORD`
+//! or `H_AGENT_EMAIL_OAUTH_TOKEN`, and at least one of
+//! `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`. When an OAuth token is
+//! set, IMAP and SMTP authenticate with SASL XOAUTH2 instead of LOGIN/PLAIN.
 //! `H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` choose
 //! `implicit` (default; ports 993/465), `starttls` (ports 143/587) or an
 //! explicit `none` (ports 143/25; credentials in cleartext, only for local or
@@ -88,6 +90,9 @@ impl EmailSecurity {
 pub struct EmailConfig {
     pub address: String,
     pub password: String,
+    /// Optional OAuth bearer token used with SASL XOAUTH2 instead of password
+    /// authentication. Never accepted as a tool argument or printed.
+    pub oauth_token: Option<String>,
     pub imap_host: Option<String>,
     pub imap_port: u16,
     pub imap_security: EmailSecurity,
@@ -102,6 +107,10 @@ impl std::fmt::Debug for EmailConfig {
         f.debug_struct("EmailConfig")
             .field("address", &self.address)
             .field("password", &"<redacted>")
+            .field(
+                "oauth_token",
+                &self.oauth_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("imap_host", &self.imap_host)
             .field("imap_port", &self.imap_port)
             .field("imap_security", &self.imap_security)
@@ -124,7 +133,16 @@ impl EmailConfig {
                 .filter(|value| !value.is_empty())
         };
         let address = var("H_AGENT_EMAIL_ADDRESS")?;
-        let password = var("H_AGENT_EMAIL_PASSWORD")?;
+        let password = var("H_AGENT_EMAIL_PASSWORD");
+        let oauth_token = match var("H_AGENT_EMAIL_OAUTH_TOKEN") {
+            Some(token) if valid_oauth_token(&token) => Some(token),
+            Some(_) => return None,
+            None => None,
+        };
+        if password.is_none() && oauth_token.is_none() {
+            return None;
+        }
+        let password = password.unwrap_or_default();
         let imap_host = var("H_AGENT_EMAIL_IMAP_HOST").filter(|host| valid_host(host));
         let smtp_host = var("H_AGENT_EMAIL_SMTP_HOST").filter(|host| valid_host(host));
         if imap_host.is_none() && smtp_host.is_none() {
@@ -145,12 +163,10 @@ impl EmailConfig {
         let imap_port = port_from_env("H_AGENT_EMAIL_IMAP_PORT", imap_default)?;
         let smtp_port = port_from_env("H_AGENT_EMAIL_SMTP_PORT", smtp_default)?;
         let ca_file = var("H_AGENT_EMAIL_CA_FILE").map(PathBuf::from);
-        if let Some(path) = &ca_file {
-            h_agent_net::Roots::from_option(Some(path)).ok()?;
-        }
         Some(Self {
             address,
             password,
+            oauth_token,
             imap_host,
             imap_port,
             imap_security,
@@ -160,6 +176,14 @@ impl EmailConfig {
             ca_file,
         })
     }
+}
+
+/// OAuth bearer tokens are single-line printable ASCII; reject anything that
+/// could break the SASL exchange before a socket is opened.
+pub fn valid_oauth_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 16_384
+        && token.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
 }
 
 fn port_from_env(name: &str, default: u16) -> Option<u16> {
@@ -293,8 +317,9 @@ impl Tool for EmailTool {
         h_agent_llm::ToolSpec {
             name: "email".into(),
             description: "Read or send mail through an operator-configured IMAP/SMTP account \
-                (credentials come from H_AGENT_EMAIL_* environment variables, never from \
-                arguments; implicit TLS, STARTTLS or explicit none). Actions: list (mailboxes), \
+                (credentials come from H_AGENT_EMAIL_* env vars, password or OAuth XOAUTH2 \
+                token, never from arguments; implicit TLS, STARTTLS or explicit none). Actions: \
+                list (mailboxes), \
                 search (latest message headers in a mailbox, optional query syntax), read (one \
                 UID's plain-text body plus attachment names/sizes), send (UTF-8 plain-text \
                 and/or HTML message with optional workspace attachments), draft (append to a \
@@ -692,6 +717,7 @@ impl EmailTool {
         if let Err(reason) = smtp.send_message(
             &self.config.address,
             &self.config.password,
+            self.config.oauth_token.as_deref(),
             &recipients,
             &message,
         ) {
@@ -1569,16 +1595,104 @@ impl<R: Read + Write> ImapSession<R> {
             capabilities: Vec::new(),
         };
         if !preauth {
-            let command = format!(
-                "LOGIN {} {}",
-                imap_quote(&config.address)?,
-                imap_quote(&session.password)?
-            );
-            session
-                .command(&command)
-                .map_err(|err| format!("LOGIN failed (use an app password if required): {err}"))?;
+            if let Some(token) = config.oauth_token.as_deref() {
+                session
+                    .auth_xoauth2(&config.address, token)
+                    .map_err(|err| format!("XOAUTH2 failed: {err}"))?;
+            } else {
+                let command = format!(
+                    "LOGIN {} {}",
+                    imap_quote(&config.address)?,
+                    imap_quote(&session.password)?
+                );
+                session.command(&command).map_err(|err| {
+                    format!("LOGIN failed (use an app password if required): {err}")
+                })?;
+            }
         }
         Ok(session)
+    }
+
+    /// SASL XOAUTH2 (RFC 7628) in its portable two-step form: the server sends
+    /// an empty `+` continuation, the client answers with
+    /// `base64("user=…\x01auth=Bearer …\x01\x01")`. On a rejected token some
+    /// servers send an error challenge (`+ <base64-json>`) before the tagged NO;
+    /// the client acknowledges it with an empty line so the exchange terminates.
+    fn auth_xoauth2(&mut self, address: &str, token: &str) -> std::result::Result<(), String> {
+        self.tag += 1;
+        let tag = format!("a{}", self.tag);
+        let prefix = format!("{tag} ");
+        {
+            let connection = self.reader.get_mut();
+            connection
+                .write_all(format!("{tag} AUTHENTICATE XOAUTH2\r\n").as_bytes())
+                .map_err(|err| format!("write AUTHENTICATE: {err}"))?;
+            connection
+                .flush()
+                .map_err(|err| format!("flush AUTHENTICATE: {err}"))?;
+        }
+        loop {
+            let mut line = Vec::new();
+            let read = self
+                .reader
+                .read_until(b'\n', &mut line)
+                .map_err(|err| format!("read AUTHENTICATE continuation: {err}"))?;
+            if read == 0 {
+                return Err("connection closed before AUTHENTICATE continuation".into());
+            }
+            let text = String::from_utf8_lossy(&line);
+            let trimmed = text.trim_end_matches(['\r', '\n']);
+            if trimmed.starts_with('+') {
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                return Err(format!("AUTHENTICATE rejected: {}", summarize(rest)));
+            }
+        }
+        let payload = format!("user={address}\x01auth=Bearer {token}\x01\x01");
+        let encoded = h_agent_core::codec::base64_encode_padded(payload.as_bytes());
+        {
+            let connection = self.reader.get_mut();
+            connection
+                .write_all(format!("{encoded}\r\n").as_bytes())
+                .map_err(|err| format!("write AUTHENTICATE response: {err}"))?;
+            connection
+                .flush()
+                .map_err(|err| format!("flush AUTHENTICATE response: {err}"))?;
+        }
+        loop {
+            let mut line = Vec::new();
+            let read = self
+                .reader
+                .read_until(b'\n', &mut line)
+                .map_err(|err| format!("read AUTHENTICATE result: {err}"))?;
+            if read == 0 {
+                return Err("connection closed before AUTHENTICATE result".into());
+            }
+            let text = String::from_utf8_lossy(&line);
+            let trimmed = text.trim_end_matches(['\r', '\n']);
+            if trimmed.starts_with('+') {
+                let connection = self.reader.get_mut();
+                connection
+                    .write_all(b"\r\n")
+                    .map_err(|err| format!("write AUTHENTICATE ack: {err}"))?;
+                connection
+                    .flush()
+                    .map_err(|err| format!("flush AUTHENTICATE ack: {err}"))?;
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                let status = rest
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_uppercase();
+                if status == "OK" {
+                    return Ok(());
+                }
+                return Err(format!("AUTHENTICATE failed: {}", summarize(rest)));
+            }
+        }
     }
 
     fn handshake(
@@ -2600,23 +2714,51 @@ impl<R: Read + Write> SmtpSession<R> {
         Ok((code, text))
     }
 
+    fn auth_xoauth2(&mut self, from: &str, token: &str) -> std::result::Result<(), String> {
+        let payload = format!("user={from}\x01auth=Bearer {token}\x01\x01");
+        let encoded = h_agent_core::codec::base64_encode_padded(payload.as_bytes());
+        let line = format!("AUTH XOAUTH2 {encoded}");
+        let (code, _) = self.command(&line, &[235, 334])?;
+        if code == 235 {
+            return Ok(());
+        }
+        // A 334 carries the XOAUTH2 error challenge; an empty line completes
+        // the exchange so the server sends its final rejection.
+        {
+            let connection = self.reader.get_mut();
+            connection
+                .write_all(b"\r\n")
+                .map_err(|err| format!("write XOAUTH2 ack: {err}"))?;
+            connection
+                .flush()
+                .map_err(|err| format!("flush XOAUTH2 ack: {err}"))?;
+        }
+        let (code, text) = read_reply(&mut self.reader)?;
+        Err(format!("XOAUTH2 rejected: {code} {}", summarize(&text)))
+    }
+
     fn send_message(
         &mut self,
         from: &str,
         password: &str,
+        oauth_token: Option<&str>,
         recipients: &[String],
         message: &str,
     ) -> std::result::Result<(), String> {
         let auth = |value: &str| h_agent_core::codec::base64_encode_padded(value.as_bytes());
-        let use_plain = advertises_auth(&self.capabilities, "PLAIN")
-            && !advertises_auth(&self.capabilities, "LOGIN");
-        if use_plain {
-            let payload = format!("\0{from}\0{password}");
-            self.command(&format!("AUTH PLAIN {}", auth(&payload)), &[235])?;
+        if let Some(token) = oauth_token {
+            self.auth_xoauth2(from, token)?;
         } else {
-            self.command("AUTH LOGIN", &[334])?;
-            self.command(&auth(from), &[334])?;
-            self.command(&auth(password), &[235])?;
+            let use_plain = advertises_auth(&self.capabilities, "PLAIN")
+                && !advertises_auth(&self.capabilities, "LOGIN");
+            if use_plain {
+                let payload = format!("\0{from}\0{password}");
+                self.command(&format!("AUTH PLAIN {}", auth(&payload)), &[235])?;
+            } else {
+                self.command("AUTH LOGIN", &[334])?;
+                self.command(&auth(from), &[334])?;
+                self.command(&auth(password), &[235])?;
+            }
         }
         self.command(&format!("MAIL FROM:<{from}>"), &[250])?;
         if recipients.is_empty() {

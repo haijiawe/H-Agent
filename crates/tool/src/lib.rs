@@ -397,6 +397,7 @@ mod tests {
         options.email = Some(EmailConfig {
             address: "user@example.com".into(),
             password: "secret".into(),
+            oauth_token: None,
             imap_host: Some("imap.example.com".into()),
             imap_port: 993,
             imap_security: EmailSecurity::ImplicitTls,

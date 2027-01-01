@@ -765,9 +765,10 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
             .unwrap_or(false)
     {
         notes.push(
-            "email tool disabled: set H_AGENT_EMAIL_PASSWORD and at least one of \
+            "email tool disabled: set H_AGENT_EMAIL_PASSWORD or \
+             H_AGENT_EMAIL_OAUTH_TOKEN and at least one of \
              H_AGENT_EMAIL_IMAP_HOST / H_AGENT_EMAIL_SMTP_HOST; optional security is \
-             implicit|starttls and H_AGENT_EMAIL_CA_FILE must be a readable PEM bundle"
+             implicit|starttls|none and H_AGENT_EMAIL_CA_FILE must be a readable PEM bundle"
                 .into(),
         );
     }
