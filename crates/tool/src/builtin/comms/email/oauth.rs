@@ -1,12 +1,14 @@
 //! OAuth refresh-token exchange for the local email tool.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::valid_oauth_token;
+use super::{valid_oauth_scope, valid_oauth_token};
 
 #[derive(Clone)]
 pub struct OAuthRefreshConfig {
@@ -148,6 +150,185 @@ impl OAuthRefreshConfig {
             access_token,
             expires_at: Instant::now() + Duration::from_secs(expires_in),
         })
+    }
+}
+
+/// One saved interactive-login profile under `<dataDir>/email/oauth/<name>.json`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmailOAuthProfile {
+    pub v: u8,
+    pub provider: String,
+    pub token_url: String,
+    pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    pub refresh_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+impl std::fmt::Debug for EmailOAuthProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailOAuthProfile")
+            .field("v", &self.v)
+            .field("provider", &self.provider)
+            .field("token_url", &self.token_url)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "<redacted>"),
+            )
+            .field("refresh_token", &"<redacted>")
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+
+impl EmailOAuthProfile {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.v != 1 {
+            return Err(format!(
+                "unsupported email OAuth profile version {}",
+                self.v
+            ));
+        }
+        if self.provider.is_empty()
+            || self.provider.len() > 64
+            || !self
+                .provider
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return Err("email OAuth profile provider is invalid".to_string());
+        }
+        if !super::valid_http_url(&self.token_url) {
+            return Err("email OAuth profile tokenUrl must be http(s)".to_string());
+        }
+        if !valid_oauth_token(&self.client_id) {
+            return Err("email OAuth profile clientId is invalid".to_string());
+        }
+        if let Some(secret) = &self.client_secret {
+            if !valid_oauth_token(secret) {
+                return Err("email OAuth profile clientSecret is invalid".to_string());
+            }
+        }
+        if !valid_oauth_token(&self.refresh_token) {
+            return Err("email OAuth profile refreshToken is invalid".to_string());
+        }
+        if let Some(scope) = &self.scope {
+            if !valid_oauth_scope(scope) {
+                return Err("email OAuth profile scope is invalid".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_refresh_config(&self) -> OAuthRefreshConfig {
+        OAuthRefreshConfig::new(
+            self.token_url.clone(),
+            self.client_id.clone(),
+            self.client_secret.clone(),
+            self.refresh_token.clone(),
+            self.scope.clone(),
+        )
+    }
+}
+
+/// Validate a profile name: `[A-Za-z0-9._-]{1,64}`, not `.`/`..`, and no leading
+/// `.` or `-` (so a profile can never be hidden or read as a flag).
+pub fn validate_profile_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 {
+        return Err("profile name must be 1..=64 characters".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('.') || name.starts_with('-') {
+        return Err("profile name must not start with '.' or '-'".to_string());
+    }
+    if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err("profile name may only use letters, digits, '.', '_' or '-'".to_string());
+    }
+    Ok(())
+}
+
+pub fn profile_path(data_dir: &Path, name: &str) -> Result<PathBuf, String> {
+    validate_profile_name(name)?;
+    Ok(data_dir
+        .join("email")
+        .join("oauth")
+        .join(format!("{name}.json")))
+}
+
+pub fn load_profile(data_dir: &Path, name: &str) -> Result<Option<EmailOAuthProfile>, String> {
+    let path = profile_path(data_dir, name)?;
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("read {}: {error}", path.display())),
+    };
+    if metadata.len() > (1 << 20) {
+        return Err(format!(
+            "{} is too large for an email OAuth profile",
+            path.display()
+        ));
+    }
+    let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let profile: EmailOAuthProfile = serde_json::from_slice(&bytes).map_err(|error| {
+        format!(
+            "{} is not a valid email OAuth profile: {error}",
+            path.display()
+        )
+    })?;
+    profile.validate()?;
+    Ok(Some(profile))
+}
+
+pub fn save_profile(
+    data_dir: &Path,
+    name: &str,
+    profile: &EmailOAuthProfile,
+) -> Result<(), String> {
+    profile.validate()?;
+    let path = profile_path(data_dir, name)?;
+    let Some(parent) = path.parent() else {
+        return Err("email OAuth profile path has no parent".to_string());
+    };
+    fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
+    let body = serde_json::to_vec_pretty(profile)
+        .map_err(|error| format!("encode email OAuth profile: {error}"))?;
+    let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    fs::write(&temp, &body).map_err(|error| format!("write {}: {error}", temp.display()))?;
+    restrict_profile_permissions(&temp);
+    #[cfg(windows)]
+    let _ = fs::remove_file(&path);
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("save {}: {error}", path.display()));
+    }
+    restrict_profile_permissions(&path);
+    Ok(())
+}
+
+pub fn remove_profile(data_dir: &Path, name: &str) -> Result<bool, String> {
+    let path = profile_path(data_dir, name)?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("remove {}: {error}", path.display())),
+    }
+}
+
+fn restrict_profile_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
     }
 }
 

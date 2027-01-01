@@ -26,12 +26,15 @@
 //! actions use `SELECT` and are subject to the tool policy's approval.
 
 #[path = "email/oauth.rs"]
-mod oauth;
+pub mod oauth;
 #[path = "email/query.rs"]
 mod query;
 #[cfg(test)]
 use oauth::oauth_form_encode;
-pub use oauth::OAuthRefreshConfig;
+pub use oauth::{
+    load_profile, profile_path, remove_profile, save_profile, validate_profile_name,
+    EmailOAuthProfile, OAuthRefreshConfig,
+};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -140,6 +143,13 @@ impl EmailConfig {
     /// Read settings from `H_AGENT_EMAIL_*`; `None` when the operator did not
     /// configure an account (or left it incomplete/invalid).
     pub fn from_env() -> Option<Self> {
+        Self::from_env_with_dir(None)
+    }
+
+    /// Like [`Self::from_env`], but when no credential env var is set, also
+    /// loads the saved interactive-login profile `<dataDir>/email/oauth/<profile>.json`
+    /// (profile name from `H_AGENT_EMAIL_PROFILE`, default `default`).
+    pub fn from_env_with_dir(data_dir: Option<&Path>) -> Option<Self> {
         let var = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -153,7 +163,7 @@ impl EmailConfig {
             Some(_) => return None,
             None => None,
         };
-        let oauth_refresh = match var("H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN") {
+        let mut oauth_refresh = match var("H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN") {
             Some(refresh_token) if valid_oauth_token(&refresh_token) => {
                 let token_url =
                     var("H_AGENT_EMAIL_OAUTH_TOKEN_URL").filter(|url| valid_http_url(url))?;
@@ -166,7 +176,7 @@ impl EmailConfig {
                 };
                 let scope = var("H_AGENT_EMAIL_OAUTH_SCOPE");
                 if let Some(scope) = &scope {
-                    if !valid_oauth_token(scope) {
+                    if !valid_oauth_scope(scope) {
                         return None;
                     }
                 }
@@ -181,6 +191,18 @@ impl EmailConfig {
             Some(_) => return None,
             None => None,
         };
+        if password.is_none() && oauth_token.is_none() && oauth_refresh.is_none() {
+            if let Some(dir) = data_dir {
+                let profile_name = var("H_AGENT_EMAIL_PROFILE").unwrap_or_else(|| "default".into());
+                match load_profile(dir, &profile_name) {
+                    Ok(Some(profile)) => {
+                        oauth_refresh = Some(profile.to_refresh_config());
+                    }
+                    Ok(None) => {}
+                    Err(_) => return None,
+                }
+            }
+        }
         if password.is_none() && oauth_token.is_none() && oauth_refresh.is_none() {
             return None;
         }
@@ -253,6 +275,13 @@ pub fn valid_oauth_token(token: &str) -> bool {
     !token.is_empty()
         && token.len() <= 16_384
         && token.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
+/// OAuth scopes are space-separated printable ASCII; spaces are legal here.
+pub fn valid_oauth_scope(scope: &str) -> bool {
+    !scope.trim().is_empty()
+        && scope.len() <= 4096
+        && scope.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 fn port_from_env(name: &str, default: u16) -> Option<u16> {

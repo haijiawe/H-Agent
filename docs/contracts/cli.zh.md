@@ -162,7 +162,7 @@ usage:
   h-agent trace <sessionId>      summarize one session log for debugging
   h-agent cost [flags]           aggregate tokens and optional cost across sessions
   h-agent cache probe [flags]    measure the prompt-cache TTL of a line (spends tokens)
-  h-agent auth <command>         log in via OAuth or save a browser login (login|status|logout|browser)
+  h-agent auth <command>         log in via OAuth or save a browser/email login (login|status|logout|browser|email)
   h-agent mcp <command>          log in to an HTTP MCP server (login|status|logout)
   h-agent eval [flags]           run the deterministic agent-loop eval
   h-agent verify [flags]         run the repository's declared verify commands
@@ -1736,6 +1736,11 @@ Markdown，并把原因放进 `publish.error`；顶层 `error` 仍留给会话/g
 | `browser login <url> [--profile <name>] [--timeout <sec>] [--json]` | 用独立持久 profile（`<dataDir>/web-auth/browsers/<name>/`）打开可见 Chromium 窗口（Edge/Chrome/Chromium，可用 `H_AGENT_BROWSER` 覆盖）并访问 `<url>`，等操作者手动登录后按 Enter，经 CDP 导出 cookie 并原子写入 `<dataDir>/web-auth/<name>.json`（Unix `0600`，≤2 MiB、≤500 条）。`<name>` 默认 `default`，须匹配 `[A-Za-z0-9._-]{1,64}`（拒绝 `.`/`..` 等文件名）；`--timeout` 为 5–300 秒（默认 180）。绝不打印 cookie 值，摘要只含名称、来源 URL、保存时间、数量与跳过数。 | `0` 已保存，`1` 浏览器/CDP/IO 失败，`2` 参数或 URL 错误 |
 | `browser list [--json]` | 列出已保存 profile 的名称、cookie 数量、保存时间（UTC）和来源 URL；损坏文件跳过并在 stderr 警告，不泄漏 cookie 值。`--json` 输出 `{name, savedAt, sourceUrl, cookieCount}` 数组。 | `0` 或 `1` |
 | `browser logout <name> [--json]` | 删除 cookie profile 文件及其持久浏览器 profile 目录；未知 profile 返回 `1`。`--json` 输出 `{name, cookieFileRemoved, browserProfileRemoved}`。 | `0`、`1` 或 `2` |
+| `email login --provider <google\|microsoft> [--client-id <id>] [--client-secret <secret>] [--profile <name>] [--tenant <name>] [--no-browser] [--json]` | 为本地 `email` 工具做交互式 OAuth 授权码 + PKCE 登录（`127.0.0.1` 回环回调）。`--provider`（或 `H_AGENT_EMAIL_OAUTH_PROVIDER`）选择 Google（`https://mail.google.com/`，`access_type=offline&prompt=consent`）或 Microsoft（`--tenant` 默认 `common`，scope `offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send`）。client id 来自 `--client-id` 或 `H_AGENT_EMAIL_OAUTH_CLIENT_ID`；可选 secret 来自 `--client-secret` 或 `H_AGENT_EMAIL_OAUTH_CLIENT_SECRET`。把 `{v,provider,tokenUrl,clientId,clientSecret?,refreshToken,scope?}` 原子写入 `<dataDir>/email/oauth/<profile>.json`（Unix `0600`；profile 匹配 `[A-Za-z0-9._-]{1,64}`，默认 `default`）。响应缺少 `refresh_token` 时拒绝。等待前打印授权 URL；绝不打印授权码、refresh token 或 client secret；`--json` 只输出元数据。 | `0` 已保存，`1` 回调/token/IO 失败，`2` flag 错误 |
+| `email status [--profile <name>] [--json]` | 打印 `not logged in (profile <name>)` 或 profile 的 provider/路径元数据；绝不打印 refresh token 或 client secret。`--json` 输出 `{profile,loggedIn,provider?,tokenUrl?,clientId?,hasClientSecret?,scope?,path?}`。 | `0`，profile 损坏/不可读时 `1` |
+| `email logout [--profile <name>] [--json]` | 删除 `<dataDir>/email/oauth/<profile>.json`；本来不存在也算 `0`。`--json` 输出 `{profile,removed}`。 | `0`、`1` 或 `2` |
+
+本地 `email` 工具在未设置任何凭据环境变量时消费 email OAuth profile：`EmailConfig::from_env_with_dir` 读取 `<dataDir>/email/oauth/<profile>.json`（`H_AGENT_EMAIL_PROFILE` 选名称，默认 `default`）作为 refresh-token 配置，并在每次工具调用前换取 access token（内存缓存至近过期）；显式 `H_AGENT_EMAIL_PASSWORD` / `H_AGENT_EMAIL_OAUTH_TOKEN` / refresh-token 环境变量优先。profile 文件是用户数据目录下的明文 JSON（Unix `0600`）；用 `auth email logout` 删除。
 
 浏览器登录 profile 面向不支持 OAuth API、需要人工登录的站点。`web_fetch` 与
 `research` 接受可选 `auth` profile 名称：工具在联网前读取

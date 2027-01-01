@@ -227,6 +227,60 @@ fn smtp_starttls_refuses_a_server_that_does_not_advertise_it() {
 }
 
 #[test]
+fn email_oauth_profile_round_trips_and_rejects_bad_names_and_fields() {
+    let dir = std::env::temp_dir().join(format!(
+        "h-agent-email-profile-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let profile = EmailOAuthProfile {
+        v: 1,
+        provider: "google".to_string(),
+        token_url: "https://oauth2.googleapis.com/token".to_string(),
+        client_id: "client-id".to_string(),
+        client_secret: Some("client-secret".to_string()),
+        refresh_token: "refresh-secret".to_string(),
+        scope: Some("https://mail.google.com/".to_string()),
+    };
+    save_profile(&dir, "work", &profile).expect("save profile");
+    assert!(dir.join("email").join("oauth").join("work.json").is_file());
+    let loaded = load_profile(&dir, "work").expect("load").expect("profile");
+    assert_eq!(loaded, profile);
+    let debug = format!("{loaded:?}");
+    assert!(!debug.contains("client-secret"), "{debug}");
+    assert!(!debug.contains("refresh-secret"), "{debug}");
+    for bad in [
+        "",
+        ".",
+        "..",
+        ".hidden",
+        "-flag",
+        "a/b",
+        "a\\b",
+        &"x".repeat(65),
+    ] {
+        assert!(validate_profile_name(bad).is_err(), "name {bad:?}");
+    }
+    assert!(validate_profile_name("work.mail-1").is_ok());
+    assert!(save_profile(&dir, "bad/name", &profile).is_err());
+    let mut invalid = profile.clone();
+    invalid.refresh_token = "has space".to_string();
+    assert!(save_profile(&dir, "invalid", &invalid).is_err());
+    let path = profile_path(&dir, "broken").expect("path");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("profile dir");
+    std::fs::write(&path, b"not json").expect("broken profile");
+    assert!(load_profile(&dir, "broken").is_err());
+    assert!(remove_profile(&dir, "work").expect("remove"));
+    assert!(!remove_profile(&dir, "work").expect("remove absent"));
+    assert!(load_profile(&dir, "work").expect("load absent").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn oauth_refresh_config_redacts_secrets_and_encodes_form_fields() {
     let mut cfg = config();
     cfg.oauth_refresh = Some(refresh_config("https://login.example.com/token".into()));

@@ -758,16 +758,18 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
             .unwrap_or(false);
     // The mail adapter reads H_AGENT_EMAIL_* once at wiring time. No account
     // configured means no `email` tool; credentials never enter the schema.
-    tool_options.email = h_agent_tool::builtin::EmailConfig::from_env();
+    tool_options.email =
+        h_agent_tool::builtin::EmailConfig::from_env_with_dir(Some(options.data_dir.as_path()));
     if tool_options.email.is_none()
         && std::env::var("H_AGENT_EMAIL_ADDRESS")
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false)
     {
         notes.push(
-            "email tool disabled: set H_AGENT_EMAIL_PASSWORD, H_AGENT_EMAIL_OAUTH_TOKEN \
-             or refresh-token env vars (H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN, \
-             H_AGENT_EMAIL_OAUTH_TOKEN_URL, H_AGENT_EMAIL_OAUTH_CLIENT_ID) and at least one of \
+            "email tool disabled: set H_AGENT_EMAIL_PASSWORD, H_AGENT_EMAIL_OAUTH_TOKEN, \
+             refresh-token env vars (H_AGENT_EMAIL_OAUTH_REFRESH_TOKEN, \
+             H_AGENT_EMAIL_OAUTH_TOKEN_URL, H_AGENT_EMAIL_OAUTH_CLIENT_ID) or run \
+             `h-agent auth email login --provider google|microsoft` and set at least one of \
              H_AGENT_EMAIL_IMAP_HOST / H_AGENT_EMAIL_SMTP_HOST; optional security is \
              implicit|starttls|none and H_AGENT_EMAIL_CA_FILE must be a readable PEM bundle"
                 .into(),
