@@ -863,10 +863,14 @@ fn platform_options(options: &BuildOptions<'_>, notes: &mut Notes) -> h_agent_to
             notes.push(format!("web tools disabled: {err}"));
         }
     }
-    // `research`'s second round asks the active model for follow-up queries
-    // when a model name is available; a failed call falls back inside the tool.
+    // `research`'s second round and semantic judging ask the active model when
+    // a model name is available; failed calls fall back inside the tool.
     if !options.model.trim().is_empty() {
         tool_options.research_planner = Some(Arc::new(h_agent_tool::LlmResearchPlanner::new(
+            Arc::clone(&options.provider),
+            options.model.clone(),
+        )));
+        tool_options.research_judge = Some(Arc::new(h_agent_tool::LlmResearchJudge::new(
             Arc::clone(&options.provider),
             options.model.clone(),
         )));

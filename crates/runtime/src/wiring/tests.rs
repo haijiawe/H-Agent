@@ -1087,6 +1087,10 @@ fn research_planner_is_wired_only_when_a_model_name_is_present() {
         wired.research_planner.is_some(),
         "a named model wires the LLM research planner"
     );
+    assert!(
+        wired.research_judge.is_some(),
+        "a named model wires the LLM research judge"
+    );
 
     options.model.clear();
     let mut notes = Vec::new();
@@ -1094,6 +1098,10 @@ fn research_planner_is_wired_only_when_a_model_name_is_present() {
     assert!(
         bare.research_planner.is_none(),
         "an unnamed model leaves the deterministic term planner"
+    );
+    assert!(
+        bare.research_judge.is_none(),
+        "an unnamed model leaves the deterministic judge heuristics"
     );
 }
 

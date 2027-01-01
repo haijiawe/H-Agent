@@ -27,6 +27,10 @@ use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
+use super::research_judge::{
+    CandidateInfo, CandidateRankContext, PageQualityContext, PageQualityItem, ResearchJudge,
+    MAX_CANDIDATES_PER_QUERY, MAX_PAGES,
+};
 use super::research_planner::{
     sanitize_queries, ResearchPlanContext, ResearchPlanSource, ResearchPlanner, MAX_FOLLOW_UPS,
 };
@@ -93,6 +97,7 @@ pub struct ResearchTool {
     config: SearchConfig,
     auth_dir: Option<PathBuf>,
     planner: Option<Arc<dyn ResearchPlanner>>,
+    judge: Option<Arc<dyn ResearchJudge>>,
 }
 
 impl ResearchTool {
@@ -103,6 +108,7 @@ impl ResearchTool {
             config,
             auth_dir: None,
             planner: None,
+            judge: None,
         }
     }
 
@@ -118,12 +124,22 @@ impl ResearchTool {
         self.planner = Some(planner);
         self
     }
+
+    /// Use a model-backed semantic judge for hit ordering and page quality.
+    /// Without one, `research` uses its deterministic heuristics.
+    pub fn with_judge(mut self, judge: Arc<dyn ResearchJudge>) -> Self {
+        self.judge = Some(judge);
+        self
+    }
 }
 
 struct Candidate {
     title: String,
     url: String,
     query: String,
+    /// Search snippet, when a backend returned one; used only by the semantic
+    /// judge to score candidates before fetching.
+    snippet: String,
     /// Search backends that returned this URL, labelled in provider order.
     engines: Vec<String>,
 }
@@ -182,7 +198,8 @@ impl Tool for ResearchTool {
             description: "Research a question: plan up to 4 queries, search, fetch top distinct sources, \
 and return a Markdown report with URL, title, fetch time, excerpt and 0-10 quality score per source. \
 `queries` sets the plan; otherwise query splits on `;`, newlines or `|`. Duplicate URLs/text \
-collapse; government/education/reference domains rank higher; fallbacks merge by URL with engines. \
+collapse; a model semantic judge ranks hits and scores page quality when wired, else domain/class \
+and structural heuristics; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
 Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
 `rounds:1` skips it. `headers` \
@@ -326,10 +343,22 @@ impl ResearchTool {
             }
         }
 
+        let judge_present = self.judge.is_some();
+        let mut ranking_llm = false;
+        let mut quality_llm = false;
+        let mut judge_fallback = false;
+        if let Some(judge) = &self.judge {
+            match judge_rank_lists(judge.as_ref(), query, &mut per_query) {
+                Ok(true) => ranking_llm = true,
+                Ok(false) => {}
+                Err(_) => judge_fallback = true,
+            }
+        }
+
         let mut follow_ups: Vec<String> = Vec::new();
         let mut follow_up_source: Option<&'static str> = None;
         let mut planner_fallback = false;
-        let sources = if rounds <= 1 || max_sources == 1 {
+        let mut sources = if rounds <= 1 || max_sources == 1 {
             let picked = pick(&per_query, max_sources);
             self.fetch_all(&picked, headers, auth)
         } else {
@@ -388,11 +417,25 @@ impl ResearchTool {
                     let (candidates, _, _) = search_one(&searchers, planned, &mut search_failures);
                     second_query.push(candidates);
                 }
+                if let Some(judge) = &self.judge {
+                    match judge_rank_lists(judge.as_ref(), query, &mut second_query) {
+                        Ok(true) => ranking_llm = true,
+                        Ok(false) => {}
+                        Err(_) => judge_fallback = true,
+                    }
+                }
                 let picked_second = pick_excluding(&second_query, remaining, &fetched_keys);
                 sources.extend(self.fetch_all(&picked_second, headers, auth));
             }
             sources
         };
+        if let Some(judge) = &self.judge {
+            match apply_quality_judge(judge.as_ref(), query, &mut sources) {
+                Ok(true) => quality_llm = true,
+                Ok(false) => {}
+                Err(_) => judge_fallback = true,
+            }
+        }
         let mut result = render(
             query,
             plan,
@@ -400,9 +443,12 @@ impl ResearchTool {
             &sources,
             &search_failures,
             self.limits,
-            FollowUpDisplay {
-                llm: follow_up_source == Some("llm"),
+            ReportFlags {
+                llm_follow_ups: follow_up_source == Some("llm"),
                 planner_fallback,
+                ranking_llm,
+                quality_llm,
+                judge_fallback,
             },
         );
         if let Some(profile) = auth {
@@ -413,6 +459,19 @@ impl ResearchTool {
         }
         if planner_fallback {
             result = result.with_meta("plannerFallback", json!(true));
+        }
+        if judge_present {
+            result = result.with_meta(
+                "rankingSource",
+                json!(if ranking_llm { "llm" } else { "heuristic" }),
+            );
+            result = result.with_meta(
+                "qualitySource",
+                json!(if quality_llm { "llm" } else { "heuristic" }),
+            );
+            if judge_fallback {
+                result = result.with_meta("judgeFallback", json!(true));
+            }
         }
         result
     }
@@ -609,12 +668,145 @@ fn rank_candidates(candidates: &mut [Candidate]) {
     candidates.sort_by_key(|candidate| std::cmp::Reverse(authority_score(&candidate.url)));
 }
 
+/// Ask the semantic judge to score the top hits of each query and re-order
+/// each list stably: scored candidates first (highest score first), then the
+/// unjudged remainder in its previous heuristic order. `Ok(false)` means there
+/// were no candidates to judge.
+fn judge_rank_lists(
+    judge: &dyn ResearchJudge,
+    question: &str,
+    lists: &mut [Vec<Candidate>],
+) -> std::result::Result<bool, String> {
+    let mut candidates = Vec::new();
+    for list in lists.iter() {
+        for candidate in list.iter().take(MAX_CANDIDATES_PER_QUERY) {
+            candidates.push(CandidateInfo {
+                title: candidate.title.clone(),
+                url: candidate.url.clone(),
+                snippet: candidate.snippet.clone(),
+                query: candidate.query.clone(),
+            });
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(false);
+    }
+    let context = CandidateRankContext {
+        question: question.to_string(),
+        candidates,
+    };
+    let scores = judge.rank_candidates(&context)?;
+    if scores.is_empty() {
+        return Err("research judge returned no candidate scores".into());
+    }
+    let mut matched = 0usize;
+    for list in lists.iter_mut() {
+        let mut keys: Vec<(String, i16)> = Vec::new();
+        for (url, score) in &scores {
+            let key = url_key(url);
+            if list
+                .iter()
+                .take(MAX_CANDIDATES_PER_QUERY)
+                .any(|candidate| url_key(&candidate.url) == key)
+                && !keys.iter().any(|(known, _)| *known == key)
+            {
+                keys.push((key, *score as i16));
+                matched += 1;
+            }
+        }
+        if keys.is_empty() {
+            continue;
+        }
+        list.sort_by(|left, right| {
+            let score = |candidate: &Candidate| -> i16 {
+                let key = url_key(&candidate.url);
+                keys.iter()
+                    .find(|(known, _)| *known == key)
+                    .map(|(_, score)| *score)
+                    .unwrap_or(-1)
+            };
+            score(right).cmp(&score(left))
+        });
+    }
+    if matched == 0 {
+        return Err("research judge scores matched no candidates".into());
+    }
+    Ok(true)
+}
+
+/// Ask the semantic judge for one batched quality score per successful source.
+/// Every judged page must receive a score; partial replies fall back instead of
+/// mixing model and heuristic labels inside one report.
+fn apply_quality_judge(
+    judge: &dyn ResearchJudge,
+    question: &str,
+    sources: &mut [Source],
+) -> std::result::Result<bool, String> {
+    let targets: Vec<(usize, PageQualityItem)> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| match &source.outcome {
+            Outcome::Ok {
+                excerpt,
+                duplicate_of: None,
+                ..
+            } if !excerpt.is_empty() => Some((
+                index,
+                PageQualityItem {
+                    title: source.title.clone(),
+                    url: source.url.clone(),
+                    excerpt: excerpt.clone(),
+                },
+            )),
+            _ => None,
+        })
+        .take(MAX_PAGES)
+        .collect();
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    let context = PageQualityContext {
+        question: question.to_string(),
+        pages: targets.iter().map(|(_, page)| page.clone()).collect(),
+    };
+    let scores = judge.score_pages(&context)?;
+    if scores.is_empty() {
+        return Err("research judge returned no page scores".into());
+    }
+    let mut matched = 0usize;
+    for (index, page) in &targets {
+        let key = url_key(&page.url);
+        if let Some((_, score)) = scores.iter().find(|(url, _)| url_key(url) == key) {
+            if let Outcome::Ok { quality, .. } = &mut sources[*index].outcome {
+                *quality = *score;
+            }
+            matched += 1;
+        }
+    }
+    if matched == 0 {
+        return Err("research judge scores matched no pages".into());
+    }
+    if matched < targets.len() {
+        return Err(format!(
+            "research judge scored {matched} of {} pages",
+            targets.len()
+        ));
+    }
+    Ok(true)
+}
+
 fn merge_hits(planned: &str, label: &str, hits: Vec<Hit>, candidates: &mut Vec<Candidate>) {
-    for Hit { title, url, .. } in hits {
+    for Hit {
+        title,
+        url,
+        snippet,
+    } in hits
+    {
         let url = url.trim().to_string();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             continue;
         }
+        let snippet = excerpt(&snippet, 300).0;
         let key = url_key(&url);
         if let Some(existing) = candidates
             .iter_mut()
@@ -623,12 +815,16 @@ fn merge_hits(planned: &str, label: &str, hits: Vec<Hit>, candidates: &mut Vec<C
             if !existing.engines.iter().any(|engine| engine == label) {
                 existing.engines.push(label.to_string());
             }
+            if existing.snippet.is_empty() && !snippet.is_empty() {
+                existing.snippet = snippet;
+            }
             continue;
         }
         candidates.push(Candidate {
             title,
             url,
             query: planned.to_string(),
+            snippet,
             engines: vec![label.to_string()],
         });
     }
@@ -1183,9 +1379,12 @@ fn iso8601_utc(millis: i64) -> String {
 }
 
 #[derive(Clone, Copy, Default)]
-struct FollowUpDisplay {
-    llm: bool,
+struct ReportFlags {
+    llm_follow_ups: bool,
     planner_fallback: bool,
+    ranking_llm: bool,
+    quality_llm: bool,
+    judge_fallback: bool,
 }
 
 fn render(
@@ -1195,7 +1394,7 @@ fn render(
     sources: &[Source],
     search_failures: &[(String, String)],
     limits: Limits,
-    follow_up: FollowUpDisplay,
+    flags: ReportFlags,
 ) -> Result {
     let mut output = String::new();
     output.push_str(&format!("# Research report: {query}\n\n"));
@@ -1206,7 +1405,7 @@ fn render(
     output.push('\n');
     if !follow_ups.is_empty() {
         output.push_str("## Follow-up round\n");
-        if follow_up.llm {
+        if flags.llm_follow_ups {
             output.push_str("Queries chosen by the model from the first-round excerpts:\n");
         } else {
             output.push_str("Queries derived from first-round excerpts:\n");
@@ -1259,8 +1458,13 @@ fn render(
         ));
         output.push_str(&format!("- Status: ok (HTTP {status})\n"));
         output.push_str(&format!(
-            "- Quality: {quality}/10 ({}; page-level heuristic)\n",
-            h_agent_net::quality_label(*quality)
+            "- Quality: {quality}/10 ({}; {})\n",
+            h_agent_net::quality_label(*quality),
+            if flags.quality_llm {
+                "model semantic"
+            } else {
+                "page-level heuristic"
+            }
         ));
         if let Some(pages) = pdf_pages {
             output.push_str(&format!(
@@ -1407,10 +1611,22 @@ text and is listed as failed.\n",
 looks relevant.\n",
         );
     }
-    if follow_up.planner_fallback {
+    if flags.planner_fallback {
         output.push_str(
             "- Model follow-up planning failed; follow-up queries fell back to the built-in \
 term heuristic.\n",
+        );
+    }
+    if flags.ranking_llm {
+        output.push_str(
+            "- Search hits were ordered by model-assessed relevance and authority (domain-class \
+heuristic breaks ties).\n",
+        );
+    }
+    if flags.judge_fallback {
+        output.push_str(
+            "- Model semantic judging failed; affected ranking or quality fell back to the \
+built-in heuristic.\n",
         );
     }
 
@@ -1541,6 +1757,7 @@ mod tests {
             title: title.into(),
             url: url.into(),
             query: "q".into(),
+            snippet: String::new(),
             engines: vec!["json".into()],
         };
         let mut candidates = vec![
@@ -1566,12 +1783,14 @@ mod tests {
                     title: "a".into(),
                     url: "https://a.example".into(),
                     query: "q1".into(),
+                    snippet: String::new(),
                     engines: vec!["json".into()],
                 },
                 Candidate {
                     title: "a2".into(),
                     url: "https://a.example/2".into(),
                     query: "q1".into(),
+                    snippet: String::new(),
                     engines: vec!["json".into()],
                 },
             ],
@@ -1579,6 +1798,7 @@ mod tests {
                 title: "b".into(),
                 url: "https://b.example".into(),
                 query: "q2".into(),
+                snippet: String::new(),
                 engines: vec!["json".into()],
             }],
         ];
@@ -1640,7 +1860,7 @@ mod tests {
             &sources,
             &[],
             Limits::default(),
-            FollowUpDisplay::default(),
+            ReportFlags::default(),
         );
         assert!(!result.is_error, "{}", result.output);
         let out = result.output;
@@ -1673,7 +1893,7 @@ mod tests {
             &[],
             &[("q".to_string(), "web_search: endpoint down".to_string())],
             Limits::default(),
-            FollowUpDisplay::default(),
+            ReportFlags::default(),
         );
         assert!(!result.is_error, "{}", result.output);
         assert!(
@@ -1785,7 +2005,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &[source],
             &[],
             Limits::default(),
-            FollowUpDisplay::default(),
+            ReportFlags::default(),
         );
         let out = result.output;
         assert!(out.contains("- Format: PDF (2 pages)"), "{out}");
@@ -1891,7 +2111,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &[source],
             &[],
             Limits::default(),
-            FollowUpDisplay::default(),
+            ReportFlags::default(),
         );
         let out = result.output;
         assert!(
@@ -1982,7 +2202,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &sources,
             &[],
             Limits::default(),
-            FollowUpDisplay::default(),
+            ReportFlags::default(),
         );
         let out = result.output;
         assert!(
@@ -2004,9 +2224,9 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &sources,
             &[],
             Limits::default(),
-            FollowUpDisplay {
-                llm: true,
-                planner_fallback: false,
+            ReportFlags {
+                llm_follow_ups: true,
+                ..Default::default()
             },
         );
         assert!(
@@ -2023,9 +2243,9 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &sources,
             &[],
             Limits::default(),
-            FollowUpDisplay {
-                llm: false,
+            ReportFlags {
                 planner_fallback: true,
+                ..Default::default()
             },
         );
         assert!(
@@ -2036,5 +2256,36 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             fallback.output
         );
         assert_eq!(fallback.meta.get("rounds"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn the_report_marks_semantic_quality_and_ranking() {
+        let sources = vec![ok_source("A", "https://a.example", "alpha body", None)];
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &[],
+            &sources,
+            &[],
+            Limits::default(),
+            ReportFlags {
+                ranking_llm: true,
+                quality_llm: true,
+                judge_fallback: true,
+                ..Default::default()
+            },
+        );
+        let out = result.output;
+        assert!(out.contains("- Quality: 5/10 ("), "{out}");
+        assert!(out.contains("model semantic"), "{out}");
+        assert!(
+            out.contains("- Search hits were ordered by model-assessed relevance and authority"),
+            "{out}"
+        );
+        assert!(
+            out.contains("- Model semantic judging failed; affected ranking or quality fell back"),
+            "{out}"
+        );
+        assert!(!out.contains("page-level heuristic"), "{out}");
     }
 }

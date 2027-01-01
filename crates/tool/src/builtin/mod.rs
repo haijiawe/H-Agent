@@ -98,6 +98,8 @@ pub mod browser;
 pub mod browser_session;
 #[path = "web/research.rs"]
 pub mod research;
+#[path = "web/research_judge.rs"]
+pub mod research_judge;
 #[path = "web/research_planner.rs"]
 pub mod research_planner;
 #[path = "web/web.rs"]
@@ -184,6 +186,10 @@ pub use remote_fs::{
 };
 pub use repo_map::RepoMapTool;
 pub use research::ResearchTool;
+pub use research_judge::{
+    CandidateInfo, CandidateRankContext, LlmResearchJudge, PageQualityContext, PageQualityItem,
+    ResearchJudge,
+};
 pub use research_planner::{
     LlmResearchPlanner, ResearchPlanContext, ResearchPlanSource, ResearchPlanner,
 };
@@ -220,6 +226,9 @@ pub struct Options {
     /// Optional model-backed planner for `research`'s second round. When absent
     /// the deterministic term heuristic plans follow-up queries.
     pub research_planner: Option<Arc<dyn ResearchPlanner>>,
+    /// Optional model-backed semantic judge for `research` hit ordering and
+    /// page quality. When absent deterministic heuristics are used.
+    pub research_judge: Option<Arc<dyn ResearchJudge>>,
     /// Where `present` writes its manifest.
     pub data_dir: PathBuf,
     /// Process runner and sandbox for tools that shell out (`shell`, `worktree`).
@@ -541,6 +550,9 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             }
             if let Some(planner) = &options.research_planner {
                 research = research.with_planner(Arc::clone(planner));
+            }
+            if let Some(judge) = &options.research_judge {
+                research = research.with_judge(Arc::clone(judge));
             }
             tools.push(Arc::new(research));
         }

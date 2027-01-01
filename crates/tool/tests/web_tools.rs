@@ -14,8 +14,9 @@ use h_agent_tool::builtin::web_auth::{
     save_profile, BrowserCookie, WebAuthProfile, CODE_AUTH_UNAVAILABLE,
 };
 use h_agent_tool::{
-    Call, ResearchPlanContext, ResearchPlanner, ResearchTool, SearchConfig, Tool, WebFetchTool,
-    WebSearchTool, WEB_CODE_BAD_CONTENT,
+    Call, CandidateRankContext, PageQualityContext, ResearchJudge, ResearchPlanContext,
+    ResearchPlanner, ResearchTool, SearchConfig, Tool, WebFetchTool, WebSearchTool,
+    WEB_CODE_BAD_CONTENT,
 };
 use serde_json::json;
 
@@ -1365,4 +1366,245 @@ fn research_accepts_an_empty_model_plan_without_a_second_round() {
     assert_eq!(result.meta.get("followUpSource"), Some(&json!("llm")));
     assert!(result.meta.get("plannerFallback").is_none());
     assert_eq!(planner.seen.lock().unwrap().len(), 1);
+}
+
+struct FixedJudge {
+    rank: std::result::Result<Vec<(String, u8)>, String>,
+    quality: std::result::Result<Vec<(String, u8)>, String>,
+    rank_seen: Mutex<Vec<CandidateRankContext>>,
+    quality_seen: Mutex<Vec<PageQualityContext>>,
+}
+
+impl FixedJudge {
+    fn new(
+        rank: std::result::Result<Vec<(String, u8)>, String>,
+        quality: std::result::Result<Vec<(String, u8)>, String>,
+    ) -> Self {
+        Self {
+            rank,
+            quality,
+            rank_seen: Mutex::new(Vec::new()),
+            quality_seen: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl ResearchJudge for FixedJudge {
+    fn rank_candidates(
+        &self,
+        context: &CandidateRankContext,
+    ) -> std::result::Result<Vec<(String, u8)>, String> {
+        self.rank_seen.lock().unwrap().push(context.clone());
+        self.rank.clone()
+    }
+
+    fn score_pages(
+        &self,
+        context: &PageQualityContext,
+    ) -> std::result::Result<Vec<(String, u8)>, String> {
+        self.quality_seen.lock().unwrap().push(context.clone());
+        self.quality.clone()
+    }
+}
+
+#[test]
+fn research_uses_semantic_judge_for_ranking_and_quality() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for step in 0..3 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if step == 0 {
+                assert!(head.starts_with("POST /search "), "{head}");
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &format!(
+                        r#"{{"results":[{{"title":"Low Page","url":"{origin}/low","snippet":"snippet low"}},{{"title":"High Page","url":"{origin}/high","snippet":"snippet high"}}]}}"#
+                    ),
+                )
+            } else if step == 1 {
+                assert_eq!(path, "/high", "{head}");
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "substantive high quality page text",
+                )
+            } else {
+                assert_eq!(path, "/low", "{head}");
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "thin low page text",
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let judge = Arc::new(FixedJudge::new(
+        Ok(vec![
+            (format!("{base}/low"), 3),
+            (format!("{base}/high"), 9),
+        ]),
+        Ok(vec![
+            (format!("{base}/high"), 9),
+            (format!("{base}/low"), 4),
+        ]),
+    ));
+    let tool = research(&base, "").with_judge(judge.clone());
+    let result = tool.call(call(
+        "research",
+        json!({"query": "judge test", "rounds": 1, "maxSources": 2}),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    let high = out.find("### [1] High Page").expect("high page first");
+    let low = out.find("### [2] Low Page").expect("low page second");
+    assert!(high < low, "{out}");
+    assert!(out.contains("- Quality: 9/10 ("), "{out}");
+    assert!(out.contains("- Quality: 4/10 ("), "{out}");
+    assert!(!out.contains("page-level heuristic"), "{out}");
+    assert_eq!(result.meta.get("rankingSource"), Some(&json!("llm")));
+    assert_eq!(result.meta.get("qualitySource"), Some(&json!("llm")));
+    assert!(result.meta.get("judgeFallback").is_none());
+
+    let rank_seen = judge.rank_seen.lock().unwrap();
+    assert_eq!(rank_seen.len(), 1);
+    assert_eq!(rank_seen[0].question, "judge test");
+    assert_eq!(rank_seen[0].candidates.len(), 2);
+    assert_eq!(rank_seen[0].candidates[0].snippet, "snippet low");
+    let quality_seen = judge.quality_seen.lock().unwrap();
+    assert_eq!(quality_seen.len(), 1);
+    assert_eq!(quality_seen[0].pages.len(), 2);
+    assert_eq!(quality_seen[0].pages[1].title, "Low Page");
+}
+
+#[test]
+fn research_judge_failure_falls_back_to_heuristics() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let bytes = if head.starts_with("POST /search ") {
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &format!(r#"{{"results":[{{"title":"Only Page","url":"{origin}/only"}}]}}"#),
+                )
+            } else {
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "fallback page text",
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let judge = Arc::new(FixedJudge::new(
+        Err("rank provider failed".into()),
+        Err("quality provider failed".into()),
+    ));
+    let tool = research(&base, "").with_judge(judge.clone());
+    let result = tool.call(call(
+        "research",
+        json!({"query": "judge fallback", "rounds": 1, "maxSources": 1}),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result.output.contains("page-level heuristic"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result
+            .output
+            .contains("- Model semantic judging failed; affected ranking or quality fell back to the built-in heuristic."),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("rankingSource"), Some(&json!("heuristic")));
+    assert_eq!(result.meta.get("qualitySource"), Some(&json!("heuristic")));
+    assert_eq!(result.meta.get("judgeFallback"), Some(&json!(true)));
+}
+
+#[test]
+fn research_judge_partial_quality_reply_falls_back_instead_of_mixing_labels() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for step in 0..3 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if step == 0 {
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &format!(
+                        r#"{{"results":[{{"title":"Page A","url":"{origin}/a"}},{{"title":"Page B","url":"{origin}/b"}}]}}"#
+                    ),
+                )
+            } else if path == "/a" {
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "alpha page body text with unique words",
+                )
+            } else {
+                assert_eq!(path, "/b", "{head}");
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "beta page body text with different details",
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let judge = Arc::new(FixedJudge::new(
+        Ok(vec![(format!("{base}/a"), 5), (format!("{base}/b"), 5)]),
+        Ok(vec![(format!("{base}/a"), 8)]),
+    ));
+    let tool = research(&base, "").with_judge(judge);
+    let result = tool.call(call(
+        "research",
+        json!({"query": "partial quality", "rounds": 1, "maxSources": 2}),
+    ));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert_eq!(result.meta.get("rankingSource"), Some(&json!("llm")));
+    assert_eq!(result.meta.get("qualitySource"), Some(&json!("heuristic")));
+    assert_eq!(result.meta.get("judgeFallback"), Some(&json!(true)));
+    assert!(
+        result.output.contains("page-level heuristic"),
+        "{}",
+        result.output
+    );
+    assert!(
+        !result.output.contains("model semantic"),
+        "{}",
+        result.output
+    );
 }
