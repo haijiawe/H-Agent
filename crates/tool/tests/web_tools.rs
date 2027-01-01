@@ -7,14 +7,15 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use h_agent_tool::builtin::web_auth::{
     save_profile, BrowserCookie, WebAuthProfile, CODE_AUTH_UNAVAILABLE,
 };
 use h_agent_tool::{
-    Call, ResearchTool, SearchConfig, Tool, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT,
+    Call, ResearchPlanContext, ResearchPlanner, ResearchTool, SearchConfig, Tool, WebFetchTool,
+    WebSearchTool, WEB_CODE_BAD_CONTENT,
 };
 use serde_json::json;
 
@@ -1153,4 +1154,215 @@ fn research_refuses_an_empty_question() {
     let result = tool.call(call("research", json!({ "query": "  " })));
     assert!(result.is_error);
     assert_eq!(result.code, h_agent_tool::ERR_BAD_ARGS);
+}
+
+struct FixedPlanner {
+    reply: std::result::Result<Vec<String>, String>,
+    seen: Mutex<Vec<ResearchPlanContext>>,
+}
+
+impl FixedPlanner {
+    fn new(reply: std::result::Result<Vec<String>, String>) -> Self {
+        Self {
+            reply,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl ResearchPlanner for FixedPlanner {
+    fn follow_up_queries(
+        &self,
+        context: &ResearchPlanContext,
+    ) -> std::result::Result<Vec<String>, String> {
+        self.seen.lock().unwrap().push(context.clone());
+        self.reply.clone()
+    }
+}
+
+fn research_follow_up_server() -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        let mut searches = 0usize;
+        for _ in 0..6 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = if searches == 0 {
+                    format!(r#"{{"results":[{{"title":"Tokio Guide","url":"{origin}/one"}}]}}"#)
+                } else {
+                    format!(
+                        r#"{{"results":[{{"title":"Follow Up Two","url":"{origin}/two"}},{{"title":"Follow Up Three","url":"{origin}/three"}}]}}"#
+                    )
+                };
+                searches += 1;
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else {
+                let body = match path.as_str() {
+                    "/one" => "tokio executor runtime details",
+                    "/two" => "second page text",
+                    _ => "third page text",
+                };
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    body,
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    (base, server)
+}
+
+#[test]
+fn research_second_round_uses_model_planned_queries() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        let mut searches = 0usize;
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let bytes = if head.starts_with("POST /search ") {
+                let results = if searches == 0 {
+                    format!(r#"{{"results":[{{"title":"Tokio Guide","url":"{origin}/one"}}]}}"#)
+                } else {
+                    format!(r#"{{"results":[{{"title":"Model Followup","url":"{origin}/two"}}]}}"#)
+                };
+                searches += 1;
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &results,
+                )
+            } else if path == "/one" {
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "tokio executor runtime details",
+                )
+            } else {
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "second page text",
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let planner = Arc::new(FixedPlanner::new(Ok(vec!["llm followup".into()])));
+    let tool = research(&base, "").with_planner(planner.clone());
+    let result = tool.call(call("research", json!({"query": "llm plan test"})));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(
+        out.contains(
+            "## Follow-up round\nQueries chosen by the model from the first-round excerpts:\n- llm followup\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("- Found via: llm followup\n"), "{out}");
+    assert!(out.contains("### [2] Model Followup"), "{out}");
+    assert_eq!(result.meta.get("rounds"), Some(&json!(2)));
+    assert_eq!(result.meta.get("followUpSource"), Some(&json!("llm")));
+    assert!(result.meta.get("plannerFallback").is_none());
+    let seen = planner.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].question, "llm plan test");
+    assert_eq!(seen[0].planned_queries, vec!["llm plan test".to_string()]);
+    assert_eq!(seen[0].sources.len(), 1);
+    assert_eq!(seen[0].sources[0].title, "Tokio Guide");
+    assert!(seen[0].sources[0].url.ends_with("/one"));
+    assert!(seen[0].sources[0].excerpt.contains("tokio executor"));
+}
+
+#[test]
+fn research_planner_failure_falls_back_to_term_heuristic() {
+    let (base, server) = research_follow_up_server();
+    let planner = Arc::new(FixedPlanner::new(Err("provider failed".into())));
+    let tool = research(&base, "").with_planner(planner.clone());
+    let result = tool.call(call("research", json!({"query": "rust async"})));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    let out = result.output;
+    assert!(
+        out.contains(
+            "## Follow-up round\nQueries derived from first-round excerpts:\n- rust async tokio\n- rust async guide\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("- Model follow-up planning failed; follow-up queries fell back to the built-in term heuristic.\n"),
+        "{out}"
+    );
+    assert_eq!(result.meta.get("followUpSource"), Some(&json!("heuristic")));
+    assert_eq!(result.meta.get("plannerFallback"), Some(&json!(true)));
+    assert_eq!(planner.seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn research_accepts_an_empty_model_plan_without_a_second_round() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let head = read_head(&mut stream);
+            let bytes = if head.starts_with("POST /search ") {
+                response(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        ("Connection", "close"),
+                    ],
+                    &format!(r#"{{"results":[{{"title":"Tokio Guide","url":"{origin}/one"}}]}}"#),
+                )
+            } else {
+                response(
+                    "200 OK",
+                    &[("Content-Type", "text/plain"), ("Connection", "close")],
+                    "tokio executor runtime details",
+                )
+            };
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+    let planner = Arc::new(FixedPlanner::new(Ok(Vec::new())));
+    let tool = research(&base, "").with_planner(planner.clone());
+    let result = tool.call(call("research", json!({"query": "nothing to add"})));
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        !result.output.contains("## Follow-up round"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("rounds"), Some(&json!(1)));
+    assert_eq!(result.meta.get("followUpSource"), Some(&json!("llm")));
+    assert!(result.meta.get("plannerFallback").is_none());
+    assert_eq!(planner.seen.lock().unwrap().len(), 1);
 }

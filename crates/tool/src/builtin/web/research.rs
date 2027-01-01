@@ -27,6 +27,9 @@ use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
+use super::research_planner::{
+    sanitize_queries, ResearchPlanContext, ResearchPlanSource, ResearchPlanner, MAX_FOLLOW_UPS,
+};
 use super::web::{
     fetch_page_with_headers, load_auth_for_call, looks_like_html, looks_like_pdf, request_headers,
     Hit, SearchConfig, WebSearchTool,
@@ -43,8 +46,6 @@ const MAX_SOURCES: u32 = 8;
 const MAX_PLAN_QUERIES: usize = 4;
 /// Search rounds per call. The second round is derived from first-round pages.
 const MAX_ROUNDS: u32 = 2;
-/// Follow-up queries the second round may run.
-const MAX_FOLLOW_UPS: usize = 2;
 /// Words ignored when picking terms from first-round excerpts.
 const STOP_TERMS: &[&str] = &[
     "about", "after", "again", "against", "also", "among", "another", "because", "before", "being",
@@ -91,6 +92,7 @@ pub struct ResearchTool {
     client: Arc<h_agent_net::Client>,
     config: SearchConfig,
     auth_dir: Option<PathBuf>,
+    planner: Option<Arc<dyn ResearchPlanner>>,
 }
 
 impl ResearchTool {
@@ -100,12 +102,20 @@ impl ResearchTool {
             client,
             config,
             auth_dir: None,
+            planner: None,
         }
     }
 
     /// Enable `auth` profiles stored under `<data_dir>/web-auth/`.
     pub fn with_auth_dir(mut self, data_dir: PathBuf) -> Self {
         self.auth_dir = Some(data_dir);
+        self
+    }
+
+    /// Use a model-backed planner for second-round follow-up queries. Without
+    /// one, `research` uses its deterministic term heuristic.
+    pub fn with_planner(mut self, planner: Arc<dyn ResearchPlanner>) -> Self {
+        self.planner = Some(planner);
         self
     }
 }
@@ -174,7 +184,8 @@ and return a Markdown report with URL, title, fetch time, excerpt and 0-10 quali
 `queries` sets the plan; otherwise query splits on `;`, newlines or `|`. Duplicate URLs/text \
 collapse; government/education/reference domains rank higher; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
-Default 2 rounds (round 2 derives 2 follow-ups); `rounds:1` skips it. `headers` \
+Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
+`rounds:1` skips it. `headers` \
 (Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \
 search) supply credentials; cross-origin redirects drop them. Unopened sources are listed failed."
                 .to_string(),
@@ -316,6 +327,8 @@ impl ResearchTool {
         }
 
         let mut follow_ups: Vec<String> = Vec::new();
+        let mut follow_up_source: Option<&'static str> = None;
+        let mut planner_fallback = false;
         let sources = if rounds <= 1 || max_sources == 1 {
             let picked = pick(&per_query, max_sources);
             self.fetch_all(&picked, headers, auth)
@@ -329,8 +342,46 @@ impl ResearchTool {
                 .map(|candidate| url_key(&candidate.url))
                 .collect();
             let mut sources = self.fetch_all(&picked, headers, auth);
-            follow_ups = follow_up_queries(plan, &sources);
             let remaining = max_sources.saturating_sub(sources.len());
+            if remaining > 0 {
+                let excerpts: Vec<ResearchPlanSource> = sources
+                    .iter()
+                    .filter_map(|source| match &source.outcome {
+                        Outcome::Ok {
+                            excerpt,
+                            duplicate_of: None,
+                            ..
+                        } => Some(ResearchPlanSource {
+                            title: source.title.clone(),
+                            url: source.url.clone(),
+                            excerpt: excerpt.clone(),
+                        }),
+                        _ => None,
+                    })
+                    .take(4)
+                    .collect();
+                follow_ups = match &self.planner {
+                    Some(planner) if !excerpts.is_empty() => {
+                        let context = ResearchPlanContext {
+                            question: query.to_string(),
+                            planned_queries: plan.to_vec(),
+                            sources: excerpts,
+                        };
+                        match planner.follow_up_queries(&context) {
+                            Ok(queries) => {
+                                follow_up_source = Some("llm");
+                                sanitize_queries(&queries, plan)
+                            }
+                            Err(_) => {
+                                follow_up_source = Some("heuristic");
+                                planner_fallback = true;
+                                follow_up_queries(plan, &sources)
+                            }
+                        }
+                    }
+                    _ => follow_up_queries(plan, &sources),
+                };
+            }
             if !follow_ups.is_empty() && remaining > 0 {
                 let mut second_query: Vec<Vec<Candidate>> = Vec::with_capacity(follow_ups.len());
                 for planned in &follow_ups {
@@ -349,9 +400,19 @@ impl ResearchTool {
             &sources,
             &search_failures,
             self.limits,
+            FollowUpDisplay {
+                llm: follow_up_source == Some("llm"),
+                planner_fallback,
+            },
         );
         if let Some(profile) = auth {
             result = result.with_meta("auth", json!(profile.name));
+        }
+        if let Some(source) = follow_up_source {
+            result = result.with_meta("followUpSource", json!(source));
+        }
+        if planner_fallback {
+            result = result.with_meta("plannerFallback", json!(true));
         }
         result
     }
@@ -1121,6 +1182,12 @@ fn iso8601_utc(millis: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
+#[derive(Clone, Copy, Default)]
+struct FollowUpDisplay {
+    llm: bool,
+    planner_fallback: bool,
+}
+
 fn render(
     query: &str,
     plan: &[String],
@@ -1128,6 +1195,7 @@ fn render(
     sources: &[Source],
     search_failures: &[(String, String)],
     limits: Limits,
+    follow_up: FollowUpDisplay,
 ) -> Result {
     let mut output = String::new();
     output.push_str(&format!("# Research report: {query}\n\n"));
@@ -1138,7 +1206,11 @@ fn render(
     output.push('\n');
     if !follow_ups.is_empty() {
         output.push_str("## Follow-up round\n");
-        output.push_str("Queries derived from first-round excerpts:\n");
+        if follow_up.llm {
+            output.push_str("Queries chosen by the model from the first-round excerpts:\n");
+        } else {
+            output.push_str("Queries derived from first-round excerpts:\n");
+        }
         for planned in follow_ups {
             output.push_str(&format!("- {planned}\n"));
         }
@@ -1333,6 +1405,12 @@ text and is listed as failed.\n",
         output.push_str(
             "- Same-site links were listed, not fetched: open one with web_fetch when it \
 looks relevant.\n",
+        );
+    }
+    if follow_up.planner_fallback {
+        output.push_str(
+            "- Model follow-up planning failed; follow-up queries fell back to the built-in \
+term heuristic.\n",
         );
     }
 
@@ -1555,7 +1633,15 @@ mod tests {
             ok_source("B", "https://b.example", "beta body", None),
         ];
         let plan = texts(&["q"]);
-        let result = render("q", &plan, &[], &sources, &[], Limits::default());
+        let result = render(
+            "q",
+            &plan,
+            &[],
+            &sources,
+            &[],
+            Limits::default(),
+            FollowUpDisplay::default(),
+        );
         assert!(!result.is_error, "{}", result.output);
         let out = result.output;
         assert!(out.contains("### [1] A"), "{out}");
@@ -1587,6 +1673,7 @@ mod tests {
             &[],
             &[("q".to_string(), "web_search: endpoint down".to_string())],
             Limits::default(),
+            FollowUpDisplay::default(),
         );
         assert!(!result.is_error, "{}", result.output);
         assert!(
@@ -1691,7 +1778,15 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
         if let Outcome::Ok { pdf_pages, .. } = &mut source.outcome {
             *pdf_pages = Some(2);
         }
-        let result = render("q", &texts(&["q"]), &[], &[source], &[], Limits::default());
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &[],
+            &[source],
+            &[],
+            Limits::default(),
+            FollowUpDisplay::default(),
+        );
         let out = result.output;
         assert!(out.contains("- Format: PDF (2 pages)"), "{out}");
         assert!(out.contains("scanned PDF has no extractable text"), "{out}");
@@ -1789,7 +1884,15 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
                 },
             ];
         }
-        let result = render("q", &texts(&["q"]), &[], &[source], &[], Limits::default());
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &[],
+            &[source],
+            &[],
+            Limits::default(),
+            FollowUpDisplay::default(),
+        );
         let out = result.output;
         assert!(
             out.contains(
@@ -1879,6 +1982,7 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             &sources,
             &[],
             Limits::default(),
+            FollowUpDisplay::default(),
         );
         let out = result.output;
         assert!(
@@ -1888,5 +1992,49 @@ trailer << /Root 1 0 R /Info 9 0 R >>\n\
             "{out}"
         );
         assert_eq!(result.meta.get("rounds"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn the_report_marks_model_planned_follow_ups_and_planner_fallback() {
+        let sources = vec![ok_source("A", "https://a.example", "alpha body", None)];
+        let result = render(
+            "q",
+            &texts(&["q"]),
+            &texts(&["q model"]),
+            &sources,
+            &[],
+            Limits::default(),
+            FollowUpDisplay {
+                llm: true,
+                planner_fallback: false,
+            },
+        );
+        assert!(
+            result.output.contains(
+                "## Follow-up round\nQueries chosen by the model from the first-round excerpts:\n- q model\n"
+            ),
+            "{}",
+            result.output
+        );
+        let fallback = render(
+            "q",
+            &texts(&["q"]),
+            &texts(&["q term"]),
+            &sources,
+            &[],
+            Limits::default(),
+            FollowUpDisplay {
+                llm: false,
+                planner_fallback: true,
+            },
+        );
+        assert!(
+            fallback.output.contains(
+                "- Model follow-up planning failed; follow-up queries fell back to the built-in term heuristic.\n"
+            ),
+            "{}",
+            fallback.output
+        );
+        assert_eq!(fallback.meta.get("rounds"), Some(&json!(2)));
     }
 }

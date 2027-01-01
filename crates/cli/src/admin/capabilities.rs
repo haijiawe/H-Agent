@@ -94,7 +94,7 @@ fn describe_tool(name: &str) -> &'static str {
         "pty" => "在本机伪终端（Windows ConPTY / Unix POSIX pty）里开一个可交互的终端会话（仅 full-access）",
         "web_fetch" => "抓一个 URL 并抽成文本",
         "web_search" => "向已配置的搜索端点查询",
-        "research" => "按查询计划搜索并抓取多个来源（默认两轮，第二轮从首轮节选生成最多 2 条后续查询并补齐来源，rounds:1 可回退单轮），产出带 URL/抓取时间/标题/节选的 Markdown 报告（PDF 来源读文本层并标出页数；扫描件、加密件与打不开的来源标为失败；HTML 来源另列最多 5 条同站链接，只列不抓）",
+        "research" => "按查询计划搜索并抓取多个来源（默认两轮，第二轮由当前模型根据首轮问题与节选自主生成最多 2 条后续查询并补齐来源，模型不可用或返回非法 JSON 时回退内置词项启发式并在报告 Notes 与 meta.plannerFallback 标明，rounds:1 可回退单轮），产出带 URL/抓取时间/标题/节选的 Markdown 报告（PDF 来源读文本层并标出页数；扫描件、加密件与打不开的来源标为失败；HTML 来源另列最多 5 条同站链接，只列不抓）",
         "skill" => "按需读取一个技能",
         "subagent" => "派出一个子代理",
         "expert" => "召唤名册里的一个专家",

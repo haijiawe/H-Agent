@@ -1074,6 +1074,29 @@ fn runtime_facade_exposes_the_wired_registry() {
     assert!(!runtime.catalog().is_empty(), "built-ins must be visible");
 }
 
+#[test]
+fn research_planner_is_wired_only_when_a_model_name_is_present() {
+    let cfg = Config::defaults();
+    let base = scratch("research-planner-wiring");
+    let workspace = base.to_string_lossy().to_string();
+    let mut options = build_options(&cfg, &base, &workspace);
+
+    let mut notes = Vec::new();
+    let wired = super::platform_options(&options, &mut notes);
+    assert!(
+        wired.research_planner.is_some(),
+        "a named model wires the LLM research planner"
+    );
+
+    options.model.clear();
+    let mut notes = Vec::new();
+    let bare = super::platform_options(&options, &mut notes);
+    assert!(
+        bare.research_planner.is_none(),
+        "an unnamed model leaves the deterministic term planner"
+    );
+}
+
 /// `tool_search` finds a tool by its Chinese alias, so a label is a claim that a
 /// tool exists and can be searched for. Nothing fails when the claim goes stale:
 /// the alias simply points at nothing, and the model searches a name that is not

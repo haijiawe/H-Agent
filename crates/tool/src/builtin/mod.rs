@@ -98,6 +98,8 @@ pub mod browser;
 pub mod browser_session;
 #[path = "web/research.rs"]
 pub mod research;
+#[path = "web/research_planner.rs"]
+pub mod research_planner;
 #[path = "web/web.rs"]
 pub mod web;
 #[path = "web/web_auth.rs"]
@@ -182,6 +184,9 @@ pub use remote_fs::{
 };
 pub use repo_map::RepoMapTool;
 pub use research::ResearchTool;
+pub use research_planner::{
+    LlmResearchPlanner, ResearchPlanContext, ResearchPlanSource, ResearchPlanner,
+};
 pub use session::SessionTrace;
 pub use session_find::SessionFind;
 pub use session_summary::SessionSummary;
@@ -212,6 +217,9 @@ pub struct Options {
     /// Search endpoint and key. Both must be present for `web_search` and
     /// `research` (which orchestrates search and fetch).
     pub search: Option<SearchConfig>,
+    /// Optional model-backed planner for `research`'s second round. When absent
+    /// the deterministic term heuristic plans follow-up queries.
+    pub research_planner: Option<Arc<dyn ResearchPlanner>>,
     /// Where `present` writes its manifest.
     pub data_dir: PathBuf,
     /// Process runner and sandbox for tools that shell out (`shell`, `worktree`).
@@ -530,6 +538,9 @@ pub fn all(options: &Options) -> Vec<Arc<dyn Tool>> {
             let mut research = ResearchTool::new(limits, Arc::clone(client), search.clone());
             if !options.data_dir.as_os_str().is_empty() {
                 research = research.with_auth_dir(options.data_dir.clone());
+            }
+            if let Some(planner) = &options.research_planner {
+                research = research.with_planner(Arc::clone(planner));
             }
             tools.push(Arc::new(research));
         }
