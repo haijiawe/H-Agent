@@ -67,6 +67,10 @@ fn parses_security_modes_and_starttls_capability() {
         Some(EmailSecurity::ImplicitTls)
     );
     assert_eq!(EmailSecurity::parse(Some("plain")), None);
+    assert_eq!(
+        EmailSecurity::parse(Some("none")),
+        Some(EmailSecurity::Plaintext)
+    );
     assert!(advertises_starttls(
         "250-localhost\n250-STARTTLS\n250 AUTH LOGIN"
     ));
@@ -297,6 +301,224 @@ fn smtp_auth_and_data_flow_over_scripted_stream() {
     assert!(output.contains("\r\nLmRvdCBsaW5l\r\n"), "{output}");
     assert!(!output.contains("secret"), "{output}");
     assert!(output.contains("QUIT\r\n"), "{output}");
+}
+
+#[test]
+fn builds_html_alternative_messages_with_and_without_attachments() {
+    let plain_only = build_message_with_parts(
+        "user@example.com",
+        &["to@example.com".to_string()],
+        "news",
+        "Plain fallback",
+        Some("<p>Hello <b>HTML</b></p>"),
+        &[],
+    );
+    assert!(
+        plain_only.contains("Content-Type: multipart/alternative; boundary="),
+        "{plain_only}"
+    );
+    assert!(
+        plain_only.contains("Content-Type: text/plain; charset=utf-8"),
+        "{plain_only}"
+    );
+    assert!(
+        plain_only.contains("Content-Type: text/html; charset=utf-8"),
+        "{plain_only}"
+    );
+    let (_, parsed_plain, parsed_attachments) = parse_message(plain_only.as_bytes());
+    assert_eq!(parsed_plain, "Plain fallback");
+    assert!(parsed_attachments.is_empty());
+    let html_marker =
+        "Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    let html_start = plain_only.find(html_marker).expect("html part") + html_marker.len();
+    let html_end = plain_only[html_start..]
+        .find("\r\n--")
+        .map(|offset| html_start + offset)
+        .expect("html boundary");
+    let html =
+        decode_base64_lenient(&plain_only.as_bytes()[html_start..html_end]).expect("html base64");
+    assert_eq!(String::from_utf8_lossy(&html), "<p>Hello <b>HTML</b></p>");
+
+    let attachments = vec![OutgoingAttachment {
+        name: "note.txt".into(),
+        content_type: "text/plain".into(),
+        bytes: b"attached".to_vec(),
+    }];
+    let mixed = build_message_with_parts(
+        "user@example.com",
+        &["to@example.com".to_string()],
+        "news",
+        "Plain fallback",
+        Some("<p>Hello <b>HTML</b></p>"),
+        &attachments,
+    );
+    assert!(
+        mixed.contains("Content-Type: multipart/mixed; boundary="),
+        "{mixed}"
+    );
+    assert!(
+        mixed.contains("Content-Type: multipart/alternative; boundary="),
+        "{mixed}"
+    );
+    let (_, parsed_plain, parsed_attachments) = parse_message(mixed.as_bytes());
+    assert_eq!(parsed_plain, "Plain fallback");
+    assert_eq!(parsed_attachments.len(), 1);
+    assert_eq!(parsed_attachments[0].name, "note.txt");
+    assert_eq!(parsed_attachments[0].bytes, b"attached");
+}
+
+#[test]
+fn parse_bodies_derives_plain_text_from_html_and_validates_limits() {
+    let args: EmailArgs = serde_json::from_value(json!({
+        "action": "send",
+        "html": "<p>Hello <b>HTML</b></p>"
+    }))
+    .expect("args");
+    let (plain, html) = parse_bodies(&args, "send").expect("html only send");
+    assert_eq!(plain, "Hello HTML");
+    assert_eq!(html.as_deref(), Some("<p>Hello <b>HTML</b></p>"));
+
+    let empty: EmailArgs = serde_json::from_value(json!({"action": "send"})).expect("args");
+    assert!(parse_bodies(&empty, "send")
+        .expect_err("send needs body or html")
+        .contains("body or html"));
+    assert!(
+        parse_bodies(&empty, "draft").is_ok(),
+        "empty draft parts are checked by draft"
+    );
+    let too_big: EmailArgs = serde_json::from_value(json!({
+        "action": "send",
+        "html": "x".repeat(MAX_BODY_BYTES + 1)
+    }))
+    .expect("args");
+    assert!(parse_bodies(&too_big, "send")
+        .expect_err("html limit")
+        .contains("html exceeds"));
+}
+
+#[test]
+fn plaintext_imap_and_smtp_skip_tls_and_complete_their_flows() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind IMAP");
+    let port = listener.local_addr().expect("addr").port();
+    let imap = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept IMAP");
+        stream.write_all(b"* OK ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("LOGIN line");
+        assert!(line.contains("LOGIN"), "{line}");
+        stream
+            .write_all(b"a1 OK logged in\r\n")
+            .expect("login reply");
+        line.clear();
+        reader.read_line(&mut line).expect("SEARCH line");
+        assert!(line.contains("EXAMINE \"INBOX\""), "{line}");
+        stream
+            .write_all(b"a2 OK [READ-ONLY] EXAMINE completed\r\n")
+            .expect("examine reply");
+        line.clear();
+        reader.read_line(&mut line).expect("UID SEARCH line");
+        assert!(
+            line.contains("UID SEARCH FROM \"alice@example.com\" SINCE 01-Jan-2024"),
+            "{line}"
+        );
+        stream
+            .write_all(b"* SEARCH 9\r\na3 OK UID SEARCH completed\r\n")
+            .expect("search reply");
+        line.clear();
+        reader.read_line(&mut line).expect("FETCH line");
+        assert!(line.contains("UID FETCH 9"), "{line}");
+        stream
+            .write_all(
+                b"* 9 FETCH (UID 9 BODY[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)] {17}\r\n",
+            )
+            .expect("fetch literal head");
+        stream
+            .write_all(b"From: a@b.com\r\n\r\n)\r\na4 OK FETCH completed\r\n")
+            .expect("fetch literal body");
+    });
+    let mut cfg = config();
+    cfg.imap_host = Some("127.0.0.1".into());
+    cfg.imap_port = port;
+    cfg.imap_security = EmailSecurity::Plaintext;
+    let tool = EmailTool::new(Limits::default(), cfg);
+    let result = tool.call(Call::new(
+        "search",
+        "email",
+        json!({"action":"search","query":"from:alice@example.com since:2024-01-01"}),
+        "/ws",
+    ));
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(
+        result.meta.get("criteria"),
+        Some(&json!("FROM \"alice@example.com\" SINCE 01-Jan-2024"))
+    );
+    imap.join().expect("IMAP thread");
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind SMTP");
+    let port = listener.local_addr().expect("addr").port();
+    let smtp = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept SMTP");
+        stream.write_all(b"220 smtp ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        let reply = |stream: &mut std::net::TcpStream, reply: &[u8]| {
+            stream.write_all(reply).expect("smtp reply");
+        };
+        reader.read_line(&mut line).expect("EHLO");
+        assert!(line.starts_with("EHLO "), "{line}");
+        reply(&mut stream, b"250-localhost\r\n250 AUTH LOGIN\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("AUTH LOGIN");
+        assert_eq!(line.trim_end(), "AUTH LOGIN");
+        reply(&mut stream, b"334 VXNlcm5hbWU6\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("user");
+        assert_eq!(line.trim_end(), "dXNlckBleGFtcGxlLmNvbQ==");
+        reply(&mut stream, b"334 UGFzc3dvcmQ6\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("password");
+        assert_eq!(line.trim_end(), "c2VjcmV0");
+        reply(&mut stream, b"235 2.7.0 Authentication successful\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("MAIL FROM");
+        assert!(line.starts_with("MAIL FROM:<user@example.com>"), "{line}");
+        reply(&mut stream, b"250 2.1.0 Ok\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("RCPT TO");
+        assert!(line.starts_with("RCPT TO:<to@example.com>"), "{line}");
+        reply(&mut stream, b"250 2.1.5 Ok\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("DATA");
+        assert_eq!(line.trim_end(), "DATA");
+        reply(&mut stream, b"354 End data\r\n");
+        loop {
+            line.clear();
+            reader.read_line(&mut line).expect("message line");
+            if line == ".\r\n" || line == ".\n" {
+                break;
+            }
+        }
+        reply(&mut stream, b"250 2.0.0 Ok queued\r\n");
+        line.clear();
+        reader.read_line(&mut line).expect("QUIT");
+        assert_eq!(line.trim_end(), "QUIT");
+        reply(&mut stream, b"221 Bye\r\n");
+    });
+    let mut cfg = config();
+    cfg.smtp_host = Some("127.0.0.1".into());
+    cfg.smtp_port = port;
+    cfg.smtp_security = EmailSecurity::Plaintext;
+    let tool = EmailTool::new(Limits::default(), cfg);
+    let result = tool.call(Call::new(
+        "send",
+        "email",
+        json!({"action":"send","to":["to@example.com"],"subject":"hi","html":"<p>Hello</p>"}),
+        "/ws",
+    ));
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.meta.get("html"), Some(&json!(true)));
+    smtp.join().expect("SMTP thread");
 }
 
 #[test]

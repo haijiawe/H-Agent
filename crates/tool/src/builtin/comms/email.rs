@@ -4,18 +4,23 @@
 //! from tool arguments: `H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at
 //! least one of `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST`.
 //! `H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` choose
-//! `implicit` (default; ports 993/465) or `starttls` (ports 143/587); there is
-//! no plaintext fallback. Optional `H_AGENT_EMAIL_CA_FILE` adds private roots to
-//! the public TLS bundle. `H_AGENT_EMAIL_IMAP_PORT` / `H_AGENT_EMAIL_SMTP_PORT`
+//! `implicit` (default; ports 993/465), `starttls` (ports 143/587) or an
+//! explicit `none` (ports 143/25; credentials in cleartext, only for local or
+//! test servers you trust). Optional `H_AGENT_EMAIL_CA_FILE` adds private roots
+//! to the public TLS bundle. `H_AGENT_EMAIL_IMAP_PORT` / `H_AGENT_EMAIL_SMTP_PORT`
 //! override the security-specific defaults.
 //!
-//! Actions are `list`, `search` (latest headers in a mailbox), `read` (one UID's
-//! plain-text body plus attachment summary), `send` (UTF-8 mail with optional
-//! workspace attachments), `draft` (append to Drafts), `mark` (read/unread),
-//! `move`, `delete` (UID EXPUNGE) and `attachment` (save one attachment inside
-//! the workspace). IMAP reads use `EXAMINE` and `BODY.PEEK`, so inspecting mail
-//! never marks it seen; mutating actions use `SELECT` and are subject to the
-//! tool policy's approval.
+//! Actions are `list`, `search` (latest headers in a mailbox, with an optional
+//! IMAP query over from/to/subject/body/text/dates/sizes/flags), `read` (one
+//! UID's plain-text body plus attachment summary), `send` (UTF-8 mail with an
+//! optional HTML alternative, optional workspace attachments), `draft` (append
+//! to Drafts), `mark` (read/unread), `move`, `delete` (UID EXPUNGE) and
+//! `attachment` (save one attachment inside the workspace). IMAP reads use
+//! `EXAMINE` and `BODY.PEEK`, so inspecting mail never marks it seen; mutating
+//! actions use `SELECT` and are subject to the tool policy's approval.
+
+#[path = "email/query.rs"]
+mod query;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,8 +45,10 @@ pub const CODE_EMAIL_UNAVAILABLE: &str = "email_unavailable";
 
 const DEFAULT_IMAP_PORT: u16 = 993;
 const DEFAULT_IMAP_STARTTLS_PORT: u16 = 143;
+const DEFAULT_IMAP_PLAINTEXT_PORT: u16 = 143;
 const DEFAULT_SMTP_PORT: u16 = 465;
 const DEFAULT_SMTP_STARTTLS_PORT: u16 = 587;
+const DEFAULT_SMTP_PLAINTEXT_PORT: u16 = 25;
 const MAX_LIMIT: usize = 50;
 const DEFAULT_LIMIT: usize = 10;
 const MAX_RECIPIENTS: usize = 20;
@@ -54,12 +61,14 @@ const MAX_MESSAGE_BYTES: usize = 32 << 20;
 const MAX_MAILBOXES: usize = 200;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(90);
 
-/// How a mail connection obtains TLS: implicit TLS from byte zero (993/465)
-/// or an explicit `STARTTLS` upgrade after the plaintext greeting (143/587).
+/// How a mail connection obtains TLS: implicit TLS from byte zero (993/465),
+/// an explicit `STARTTLS` upgrade after the plaintext greeting (143/587), or
+/// an explicit `none` cleartext connection (143/25) for local/test servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmailSecurity {
     ImplicitTls,
     StartTls,
+    Plaintext,
 }
 
 impl EmailSecurity {
@@ -68,6 +77,7 @@ impl EmailSecurity {
             None => Some(Self::ImplicitTls),
             Some(value) if value.eq_ignore_ascii_case("implicit") => Some(Self::ImplicitTls),
             Some(value) if value.eq_ignore_ascii_case("starttls") => Some(Self::StartTls),
+            Some(value) if value.eq_ignore_ascii_case("none") => Some(Self::Plaintext),
             Some(_) => None,
         }
     }
@@ -125,10 +135,12 @@ impl EmailConfig {
         let imap_default = match imap_security {
             EmailSecurity::ImplicitTls => DEFAULT_IMAP_PORT,
             EmailSecurity::StartTls => DEFAULT_IMAP_STARTTLS_PORT,
+            EmailSecurity::Plaintext => DEFAULT_IMAP_PLAINTEXT_PORT,
         };
         let smtp_default = match smtp_security {
             EmailSecurity::ImplicitTls => DEFAULT_SMTP_PORT,
             EmailSecurity::StartTls => DEFAULT_SMTP_STARTTLS_PORT,
+            EmailSecurity::Plaintext => DEFAULT_SMTP_PLAINTEXT_PORT,
         };
         let imap_port = port_from_env("H_AGENT_EMAIL_IMAP_PORT", imap_default)?;
         let smtp_port = port_from_env("H_AGENT_EMAIL_SMTP_PORT", smtp_default)?;
@@ -185,6 +197,10 @@ struct EmailArgs {
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
+    html: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
     attachments: Option<Vec<String>>,
     #[serde(default)]
     name: Option<String>,
@@ -235,6 +251,8 @@ impl Tool for EmailTool {
                 "to":{"type":"array","items":{"type":"string"},"description":"Recipient addresses for send (1-20 plain addr-spec) or optional recipients for draft."},
                 "subject":{"type":"string","description":"Subject for send/draft."},
                 "body":{"type":"string","description":"Plain-text UTF-8 body for send/draft."},
+                "html":{"type":"string","description":"Optional HTML body for send/draft; adds a multipart/alternative HTML part and derives plain text when body is omitted."},
+                "query":{"type":"string","description":"Optional query for search: ANDed terms such as from:, to:, subject:, body:, text:, since:YYYY-MM-DD, before:YYYY-MM-DD, larger:/smaller: bytes (K/M/G), seen, unseen, flagged, unflagged, quoted phrases, or a leading - to negate."},
                 "attachments":{"type":"array","items":{"type":"string"},"description":"Workspace-relative file paths to attach to send/draft (at most 10, 10 MiB each)."},
                 "name":{"type":"string","description":"Attachment filename to fetch for attachment action; omit when the message has exactly one attachment."},
                 "path":{"type":"string","description":"Workspace-relative destination file path for attachment action."},
@@ -249,13 +267,13 @@ impl Tool for EmailTool {
             name: "email".into(),
             description: "Read or send mail through an operator-configured IMAP/SMTP account \
                 (credentials come from H_AGENT_EMAIL_* environment variables, never from \
-                arguments; implicit TLS or STARTTLS, no plaintext). Actions: list (mailboxes), \
-                search (latest message headers in a mailbox), read (one UID's plain-text body \
-                plus attachment names/sizes), send (UTF-8 message with optional workspace \
-                attachments), draft (append to a mailbox, default Drafts), mark (read/unread), \
-                move (to target mailbox), delete (UID EXPUNGE) and attachment (save one \
-                attachment into the workspace). Reading uses EXAMINE/BODY.PEEK and never \
-                marks mail seen."
+                arguments; implicit TLS, STARTTLS or explicit none). Actions: list (mailboxes), \
+                search (latest message headers in a mailbox, optional query syntax), read (one \
+                UID's plain-text body plus attachment names/sizes), send (UTF-8 plain-text \
+                and/or HTML message with optional workspace attachments), draft (append to a \
+                mailbox, default Drafts), mark (read/unread), move (to target mailbox), delete \
+                (UID EXPUNGE) and attachment (save one attachment into the workspace). Reading \
+                uses EXAMINE/BODY.PEEK and never marks mail seen."
                 .into(),
             schema,
         }
@@ -429,6 +447,12 @@ impl EmailTool {
             .limit
             .unwrap_or(DEFAULT_LIMIT as u32)
             .clamp(1, MAX_LIMIT as u32) as usize;
+        let criteria = match query::build_search_criteria(args.query.as_deref()) {
+            Ok(criteria) => criteria,
+            Err(reason) => {
+                return Result::error(ERR_BAD_ARGS, format!("email: {reason}"));
+            }
+        };
         let mut session = match ImapSession::login(&self.config, host) {
             Ok(session) => session,
             Err(reason) => return failed("email: search failed", &reason),
@@ -442,7 +466,14 @@ impl EmailTool {
         if let Err(reason) = session.command(&format!("EXAMINE {mailbox_wire}")) {
             return failed("email: EXAMINE failed", &reason);
         }
-        let search = match session.command("UID SEARCH ALL") {
+        let command = if criteria == "ALL" {
+            "UID SEARCH ALL".to_string()
+        } else if !criteria.is_ascii() {
+            format!("UID SEARCH CHARSET UTF-8 {criteria}")
+        } else {
+            format!("UID SEARCH {criteria}")
+        };
+        let search = match session.command(&command) {
             Ok(response) => response,
             Err(reason) => return failed("email: UID SEARCH failed", &reason),
         };
@@ -491,7 +522,7 @@ impl EmailTool {
         }
         success(
             output,
-            json!({"action":"search","mailbox":mailbox,"total":total,"returned":items.len(),"messages":items}),
+            json!({"action":"search","mailbox":mailbox,"criteria":criteria,"total":total,"returned":items.len(),"messages":items}),
             self.limits,
         )
     }
@@ -609,22 +640,20 @@ impl EmailTool {
             Ok(subject) => subject,
             Err(message) => return Result::error(ERR_BAD_ARGS, message),
         };
-        let body = args.body.as_deref().unwrap_or("");
-        if body.trim().is_empty() {
-            return Result::error(ERR_BAD_ARGS, "email: body is required for send");
-        }
-        if body.len() > MAX_BODY_BYTES {
-            return Result::error(ERR_BAD_ARGS, "email: body exceeds the size limit");
-        }
+        let (body, html) = match parse_bodies(args, "send") {
+            Ok(value) => value,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
         let attachments = match load_outgoing_attachments(workspace, args.attachments.as_deref()) {
             Ok(attachments) => attachments,
             Err(message) => return Result::error(ERR_BAD_ARGS, message),
         };
-        let message = build_message_with_attachments(
+        let message = build_message_with_parts(
             &self.config.address,
             &recipients,
             subject,
-            body,
+            &body,
+            html.as_deref(),
             &attachments,
         );
         let mut smtp = match SmtpSession::connect(&self.config, host) {
@@ -665,6 +694,7 @@ impl EmailTool {
                 "subject":subject,
                 "messageId":message_id,
                 "attachments":names,
+                "html":html.is_some(),
             }),
             self.limits,
         )
@@ -688,10 +718,10 @@ impl EmailTool {
             Ok(subject) => subject,
             Err(message) => return Result::error(ERR_BAD_ARGS, message),
         };
-        let body = args.body.as_deref().unwrap_or("");
-        if body.len() > MAX_BODY_BYTES {
-            return Result::error(ERR_BAD_ARGS, "email: body exceeds the size limit");
-        }
+        let (body, html) = match parse_bodies(args, "draft") {
+            Ok(value) => value,
+            Err(message) => return Result::error(ERR_BAD_ARGS, message),
+        };
         let attachments = match load_outgoing_attachments(workspace, args.attachments.as_deref()) {
             Ok(attachments) => attachments,
             Err(message) => return Result::error(ERR_BAD_ARGS, message),
@@ -699,11 +729,12 @@ impl EmailTool {
         if recipients.is_empty()
             && subject.is_empty()
             && body.trim().is_empty()
+            && html.is_none()
             && attachments.is_empty()
         {
             return Result::error(
                 ERR_BAD_ARGS,
-                "email: draft needs at least one of to, subject, body or attachments",
+                "email: draft needs at least one of to, subject, body, html or attachments",
             );
         }
         let mailbox = args.mailbox.as_deref().unwrap_or("Drafts").trim();
@@ -716,11 +747,12 @@ impl EmailTool {
                 return Result::error(ERR_BAD_ARGS, format!("email: invalid mailbox: {reason}"))
             }
         };
-        let message = build_message_with_attachments(
+        let message = build_message_with_parts(
             &self.config.address,
             &recipients,
             subject,
-            body,
+            &body,
+            html.as_deref(),
             &attachments,
         );
         let mut session = match ImapSession::login(&self.config, host) {
@@ -754,6 +786,7 @@ impl EmailTool {
                 "subject":subject,
                 "messageId":message_id,
                 "attachments":names,
+                "html":html.is_some(),
             }),
             self.limits,
         )
@@ -1062,6 +1095,37 @@ fn parse_subject(args: &EmailArgs) -> std::result::Result<&str, String> {
         return Err("email: subject is too long".into());
     }
     Ok(subject)
+}
+
+fn parse_bodies(
+    args: &EmailArgs,
+    action: &str,
+) -> std::result::Result<(String, Option<String>), String> {
+    let body = args.body.as_deref().unwrap_or("");
+    if body.len() > MAX_BODY_BYTES {
+        return Err("email: body exceeds the size limit".into());
+    }
+    let html = args
+        .html
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string);
+    if let Some(html) = &html {
+        if html.len() > MAX_BODY_BYTES {
+            return Err("email: html exceeds the size limit".into());
+        }
+    }
+    if action == "send" && body.trim().is_empty() && html.is_none() {
+        return Err("email: body or html is required for send".into());
+    }
+    let plain = if body.trim().is_empty() {
+        html.as_deref()
+            .map(h_agent_net::to_text)
+            .unwrap_or_default()
+    } else {
+        body.to_string()
+    };
+    Ok((plain, html))
 }
 
 fn required_uid(args: &EmailArgs, action: &str) -> std::result::Result<u64, String> {
@@ -1401,6 +1465,11 @@ impl ImapSession<h_agent_net::Connection> {
                 Self::handshake_starttls(BufReader::new(connection), config, |raw| {
                     upgrade_connection(raw, host, &roots)
                 })
+            }
+            EmailSecurity::Plaintext => {
+                let (connection, _roots) =
+                    connect_plain_with_roots(config, host, config.imap_port)?;
+                Self::handshake(BufReader::new(connection), config)
             }
         }
     }
@@ -2140,11 +2209,23 @@ fn build_message(from: &str, to: &[String], subject: &str, body: &str) -> String
     build_message_with_attachments(from, to, subject, body, &[])
 }
 
+#[cfg(test)]
 fn build_message_with_attachments(
     from: &str,
     to: &[String],
     subject: &str,
     body: &str,
+    attachments: &[OutgoingAttachment],
+) -> String {
+    build_message_with_parts(from, to, subject, body, None, attachments)
+}
+
+fn build_message_with_parts(
+    from: &str,
+    to: &[String],
+    subject: &str,
+    body: &str,
+    html: Option<&str>,
     attachments: &[OutgoingAttachment],
 ) -> String {
     let nanos = SystemTime::now()
@@ -2161,25 +2242,37 @@ fn build_message_with_attachments(
         message_domain(from)
     );
     let body = body.replace("\r\n", "\n").replace('\n', "\r\n");
+    let html = html.map(|value| value.replace("\r\n", "\n").replace('\n', "\r\n"));
     let common_headers = format!(
         "From: {from}\r\nTo: {}\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: {message_id}\r\nMIME-Version: 1.0\r\n",
         to.join(", "),
         encode_subject(subject),
         http_date_now()
     );
+    let text_part = format!(
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+        encode_body_base64(&body)
+    );
+    let body_entity = match &html {
+        None => text_part,
+        Some(html) => {
+            let alt_boundary = format!("=_h_agent_alt_{}_{}", std::process::id(), nanos);
+            format!(
+                "Content-Type: multipart/alternative; boundary=\"{alt_boundary}\"\r\n\r\n\
+                 --{alt_boundary}\r\n{text_part}\r\n\
+                 --{alt_boundary}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n\
+                 --{alt_boundary}--\r\n",
+                encode_base64_lines(html.as_bytes())
+            )
+        }
+    };
     if attachments.is_empty() {
-        return format!(
-            "{common_headers}Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
-            encode_body_base64(&body)
-        );
+        return format!("{common_headers}{body_entity}");
     }
     let boundary = format!("=_h_agent_{}_{}", std::process::id(), nanos);
     let mut out =
         format!("{common_headers}Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n");
-    out.push_str(&format!(
-        "--{boundary}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
-        encode_base64_lines(body.as_bytes())
-    ));
+    out.push_str(&format!("--{boundary}\r\n{body_entity}"));
     for attachment in attachments {
         let safe_name = safe_header_filename(&attachment.name);
         let encoded_name = percent_encode_header(&attachment.name);
@@ -2279,6 +2372,11 @@ impl SmtpSession<h_agent_net::Connection> {
                 Self::handshake_starttls(BufReader::new(connection), |raw| {
                     upgrade_connection(raw, host, &roots)
                 })
+            }
+            EmailSecurity::Plaintext => {
+                let (connection, _roots) =
+                    connect_plain_with_roots(config, host, config.smtp_port)?;
+                Self::handshake(BufReader::new(connection))
             }
         }
     }

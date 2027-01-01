@@ -422,8 +422,9 @@ and `browser_session` join when this machine has Node 22 plus Edge/Chrome/Chromi
 `H_AGENT_IMAGE_CMD` is set to a non-empty local image command; `email` joins when
 `H_AGENT_EMAIL_ADDRESS`, `H_AGENT_EMAIL_PASSWORD` and at least one of
 `H_AGENT_EMAIL_IMAP_HOST` / `H_AGENT_EMAIL_SMTP_HOST` are set (optional
-`H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` `implicit` default
-or `starttls`; ports default 993/465 for implicit and 143/587 for starttls, with
+`H_AGENT_EMAIL_IMAP_SECURITY` / `H_AGENT_EMAIL_SMTP_SECURITY` `implicit` default,
+`starttls`, or explicit `none` plaintext; ports default 993/465 for implicit,
+143/587 for starttls and 143/25 for none, with
 `H_AGENT_EMAIL_IMAP_PORT` / `H_AGENT_EMAIL_SMTP_PORT` overriding; optional
 `H_AGENT_EMAIL_CA_FILE` adds a readable PEM bundle; it is network-only and stays
 registered under `--ssh-fs`); `pty` joins only on
@@ -558,21 +559,35 @@ or malformed command returns `image_unavailable`. The tool is absent when
 `H_AGENT_EMAIL_IMAP_HOST`/`H_AGENT_EMAIL_IMAP_PORT` and
 `H_AGENT_EMAIL_SMTP_HOST`/`H_AGENT_EMAIL_SMTP_PORT`) and never enter the schema
 or arguments. `H_AGENT_EMAIL_IMAP_SECURITY` and `H_AGENT_EMAIL_SMTP_SECURITY`
-choose `implicit` TLS (default, ports 993/465) or explicit `starttls` (ports
-143/587; IMAP `STARTTLS` before `LOGIN`, SMTP `STARTTLS` then a second `EHLO`);
-plaintext is never used and a server that does not advertise SMTP `STARTTLS` is
-rejected. Optional `H_AGENT_EMAIL_CA_FILE` extends the public roots with a
-readable PEM bundle, and an unreadable or empty bundle leaves the tool absent.
+choose `implicit` TLS (default, ports 993/465), explicit `starttls` (ports
+143/587; IMAP `STARTTLS` before `LOGIN`, SMTP `STARTTLS` then a second `EHLO`),
+or explicit `none` plaintext (ports 143/25; credentials cross the wire in clear,
+only for trusted local/test servers). There is no silent plaintext fallback and
+a server that does not advertise SMTP `STARTTLS` is rejected. Optional
+`H_AGENT_EMAIL_CA_FILE` extends the public roots with a readable PEM bundle, and
+an unreadable or empty bundle leaves the tool absent.
 `list`/`search`/`read`/`attachment` use `EXAMINE` and `BODY.PEEK` so messages
 stay unread, `read` decodes RFC 2047, multipart, base64 and quoted-printable
 bodies and converts HTML to text (capped at 20000 characters), and lists
-attachment names/types/sizes in output and `meta.attachments`; `send` accepts
-1–20 unique addr-spec recipients, a single-line subject (RFC 2047 UTF-8 when
-non-ASCII), a non-empty UTF-8 body up to 200000 bytes, and optional
+attachment names/types/sizes in output and `meta.attachments`. `search` accepts
+an optional `query`: whitespace-separated terms are implicitly ANDed; bare words
+and quoted phrases search `TEXT`; `from:`/`to:`/`subject:`/`body:`/`text:`
+search those fields; `since:`/`before:` take strict `YYYY-MM-DD` dates;
+`larger:`/`smaller:` take bytes or `K`/`M`/`G`; bare `seen`/`unseen`/`flagged`/
+`unflagged` map to flags; a leading `-` negates a term with `NOT`. Bad syntax,
+unknown fields, empty values, control characters, more than 512 characters or
+more than 16 terms return `bad_args` before connecting; an empty query is
+`UID SEARCH ALL`, non-ASCII criteria add `CHARSET UTF-8`, and `meta.criteria`
+records the translated criteria. `send` accepts 1–20 unique addr-spec
+recipients, a single-line subject (RFC 2047 UTF-8 when non-ASCII), body and
+optional `html` up to 200000 bytes each with at least one non-empty for `send`
+(HTML-only derives the plain fallback with `h_agent_net::to_text`), and optional
 workspace-relative `attachments` (at most 10 files, 10 MiB each and 20 MiB
-total, emitted as `multipart/mixed` base64 with RFC 2231 UTF-8 `filename*`);
-SMTP uses `AUTH PLAIN` when only PLAIN is advertised, otherwise `AUTH LOGIN`.
-`draft` validates optional `to`/`subject`/`body`/`attachments` (at least one)
+total, base64 with RFC 2231 UTF-8 `filename*`). HTML mail is emitted as
+`multipart/alternative` (plain + HTML) or nested inside `multipart/mixed` when
+attachments are present, and `meta.html` marks whether HTML was sent; SMTP uses
+`AUTH PLAIN` when only PLAIN is advertised, otherwise `AUTH LOGIN`. `draft`
+validates optional `to`/`subject`/`body`/`html`/`attachments` (at least one)
 and `APPEND`s to default `Drafts` with `\Draft`; `mark` requires explicit
 boolean `seen` and uses `SELECT` plus
 `UID STORE <uid> ±FLAGS.SILENT (\Seen)`; `move` uses `SELECT` plus
@@ -583,12 +598,12 @@ there is exactly one) and saves it to workspace-relative `path`, rejecting
 absolute paths, `..`, and symlink escapes, up to 10 MiB. Attachment names
 support RFC 2231 `filename*` percent decoding. Missing or malformed
 configuration returns `email_unavailable`; network, auth or protocol failures
-return `email_failed`. Policy is **ask** in all three modes. Boundary: no
-plaintext fallback, no HTML mail, `search` only returns latest headers with no
-query syntax, `move`/`delete` require server `UID MOVE`/`UID EXPUNGE`, no IPv6
-bracket hosts; protocol state machines (including STARTTLS, AUTH PLAIN, APPEND
-literal and attachment round trips) are tested over scripted streams, not a
-live TLS mailbox.
+return `email_failed`. Policy is **ask** in all three modes. Boundary: `none`
+plaintext is explicit and only for trusted local/test servers; `move`/`delete`
+require server `UID MOVE`/`UID EXPUNGE`, and IPv6 bracket hosts are not
+supported; protocol state machines (including STARTTLS, explicit plaintext
+loopback IMAP/SMTP, AUTH PLAIN, APPEND literal, query syntax and HTML/attachment
+round trips) are tested over scripted streams, not a live TLS mailbox.
 `video_understand` is the first-class video-evidence reader: it inspects a local
 MP4/MOV, MKV/WebM, AVI, FLV, ASF/WMV or MPEG-TS container through the same parser as `read_media`, extracts up to 12 timestamped still
 frames (default 4, `frames: 0` skips frames) via the operator's ffmpeg and returns them
