@@ -39,6 +39,8 @@ pub mod sessioncmd;
 pub mod tracecmd;
 
 // memory: notebook retrieval, prompt injection and the memory command
+#[path = "memory/local_embedding.rs"]
+pub mod local_embedding;
 #[path = "memory/memory_extract.rs"]
 pub mod memory_extract;
 #[path = "memory/memory_prompt.rs"]

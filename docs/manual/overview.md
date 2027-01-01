@@ -202,15 +202,20 @@ h-agent web --workspace D:\proj --model <name> --sandbox workspace-write --appro
   名次按 RRF（`k = 60`，每路 `1/(60+名次)` 求和）融合，再乘一个最多 +5% 的轻度新近
   加权（按条目 `seq`），结果 `meta.retrieval` 写 `hybrid-rrf`。两路都靠前的事实比只有
   一路排第一的事实更靠前：只靠 embedding 会丢掉精确关键词，只靠词法不会跨措辞。
-  `endpoint` 与 `model` 要么都写、要么都不写，只写一半会在加载时报错；`apiKeyEnv` 为空则不发送 `Authorization`；
+  若把 `endpoint` 写成保留值 `"local"`（`model` 仍需非空，建议 `"local-hash-v1"`），
+  则改走内置离线哈希向量：小写词元 + 字符 2/3-gram 经带符号 FNV 特征哈希进 256 维并
+  L2 归一化，不联网、不读模型文件、不要求 `apiKeyEnv`，同一文本跨机器确定；它给拼写
+  错误和词形变化提供模糊相似度（不是神经网络语义模型），结果 `meta.retrieval` 写
+  `hybrid-rrf-local`。`endpoint` 与 `model` 要么都写、要么都不写，只写一半会在加载时报错；`apiKeyEnv` 为空则不发送 `Authorization`；
   `maxEntries` 只给最新的条目打分，默认 64、上限 512。向量不写第二条记忆存储，但会在
   `<dataDir>/memory/embeddings.json` 保存有上限的派生缓存（模型 + 文本的 FNV 键 → 向量，
   上限 4096 项 / 16 MiB，不保存记忆原文）；同一进程跨查询、以及重启后的新检索器都只嵌入
-  新增条目与当前查询，缓存损坏、缺失或不可写时静默重算。请求失败、超时或返回维度不一致时，
+  新增条目与当前查询，缓存损坏、缺失或不可写时静默重算。远端请求失败、超时或返回维度不一致时，
   本次召回回退到词法排序，并在结果的
   `meta.retrieval` 写 `lexical-fallback`、`meta.retrievalError` 写原因。系统提示里的
   自动记忆注入仍然只走词法，避免每一轮都发网络请求。配置了但环境变量缺失时，
-  `memory` 工具仍能用，`meta.retrievalNote` 会说明 embedding 为什么没参与。
+  `memory` 工具仍能用，`meta.retrievalNote` 会说明 embedding 为什么没参与。向量名次仍用
+  精确余弦对小候选集（默认最近 64 条、上限 512 条）线性扫描，尚未实现 ANN 索引。
 - `memory.autoExtract`：默认 `true`。每个**完成**的回合结束后，`chat` 与 `web` 会再用
   同一个 provider 做一次不带工具的结构化调用，从“用户说了什么 + 助手最后说了什么”
   里提取最多 3 条持久偏好/项目事实；低于 0.75 置信度、疑似密钥、空文本、与现有条目

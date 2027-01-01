@@ -1004,10 +1004,14 @@ impl Default for MemoryConfig {
     }
 }
 
-/// One OpenAI-compatible embeddings endpoint.
+/// One OpenAI-compatible embeddings endpoint, or the reserved `local`
+/// endpoint for built-in offline feature-hashing vectors.
 ///
 /// `endpoint` and `model` must both be non-empty to enable it; an absent or
-/// empty section keeps the lexical path. `apiKeyEnv` names the environment
+/// empty section keeps the lexical path. `endpoint = "local"` (case-insensitive)
+/// performs no network requests, needs no model files and ignores
+/// `apiKeyEnv`; `model` is still required so the derived vector cache key is
+/// explicit. `apiKeyEnv` names the environment
 /// variable holding the bearer token, never the token itself, so a config file
 /// can be shared. An empty `apiKeyEnv` means no `Authorization` header, which
 /// is what a local endpoint wants.

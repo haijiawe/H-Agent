@@ -2,12 +2,13 @@
 //!
 //! The default is the lexical scorer that shipped with the notebook: Latin
 //! words plus CJK bigrams, no network, the same answer on every machine. An
-//! operator who wants semantic recall can point `memory.embedding` at an
-//! OpenAI-compatible `/embeddings` endpoint. When that section is configured,
-//! the two rankings are fused with Reciprocal Rank Fusion (RRF): an entry that
-//! both scorers place near the top outranks an entry only one of them found.
-//! A failed embedding request falls back to lexical ranking instead of making
-//! recall unavailable.
+//! operator who wants vector recall can set `memory.embedding.endpoint` to
+//! `local` (built-in offline feature-hashing vectors, no network or model
+//! files) or point it at an OpenAI-compatible `/embeddings` endpoint. When that
+//! section is configured, the two rankings are fused with Reciprocal Rank
+//! Fusion (RRF): an entry that both scorers place near the top outranks an
+//! entry only one of them found. A failed remote embedding request falls back
+//! to lexical ranking instead of making recall unavailable.
 //!
 //! The split matters for the same reason `docs/planning/agent-gaps.md` keeps the event
 //! log as the only truth: a hidden vector store would be a second place where
@@ -23,6 +24,8 @@ use h_agent_config::Config;
 use h_agent_net::{Client, ClientOptions};
 use h_agent_protocol::MemoryEntry;
 use serde_json::Value;
+
+use crate::local_embedding::{embed as local_embed, LOCAL_DIMENSION};
 
 /// Rank one recall. `Err` is advisory: the caller falls back to lexical
 /// ranking and records why, because a broken embedding endpoint must not make
@@ -77,13 +80,33 @@ pub fn from_config_with_dir(
         return (Arc::new(LexicalRetriever), None);
     }
     let disk = data_dir.map(|dir| dir.join("memory").join("embeddings.json"));
+    let local = is_local_endpoint(&embedding.endpoint);
     match EmbeddingRetriever::new(cfg, disk) {
-        Ok(embedding) => (Arc::new(HybridRetriever { embedding }), None),
+        Ok(embedding) => (
+            Arc::new(HybridRetriever {
+                embedding,
+                label: if local {
+                    "hybrid-rrf-local"
+                } else {
+                    "hybrid-rrf"
+                },
+            }),
+            None,
+        ),
         Err(error) => (
             Arc::new(LexicalRetriever),
             Some(format!("memory embedding disabled: {error}")),
         ),
     }
+}
+
+/// The reserved endpoint that selects the built-in offline hashing vectors.
+pub const LOCAL_EMBEDDING_ENDPOINT: &str = "local";
+
+fn is_local_endpoint(endpoint: &str) -> bool {
+    endpoint
+        .trim()
+        .eq_ignore_ascii_case(LOCAL_EMBEDDING_ENDPOINT)
 }
 
 /// Reciprocal Rank Fusion constant. 60 is the value from the original RRF
@@ -106,6 +129,7 @@ pub const RECENCY_BOOST: f64 = 0.05;
 /// the caller, which falls back to pure lexical ranking.
 pub struct HybridRetriever {
     embedding: EmbeddingRetriever,
+    label: &'static str,
 }
 
 impl Retriever for HybridRetriever {
@@ -123,7 +147,7 @@ impl Retriever for HybridRetriever {
     }
 
     fn label(&self) -> &'static str {
-        "hybrid-rrf"
+        self.label
     }
 }
 
@@ -193,6 +217,9 @@ pub struct EmbeddingRetriever {
     model: String,
     api_key: Option<String>,
     max_entries: usize,
+    /// True when `endpoint` is the reserved `local` backend: vectors come from
+    /// the deterministic hashing embedder and no HTTP client is ever used.
+    local: bool,
     /// Within one process, the same entry text is not embedded twice. The cache
     /// is bounded and clear-on-overflow rather than an LRU: recall is not hot
     /// enough to justify a second data structure, and a cleared cache is still
@@ -218,7 +245,8 @@ impl EmbeddingRetriever {
         if endpoint.is_empty() || model.is_empty() {
             return Err("both endpoint and model are required".to_string());
         }
-        let api_key = if embedding.api_key_env.trim().is_empty() {
+        let local = is_local_endpoint(&endpoint);
+        let api_key = if local || embedding.api_key_env.trim().is_empty() {
             None
         } else {
             let name = embedding.api_key_env.trim();
@@ -253,6 +281,7 @@ impl EmbeddingRetriever {
             model,
             api_key,
             max_entries,
+            local,
             cache: Mutex::new(cache),
             disk,
         })
@@ -283,7 +312,14 @@ impl EmbeddingRetriever {
             }
         }
         if !missing.is_empty() {
-            let vectors = self.request(&missing)?;
+            let vectors: Vec<Vec<f32>> = if self.local {
+                missing
+                    .iter()
+                    .map(|text| local_embed(text, LOCAL_DIMENSION))
+                    .collect()
+            } else {
+                self.request(&missing)?
+            };
             if vectors.len() != missing.len() {
                 return Err(format!(
                     "embedding response had {} vectors for {} inputs",
@@ -753,6 +789,72 @@ mod tests {
         let (retriever, note) = from_config(&Config::defaults());
         assert_eq!(retriever.label(), "lexical");
         assert!(note.is_none());
+    }
+
+    #[test]
+    fn local_endpoint_embeds_offline_and_ranks_typos_by_cosine() {
+        let mut cfg = Config::defaults();
+        cfg.memory.embedding.endpoint = "local".to_string();
+        cfg.memory.embedding.model = "local-hash-v1".to_string();
+        cfg.memory.embedding.api_key_env = format!(
+            "H_AGENT_TEST_MISSING_KEY_LOCAL_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        );
+        let (retriever, note) = from_config(&cfg);
+        assert_eq!(retriever.label(), "hybrid-rrf-local");
+        assert!(note.is_none(), "{note:?}");
+
+        let embedding = EmbeddingRetriever::new(&cfg, None).expect("local retriever");
+        let mut entries = vec![
+            entry("unrelated", 1, "the build uses MSVC"),
+            entry("related", 2, "deploy on Fridays is forbidden"),
+        ];
+        embedding
+            .rank(&mut entries, "deploymnt friday")
+            .expect("local embedding rank");
+        assert_eq!(entries[0].id, "related");
+    }
+
+    #[test]
+    fn local_embedding_caches_vectors_on_disk_without_storing_text() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-local-embedding-{}-{stamp}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut cfg = Config::defaults();
+        cfg.memory.embedding.endpoint = "LOCAL".to_string();
+        cfg.memory.embedding.model = "local-hash-v1".to_string();
+        cfg.memory.embedding.api_key_env.clear();
+        let (retriever, note) = from_config_with_dir(&cfg, Some(&dir));
+        assert_eq!(retriever.label(), "hybrid-rrf-local");
+        assert!(note.is_none(), "{note:?}");
+        let mut entries = vec![
+            entry("a", 1, "the build uses MSVC"),
+            entry("b", 2, "deploy on Fridays is forbidden"),
+        ];
+        retriever
+            .rank(&mut entries, "which compiler for the build?")
+            .expect("local hybrid rank");
+        let cache_path = dir.join("memory").join("embeddings.json");
+        let cache_text = std::fs::read_to_string(&cache_path).expect("cache written");
+        assert!(
+            !cache_text.contains("deploy on Fridays"),
+            "derived cache must not store memory text"
+        );
+        let (reloaded, _) = from_config_with_dir(&cfg, Some(&dir));
+        let mut again = vec![entry("b", 2, "deploy on Fridays is forbidden")];
+        reloaded.rank(&mut again, "friday").expect("reloaded rank");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
