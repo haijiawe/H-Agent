@@ -235,10 +235,17 @@ pub fn connect_via(
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
     let inner = if url.scheme.eq_ignore_ascii_case("https") {
+        // rustls expects a bare DNS name or IP literal; URL hosts keep IPv6
+        // brackets such as `[::1]`, so strip them for the TLS server name.
+        let tls_host = url
+            .host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(&url.host);
         Inner::Tls(Box::new(
             TlsStream::new(
                 stream,
-                &url.host,
+                tls_host,
                 roots,
                 closed.clone(),
                 ERR_ABORTED,

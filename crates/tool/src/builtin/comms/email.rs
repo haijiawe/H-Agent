@@ -172,13 +172,40 @@ fn port_from_env(name: &str, default: u16) -> Option<u16> {
 }
 
 fn valid_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':'))
-        && !host.starts_with(':')
-        && !host.ends_with(':')
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if let Some(inner) = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        return inner.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        return true;
+    }
+    host.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+}
+
+/// Host authority for an http(s) URL: bare IPv6 literals are bracketed once.
+fn host_in_url(host: &str) -> String {
+    if host.starts_with('[') {
+        host.to_string()
+    } else if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+/// TLS server name without IPv6 URL brackets; rustls accepts bare IP literals.
+fn host_for_tls(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host)
 }
 
 #[derive(Deserialize)]
@@ -271,8 +298,10 @@ impl Tool for EmailTool {
                 search (latest message headers in a mailbox, optional query syntax), read (one \
                 UID's plain-text body plus attachment names/sizes), send (UTF-8 plain-text \
                 and/or HTML message with optional workspace attachments), draft (append to a \
-                mailbox, default Drafts), mark (read/unread), move (to target mailbox), delete \
-                (UID EXPUNGE) and attachment (save one attachment into the workspace). Reading \
+                mailbox, default Drafts), mark (read/unread), move (to target mailbox; uses UID \
+                MOVE when advertised, otherwise UID COPY + UID STORE \\Deleted + expunge), delete \
+                (UID EXPUNGE when UIDPLUS is advertised, otherwise mailbox EXPUNGE) and attachment \
+                (save one attachment into the workspace). Reading \
                 uses EXAMINE/BODY.PEEK and never marks mail seen."
                 .into(),
             schema,
@@ -873,15 +902,36 @@ impl EmailTool {
             Ok(session) => session,
             Err(reason) => return failed("email: move failed", &reason),
         };
+        session.ensure_capabilities();
         if let Err(reason) = session.command(&format!("SELECT {mailbox_wire}")) {
             return failed("email: SELECT failed", &reason);
         }
-        if let Err(reason) = session.command(&format!("UID MOVE {uid} {target_wire}")) {
-            return failed("email: UID MOVE failed", &reason);
-        }
+        let mechanism = if session.has_capability("MOVE") {
+            if let Err(reason) = session.command(&format!("UID MOVE {uid} {target_wire}")) {
+                return failed("email: UID MOVE failed", &reason);
+            }
+            "move"
+        } else {
+            if let Err(reason) = session.command(&format!("UID COPY {uid} {target_wire}")) {
+                return failed("email: UID COPY failed", &reason);
+            }
+            if let Err(reason) =
+                session.command(&format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"))
+            {
+                return failed("email: UID STORE failed", &reason);
+            }
+            if session.has_capability("UIDPLUS") {
+                if let Err(reason) = session.command(&format!("UID EXPUNGE {uid}")) {
+                    return failed("email: UID EXPUNGE failed", &reason);
+                }
+            } else if let Err(reason) = session.command("EXPUNGE") {
+                return failed("email: EXPUNGE failed", &reason);
+            }
+            "copy+delete"
+        };
         success(
             format!("Moved UID {uid} from {mailbox} to {target}.\n"),
-            json!({"action":"move","mailbox":mailbox,"uid":uid.to_string(),"target":target}),
+            json!({"action":"move","mailbox":mailbox,"uid":uid.to_string(),"target":target,"mechanism":mechanism}),
             self.limits,
         )
     }
@@ -908,6 +958,7 @@ impl EmailTool {
             Ok(session) => session,
             Err(reason) => return failed("email: delete failed", &reason),
         };
+        session.ensure_capabilities();
         if let Err(reason) = session.command(&format!("SELECT {mailbox_wire}")) {
             return failed("email: SELECT failed", &reason);
         }
@@ -915,12 +966,20 @@ impl EmailTool {
         {
             return failed("email: UID STORE failed", &reason);
         }
-        if let Err(reason) = session.command(&format!("UID EXPUNGE {uid}")) {
-            return failed("email: UID EXPUNGE failed", &reason);
-        }
+        let expunge = if session.has_capability("UIDPLUS") {
+            if let Err(reason) = session.command(&format!("UID EXPUNGE {uid}")) {
+                return failed("email: UID EXPUNGE failed", &reason);
+            }
+            "uid"
+        } else {
+            if let Err(reason) = session.command("EXPUNGE") {
+                return failed("email: EXPUNGE failed", &reason);
+            }
+            "mailbox"
+        };
         success(
             format!("Deleted UID {uid} in {mailbox}.\n"),
-            json!({"action":"delete","mailbox":mailbox,"uid":uid.to_string()}),
+            json!({"action":"delete","mailbox":mailbox,"uid":uid.to_string(),"expunge":expunge}),
             self.limits,
         )
     }
@@ -1388,7 +1447,8 @@ fn connect_implicit(
     if !valid_host(host) {
         return Err(format!("invalid mail host {host:?}"));
     }
-    let url = h_agent_net::Url::parse(&format!("https://{host}:{port}/"))
+    let authority = host_in_url(host);
+    let url = h_agent_net::Url::parse(&format!("https://{authority}:{port}/"))
         .map_err(|err| format!("invalid endpoint: {}", err.message()))?;
     let roots = roots_for(config)?;
     let closed = Arc::new(AtomicBool::new(false));
@@ -1405,7 +1465,8 @@ fn connect_plain_with_roots(
     if !valid_host(host) {
         return Err(format!("invalid mail host {host:?}"));
     }
-    let url = h_agent_net::Url::parse(&format!("http://{host}:{port}/"))
+    let authority = host_in_url(host);
+    let url = h_agent_net::Url::parse(&format!("http://{authority}:{port}/"))
         .map_err(|err| format!("invalid endpoint: {}", err.message()))?;
     let roots = roots_for(config)?;
     let closed = Arc::new(AtomicBool::new(false));
@@ -1421,9 +1482,10 @@ fn upgrade_connection(
     roots: &h_agent_net::Roots,
 ) -> std::result::Result<h_agent_net::Connection, String> {
     let deadline = Some(Instant::now() + CONNECT_DEADLINE);
+    let tls_host = host_for_tls(host);
     connection
-        .upgrade_tls(host, roots, deadline)
-        .map_err(|err| format!("TLS upgrade for {host}: {}", err.message()))
+        .upgrade_tls(tls_host, roots, deadline)
+        .map_err(|err| format!("TLS upgrade for {tls_host}: {}", err.message()))
 }
 
 fn imap_quote(value: &str) -> std::result::Result<String, String> {
@@ -1440,6 +1502,9 @@ struct ImapSession<R: Read + Write = h_agent_net::Connection> {
     reader: BufReader<R>,
     password: String,
     tag: u32,
+    /// Server capabilities fetched lazily by `ensure_capabilities`; empty means
+    /// not queried yet (or the server listed none).
+    capabilities: Vec<String>,
 }
 
 struct ImapResponse {
@@ -1501,6 +1566,7 @@ impl<R: Read + Write> ImapSession<R> {
             reader,
             password: config.password.clone(),
             tag: 0,
+            capabilities: Vec::new(),
         };
         if !preauth {
             let command = format!(
@@ -1536,6 +1602,7 @@ impl<R: Read + Write> ImapSession<R> {
             reader,
             password: config.password.clone(),
             tag: 0,
+            capabilities: Vec::new(),
         };
         pre.command("STARTTLS")
             .map_err(|err| format!("STARTTLS failed: {err}"))?;
@@ -1545,6 +1612,54 @@ impl<R: Read + Write> ImapSession<R> {
         let raw = pre.reader.into_inner();
         let tls = upgrade(raw)?;
         ImapSession::<R2>::authenticate(BufReader::new(tls), config, false)
+    }
+
+    /// Query `CAPABILITY` once and cache the uppercase token list. A server
+    /// that refuses or returns no list is treated as advertising nothing, so
+    /// write paths fall back to the basic IMAP4rev1 commands instead of
+    /// failing before they try.
+    fn ensure_capabilities(&mut self) {
+        if !self.capabilities.is_empty() {
+            return;
+        }
+        let Ok(response) = self.command("CAPABILITY") else {
+            return;
+        };
+        let mut capabilities = Vec::new();
+        for line in response.text.lines() {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if tokens.len() >= 3 && tokens[0] == "*" && tokens[1].eq_ignore_ascii_case("CAPABILITY")
+            {
+                capabilities.extend(tokens[2..].iter().map(|token| token.to_ascii_uppercase()));
+            }
+        }
+        if capabilities.is_empty() {
+            for line in response.text.lines() {
+                let Some(start) = line.find('[') else {
+                    continue;
+                };
+                let rest = &line[start + 1..];
+                let Some(end) = rest.find(']') else {
+                    continue;
+                };
+                let mut words = rest[..end].split_whitespace();
+                if words
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("CAPABILITY"))
+                {
+                    capabilities.extend(words.map(|word| word.to_ascii_uppercase()));
+                }
+            }
+        }
+        capabilities.sort();
+        capabilities.dedup();
+        self.capabilities = capabilities;
+    }
+
+    fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(capability))
     }
 
     fn command(&mut self, command: &str) -> std::result::Result<ImapResponse, String> {

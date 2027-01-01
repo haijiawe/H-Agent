@@ -824,3 +824,208 @@ fn workspace_attachment_io_rejects_traversal_and_reads_files() {
     assert_eq!(result.code, ERR_BAD_ARGS, "{result:?}");
     let _ = std::fs::remove_dir_all(&workspace);
 }
+
+fn scripted_imap(
+    capabilities: &'static str,
+    commands: Vec<&'static str>,
+) -> (u16, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind scripted IMAP");
+    let port = listener.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept scripted IMAP");
+        stream.write_all(b"* OK ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("LOGIN");
+        assert!(line.starts_with("a1 LOGIN "), "{line}");
+        stream.write_all(b"a1 OK logged in\r\n").expect("login ok");
+        line.clear();
+        reader.read_line(&mut line).expect("CAPABILITY");
+        assert_eq!(line.trim_end(), "a2 CAPABILITY");
+        stream
+            .write_all(
+                format!("* CAPABILITY {capabilities}\r\na2 OK CAPABILITY completed\r\n").as_bytes(),
+            )
+            .expect("capability ok");
+        for (index, expected) in commands.iter().enumerate() {
+            let tag = format!("a{}", index + 3);
+            line.clear();
+            reader.read_line(&mut line).expect("command");
+            assert_eq!(line.trim_end(), format!("{tag} {expected}"));
+            stream
+                .write_all(format!("{tag} OK completed\r\n").as_bytes())
+                .expect("command ok");
+        }
+    });
+    (port, server)
+}
+
+fn plaintext_config(port: u16) -> EmailConfig {
+    let mut cfg = config();
+    cfg.imap_host = Some("127.0.0.1".into());
+    cfg.imap_port = port;
+    cfg.imap_security = EmailSecurity::Plaintext;
+    cfg
+}
+
+#[test]
+fn imap_capabilities_parse_untagged_and_bracket_forms() {
+    let server = "* OK ready\r\na1 OK logged in\r\n* CAPABILITY imap4rev1 move uidplus\r\na2 OK CAPABILITY completed\r\n";
+    let mut session = ImapSession::handshake(BufReader::new(MockStream::new(server)), &config())
+        .expect("scripted handshake");
+    assert!(session.capabilities.is_empty());
+    session.ensure_capabilities();
+    assert!(session.has_capability("MOVE"));
+    assert!(session.has_capability("uidplus"));
+    assert!(!session.has_capability("IDLE"));
+
+    let bracketed =
+        "* OK ready\r\na1 OK logged in\r\na2 OK [CAPABILITY IMAP4rev1 UIDPLUS] done\r\n";
+    let mut session = ImapSession::handshake(BufReader::new(MockStream::new(bracketed)), &config())
+        .expect("scripted handshake");
+    session.ensure_capabilities();
+    assert!(session.has_capability("UIDPLUS"));
+    assert!(!session.has_capability("MOVE"));
+
+    let refused = "* OK ready\r\na1 OK logged in\r\na2 NO CAPABILITY refused\r\n";
+    let mut session = ImapSession::handshake(BufReader::new(MockStream::new(refused)), &config())
+        .expect("scripted handshake");
+    session.ensure_capabilities();
+    assert!(!session.has_capability("MOVE"));
+    assert!(!session.has_capability("UIDPLUS"));
+}
+
+#[test]
+fn move_falls_back_to_copy_store_and_expunge_without_move_capability() {
+    let (port, server) = scripted_imap(
+        "IMAP4rev1 UIDPLUS",
+        vec![
+            "SELECT \"INBOX\"",
+            "UID COPY 7 \"Archive\"",
+            "UID STORE 7 +FLAGS.SILENT (\\Deleted)",
+            "UID EXPUNGE 7",
+        ],
+    );
+    let tool = EmailTool::new(Limits::default(), plaintext_config(port));
+    let result = tool.call(Call::new(
+        "m1",
+        "email",
+        json!({"action":"move","uid":"7","target":"Archive"}),
+        "/ws",
+    ));
+    server.join().expect("IMAP server");
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.meta.get("mechanism"), Some(&json!("copy+delete")));
+    assert!(result.output.contains("Moved UID 7"), "{}", result.output);
+}
+
+#[test]
+fn move_uses_uid_move_when_advertised() {
+    let (port, server) = scripted_imap(
+        "IMAP4rev1 MOVE UIDPLUS",
+        vec!["SELECT \"INBOX\"", "UID MOVE 7 \"Archive\""],
+    );
+    let tool = EmailTool::new(Limits::default(), plaintext_config(port));
+    let result = tool.call(Call::new(
+        "m2",
+        "email",
+        json!({"action":"move","uid":"7","target":"Archive"}),
+        "/ws",
+    ));
+    server.join().expect("IMAP server");
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.meta.get("mechanism"), Some(&json!("move")));
+}
+
+#[test]
+fn delete_falls_back_to_mailbox_expunge_without_uidplus() {
+    let (port, server) = scripted_imap(
+        "IMAP4rev1",
+        vec![
+            "SELECT \"INBOX\"",
+            "UID STORE 9 +FLAGS.SILENT (\\Deleted)",
+            "EXPUNGE",
+        ],
+    );
+    let tool = EmailTool::new(Limits::default(), plaintext_config(port));
+    let result = tool.call(Call::new(
+        "d1",
+        "email",
+        json!({"action":"delete","uid":"9"}),
+        "/ws",
+    ));
+    server.join().expect("IMAP server");
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.meta.get("expunge"), Some(&json!("mailbox")));
+}
+
+#[test]
+fn delete_uses_uid_expunge_when_uidplus_is_advertised() {
+    let (port, server) = scripted_imap(
+        "IMAP4rev1 UIDPLUS",
+        vec![
+            "SELECT \"INBOX\"",
+            "UID STORE 9 +FLAGS.SILENT (\\Deleted)",
+            "UID EXPUNGE 9",
+        ],
+    );
+    let tool = EmailTool::new(Limits::default(), plaintext_config(port));
+    let result = tool.call(Call::new(
+        "d2",
+        "email",
+        json!({"action":"delete","uid":"9"}),
+        "/ws",
+    ));
+    server.join().expect("IMAP server");
+    assert!(!result.is_error, "{result:?}");
+    assert_eq!(result.meta.get("expunge"), Some(&json!("uid")));
+}
+
+#[test]
+fn host_validation_accepts_ipv6_literals_and_rejects_bad_hosts() {
+    assert!(valid_host("[::1]"));
+    assert!(valid_host("[2001:db8::1]"));
+    assert!(valid_host("::1"));
+    assert!(valid_host("imap.example.com"));
+    assert!(valid_host("127.0.0.1"));
+    for bad in [
+        "",
+        "[::1",
+        "::1]",
+        "[not-an-ip]",
+        "[127.0.0.1]",
+        "bad host",
+        "host:993",
+        ".example.com",
+        "example.com.",
+    ] {
+        assert!(!valid_host(bad), "{bad:?}");
+    }
+    assert_eq!(host_in_url("[::1]"), "[::1]");
+    assert_eq!(host_in_url("::1"), "[::1]");
+    assert_eq!(host_in_url("imap.example.com"), "imap.example.com");
+    assert_eq!(host_for_tls("[::1]"), "::1");
+    assert_eq!(host_for_tls("imap.example.com"), "imap.example.com");
+}
+
+#[test]
+fn plaintext_imap_connects_over_bracketed_ipv6_loopback() {
+    let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else {
+        return;
+    };
+    let port = listener.local_addr().expect("addr").port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept IPv6 IMAP");
+        stream.write_all(b"* OK ready\r\n").expect("greeting");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("LOGIN");
+        assert!(line.starts_with("a1 LOGIN "), "{line}");
+        stream.write_all(b"a1 OK logged in\r\n").expect("login ok");
+    });
+    let mut cfg = plaintext_config(port);
+    cfg.imap_host = Some("[::1]".into());
+    let session = ImapSession::login(&cfg, "[::1]").expect("IPv6 loopback IMAP login");
+    assert_eq!(session.tag, 1);
+    server.join().expect("IPv6 IMAP server");
+}
