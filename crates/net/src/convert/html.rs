@@ -46,19 +46,32 @@ const BOILERPLATE_TAGS: [&str; 4] = ["nav", "footer", "aside", "form"];
 
 /// Reduce an HTML page to its main prose, for research excerpts.
 ///
-/// Semantic `<article>` blocks win; otherwise `<main>`; otherwise the document
-/// without site chrome (`nav`, `footer`, `aside`, `form`). This is a heuristic
-/// without a DOM dependency: it never invents text, it only chooses which
-/// existing prose survives, and falls back to [`to_text`] on pages with no
-/// recognized container. Inline tags and entities are rendered like [`to_text`].
+/// The extraction is a dependency-free Readability-style heuristic over a small
+/// tolerant element tree built from the cleaned document:
+///
+/// 1. Semantic `<article>` blocks win; otherwise `<main>`; outermost matching
+///    elements are rendered in document order and nested ones are not counted
+///    twice.
+/// 2. Without a semantic container, every candidate block (`div`, `section`,
+///    `td`, `body`, `p`, …) is scored from its paragraph prose (text inside
+///    `p`/`pre`/`blockquote`), comma count, paragraph count, class/id hints and
+///    link density; heavily linked or comment-like blocks are penalized.
+///    The highest-scoring candidate becomes the article body, so sibling site
+///    chrome and link lists outside the prose block are left behind.
+/// 3. If no block carries a real paragraph, strip the remaining site chrome
+///    and fall back to [`to_text`], preserving the old behaviour for pages
+///    with no recognizable article structure.
+///
+/// It never invents text, only chooses which existing prose survives.
 pub fn article_text(html: &str) -> String {
     let cleaned = drop_elements(html);
+    let stripped = drop_named_elements(&cleaned, &BOILERPLATE_TAGS);
+    let nodes = parse_tree(&stripped);
     for tag in ["article", "main"] {
-        let blocks = element_blocks(&cleaned, tag);
         let mut rendered = Vec::new();
-        for block in blocks {
-            let stripped_block = drop_named_elements(block, &BOILERPLATE_TAGS);
-            let text = to_text(&stripped_block);
+        for id in outermost_elements(&nodes, tag) {
+            let node = &nodes[id];
+            let text = to_text(&stripped[node.inner_start..node.inner_end]);
             if !text.trim().is_empty() {
                 rendered.push(text);
             }
@@ -67,7 +80,13 @@ pub fn article_text(html: &str) -> String {
             return rendered.join("\n\n");
         }
     }
-    let stripped = drop_named_elements(&cleaned, &BOILERPLATE_TAGS);
+    if let Some(id) = select_main_block(&stripped, &nodes) {
+        let node = &nodes[id];
+        let text = to_text(&stripped[node.inner_start..node.inner_end]);
+        if !text.trim().is_empty() {
+            return text;
+        }
+    }
     to_text(&stripped)
 }
 
@@ -214,68 +233,329 @@ fn drop_named_elements(html: &str, names: &[&str]) -> String {
     out
 }
 
-/// Complete top-level `<tag>...</tag>` blocks in order. Nested blocks of the
-/// same name stay inside their outer block, so they are not counted twice.
-fn element_blocks<'a>(html: &'a str, tag: &str) -> Vec<&'a str> {
-    let lower = html.to_ascii_lowercase();
-    let open_prefix = format!("<{tag}");
-    let close_prefix = format!("</{tag}");
-    let mut blocks = Vec::new();
-    let mut cursor = 0usize;
-    let mut depth = 0usize;
-    let mut block_start = 0usize;
+/// HTML elements that have no closing tag.
+const VOID_TAGS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
 
-    while cursor < lower.len() {
-        let next_open = next_tag(&lower, &open_prefix, cursor);
-        let next_close = next_tag(&lower, &close_prefix, cursor);
-        let open_first = match (next_open, next_close) {
-            (Some(open), Some(close)) => open < close,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        if open_first {
-            let position = next_open.unwrap_or(cursor);
-            if depth == 0 {
-                block_start = position;
+/// One element in the tolerant prose tree. Offsets point into the cleaned
+/// string the tree was parsed from, so a candidate can be rendered without
+/// allocating a copy of its whole subtree.
+struct ElementNode<'a> {
+    tag: String,
+    /// Raw attributes after the tag name (used only for class/id hints).
+    attrs: &'a str,
+    /// Offset of the opening `<`.
+    open_start: usize,
+    /// Offset just after the opening tag.
+    inner_start: usize,
+    /// Offset of the closing tag (or end of input for unclosed elements).
+    inner_end: usize,
+    /// Offset just after the closing tag (or end of input).
+    close_end: usize,
+    children: Vec<usize>,
+}
+
+/// Build a tolerant element tree. Unmatched closing tags are ignored and
+/// unclosed elements end at the closing tag of their nearest open ancestor,
+/// which is enough for scoring real pages without a full HTML5 parser.
+fn parse_tree(html: &str) -> Vec<ElementNode<'_>> {
+    let mut nodes = vec![ElementNode {
+        tag: "#root".to_string(),
+        attrs: "",
+        open_start: 0,
+        inner_start: 0,
+        inner_end: html.len(),
+        close_end: html.len(),
+        children: Vec::new(),
+    }];
+    let mut stack = vec![0usize];
+    let bytes = html.as_bytes();
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'<' {
+            cursor += 1;
+            continue;
+        }
+        if html[cursor..].starts_with("<!--") {
+            match html[cursor + 4..].find("-->") {
+                Some(offset) => cursor += 4 + offset + 3,
+                None => break,
             }
-            depth += 1;
-            cursor = position + open_prefix.len();
-        } else if let Some(position) = next_close {
-            cursor = position + close_prefix.len();
-            if depth > 0 {
-                depth -= 1;
-                if depth == 0 {
-                    if let Some(offset) = lower[cursor..].find('>') {
-                        let end = cursor + offset + 1;
-                        blocks.push(&html[block_start..end]);
-                        cursor = end;
+            continue;
+        }
+        if html[cursor..].starts_with("<!") || html[cursor..].starts_with("<?") {
+            match html[cursor..].find('>') {
+                Some(offset) => cursor += offset + 1,
+                None => break,
+            }
+            continue;
+        }
+        let tag_start = cursor;
+        let Some(end) = find_tag_end(html, cursor + 1) else {
+            break;
+        };
+        let inside = &html[cursor + 1..end];
+        cursor = end + 1;
+        let trimmed = inside.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(closing) = trimmed.strip_prefix('/') {
+            let name = tag_name(closing);
+            if let Some(position) = stack
+                .iter()
+                .rposition(|&id| nodes[id].tag.eq_ignore_ascii_case(&name))
+            {
+                if position > 0 {
+                    let ids: Vec<usize> = stack.drain(position..).collect();
+                    for id in ids {
+                        nodes[id].inner_end = tag_start;
+                        nodes[id].close_end = cursor;
                     }
                 }
             }
+            continue;
+        }
+        let (name, attrs, self_closing) = parse_open_tag(trimmed);
+        if name.is_empty() || name.starts_with('!') || name.starts_with('?') {
+            continue;
+        }
+        let parent = *stack.last().unwrap_or(&0);
+        let id = nodes.len();
+        nodes.push(ElementNode {
+            tag: name.clone(),
+            attrs,
+            open_start: tag_start,
+            inner_start: cursor,
+            inner_end: html.len(),
+            close_end: html.len(),
+            children: Vec::new(),
+        });
+        nodes[parent].children.push(id);
+        if self_closing || VOID_TAGS.contains(&name.as_str()) {
+            nodes[id].inner_end = cursor;
+            nodes[id].close_end = cursor;
         } else {
-            break;
+            stack.push(id);
         }
     }
-    blocks
+    nodes
 }
 
-/// Position of the next `<prefix` whose name ends at a tag boundary.
-fn next_tag(lower: &str, prefix: &str, from: usize) -> Option<usize> {
-    let bytes = lower.as_bytes();
+/// End offset of the `>` closing a tag, ignoring `>` inside quoted attributes.
+fn find_tag_end(html: &str, from: usize) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let mut quote: Option<u8> = None;
     let mut cursor = from;
-    while cursor < lower.len() {
-        let offset = lower[cursor..].find(prefix)?;
-        let position = cursor + offset;
-        let after = position + prefix.len();
-        let boundary = bytes
-            .get(after)
-            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>' || *byte == b'/');
-        if boundary {
-            return Some(position);
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        match quote {
+            Some(mark) => {
+                if byte == mark {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'"' | b'\'' => quote = Some(byte),
+                b'>' => return Some(cursor),
+                _ => {}
+            },
         }
-        cursor = position + 1;
+        cursor += 1;
     }
     None
+}
+
+fn parse_open_tag(tag: &str) -> (String, &str, bool) {
+    let tag = tag.trim();
+    let split = tag.find(char::is_whitespace).unwrap_or(tag.len());
+    let name = tag[..split].trim().to_ascii_lowercase();
+    let mut rest = tag[split..].trim();
+    let self_closing = rest.ends_with('/');
+    if self_closing {
+        rest = rest.trim_end_matches('/').trim_end();
+    }
+    (name, rest, self_closing)
+}
+
+/// Outermost elements named `tag`, in document order. A nested match stays
+/// inside its matched ancestor and is not returned a second time.
+fn outermost_elements(nodes: &[ElementNode<'_>], tag: &str) -> Vec<usize> {
+    fn walk(nodes: &[ElementNode<'_>], id: usize, tag: &str, out: &mut Vec<usize>) {
+        for &child in &nodes[id].children {
+            if nodes[child].tag.eq_ignore_ascii_case(tag) {
+                out.push(child);
+            } else {
+                walk(nodes, child, tag, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, 0, tag, &mut out);
+    out
+}
+
+#[derive(Clone, Copy, Default)]
+struct ElementStats {
+    text_chars: usize,
+    para_chars: usize,
+    link_chars: usize,
+    commas: usize,
+    paragraphs: usize,
+}
+
+fn is_paragraph_tag(tag: &str) -> bool {
+    matches!(tag, "p" | "pre" | "blockquote")
+}
+
+fn element_stats(
+    html: &str,
+    nodes: &[ElementNode<'_>],
+    id: usize,
+    memo: &mut Vec<Option<ElementStats>>,
+) -> ElementStats {
+    if let Some(stats) = memo[id] {
+        return stats;
+    }
+    let node = &nodes[id];
+    let mut direct = String::new();
+    let mut cursor = node.inner_start;
+    for &child in &node.children {
+        let child_node = &nodes[child];
+        if child_node.open_start >= cursor && child_node.open_start <= node.inner_end {
+            direct.push_str(&html[cursor..child_node.open_start]);
+            cursor = child_node.close_end.min(node.inner_end).max(cursor);
+        }
+    }
+    if cursor < node.inner_end {
+        direct.push_str(&html[cursor..node.inner_end]);
+    }
+    let rendered = render_text(&direct);
+    let own_text = rendered.chars().count();
+    let mut stats = ElementStats {
+        text_chars: own_text,
+        commas: rendered
+            .chars()
+            .filter(|ch| matches!(ch, ',' | '，'))
+            .count(),
+        para_chars: 0,
+        link_chars: 0,
+        paragraphs: 0,
+    };
+    for &child in &node.children {
+        let child_stats = element_stats(html, nodes, child, memo);
+        stats.text_chars += child_stats.text_chars;
+        stats.commas += child_stats.commas;
+        stats.para_chars += child_stats.para_chars;
+        stats.link_chars += child_stats.link_chars;
+        stats.paragraphs += child_stats.paragraphs;
+    }
+    if node.tag == "a" {
+        stats.link_chars = stats.text_chars;
+    }
+    if is_paragraph_tag(&node.tag) {
+        stats.para_chars = stats.text_chars;
+        stats.paragraphs += 1;
+    }
+    memo[id] = Some(stats);
+    stats
+}
+
+fn is_candidate_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "div" | "section" | "td" | "th" | "blockquote" | "pre" | "body" | "p"
+    )
+}
+
+/// Readability-style class/id hints: prose containers get a small bonus, while
+/// comments, navigation, sidebars, ads and share widgets are pushed down.
+fn class_weight(attrs: &str) -> f64 {
+    const POSITIVE: [&str; 10] = [
+        "article", "content", "entry", "main", "post", "prose", "story", "markdown", "body", "text",
+    ];
+    const NEGATIVE: [&str; 16] = [
+        "comment",
+        "footer",
+        "sidebar",
+        "nav",
+        "menu",
+        "advert",
+        "promo",
+        "share",
+        "social",
+        "related",
+        "recommend",
+        "breadcrumb",
+        "popup",
+        "modal",
+        "banner",
+        "cookie",
+    ];
+    let lower = attrs.to_ascii_lowercase();
+    let positive = POSITIVE
+        .iter()
+        .filter(|token| lower.contains(**token))
+        .count()
+        .min(2) as f64;
+    let negative = NEGATIVE
+        .iter()
+        .filter(|token| lower.contains(**token))
+        .count()
+        .min(2) as f64;
+    positive * 25.0 - negative * 150.0
+}
+
+/// Pick the highest-scoring prose block when the page has no `<article>` or
+/// `<main>`. A block without at least 60 characters of paragraph prose is not
+/// a real article container and returns `None`, leaving the whole cleaned page
+/// as the fallback.
+fn select_main_block(html: &str, nodes: &[ElementNode<'_>]) -> Option<usize> {
+    let mut memo = vec![None; nodes.len()];
+    let mut best: Option<(usize, f64, usize)> = None;
+    for id in 1..nodes.len() {
+        let node = &nodes[id];
+        if !is_candidate_tag(&node.tag) {
+            continue;
+        }
+        let stats = element_stats(html, nodes, id, &mut memo);
+        if stats.para_chars < 60 {
+            continue;
+        }
+        let text = stats.text_chars as f64;
+        let link_density = if text > 0.0 {
+            stats.link_chars as f64 / text
+        } else {
+            0.0
+        };
+        let non_paragraph = stats
+            .text_chars
+            .saturating_sub(stats.para_chars + stats.link_chars) as f64;
+        let mut score = stats.para_chars as f64
+            + stats.commas as f64 * 20.0
+            + stats.paragraphs as f64 * 15.0
+            + class_weight(node.attrs)
+            - stats.link_chars as f64 * 0.9
+            - non_paragraph * 0.15;
+        if link_density > 0.5 {
+            score -= 100.0;
+        } else if link_density > 0.25 {
+            score -= 30.0;
+        }
+        let replace = match best {
+            None => true,
+            Some((_, best_score, best_chars)) => {
+                score > best_score + 0.001
+                    || ((score - best_score).abs() <= 0.001 && stats.text_chars < best_chars)
+            }
+        };
+        if replace {
+            best = Some((id, score, stats.text_chars));
+        }
+    }
+    best.map(|(id, _, _)| id)
 }
 
 /// The local name of a tag, lowercased: `a href="x"` → `a`, `/p` → `p`.
@@ -502,6 +782,54 @@ mod tests {
     fn article_text_falls_back_when_container_is_empty() {
         let html = "<article></article><main><p>Fallback body.</p></main>";
         assert_eq!(article_text(html), "Fallback body.");
+    }
+
+    #[test]
+    fn article_text_scores_the_prose_block_over_sidebar_and_comments() {
+        let paragraph = "The quick brown fox jumps over the lazy dog, again and again, until the paragraph reads like real article prose rather than navigation.";
+        let link_items = (0..30)
+            .map(|index| format!("<a href=\"/tag/{index}\">Tag link number {index}</a>"))
+            .collect::<String>();
+        let comment = "A short reader response that should stay out of the extracted article.";
+        let html = format!(
+            "<html><body><div id=\"page\">\
+             <div class=\"sidebar\">{link_items}</div>\
+             <div class=\"post-content\"><h1>Deep dive</h1>\
+             <p>{paragraph}</p><p>{paragraph}</p><p>{paragraph}</p></div>\
+             <div class=\"comments\"><p>{comment}</p><p>{comment}</p><p>{comment}</p></div>\
+             <div class=\"footer-links\">{link_items}</div>\
+             </div></body></html>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains("Deep dive"));
+        assert!(text.contains(paragraph));
+        assert!(!text.contains("Tag link"));
+        assert!(!text.contains("reader response"));
+    }
+
+    #[test]
+    fn article_text_picks_the_inner_prose_block_inside_a_link_heavy_wrapper() {
+        let paragraph = "Readable prose sits in its own nested block, separated from the header links and footer menus, with enough commas, clauses, and detail to score as the main content.";
+        let links = (0..25)
+            .map(|index| {
+                format!("<div><a href=\"/m/{index}\">Menu entry {index} and more words</a></div>")
+            })
+            .collect::<String>();
+        let html = format!(
+            "<div class=\"layout\"><div class=\"menus\">{links}</div><div class=\"story\"><div><p>{paragraph}</p></div><div><p>{paragraph}</p></div></div></div>"
+        );
+        let text = article_text(&html);
+        assert!(text.contains(paragraph));
+        assert!(!text.contains("Menu entry"));
+    }
+
+    #[test]
+    fn article_text_handles_unclosed_markup_without_losing_prose() {
+        let paragraph = "An unclosed paragraph still contains enough prose, commas, and sentences to be recognized as the main article body on a malformed page.";
+        let html =
+            format!("<html><body><div class=\"entry\"><p>{paragraph}<p>{paragraph}</body></html>");
+        let text = article_text(&html);
+        assert!(text.contains(paragraph));
     }
 
     #[test]
