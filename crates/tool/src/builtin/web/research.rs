@@ -1699,9 +1699,9 @@ built-in heuristic.\n",
     if rendered_count > 0 {
         output.push_str(
             "- Thin script/iframe/shadow-DOM HTML shells were rendered in the local headless \
-browser before extraction; open and closed shadow roots (closed roots recorded via the pre-load hook, \
-including in same-process and attached cross-origin frames) and up to 8 nested cross-origin frames \
-are included.\n",
+browser before extraction; open and closed shadow roots (closed roots recorded via the pre-load hook \
+or CDP DOM piercing for declarative templates, including in same-process and attached cross-origin \
+frames) and up to 8 nested cross-origin frames are included.\n",
         );
     }
 

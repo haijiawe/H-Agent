@@ -1243,11 +1243,13 @@ async function loginMode() {
 // synthetic HTML string so the Rust Readability extractor can keep owning the
 // prose selection. Closed shadow roots are recorded by a pre-load attachShadow
 // hook installed on the top document and on paused cross-origin iframe targets;
-// their content is flattened without reopening the root. Cross-origin frames
-// (up to eight, nested ones included) are replaced in place by the render helper
-// whenever the page snapshot leaves a `data-h-agent-frame` placeholder.
+// declarative closed roots (`<template shadowrootmode="closed">`) bypass that
+// hook and are read through CDP's pierced DOM tree instead. Their content is
+// flattened without reopening the root. Cross-origin frames (up to eight, nested
+// ones included) are replaced in place by the render helper whenever the page
+// snapshot leaves a `data-h-agent-frame` placeholder.
 
-function snapshotDomForExtraction() {
+function snapshotDomForExtraction(startRoot = null, boundaryStart = false) {
   const MAX_HTML_CHARS = 2_000_000;
   const MAX_ATTRIBUTE_CHARS = 240;
   const MAX_NODES = 80_000;
@@ -1285,6 +1287,10 @@ function snapshotDomForExtraction() {
   };
   const walk = (node, inBoundary = false) => {
     if (!node) return;
+    if (node.nodeType === 11) {
+      for (const child of node.childNodes) walk(child, inBoundary);
+      return;
+    }
     if (nodes >= MAX_NODES || length >= MAX_HTML_CHARS) {
       truncated = true;
       return;
@@ -1353,6 +1359,20 @@ function snapshotDomForExtraction() {
         shadow = null;
       }
     }
+    if (!shadow) {
+      let declarative = null;
+      try {
+        declarative = node.getAttribute('data-h-agent-closed-shadow');
+      } catch {
+        declarative = null;
+      }
+      if (declarative !== null && declarative !== undefined && declarative !== '') {
+        push(
+          `<div data-h-agent-closed-shadow="${escapeHtml(String(declarative).slice(0, 40))}"></div>`,
+        );
+        return;
+      }
+    }
     if (shadow) {
       shadowRoots += 1;
       for (const child of shadow.childNodes) walk(child, true);
@@ -1372,8 +1392,8 @@ function snapshotDomForExtraction() {
     }
     push(`</${tag}>`);
   };
-  const root = document.body || document.documentElement;
-  if (root) walk(root);
+  const root = startRoot || document.body || document.documentElement;
+  if (root) walk(root, boundaryStart);
   return {
     html: output.join(''),
     truncated,
@@ -1669,6 +1689,72 @@ async function renderMode() {
       if (elapsed >= Math.max(settleMs, 800) && stablePolls >= 2 && idlePolls >= 2) break;
       if (elapsed >= Math.max(settleMs, 1200) && stablePolls >= 4) break;
     }
+    // Declarative closed shadow roots (`<template shadowrootmode="closed">`) are
+    // created by the HTML parser without calling attachShadow, so the JS hook
+    // never sees them. Ask CDP's DOM domain for the pierced tree, mark each
+    // closed-root host with a temporary attribute, and serialize that closed
+    // root object through the same serializer via the main world's CDP handle.
+    await Promise.allSettled(attachSetups);
+    const closedFragments = new Map();
+    let closedSequence = 0;
+    const closedAttrName = 'data-h-agent-closed-shadow';
+    const collectClosedDeclarativeRoots = async (sessionId) => {
+      const send = (method, params = {}) => cdp.send(method, params, sessionId);
+      try {
+        await send('DOM.enable').catch(() => {});
+        const doc = await send('DOM.getDocument', { depth: -1, pierce: true });
+        const hosts = [];
+        let visited = 0;
+        const walkNode = (node) => {
+          if (!node || visited > 200_000) return;
+          visited += 1;
+          for (const shadowRoot of node.shadowRoots || []) {
+            if (
+              shadowRoot?.shadowRootType === 'closed' &&
+              node.nodeId &&
+              shadowRoot.nodeId &&
+              closedSequence < 64
+            ) {
+              const id = String(closedSequence);
+              closedSequence += 1;
+              hosts.push({ id, hostNodeId: node.nodeId, shadowNodeId: shadowRoot.nodeId });
+            }
+            walkNode(shadowRoot);
+          }
+          if (node.contentDocument) walkNode(node.contentDocument);
+          for (const child of node.children || []) walkNode(child);
+        };
+        walkNode(doc.root);
+        for (const host of hosts) {
+          try {
+            await send('DOM.setAttributeValue', {
+              nodeId: host.hostNodeId,
+              name: closedAttrName,
+              value: host.id,
+            });
+            const resolved = await send('DOM.resolveNode', { nodeId: host.shadowNodeId });
+            const objectId = resolved?.object?.objectId;
+            if (!objectId) continue;
+            const evaluated = await send('Runtime.callFunctionOn', {
+              objectId,
+              functionDeclaration: `function(){ return (${snapshotDomForExtraction.toString()})(this, true); }`,
+              returnByValue: true,
+              awaitPromise: true,
+            });
+            const value = evaluated?.result?.value;
+            if (value?.html) closedFragments.set(host.id, value);
+          } catch {
+            // Closed declarative root may detach meanwhile; skip it.
+          }
+        }
+      } catch {
+        // DOM piercing is best effort; the JS snapshot still runs.
+      }
+    };
+    await collectClosedDeclarativeRoots(null);
+    for (const info of attachedFrames.values()) {
+      await collectClosedDeclarativeRoots(info.sessionId);
+    }
     const finalUrl = await ensureAllowedNavigation(cdp, spec.allowRemote === true);
     const title = String(await cdp.evaluate('document.title || ""'));
     const snapshot = await cdp.evaluate(`(${snapshotDomForExtraction.toString()})()`);
@@ -1681,7 +1767,6 @@ async function renderMode() {
     // up to eight of them (nested ones included, children first) from their own
     // paused target with the closed-shadow hook, a same-process main world, or
     // an isolated world as a last resort.
-    await Promise.allSettled(attachSetups);
     const escapeFrameAttr = (value) =>
       String(value).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
     const spliceWrapper = (htmlIn, frameUrl, wrapper) => {
@@ -1835,6 +1920,25 @@ async function renderMode() {
       const piece = fragment.slice(0, Math.max(0, remaining - 64));
       if (piece.length < fragment.length) truncated = true;
       html = spliceWrapper(html, record.url, `<div class="rendered-cross-origin-frame">${piece}</div>`);
+    }
+    // Fill declarative closed-root placeholders with their serialized fragments.
+    // Parents were assigned lower ids than nested roots, so replacing in id
+    // order also fills closed shadow roots nested inside closed roots.
+    for (const [id, fragment] of closedFragments) {
+      if (!fragment?.html) continue;
+      const marker = `<div ${closedAttrName}="${id}"></div>`;
+      const at = html.indexOf(marker);
+      if (at < 0) continue;
+      const wrapper = `<div class="rendered-closed-shadow">${String(fragment.html)}</div>`;
+      html = html.slice(0, at) + wrapper + html.slice(at + marker.length);
+      nodes += Number(fragment.nodes || 0);
+      shadowRoots += 1 + Number(fragment.shadowRoots || 0);
+      frames += Number(fragment.frames || 0);
+      truncated = truncated || fragment.truncated === true;
+    }
+    if (html.length > 2_000_000) {
+      html = html.slice(0, 2_000_000);
+      truncated = true;
     }
     await writeLine({
       ok: true,

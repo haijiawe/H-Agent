@@ -10,11 +10,13 @@
 //! worlds, isolated worlds or their own attached CDP targets), and hands that
 //! HTML back to the same Rust Readability extractor. Closed shadow roots are
 //! recorded by a pre-load `attachShadow` hook installed on the top document and
-//! on paused out-of-process iframe targets before their scripts run, so closed
-//! roots stay closed (host `shadowRoot` remains null) while their content is
-//! flattened too. Caller-supplied request headers are scoped to the top-level
-//! origin, and when no browser/Node runtime is installed `research` simply
-//! keeps the static extraction.
+//! on paused out-of-process iframe targets before their scripts run, and
+//! declarative closed roots (`<template shadowrootmode="closed">`) are read
+//! through CDP's pierced DOM tree on the top document and each attached iframe
+//! target. Closed roots stay closed (host `shadowRoot` remains null) while their
+//! content is flattened too. Caller-supplied request headers are scoped to the
+//! top-level origin, and when no browser/Node runtime is installed `research`
+//! simply keeps the static extraction.
 
 use std::fs;
 use std::time::Duration;
@@ -530,6 +532,70 @@ document.title = host.shadowRoot === null ? 'Closed Shell' : 'Leaked Open';\
     }
 
     #[test]
+    fn render_page_extracts_declarative_closed_shadow_roots() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let _ = String::from_utf8_lossy(&request[..read]);
+                            let body = "<!doctype html><html><head><title>Declarative Shell</title></head><body>\
+<div id=\"root\"><article><p>Declarative host paragraph with commas, clauses and enough prose to anchor the document.</p>\
+<div id=\"declarative\"><template shadowrootmode=\"closed\"><p>Declarative closed shadow paragraph parsed from a template and extracted without reopening the root.</p></template></div></article></div>\
+<script>\
+const host = document.getElementById('declarative');\
+document.title = host.shadowRoot === null ? 'Declarative Closed' : 'Leaked Open';\
+</script></body></html>";
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let url = format!("http://{address}/declarative");
+        let rendered = render_page(&url, &[]).expect("render page");
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("server");
+        assert_eq!(rendered.title, "Declarative Closed");
+        assert!(rendered.shadow_roots >= 1, "{rendered:?}");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Declarative host paragraph"), "{text}");
+        assert!(
+            text.contains("Declarative closed shadow paragraph"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn render_page_extracts_closed_shadow_roots_in_nested_cross_origin_frames() {
         if !BrowserCheck::available()
             || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
@@ -623,6 +689,7 @@ document.getElementById('outer').src = 'http://localhost:{frame_port}/frame';\
                 format!(
                     "<!doctype html><html><head><title>Frame Closed</title></head><body>\
 <article><p>Cross-origin host paragraph with commas, clauses and enough prose to anchor the outer frame.</p><div id=\"frame-closed\"></div>\
+<div id=\"frame-declarative\"><template shadowrootmode=\"closed\"><p>Cross-origin declarative closed paragraph parsed inside the outer frame.</p></template></div>\
 <iframe src=\"http://127.0.0.1:{main_port}/inner\"></iframe></article>\
 <script>\
 const host = document.getElementById('frame-closed');\
@@ -641,13 +708,17 @@ document.title = host.shadowRoot === null ? 'Frame Closed' : 'Frame Leaked';\
         main_server.join().expect("main server");
         frame_server.join().expect("frame server");
         assert_eq!(rendered.title, "Nested Closed Shell");
-        assert!(rendered.shadow_roots >= 2, "{rendered:?}");
+        assert!(rendered.shadow_roots >= 3, "{rendered:?}");
         assert!(rendered.frames >= 2, "{rendered:?}");
         let text = h_agent_net::article_text(&rendered.html);
         assert!(text.contains("Top-level host paragraph"), "{text}");
         assert!(text.contains("Cross-origin host paragraph"), "{text}");
         assert!(
             text.contains("Cross-origin closed shadow paragraph"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Cross-origin declarative closed paragraph"),
             "{text}"
         );
         assert!(text.contains("Nested inner host paragraph"), "{text}");
