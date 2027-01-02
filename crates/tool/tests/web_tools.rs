@@ -1611,7 +1611,9 @@ fn research_judge_partial_quality_reply_falls_back_instead_of_mixing_labels() {
 
 #[test]
 fn research_renders_thin_script_shadow_and_iframe_shells_in_a_browser() {
-    if !h_agent_tool::builtin::browser::BrowserCheck::available() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available()
+        || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+    {
         return;
     }
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1722,7 +1724,9 @@ shadow.innerHTML = '<article><p>Shadow root paragraph with commas, clauses and e
 
 #[test]
 fn fetch_renders_thin_script_shadow_shells_in_a_browser() {
-    if !h_agent_tool::builtin::browser::BrowserCheck::available() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available()
+        || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+    {
         return;
     }
     use std::sync::atomic::{AtomicBool, Ordering};

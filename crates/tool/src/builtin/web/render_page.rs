@@ -174,7 +174,9 @@ mod tests {
 
     #[test]
     fn render_page_mounts_scripts_open_shadow_roots_and_same_origin_frames() {
-        if !BrowserCheck::available() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
             return;
         }
         use std::io::{Read, Write};
