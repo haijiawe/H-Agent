@@ -1,8 +1,10 @@
 //! Standalone HTTP coordinator for `H_AGENT_SESSION_LEASE_MODE=rpc`.
 //!
-//! Usage: `h-agent-lease-coordinator [--bind <host:port>] [--help]`
+//! Usage: `h-agent-lease-coordinator [--bind <host:port>] [--state-file <path>] [--help]`
 //! The bearer token is read from `H_AGENT_SESSION_LEASE_TOKEN` when set; bind
 //! loopback by default and use TLS or an SSH tunnel on untrusted networks.
+//! `--state-file` (or `H_AGENT_SESSION_LEASE_STATE_FILE`) persists leases and
+//! epochs across coordinator restarts; without it state is in-memory only.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -12,15 +14,22 @@ use h_agent_session::log::lease_rpc::{
 };
 
 const DEFAULT_BIND: &str = "127.0.0.1:8790";
-const USAGE: &str = "usage: h-agent-lease-coordinator [--bind <host:port>] [--help]
+const STATE_FILE_ENV: &str = "H_AGENT_SESSION_LEASE_STATE_FILE";
+const USAGE: &str =
+    "usage: h-agent-lease-coordinator [--bind <host:port>] [--state-file <path>] [--help]
 
 Environment:
-  H_AGENT_SESSION_LEASE_TOKEN  optional bearer token required from clients
+  H_AGENT_SESSION_LEASE_TOKEN       optional bearer token required from clients
+  H_AGENT_SESSION_LEASE_STATE_FILE  optional state file when --state-file is omitted
 ";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut bind = DEFAULT_BIND.to_string();
+    let mut state_file = std::env::var(STATE_FILE_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -35,6 +44,18 @@ fn main() {
                     std::process::exit(2);
                 };
                 bind = value.clone();
+            }
+            "--state-file" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    eprintln!("h-agent-lease-coordinator: --state-file needs a path");
+                    std::process::exit(2);
+                };
+                if value.trim().is_empty() {
+                    eprintln!("h-agent-lease-coordinator: --state-file must not be empty");
+                    std::process::exit(2);
+                }
+                state_file = Some(value.clone());
             }
             other => {
                 eprintln!("h-agent-lease-coordinator: unknown argument {other:?}\n{USAGE}");
@@ -62,7 +83,17 @@ fn main() {
         std::io::stderr(),
         "lease coordinator listening on http://{address}"
     );
-    if let Err(error) = serve_lease_http(listener, Arc::new(LeaseCoordinator::new()), token, None) {
+    let coordinator = match state_file {
+        Some(path) => match LeaseCoordinator::with_state_file(&path) {
+            Ok(coordinator) => coordinator,
+            Err(error) => {
+                eprintln!("h-agent-lease-coordinator: {}", error.message());
+                std::process::exit(1);
+            }
+        },
+        None => LeaseCoordinator::new(),
+    };
+    if let Err(error) = serve_lease_http(listener, Arc::new(coordinator), token, None) {
         eprintln!("h-agent-lease-coordinator: server stopped: {error}");
         std::process::exit(1);
     }

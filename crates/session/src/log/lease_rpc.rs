@@ -1,9 +1,12 @@
 //! RPC-backed session leases: a small JSON/HTTP coordinator and client helper.
 //!
 //! This is a single-coordinator protocol for hosts that cannot share a trusted
-//! filesystem or OS lock. It is deliberately not a consensus protocol: the
-//! coordinator keeps lease state in memory, and restarting it fences every
-//! current holder until they acquire again. The coordinator speaks plain HTTP
+//! filesystem or OS lock. It is deliberately not a consensus protocol: by
+//! default the coordinator keeps lease state in memory and restarting it
+//! fences every current holder until they acquire again. Starting the
+//! coordinator with `--state-file <path>` persists every epoch/owner/tombstone
+//! atomically, so a restart resumes active leases and monotonic epochs instead
+//! of fencing them. The coordinator speaks plain HTTP
 //! over a loopback or trusted private network; put TLS (or an SSH tunnel)
 //! in front of it for untrusted networks and set a bearer token with
 //! `H_AGENT_SESSION_LEASE_TOKEN`.
@@ -18,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use h_agent_core::{Error, ErrorKind, Result};
 use h_agent_net::{Client, ClientOptions};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::lease::is_safe_session_id;
@@ -31,6 +35,8 @@ const MAX_HTTP_BODY: usize = 64 << 10;
 const MAX_TTL_MS: u64 = 86_400_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const STATE_VERSION: u32 = 1;
+const MAX_STATE_BYTES: u64 = 8 << 20;
 
 fn lease_error(kind: ErrorKind, message: impl Into<String>) -> Error {
     Error::new(kind, message.into())
@@ -134,6 +140,7 @@ impl RpcEndpoint {
         let kind = match response.status {
             400 | 405 | 413 => ErrorKind::Invalid,
             401 | 403 | 404 => ErrorKind::Invalid,
+            500 => ErrorKind::Io,
             _ => ErrorKind::Conflict,
         };
         Err(lease_error(kind, format!("lease rpc: {message}")))
@@ -144,6 +151,7 @@ impl RpcEndpoint {
 enum RpcError {
     BadRequest(String),
     Conflict(String),
+    Internal(String),
 }
 
 impl RpcError {
@@ -151,17 +159,21 @@ impl RpcError {
         match self {
             Self::BadRequest(_) => 400,
             Self::Conflict(_) => 409,
+            Self::Internal(_) => 500,
         }
     }
 
     fn message(&self) -> &str {
         match self {
-            Self::BadRequest(message) | Self::Conflict(message) => message,
+            Self::BadRequest(message) | Self::Conflict(message) | Self::Internal(message) => {
+                message
+            }
         }
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RpcRecord {
     epoch: u64,
     owner: String,
@@ -169,16 +181,163 @@ struct RpcRecord {
     active: bool,
 }
 
-/// In-memory lease state for a single coordinator. All operations are
-/// serialized by one mutex, so acquire/takeover is a single atomic decision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CoordinatorState {
+    version: u32,
+    records: HashMap<String, RpcRecord>,
+}
+
+/// Lease state for a single coordinator. All operations are serialized by one
+/// mutex, so acquire/takeover is a single atomic decision. With a state file,
+/// every mutation is sealed to disk before it is acknowledged.
 #[derive(Debug, Default)]
 pub struct LeaseCoordinator {
     records: Mutex<HashMap<String, RpcRecord>>,
+    state_file: Option<PathBuf>,
 }
 
 impl LeaseCoordinator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Build a coordinator backed by `path`. An existing state file is loaded
+    /// and validated before serving; a corrupt or unsafe file fails startup
+    /// instead of silently fencing or handing out leases.
+    pub fn with_state_file(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    lease_error(
+                        ErrorKind::Io,
+                        format!("lease state dir {}: {error}", parent.display()),
+                    )
+                })?;
+            }
+        }
+        let records = if path.exists() {
+            let meta = std::fs::metadata(&path).map_err(|error| {
+                lease_error(
+                    ErrorKind::Io,
+                    format!("lease state {}: {error}", path.display()),
+                )
+            })?;
+            if meta.len() > MAX_STATE_BYTES {
+                return Err(lease_error(
+                    ErrorKind::Invalid,
+                    format!(
+                        "lease state {} is too large ({} bytes)",
+                        path.display(),
+                        meta.len()
+                    ),
+                ));
+            }
+            let bytes = std::fs::read(&path).map_err(|error| {
+                lease_error(
+                    ErrorKind::Io,
+                    format!("lease state {}: {error}", path.display()),
+                )
+            })?;
+            let state: CoordinatorState = serde_json::from_slice(&bytes).map_err(|error| {
+                lease_error(
+                    ErrorKind::Invalid,
+                    format!("lease state {} is not valid JSON: {error}", path.display()),
+                )
+            })?;
+            if state.version != STATE_VERSION {
+                return Err(lease_error(
+                    ErrorKind::Invalid,
+                    format!(
+                        "lease state {} has unsupported version {}",
+                        path.display(),
+                        state.version
+                    ),
+                ));
+            }
+            for (session, record) in &state.records {
+                if !is_safe_session_id(session) {
+                    return Err(lease_error(
+                        ErrorKind::Invalid,
+                        format!("lease state {} has an unsafe session id", path.display()),
+                    ));
+                }
+                if record.epoch == 0 {
+                    return Err(lease_error(
+                        ErrorKind::Invalid,
+                        format!(
+                            "lease state {} has epoch 0 for session {session}",
+                            path.display()
+                        ),
+                    ));
+                }
+                Self::validate_owner(&record.owner).map_err(|error| {
+                    lease_error(
+                        ErrorKind::Invalid,
+                        format!("lease state {}: {}", path.display(), error.message()),
+                    )
+                })?;
+            }
+            state.records
+        } else {
+            HashMap::new()
+        };
+        Ok(Self {
+            records: Mutex::new(records),
+            state_file: Some(path),
+        })
+    }
+
+    fn persist_locked(
+        &self,
+        records: &HashMap<String, RpcRecord>,
+    ) -> std::result::Result<(), RpcError> {
+        let Some(path) = self.state_file.as_ref() else {
+            return Ok(());
+        };
+        let state = CoordinatorState {
+            version: STATE_VERSION,
+            records: records.clone(),
+        };
+        let bytes = serde_json::to_vec(&state)
+            .map_err(|error| RpcError::Internal(format!("lease state encode: {error}")))?;
+        let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+        if let Err(error) = std::fs::write(&temp, &bytes) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(RpcError::Internal(format!(
+                "lease state write {}: {error}",
+                temp.display()
+            )));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        }
+        match std::fs::rename(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(_) if path.exists() => {
+                if let Err(error) = std::fs::remove_file(path) {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(RpcError::Internal(format!(
+                        "lease state replace {}: {error}",
+                        path.display()
+                    )));
+                }
+                std::fs::rename(&temp, path).map_err(|error| {
+                    let _ = std::fs::remove_file(&temp);
+                    RpcError::Internal(format!("lease state replace {}: {error}", path.display()))
+                })
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                Err(RpcError::Internal(format!(
+                    "lease state write {}: {error}",
+                    path.display()
+                )))
+            }
+        }
     }
 
     fn now_ms() -> Result<u64> {
@@ -250,6 +409,7 @@ impl LeaseCoordinator {
             .map(|current| current.epoch.checked_add(1))
             .unwrap_or(Some(1))
             .ok_or_else(|| RpcError::Conflict("lease epoch overflow".to_string()))?;
+        let previous = records.get(session).cloned();
         records.insert(
             session.to_string(),
             RpcRecord {
@@ -259,6 +419,14 @@ impl LeaseCoordinator {
                 active: true,
             },
         );
+        if let Err(error) = self.persist_locked(&records) {
+            if let Some(previous) = previous {
+                records.insert(session.to_string(), previous);
+            } else {
+                records.remove(session);
+            }
+            return Err(error);
+        }
         Ok(epoch)
     }
 
@@ -315,8 +483,15 @@ impl LeaseCoordinator {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         Self::check_current(&records, session, owner, epoch, now)?;
+        let previous = records.get(session).cloned();
         if let Some(current) = records.get_mut(session) {
             current.expires_at_ms = now.saturating_add(ttl_ms);
+        }
+        if let Err(error) = self.persist_locked(&records) {
+            if let Some(previous) = previous {
+                records.insert(session.to_string(), previous);
+            }
+            return Err(error);
         }
         Ok(epoch)
     }
@@ -351,8 +526,13 @@ impl LeaseCoordinator {
                 "session {session} epoch {epoch} is not owned by this host"
             )));
         }
+        let previous = current.clone();
         current.active = false;
         current.expires_at_ms = 0;
+        if let Err(error) = self.persist_locked(&records) {
+            records.insert(session.to_string(), previous);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -639,6 +819,62 @@ mod tests {
             .expect("takeover");
         assert_eq!(next, 2);
         assert!(coordinator.acquire("s1", "owner-c", 10_000).is_err());
+    }
+
+    #[test]
+    fn coordinator_state_file_survives_restart_and_keeps_epochs_monotonic() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-lease-state-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let path = dir.join("leases.json");
+        let first = LeaseCoordinator::with_state_file(&path).expect("first coordinator");
+        assert_eq!(first.acquire("s1", "owner-a", 10_000).expect("acquire"), 1);
+        assert!(path.is_file(), "acquire must persist the state file");
+
+        let restarted = LeaseCoordinator::with_state_file(&path).expect("restart coordinator");
+        assert_eq!(
+            restarted
+                .verify("s1", "owner-a", 1)
+                .expect("verify after restart"),
+            1
+        );
+        assert!(restarted.acquire("s1", "owner-b", 10_000).is_err());
+        restarted
+            .renew("s1", "owner-a", 1, 10_000)
+            .expect("renew after restart");
+        restarted
+            .release("s1", "owner-a", 1)
+            .expect("release after restart");
+        assert!(restarted.verify("s1", "owner-a", 1).is_err());
+
+        let third = LeaseCoordinator::with_state_file(&path).expect("third coordinator");
+        assert!(third.verify("s1", "owner-a", 1).is_err());
+        assert_eq!(
+            third
+                .acquire("s1", "owner-b", 10_000)
+                .expect("takeover after restart"),
+            2
+        );
+
+        let bad_version = dir.join("bad-version.json");
+        std::fs::write(&bad_version, r#"{"version":99,"records":{}}"#).expect("write bad version");
+        assert!(LeaseCoordinator::with_state_file(&bad_version).is_err());
+        let bad_json = dir.join("bad-json.json");
+        std::fs::write(&bad_json, "{not json").expect("write bad json");
+        assert!(LeaseCoordinator::with_state_file(&bad_json).is_err());
+        let unsafe_session = dir.join("unsafe-session.json");
+        std::fs::write(
+            &unsafe_session,
+            r#"{"version":1,"records":{"../x":{"epoch":1,"owner":"owner-a","expiresAtMs":1,"active":true}}}"#,
+        )
+        .expect("write unsafe session");
+        assert!(LeaseCoordinator::with_state_file(&unsafe_session).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

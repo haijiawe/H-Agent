@@ -1330,14 +1330,20 @@ Alternatively set `H_AGENT_SESSION_LEASE_MODE=rpc` with
 `H_AGENT_SESSION_LEASE_TOKEN` bearer token and
 `H_AGENT_SESSION_LEASE_CA_FILE` private PEM bundle; TTL still uses
 `H_AGENT_SESSION_LEASE_TTL_MS`). Run the supplied
-`h-agent-lease-coordinator [--bind <host:port>]` binary (default
-`127.0.0.1:8790`; reads `H_AGENT_SESSION_LEASE_TOKEN` if set) as the HTTP
-coordinator. It serializes `POST /lease/acquire|renew|verify|release` in memory,
-issues monotonic epochs, renews every third of the TTL and fences released,
-expired or superseded epochs. The coordinator is a single in-memory authority,
-not a consensus cluster: restarting it drops all leases and fences every host
-until re-acquisition. It speaks plain HTTP, so bind loopback or a trusted
-private network and put TLS or an SSH tunnel in front for untrusted networks.
+`h-agent-lease-coordinator [--bind <host:port>] [--state-file <path>]` binary (default
+`127.0.0.1:8790`; reads `H_AGENT_SESSION_LEASE_TOKEN` if set, and
+`H_AGENT_SESSION_LEASE_STATE_FILE` when `--state-file` is omitted) as the HTTP
+coordinator. It serializes `POST /lease/acquire|renew|verify|release`, issues
+monotonic epochs, renews every third of the TTL and fences released, expired or
+superseded epochs. With `--state-file` every acquire/renew/release atomically
+writes `{version:1,records:{session:{epoch,owner,expiresAtMs,active}}}` before
+acknowledging, and startup reloads and validates that file (unsafe session ids,
+epoch 0, unsupported versions or corrupt JSON fail startup), so a restart keeps
+live leases and monotonic epochs including release/expiry tombstones. Without it
+the coordinator is a single in-memory authority, not a consensus cluster:
+restarting drops all leases and fences every host until re-acquisition. It speaks
+plain HTTP, so bind loopback or a trusted private network and put TLS or an SSH
+tunnel in front for untrusted networks.
 
 **Recovering after a crash.** A crash leaves its session `running`. Before it
 creates the session the browser opens, `h-agent web` folds every log and closes

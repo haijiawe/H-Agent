@@ -1066,12 +1066,17 @@ token 文件坏了，命令在打印 URL 之前就失败。关掉浏览器标签
 `H_AGENT_SESSION_LEASE_URL=http(s)://<coordinator>`（可选
 `H_AGENT_SESSION_LEASE_TOKEN` bearer token 与 `H_AGENT_SESSION_LEASE_CA_FILE`
 私有 PEM 根证书；TTL 仍用 `H_AGENT_SESSION_LEASE_TTL_MS`）。运行随附的
-`h-agent-lease-coordinator [--bind <host:port>]` 二进制（默认 `127.0.0.1:8790`；
-设置环境变量 `H_AGENT_SESSION_LEASE_TOKEN` 时要求客户端携带同一 token）作为 HTTP
-协调器。它在内存中串行处理 `POST /lease/acquire|renew|verify|release`，发放单调递增
-epoch、每 TTL/3 心跳续租，并栅栏挡住已释放、过期或被取代的 epoch。协调器是单点内存
-权威，不是共识集群：重启会丢掉全部租约，所有宿主都被挡住直到重新取得租约。它只说明文
-HTTP，请绑定回环或可信内网，跨不可信网络时前面需加 TLS 或 SSH 隧道。
+`h-agent-lease-coordinator [--bind <host:port>] [--state-file <path>]` 二进制（默认
+`127.0.0.1:8790`；设置 `H_AGENT_SESSION_LEASE_TOKEN` 时要求客户端携带同一 token，
+未传 `--state-file` 时可读 `H_AGENT_SESSION_LEASE_STATE_FILE`）作为 HTTP 协调器。
+它串行处理 `POST /lease/acquire|renew|verify|release`，发放单调递增 epoch、每 TTL/3
+心跳续租，并栅栏挡住已释放、过期或被取代的 epoch。传 `--state-file` 时每次
+acquire/renew/release 在返回前原子写入
+`{version:1,records:{session:{epoch,owner,expiresAtMs,active}}}`，启动时重新载入并校验
+（不安全 session、epoch 0、未知版本或损坏 JSON 直接启动失败），因此重启后活动租约与
+单调 epoch（含释放/过期墓碑）保持；不传时为单点内存权威，不是共识集群：重启会丢掉全部
+租约，所有宿主都被挡住直到重新取得租约。它只说明文 HTTP，请绑定回环或可信内网，跨不可信
+网络时前面需加 TLS 或 SSH 隧道。
 
 **崩溃后的恢复。** 崩溃会让会话停在 `running`。在创建浏览器要打开的那个会话之前，
 `h-agent web` 会折叠每一份日志，把每一个缺少 `turn/end` 的最新轮次都关掉——不只是当前
