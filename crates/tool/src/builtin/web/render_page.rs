@@ -5,15 +5,16 @@
 //! mounts the prose into the light DOM, an open shadow root, or a same-origin
 //! frame. This module runs the existing Node 22 + Chromium helper in its
 //! `--render` mode, asks it for a synthetic HTML serialization of the rendered
-//! document (open shadow roots and accessible frames flattened in place, and up
-//! to eight cross-origin frames inserted in place from isolated worlds or their
-//! own CDP targets), and hands
-//! that HTML back to the same Rust Readability extractor. Closed shadow roots
-//! are recorded by a pre-load `attachShadow` hook and flattened when in the top
-//! document or a same-origin frame; closed roots inside cross-origin isolated
-//! contexts stay opaque. Caller-supplied request headers are scoped to the
-//! top-level origin, and when no browser/Node runtime is installed `research`
-//! simply keeps the static extraction.
+//! document (open/closed shadow roots and accessible frames flattened in place,
+//! and up to eight nested cross-origin frames inserted in place from main
+//! worlds, isolated worlds or their own attached CDP targets), and hands that
+//! HTML back to the same Rust Readability extractor. Closed shadow roots are
+//! recorded by a pre-load `attachShadow` hook installed on the top document and
+//! on paused out-of-process iframe targets before their scripts run, so closed
+//! roots stay closed (host `shadowRoot` remains null) while their content is
+//! flattened too. Caller-supplied request headers are scoped to the top-level
+//! origin, and when no browser/Node runtime is installed `research` simply
+//! keeps the static extraction.
 
 use std::fs;
 use std::time::Duration;
@@ -526,5 +527,133 @@ document.title = host.shadowRoot === null ? 'Closed Shell' : 'Leaked Open';\
         let text = h_agent_net::article_text(&rendered.html);
         assert!(text.contains("Host paragraph"), "{text}");
         assert!(text.contains("Closed shadow root paragraph"), "{text}");
+    }
+
+    #[test]
+    fn render_page_extracts_closed_shadow_roots_in_nested_cross_origin_frames() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        fn serve<F>(
+            listener: TcpListener,
+            html_for: F,
+            stop: Arc<AtomicBool>,
+        ) -> thread::JoinHandle<()>
+        where
+            F: Fn(&str) -> String + Send + 'static,
+        {
+            listener.set_nonblocking(true).expect("nonblocking");
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let body_for = &html_for;
+                            // The closure is shared across short-lived handler
+                            // threads by cloning the produced body inline.
+                            let html = {
+                                let mut request = [0u8; 4096];
+                                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                                let read = stream.read(&mut request).unwrap_or(0);
+                                let head = String::from_utf8_lossy(&request[..read]);
+                                let path =
+                                    head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                                body_for(&path)
+                            };
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                html.len(),
+                                html
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(20));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+        }
+
+        let main_listener = TcpListener::bind("127.0.0.1:0").expect("bind main");
+        let main_port = main_listener.local_addr().expect("main addr").port();
+        let frame_listener = TcpListener::bind("127.0.0.1:0").expect("bind frame");
+        let frame_port = frame_listener.local_addr().expect("frame addr").port();
+        let main_stop = Arc::new(AtomicBool::new(false));
+        let frame_stop = Arc::new(AtomicBool::new(false));
+        let main_server = serve(
+            main_listener,
+            move |path| {
+                if path.starts_with("/inner") {
+                    "<!doctype html><html><head><title>Inner</title></head><body>\
+<article><p>Nested inner host paragraph with commas, clauses and enough prose to anchor the inner frame.</p><div id=\"inner-closed\"></div></article>\
+<script>\
+const host = document.getElementById('inner-closed');\
+const shadow = host.attachShadow({mode: 'closed'});\
+shadow.innerHTML = '<p>Nested inner closed shadow paragraph that must be extracted from the second-level frame.</p>';\
+</script></body></html>"
+                        .to_string()
+                } else {
+                    format!(
+                        "<!doctype html><html><head><title>Nested Closed Shell</title></head><body>\
+<article><p>Top-level host paragraph with commas, clauses and enough prose to survive extraction.</p><iframe id=\"outer\"></iframe></article>\
+<script>\
+document.getElementById('outer').src = 'http://localhost:{frame_port}/frame';\
+</script></body></html>"
+                    )
+                }
+            },
+            Arc::clone(&main_stop),
+        );
+        // The outer frame lives on a different site (`localhost`) than the top
+        // document (`127.0.0.1`), which forces Chromium to use an out-of-process
+        // iframe; the second-level frame returns to the top origin.
+        let frame_server = serve(
+            frame_listener,
+            move |_| {
+                format!(
+                    "<!doctype html><html><head><title>Frame Closed</title></head><body>\
+<article><p>Cross-origin host paragraph with commas, clauses and enough prose to anchor the outer frame.</p><div id=\"frame-closed\"></div>\
+<iframe src=\"http://127.0.0.1:{main_port}/inner\"></iframe></article>\
+<script>\
+const host = document.getElementById('frame-closed');\
+const shadow = host.attachShadow({{mode: 'closed'}});\
+shadow.innerHTML = '<p>Cross-origin closed shadow paragraph that must survive extraction without reopening the root.</p>';\
+document.title = host.shadowRoot === null ? 'Frame Closed' : 'Frame Leaked';\
+</script></body></html>"
+                )
+            },
+            Arc::clone(&frame_stop),
+        );
+        let url = format!("http://127.0.0.1:{main_port}/top");
+        let rendered = render_page(&url, &[]).expect("render page");
+        main_stop.store(true, Ordering::Relaxed);
+        frame_stop.store(true, Ordering::Relaxed);
+        main_server.join().expect("main server");
+        frame_server.join().expect("frame server");
+        assert_eq!(rendered.title, "Nested Closed Shell");
+        assert!(rendered.shadow_roots >= 2, "{rendered:?}");
+        assert!(rendered.frames >= 2, "{rendered:?}");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Top-level host paragraph"), "{text}");
+        assert!(text.contains("Cross-origin host paragraph"), "{text}");
+        assert!(
+            text.contains("Cross-origin closed shadow paragraph"),
+            "{text}"
+        );
+        assert!(text.contains("Nested inner host paragraph"), "{text}");
+        assert!(
+            text.contains("Nested inner closed shadow paragraph"),
+            "{text}"
+        );
     }
 }

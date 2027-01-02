@@ -1242,10 +1242,10 @@ async function loginMode() {
 // live DOM (including open shadow roots and same-origin/srcdoc frames) into a
 // synthetic HTML string so the Rust Readability extractor can keep owning the
 // prose selection. Closed shadow roots are recorded by a pre-load attachShadow
-// hook and flattened in the top document or same-origin frames; cross-origin
-// closed roots stay opaque. Cross-origin frames are replaced in place by the
-// render helper from isolated worlds or their CDP target when the page snapshot
-// leaves a `data-h-agent-frame` placeholder.
+// hook installed on the top document and on paused cross-origin iframe targets;
+// their content is flattened without reopening the root. Cross-origin frames
+// (up to eight, nested ones included) are replaced in place by the render helper
+// whenever the page snapshot leaves a `data-h-agent-frame` placeholder.
 
 function snapshotDomForExtraction() {
   const MAX_HTML_CHARS = 2_000_000;
@@ -1383,6 +1383,22 @@ function snapshotDomForExtraction() {
   };
 }
 
+const CLOSED_SHADOW_HOOK_SOURCE = `(() => {
+  const host = globalThis;
+  const key = Symbol.for('h-agent.closed-shadow-roots');
+  if (host[key] || typeof Element === 'undefined' || !Element.prototype || typeof Element.prototype.attachShadow !== 'function') return;
+  const original = Element.prototype.attachShadow;
+  const roots = new WeakMap();
+  Object.defineProperty(host, key, { value: roots, enumerable: false, configurable: false, writable: false });
+  Element.prototype.attachShadow = function attachShadow(init) {
+    const root = original.call(this, init);
+    try {
+      if (root && root.mode === 'closed') roots.set(this, root);
+    } catch {}
+    return root;
+  };
+})();`;
+
 async function renderMode() {
   const writeLine = (object) =>
     new Promise((resolve) => {
@@ -1441,21 +1457,81 @@ async function renderMode() {
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(() => {
-  const host = globalThis;
-  const key = Symbol.for('h-agent.closed-shadow-roots');
-  if (host[key] || typeof Element === 'undefined' || !Element.prototype || typeof Element.prototype.attachShadow !== 'function') return;
-  const original = Element.prototype.attachShadow;
-  const roots = new WeakMap();
-  Object.defineProperty(host, key, { value: roots, enumerable: false, configurable: false, writable: false });
-  Element.prototype.attachShadow = function attachShadow(init) {
-    const root = original.call(this, init);
-    try {
-      if (root && root.mode === 'closed') roots.set(this, root);
-    } catch {}
-    return root;
-  };
-})();`,
+      source: CLOSED_SHADOW_HOOK_SOURCE,
+    });
+    // Same-process child frames share this target and inherit the pre-load hook.
+    // Cross-origin (out-of-process) iframes are separate targets, so attach to
+    // them while they are still paused, install the same hook on the new
+    // document, then let them load. State is kept per iframe target.
+    const mainContexts = new Map();
+    cdp.on('Runtime.executionContextCreated', (params) => {
+      const context = params.context || {};
+      const aux = context.auxData || {};
+      if (context.id && aux.frameId && aux.isDefault && aux.type === 'default') {
+        mainContexts.set(aux.frameId, context.id);
+      }
+    });
+    cdp.on('Runtime.executionContextDestroyed', (params) => {
+      for (const [frameId, contextId] of mainContexts) {
+        if (contextId === params.executionContextId) mainContexts.delete(frameId);
+      }
+    });
+    const attachedFrames = new Map();
+    const attachSetups = [];
+    cdp.on('Target.attachedToTarget', (params) => {
+      const sessionId = params.sessionId;
+      const targetInfo = params.targetInfo || {};
+      const waiting = params.waitingForDebugger === true;
+      if (!sessionId) return;
+      if (targetInfo.type !== 'iframe' && targetInfo.type !== 'frame') {
+        if (waiting) cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+        return;
+      }
+      const setup = (async () => {
+        let frameId = '';
+        let frameUrl = String(targetInfo.url || '');
+        try {
+          await cdp.send('Page.enable', {}, sessionId);
+          await cdp.send('Runtime.enable', {}, sessionId);
+          await cdp.send(
+            'Page.addScriptToEvaluateOnNewDocument',
+            { source: CLOSED_SHADOW_HOOK_SOURCE },
+            sessionId,
+          );
+          const tree = await cdp.send('Page.getFrameTree', {}, sessionId);
+          const frame = tree?.frameTree?.frame || {};
+          frameId = String(frame.id || targetInfo.targetId || '');
+          frameUrl = String(frame.url || frameUrl);
+          // Nested out-of-process iframes are children of this target; attach
+          // recursively so they get the same pre-load hook too.
+          await cdp
+            .send(
+              'Target.setAutoAttach',
+              { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+              sessionId,
+            )
+            .catch(() => {});
+        } catch {
+          frameId = String(targetInfo.targetId || '');
+        } finally {
+          if (frameId) {
+            attachedFrames.set(frameId, {
+              sessionId,
+              targetId: String(targetInfo.targetId || ''),
+              url: frameUrl,
+            });
+          }
+          if (waiting) {
+            await cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+          }
+        }
+      })();
+      attachSetups.push(setup);
+    });
+    await cdp.send('Target.setAutoAttach', {
+      autoAttach: true,
+      waitForDebuggerOnStart: true,
+      flatten: true,
     });
     const pendingRequests = new Set();
     cdp.on('Network.requestWillBeSent', (params) => {
@@ -1602,43 +1678,80 @@ async function renderMode() {
     let shadowRoots = Number(snapshot?.shadowRoots || 0);
     let frames = Number(snapshot?.frames || 0);
     // Cross-origin iframes are transparent to the main frame serializer. Flatten
-    // up to eight of them from isolated worlds (or their own CDP target) without
-    // changing the main frame snapshot.
+    // up to eight of them (nested ones included, children first) from their own
+    // paused target with the closed-shadow hook, a same-process main world, or
+    // an isolated world as a last resort.
+    await Promise.allSettled(attachSetups);
     const escapeFrameAttr = (value) =>
       String(value).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
-    const appendFrameSnapshot = (frameSnapshot, frameUrl = '') => {
-      if (!frameSnapshot?.html || html.length >= 2_000_000) return false;
-      const remaining = 2_000_000 - html.length;
-      const fragment = String(frameSnapshot.html)
-        .replace(/<\/?(?:html|body|head)[^>]*>/gi, '')
-        .replace(/<(\/?)article\b/gi, '<$1div')
-        .replace(/<(\/?)main\b/gi, '<$1div');
-      const piece = fragment.slice(0, Math.max(0, remaining - 64));
-      const wrapper = `<div class="rendered-cross-origin-frame">${piece}</div>`;
-      let inserted = false;
+    const spliceWrapper = (htmlIn, frameUrl, wrapper) => {
       if (frameUrl) {
         const marker = `<div data-h-agent-frame="1" data-src="${escapeFrameAttr(String(frameUrl).slice(0, 600))}"></div>`;
-        const at = html.indexOf(marker);
+        const at = htmlIn.indexOf(marker);
         if (at >= 0) {
-          html = html.slice(0, at) + wrapper + html.slice(at + marker.length);
-          inserted = true;
+          return htmlIn.slice(0, at) + wrapper + htmlIn.slice(at + marker.length);
         }
       }
-      if (!inserted) {
-        const closing = html.toLowerCase().lastIndexOf('</body>');
-        if (closing >= 0) {
-          html = html.slice(0, closing) + wrapper + html.slice(closing);
-        } else {
-          html += wrapper;
-        }
+      const closing = htmlIn.toLowerCase().lastIndexOf('</body>');
+      if (closing >= 0) {
+        return htmlIn.slice(0, closing) + wrapper + htmlIn.slice(closing);
       }
-      if (piece.length < fragment.length) truncated = true;
-      truncated = truncated || frameSnapshot.truncated === true;
-      nodes += Number(frameSnapshot.nodes || 0);
-      shadowRoots += Number(frameSnapshot.shadowRoots || 0);
-      frames += 1;
-      return true;
+      return htmlIn + wrapper;
     };
+    const frameRecords = new Map();
+    let frameSequence = 0;
+    const addFrameRecord = (id, parentId, url) => {
+      if (!id || frameRecords.has(id)) return;
+      if (!/^https?:/i.test(String(url || ''))) return;
+      let origin = '';
+      try {
+        origin = new URL(url).origin;
+      } catch {
+        return;
+      }
+      frameRecords.set(id, { id, parentId, url: String(url), origin, order: frameSequence, snapshot: null });
+      frameSequence += 1;
+    };
+    try {
+      const tree = await cdp.send('Page.getFrameTree');
+      const walk = (node, nearestFrameId, parentOrigin) => {
+        const frame = node.frame || {};
+        let currentParent = nearestFrameId;
+        let currentOrigin = parentOrigin;
+        if (frame.id) {
+          let origin = '';
+          try {
+            origin = /^https?:/i.test(String(frame.url || '')) ? new URL(frame.url).origin : '';
+          } catch {
+            origin = '';
+          }
+          const before = frameRecords.size;
+          if (origin && origin !== parentOrigin) {
+            addFrameRecord(frame.id, nearestFrameId, frame.url);
+          }
+          if (frameRecords.size > before) {
+            currentParent = frame.id;
+            currentOrigin = origin;
+          }
+        }
+        for (const child of node.childFrames || []) walk(child, currentParent, currentOrigin);
+      };
+      // Start at the root's children; the root itself is the main frame.
+      for (const child of tree.frameTree?.childFrames || []) walk(child, null, targetOrigin);
+    } catch {
+      // Fall through to attached targets below.
+    }
+    for (const [frameId, info] of attachedFrames) {
+      if (frameId === target.id || frameRecords.has(frameId)) continue;
+      try {
+        const ownTree = await cdp.send('Page.getFrameTree', {}, info.sessionId);
+        const ownFrame = ownTree?.frameTree?.frame || {};
+        if (ownFrame.url) info.url = String(ownFrame.url);
+        addFrameRecord(frameId, null, info.url);
+      } catch {
+        // Session may have gone away; ignore.
+      }
+    }
     const extractFrame = async (options) => {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
@@ -1657,85 +1770,71 @@ async function renderMode() {
       }
       return null;
     };
-    let extractedFrames = 0;
-    const childFrames = [];
-    try {
-      const tree = await cdp.send('Page.getFrameTree');
-      const walk = (node) => {
-        for (const child of node.childFrames || []) {
-          const frame = child.frame || {};
-          try {
-            if (
-              frame.id &&
-              /^https?:/i.test(String(frame.url || '')) &&
-              new URL(frame.url).origin !== targetOrigin
-            ) {
-              childFrames.push(frame);
-            }
-          } catch {
-            // Ignore malformed URLs.
-          }
-          walk(child);
-        }
-      };
-      walk(tree.frameTree || {});
-    } catch {
-      // Fall through to target discovery.
-    }
-    for (const frame of childFrames.slice(0, 8)) {
-      if (extractedFrames >= 8 || html.length >= 2_000_000) {
+    const orderedRecords = Array.from(frameRecords.values()).sort((a, b) => a.order - b.order);
+    for (const record of orderedRecords.slice(0, 8)) {
+      if (html.length >= 2_000_000) {
         truncated = true;
         break;
       }
       try {
-        const world = await cdp.send('Page.createIsolatedWorld', {
-          frameId: frame.id,
-          worldName: 'h-agent-extract',
-        });
-        const contextId = world.executionContextId;
-        if (!contextId) continue;
-        const frameSnapshot = await extractFrame({ contextId });
-        if (appendFrameSnapshot(frameSnapshot, frame.url)) extractedFrames += 1;
+        const attached = attachedFrames.get(record.id);
+        let options = null;
+        if (attached) {
+          options = { sessionId: attached.sessionId };
+        } else if (mainContexts.has(record.id)) {
+          options = { contextId: mainContexts.get(record.id) };
+        } else {
+          const world = await cdp.send('Page.createIsolatedWorld', {
+            frameId: record.id,
+            worldName: 'h-agent-extract',
+          });
+          if (world.executionContextId) options = { contextId: world.executionContextId };
+        }
+        if (!options) continue;
+        const frameSnapshot = await extractFrame(options);
+        if (!frameSnapshot?.html) continue;
+        record.snapshot = frameSnapshot;
+        nodes += Number(frameSnapshot.nodes || 0);
+        shadowRoots += Number(frameSnapshot.shadowRoots || 0);
+        frames += 1;
+        truncated = truncated || frameSnapshot.truncated === true;
       } catch {
-        // Frame may be detached or inaccessible; try target discovery next.
+        // Frame may be detached or inaccessible; skip it.
       }
     }
-    if (extractedFrames === 0) {
-      let frameTargets = [];
-      try {
-        const targets = await cdp.send('Target.getTargets');
-        frameTargets = (targets.targetInfos || []).filter(
-          (info) =>
-            (info.type === 'iframe' || info.type === 'frame') &&
-            info.targetId &&
-            info.targetId !== target.id &&
-            /^https?:/i.test(String(info.url || '')),
+    if (orderedRecords.length > 8) truncated = true;
+    const materializeFrame = (record, seen = new Set()) => {
+      if (!record?.snapshot?.html || seen.has(record.id)) return '';
+      seen.add(record.id);
+      let content = String(record.snapshot.html);
+      for (const child of orderedRecords) {
+        if (child.parentId !== record.id || !child.snapshot?.html) continue;
+        const childHtml = materializeFrame(child, seen);
+        if (!childHtml) continue;
+        content = spliceWrapper(
+          content,
+          child.url,
+          `<div class="rendered-cross-origin-frame">${childHtml}</div>`,
         );
-      } catch {
-        frameTargets = [];
       }
-      const seenTargets = new Set();
-      for (const info of frameTargets) {
-        if (seenTargets.has(info.targetId)) continue;
-        seenTargets.add(info.targetId);
-        if (seenTargets.size > 8 || html.length >= 2_000_000) {
-          truncated = true;
-          break;
-        }
-        let sessionId = null;
-        try {
-          const attached = await cdp.send('Target.attachToTarget', {
-            targetId: info.targetId,
-            flatten: true,
-          });
-          sessionId = attached.sessionId || null;
-        } catch {
-          sessionId = null;
-        }
-        if (!sessionId) continue;
-        const frameSnapshot = await extractFrame({ sessionId });
-        if (appendFrameSnapshot(frameSnapshot, info.url)) extractedFrames += 1;
+      return content
+        .replace(/<\/?(?:html|body|head)[^>]*>/gi, '')
+        .replace(/<(\/?)article\b/gi, '<$1div')
+        .replace(/<(\/?)main\b/gi, '<$1div');
+    };
+    for (const record of orderedRecords) {
+      if (!record.snapshot?.html) continue;
+      if (record.parentId && frameRecords.get(record.parentId)?.snapshot?.html) continue;
+      if (html.length >= 2_000_000) {
+        truncated = true;
+        break;
       }
+      const fragment = materializeFrame(record);
+      if (!fragment) continue;
+      const remaining = 2_000_000 - html.length;
+      const piece = fragment.slice(0, Math.max(0, remaining - 64));
+      if (piece.length < fragment.length) truncated = true;
+      html = spliceWrapper(html, record.url, `<div class="rendered-cross-origin-frame">${piece}</div>`);
     }
     await writeLine({
       ok: true,

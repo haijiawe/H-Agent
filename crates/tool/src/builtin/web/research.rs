@@ -210,7 +210,7 @@ collapse; a model semantic judge ranks hits and scores page quality when wired, 
 and structural heuristics; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
 Thin script/iframe/shadow shells render locally if Node 22+Chromium exists (closed shadow \
-hooked; at most 8 cross-origin frames); else static. \
+hooked; up to 8 nested cross-origin frames); else static. \
 Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
 `rounds:1` skips it. `headers` \
 (Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \
@@ -1699,9 +1699,9 @@ built-in heuristic.\n",
     if rendered_count > 0 {
         output.push_str(
             "- Thin script/iframe/shadow-DOM HTML shells were rendered in the local headless \
-browser before extraction; open shadow roots, closed shadow roots recorded via the pre-load hook in \
-top/same-origin frames, and up to 8 cross-origin frames are included; closed roots in cross-origin \
-isolated contexts remain opaque.\n",
+browser before extraction; open and closed shadow roots (closed roots recorded via the pre-load hook, \
+including in same-process and attached cross-origin frames) and up to 8 nested cross-origin frames \
+are included.\n",
         );
     }
 
