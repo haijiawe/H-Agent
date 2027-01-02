@@ -239,6 +239,8 @@ pub fn save_profile(
     let path = profile_path(data_dir, &profile.name)?;
     let text = serde_json::to_string_pretty(profile)
         .map_err(|error| format!("encode profile: {error}"))?;
+    let sealed = h_agent_exec::dpapi::protect(text.as_bytes())
+        .map_err(|error| format!("seal {}: {error}", path.display()))?;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -248,8 +250,7 @@ pub fn save_profile(
         profile.name,
         std::process::id()
     ));
-    fs::write(&temp, text.as_bytes())
-        .map_err(|error| format!("write {}: {error}", temp.display()))?;
+    fs::write(&temp, &sealed).map_err(|error| format!("write {}: {error}", temp.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -291,9 +292,9 @@ pub fn load_profile(data_dir: &Path, name: &str) -> std::result::Result<WebAuthP
             "profile {name:?} exceeds {MAX_PROFILE_BYTES} bytes"
         ));
     }
-    let text =
-        fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
-    let profile: WebAuthProfile = serde_json::from_str(&text)
+    let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let bytes = h_agent_exec::dpapi::unprotect(&bytes, &path.display().to_string())?;
+    let profile: WebAuthProfile = serde_json::from_slice(&bytes)
         .map_err(|error| format!("profile {name:?} is not valid JSON: {error}"))?;
     validate_profile(&profile)?;
     if profile.name != name {
@@ -804,8 +805,34 @@ mod tests {
             },
         ]);
         save_profile(&dir, &profile).expect("save");
+        let saved_path = profile_path(&dir, "work").expect("saved path");
+        let raw = fs::read(&saved_path).expect("read saved profile");
+        #[cfg(windows)]
+        {
+            assert!(raw.starts_with(b"H_AGENT_DPAPI_1\n"));
+            assert!(!String::from_utf8_lossy(&raw).contains("app.example.com"));
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(String::from_utf8_lossy(&raw).contains("app.example.com"));
+        }
         let loaded = load_profile(&dir, "work").expect("load");
         assert_eq!(loaded, profile);
+
+        let legacy_path = profile_path(&dir, "legacy").expect("legacy path");
+        fs::write(
+            &legacy_path,
+            serde_json::to_vec(&WebAuthProfile {
+                name: "legacy".into(),
+                ..profile.clone()
+            })
+            .expect("legacy json"),
+        )
+        .expect("write legacy");
+        let legacy = load_profile(&dir, "legacy").expect("load legacy");
+        assert_eq!(legacy.name, "legacy");
+        assert_eq!(legacy.cookies.len(), profile.cookies.len());
+        fs::remove_file(&legacy_path).expect("remove legacy fixture");
 
         let https = cookie_header_for(
             &loaded,
