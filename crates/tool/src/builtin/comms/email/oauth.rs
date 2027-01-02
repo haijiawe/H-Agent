@@ -275,6 +275,7 @@ pub fn load_profile(data_dir: &Path, name: &str) -> Result<Option<EmailOAuthProf
         ));
     }
     let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let bytes = h_agent_exec::dpapi::unprotect(&bytes, &path.display().to_string())?;
     let profile: EmailOAuthProfile = serde_json::from_slice(&bytes).map_err(|error| {
         format!(
             "{} is not a valid email OAuth profile: {error}",
@@ -298,6 +299,8 @@ pub fn save_profile(
     fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
     let body = serde_json::to_vec_pretty(profile)
         .map_err(|error| format!("encode email OAuth profile: {error}"))?;
+    let body = h_agent_exec::dpapi::protect(&body)
+        .map_err(|error| format!("seal {}: {error}", path.display()))?;
     let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
     fs::write(&temp, &body).map_err(|error| format!("write {}: {error}", temp.display()))?;
     restrict_profile_permissions(&temp);

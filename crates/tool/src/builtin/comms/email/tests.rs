@@ -247,7 +247,35 @@ fn email_oauth_profile_round_trips_and_rejects_bad_names_and_fields() {
         scope: Some("https://mail.google.com/".to_string()),
     };
     save_profile(&dir, "work", &profile).expect("save profile");
-    assert!(dir.join("email").join("oauth").join("work.json").is_file());
+    let saved_path = dir.join("email").join("oauth").join("work.json");
+    assert!(saved_path.is_file());
+    let raw = std::fs::read(&saved_path).expect("read saved profile");
+    #[cfg(windows)]
+    {
+        assert!(
+            raw.starts_with(b"H_AGENT_DPAPI_1\n"),
+            "profile must be DPAPI-sealed"
+        );
+        assert!(!String::from_utf8_lossy(&raw).contains("refresh-secret"));
+        assert!(!String::from_utf8_lossy(&raw).contains("client-secret"));
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(String::from_utf8_lossy(&raw).contains("refresh-secret"));
+    }
+    let legacy_path = profile_path(&dir, "legacy").expect("legacy path");
+    std::fs::create_dir_all(legacy_path.parent().expect("parent")).expect("legacy dir");
+    std::fs::write(
+        &legacy_path,
+        serde_json::to_vec(&profile).expect("legacy json"),
+    )
+    .expect("write legacy profile");
+    assert_eq!(
+        load_profile(&dir, "legacy")
+            .expect("load legacy")
+            .expect("legacy"),
+        profile
+    );
     let loaded = load_profile(&dir, "work").expect("load").expect("profile");
     assert_eq!(loaded, profile);
     let debug = format!("{loaded:?}");

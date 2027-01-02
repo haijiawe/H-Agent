@@ -27,6 +27,7 @@ mod buffer;
 mod cmdline;
 #[path = "desktop/computer.rs"]
 pub mod computer;
+pub mod dpapi;
 #[path = "process/encoding.rs"]
 mod encoding;
 #[path = "process/env.rs"]
