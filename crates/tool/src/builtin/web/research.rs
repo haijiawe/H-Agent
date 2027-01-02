@@ -209,9 +209,8 @@ and return a Markdown report with URL, title, fetch time, excerpt and 0-10 quali
 collapse; a model semantic judge ranks hits and scores page quality when wired, else domain/class \
 and structural heuristics; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
-Thin script/iframe/shadow-DOM HTML shells are re-rendered in the local headless browser when \
-available (open shadow roots and same-origin frames are included; closed shadow roots and \
-cross-origin frames stay opaque); without a browser it keeps static extraction. \
+Thin script/iframe/shadow shells render locally if Node 22+Chromium exists (closed shadow and \
+cross-origin frames stay opaque); else static. \
 Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
 `rounds:1` skips it. `headers` \
 (Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \

@@ -274,12 +274,9 @@ impl Tool for WebFetchTool {
         ToolSpec {
             name: "web_fetch".to_string(),
             description:
-                "Fetch one http(s) URL as text (HTML tags/script/style dropped, entities decoded; \
-`raw=true` keeps source). Thin HTML shells that need scripts/iframes/open shadow DOM are rendered \
-in the local headless browser when Node 22 + Chromium is available (meta `rendered`; failure \
-keeps static text). Follows 5 redirects; non-2xx returns status line as data, only transport \
-errors fail. Body capped 2 MiB. Optional `headers` (Cookie/Authorization/API-key) or `auth` (saved \
-`h-agent auth browser login` profile, matching cookies); cross-origin redirects drop credentials."
+                "Fetch an http(s) URL as text (`raw=true` keeps source; thin script/shadow/iframe \
+HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status data; body 2 MiB. \
+`headers` or saved `auth` profile; cross-origin redirects drop credentials."
                     .to_string(),
             schema: json!({
                 "type":"object",
