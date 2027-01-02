@@ -216,6 +216,9 @@ enum Command {
         owner: String,
         epoch: u64,
     },
+    Membership {
+        members: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -224,6 +227,12 @@ enum Role {
     Follower,
     Candidate,
     Leader,
+}
+
+struct SnapshotPayload {
+    records: HashMap<String, RpcRecord>,
+    members: Vec<String>,
+    leader_commit: u64,
 }
 
 struct RaftMeta {
@@ -294,8 +303,8 @@ impl RaftMeta {
         snapshot_index: u64,
         snapshot_term: u64,
         records: &mut HashMap<String, RpcRecord>,
-        snapshot_records: HashMap<String, RpcRecord>,
-        leader_commit: u64,
+        members: &mut Vec<String>,
+        payload: SnapshotPayload,
     ) {
         let suffix_matches = snapshot_index >= self.snapshot_index
             && self.term_at(snapshot_index) == Some(snapshot_term);
@@ -306,7 +315,10 @@ impl RaftMeta {
             self.log.clear();
         }
         let old_commit = self.commit_index;
-        *records = snapshot_records;
+        *records = payload.records;
+        if !payload.members.is_empty() {
+            *members = payload.members;
+        }
         self.snapshot_index = snapshot_index;
         self.snapshot_term = snapshot_term;
         self.last_applied = snapshot_index;
@@ -315,7 +327,10 @@ impl RaftMeta {
         } else {
             snapshot_index
         };
-        let target_commit = leader_commit.min(self.last_index()).max(self.commit_index);
+        let target_commit = payload
+            .leader_commit
+            .min(self.last_index())
+            .max(self.commit_index);
         self.commit_index = target_commit;
     }
 }
@@ -341,6 +356,9 @@ impl Default for RaftMeta {
 #[derive(Default)]
 struct Inner {
     records: HashMap<String, RpcRecord>,
+    /// Sorted cluster member base URLs including this node when it is a
+    /// member. Empty on non-cluster coordinators.
+    members: Vec<String>,
     raft: RaftMeta,
     responses: BTreeMap<u64, (u16, Value)>,
 }
@@ -362,6 +380,8 @@ struct CoordinatorState {
     snapshot_term: u64,
     #[serde(default)]
     commit_index: u64,
+    #[serde(default)]
+    members: Vec<String>,
 }
 
 struct RuntimeState {
@@ -372,7 +392,7 @@ struct RuntimeState {
 
 struct ClusterConfig {
     id: String,
-    peers: Vec<String>,
+    joining: AtomicBool,
     token: Option<String>,
     client: Arc<Client>,
     forward_client: Arc<Client>,
@@ -431,9 +451,29 @@ impl LeaseCoordinator {
         peers: Vec<String>,
         token: Option<String>,
     ) -> Result<Self> {
+        Self::with_cluster_mode(state_file, id, peers, token, false)
+    }
+
+    /// Build a replicated coordinator that starts as a non-voting joiner until
+    /// it hears from a leader after being added through `/raft/membership`.
+    pub fn with_cluster_joining(
+        state_file: Option<PathBuf>,
+        id: String,
+        peers: Vec<String>,
+        token: Option<String>,
+    ) -> Result<Self> {
+        Self::with_cluster_mode(state_file, id, peers, token, true)
+    }
+
+    fn with_cluster_mode(
+        state_file: Option<PathBuf>,
+        id: String,
+        peers: Vec<String>,
+        token: Option<String>,
+        joining: bool,
+    ) -> Result<Self> {
         let id = id.trim().trim_end_matches('/').to_string();
-        if id.is_empty() || id.len() > 256 || id.bytes().any(|byte| !(0x21..=0x7e).contains(&byte))
-        {
+        if !is_cluster_node_id(&id) {
             return Err(lease_error(
                 ErrorKind::Invalid,
                 "lease cluster node id must be 1..=256 printable ASCII bytes",
@@ -462,10 +502,16 @@ impl LeaseCoordinator {
             }
             normalized.push(peer);
         }
-        let inner = match state_file.as_deref() {
+        let mut inner = match state_file.as_deref() {
             Some(path) => load_state_file(path)?,
             None => Inner::default(),
         };
+        if inner.members.is_empty() {
+            let mut members = normalized.clone();
+            members.push(id.clone());
+            members.sort();
+            inner.members = members;
+        }
         let client = Client::new(ClientOptions {
             timeout: RAFT_RPC_TIMEOUT,
             max_bytes: MAX_HTTP_BODY * 8,
@@ -496,7 +542,7 @@ impl LeaseCoordinator {
             state_file,
             cluster: Some(ClusterConfig {
                 id,
-                peers: normalized,
+                joining: AtomicBool::new(joining),
                 token: token.filter(|value| !value.trim().is_empty()),
                 client: Arc::new(client),
                 forward_client: Arc::new(forward_client),
@@ -535,6 +581,7 @@ impl LeaseCoordinator {
             snapshot_index: inner.raft.snapshot_index,
             snapshot_term: inner.raft.snapshot_term,
             commit_index: inner.raft.commit_index,
+            members: inner.members.clone(),
         };
         let bytes = serde_json::to_vec(&state)
             .map_err(|error| RpcError::Internal(format!("lease state encode: {error}")))?;
@@ -809,8 +856,8 @@ impl LeaseCoordinator {
         Ok(())
     }
 
-    fn majority(&self, cluster: &ClusterConfig) -> usize {
-        cluster.peers.len().div_ceil(2) + 1
+    fn majority(&self, member_count: usize) -> usize {
+        member_count / 2 + 1
     }
 
     fn reset_election_deadline(&self, cluster: &ClusterConfig) {
@@ -859,12 +906,22 @@ impl LeaseCoordinator {
         let Some(cluster) = self.cluster.as_ref() else {
             return;
         };
-        let role = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .raft
-            .role;
+        if cluster.joining.load(Ordering::Relaxed) {
+            return;
+        }
+        let (role, is_member) = {
+            let inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                inner.raft.role,
+                inner.members.iter().any(|member| member == &cluster.id),
+            )
+        };
+        if !is_member {
+            return;
+        }
         if role == Role::Leader {
             let due = {
                 let mut runtime = cluster
@@ -900,12 +957,18 @@ impl LeaseCoordinator {
         let Some(cluster) = self.cluster.as_ref() else {
             return;
         };
-        let (term, last_log_index, last_log_term) = {
+        if cluster.joining.load(Ordering::Relaxed) {
+            return;
+        }
+        let (term, last_log_index, last_log_term, peers, member_count) = {
             let mut inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if inner.raft.role == Role::Leader {
+                return;
+            }
+            if !inner.members.iter().any(|member| member == &cluster.id) {
                 return;
             }
             // A vote request or heartbeat may have arrived after the ticker
@@ -932,7 +995,20 @@ impl LeaseCoordinator {
             self.reset_election_deadline(cluster);
             let last_log_index = inner.raft.last_index();
             let last_log_term = inner.raft.last_term();
-            (inner.raft.term, last_log_index, last_log_term)
+            let peers: Vec<String> = inner
+                .members
+                .iter()
+                .filter(|member| *member != &cluster.id)
+                .cloned()
+                .collect();
+            let member_count = inner.members.len();
+            (
+                inner.raft.term,
+                last_log_index,
+                last_log_term,
+                peers,
+                member_count,
+            )
         };
         let request = VoteRequest {
             term,
@@ -943,7 +1019,7 @@ impl LeaseCoordinator {
         let body = request_json(&request);
         let responses: Vec<Value> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            for peer in &cluster.peers {
+            for peer in &peers {
                 let client = Arc::clone(&cluster.client);
                 let peer = peer.clone();
                 let body = body.clone();
@@ -969,7 +1045,7 @@ impl LeaseCoordinator {
                 votes += 1;
             }
         }
-        if votes < self.majority(cluster) {
+        if votes < self.majority(member_count) {
             return;
         }
         let mut inner = self
@@ -982,7 +1058,8 @@ impl LeaseCoordinator {
         inner.raft.role = Role::Leader;
         inner.raft.leader_id = Some(cluster.id.clone());
         let next = inner.raft.last_index() + 1;
-        for peer in &cluster.peers {
+        let members = inner.members.clone();
+        for peer in members.iter().filter(|member| *member != &cluster.id) {
             inner.raft.next_index.insert(peer.clone(), next);
             inner.raft.match_index.insert(peer.clone(), 0);
         }
@@ -1014,21 +1091,40 @@ impl LeaseCoordinator {
             return Ok(false);
         }
         let contacted = self.replicate_all();
-        let (role, after_term) = {
+        let (role, after_term, member_count, is_member) = {
             let inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (inner.raft.role, inner.raft.term)
+            (
+                inner.raft.role,
+                inner.raft.term,
+                inner.members.len(),
+                inner.members.iter().any(|member| member == &cluster.id),
+            )
         };
-        Ok(role == Role::Leader && after_term == term && contacted + 1 >= self.majority(cluster))
+        Ok(role == Role::Leader
+            && after_term == term
+            && is_member
+            && contacted + 1 >= self.majority(member_count))
     }
 
     fn replicate_all(&self) -> usize {
         let Some(cluster) = self.cluster.as_ref() else {
             return 0;
         };
-        let peers = cluster.peers.clone();
+        let peers = {
+            let inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            inner
+                .members
+                .iter()
+                .filter(|member| *member != &cluster.id)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         let mut contacted = 0usize;
         for peer in &peers {
             if self.replicate_peer(cluster, peer) {
@@ -1064,6 +1160,7 @@ impl LeaseCoordinator {
                     snapshot_index: inner.raft.snapshot_index,
                     snapshot_term: inner.raft.snapshot_term,
                     records: inner.records.clone(),
+                    members: inner.members.clone(),
                     leader_commit: inner.raft.commit_index,
                 };
                 (
@@ -1126,7 +1223,7 @@ impl LeaseCoordinator {
                 }
                 let next = inner.raft.next_index.entry(peer.to_string()).or_insert(1);
                 *next = (*next).max(match_index + 1);
-                changed = self.advance_commit_locked(&mut inner, cluster);
+                changed = self.advance_commit_locked(&mut inner);
             } else {
                 let last_index = inner.raft.last_index();
                 let conflict = response
@@ -1154,15 +1251,24 @@ impl LeaseCoordinator {
         true
     }
 
-    fn advance_commit_locked(&self, inner: &mut Inner, cluster: &ClusterConfig) -> bool {
-        let quorum = self.majority(cluster);
+    fn advance_commit_locked(&self, inner: &mut Inner) -> bool {
+        let quorum = self.majority(inner.members.len());
+        let self_id = self
+            .cluster
+            .as_ref()
+            .map(|cluster| cluster.id.as_str())
+            .unwrap_or("");
         let mut new_commit = inner.raft.commit_index;
         for index in (inner.raft.commit_index + 1)..=inner.raft.last_index() {
             if inner.raft.term_at(index) != Some(inner.raft.term) {
                 continue;
             }
             let mut count = 1usize;
-            for peer in &cluster.peers {
+            for peer in inner
+                .members
+                .iter()
+                .filter(|member| member.as_str() != self_id)
+            {
                 if inner.raft.match_index.get(peer).copied().unwrap_or(0) >= index {
                     count += 1;
                 }
@@ -1190,6 +1296,10 @@ impl LeaseCoordinator {
             .op_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.cluster_propose_locked(command)
+    }
+
+    fn cluster_propose_locked(&self, command: Command) -> std::result::Result<Value, RpcError> {
         if !self.ensure_quorum()? {
             return Err(RpcError::Conflict(
                 "lease coordinator has no quorum or is not leader".to_string(),
@@ -1306,6 +1416,16 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !inner
+                .members
+                .iter()
+                .any(|member| member == &request.candidate_id)
+            {
+                return (
+                    200,
+                    json!({"ok": true, "term": inner.raft.term, "voteGranted": false}),
+                );
+            }
             if request.term < inner.raft.term {
                 return (
                     200,
@@ -1373,6 +1493,22 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !inner
+                .members
+                .iter()
+                .any(|member| member == &request.leader_id)
+            {
+                return (
+                    200,
+                    json!({
+                        "ok": true,
+                        "term": inner.raft.term,
+                        "success": false,
+                        "conflictIndex": 1
+                    }),
+                );
+            }
+            cluster.joining.store(false, Ordering::Relaxed);
             if request.term < inner.raft.term {
                 return (
                     200,
@@ -1518,6 +1654,11 @@ impl LeaseCoordinator {
                 json!({"ok": false, "message": "snapshot index and term must be non-zero"}),
             );
         }
+        if !request.members.is_empty() {
+            if let Err(message) = validate_members(&request.members) {
+                return (400, json!({"ok": false, "message": message}));
+            }
+        }
         for (session, record) in &request.records {
             if !is_safe_session_id(session) {
                 return (
@@ -1543,6 +1684,22 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !inner
+                .members
+                .iter()
+                .any(|member| member == &request.leader_id)
+            {
+                return (
+                    200,
+                    json!({
+                        "ok": true,
+                        "term": inner.raft.term,
+                        "success": false,
+                        "conflictIndex": 1
+                    }),
+                );
+            }
+            cluster.joining.store(false, Ordering::Relaxed);
             if request.term < inner.raft.term {
                 return (
                     200,
@@ -1569,21 +1726,19 @@ impl LeaseCoordinator {
             if request.snapshot_index > inner.raft.snapshot_index {
                 let snapshot_index = request.snapshot_index;
                 let snapshot_term = request.snapshot_term;
-                let leader_commit = request.leader_commit;
-                let snapshot_records = request.records;
+                let payload = SnapshotPayload {
+                    records: request.records,
+                    members: request.members,
+                    leader_commit: request.leader_commit,
+                };
                 {
                     let Inner {
                         records,
+                        members,
                         raft,
                         responses,
                     } = &mut *inner;
-                    raft.install_snapshot(
-                        snapshot_index,
-                        snapshot_term,
-                        records,
-                        snapshot_records,
-                        leader_commit,
-                    );
+                    raft.install_snapshot(snapshot_index, snapshot_term, records, members, payload);
                     responses.clear();
                 }
                 apply_committed_inner(&mut inner);
@@ -1638,6 +1793,102 @@ impl LeaseCoordinator {
         (status, response)
     }
 
+    fn handle_membership_request(&self, value: &Value) -> (u16, Value) {
+        let Some(cluster) = self.cluster.as_ref() else {
+            return (
+                404,
+                json!({"ok": false, "message": "lease coordinator is not in cluster mode"}),
+            );
+        };
+        let _guard = cluster
+            .op_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let add = string_field(value, "add");
+        let remove = string_field(value, "remove");
+        let (is_add, raw_member) = match (add, remove) {
+            (Some(member), None) => (true, member),
+            (None, Some(member)) => (false, member),
+            _ => {
+                return (
+                    400,
+                    json!({"ok": false, "message": "membership needs exactly one of string add or remove"}),
+                )
+            }
+        };
+        let member = raw_member.trim().trim_end_matches('/').to_string();
+        if !is_cluster_node_id(&member) {
+            return (
+                400,
+                json!({"ok": false, "message": "cluster member id must be 1..=256 printable ASCII bytes"}),
+            );
+        }
+        let new_members = {
+            let inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if inner.raft.role != Role::Leader {
+                return (
+                    409,
+                    json!({"ok": false, "message": "lease coordinator is not the leader"}),
+                );
+            }
+            let mut members = inner.members.clone();
+            if is_add {
+                if members.contains(&member) {
+                    return (
+                        409,
+                        json!({"ok": false, "message": format!("cluster member {member} already exists")}),
+                    );
+                }
+                if members.len() >= 64 {
+                    return (
+                        409,
+                        json!({"ok": false, "message": "cluster membership is limited to 64 nodes"}),
+                    );
+                }
+                members.push(member.clone());
+            } else {
+                if member == cluster.id {
+                    return (
+                        400,
+                        json!({"ok": false, "message": "the leader cannot remove itself"}),
+                    );
+                }
+                if !members.contains(&member) {
+                    return (
+                        409,
+                        json!({"ok": false, "message": format!("cluster member {member} does not exist")}),
+                    );
+                }
+                members.retain(|existing| existing != &member);
+            }
+            members.sort();
+            if let Err(message) = validate_members(&members) {
+                return (400, json!({"ok": false, "message": message}));
+            }
+            members
+        };
+        match self.cluster_propose_locked(Command::Membership {
+            members: new_members,
+        }) {
+            Ok(value) => {
+                // New members may need a few rounds to backtrack and catch
+                // up; removed reachable members get a final commit notice so
+                // they learn they left the configuration.
+                for _ in 0..3 {
+                    let _ = self.replicate_peer(cluster, &member);
+                }
+                (200, value)
+            }
+            Err(error) => (
+                error.status(),
+                json!({"ok": false, "message": error.message()}),
+            ),
+        }
+    }
+
     fn raft_status(&self) -> (u16, Value) {
         let Some(cluster) = self.cluster.as_ref() else {
             return (
@@ -1654,6 +1905,12 @@ impl LeaseCoordinator {
             Role::Candidate => "candidate",
             Role::Leader => "leader",
         };
+        let peers: Vec<String> = inner
+            .members
+            .iter()
+            .filter(|member| *member != &cluster.id)
+            .cloned()
+            .collect();
         (
             200,
             json!({
@@ -1667,7 +1924,8 @@ impl LeaseCoordinator {
                 "logLength": inner.raft.log.len(),
                 "snapshotIndex": inner.raft.snapshot_index,
                 "snapshotTerm": inner.raft.snapshot_term,
-                "peers": cluster.peers
+                "members": inner.members,
+                "peers": peers
             }),
         )
     }
@@ -1701,6 +1959,8 @@ struct InstallSnapshotRequest {
     snapshot_index: u64,
     snapshot_term: u64,
     records: HashMap<String, RpcRecord>,
+    #[serde(default)]
+    members: Vec<String>,
     leader_commit: u64,
 }
 
@@ -1716,6 +1976,30 @@ fn election_seed(id: &str) -> u64 {
         .map(|duration| duration.as_nanos() as u64)
         .unwrap_or(0);
     hasher.finish() ^ now.rotate_left(17)
+}
+
+fn is_cluster_node_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
+fn validate_members(members: &[String]) -> std::result::Result<(), String> {
+    if members.is_empty() {
+        return Err("membership must not be empty".to_string());
+    }
+    if members.len() > 64 {
+        return Err("membership must contain at most 64 nodes".to_string());
+    }
+    for (index, member) in members.iter().enumerate() {
+        if !is_cluster_node_id(member) {
+            return Err("cluster member id must be 1..=256 printable ASCII bytes".to_string());
+        }
+        if members[..index].contains(member) {
+            return Err(format!("cluster member {member} is duplicated"));
+        }
+    }
+    Ok(())
 }
 
 fn validate_command_fields(command: &Command) -> std::result::Result<(), String> {
@@ -1745,6 +2029,7 @@ fn validate_command_fields(command: &Command) -> std::result::Result<(), String>
             LeaseCoordinator::validate_session(session).map_err(|e| e.message().to_string())?;
             LeaseCoordinator::validate_owner(owner).map_err(|e| e.message().to_string())
         }
+        Command::Membership { members } => validate_members(members),
     }
 }
 
@@ -1882,8 +2167,17 @@ fn load_state_file(path: &Path) -> Result<Inner> {
             })?;
         }
     }
+    if !state.members.is_empty() {
+        validate_members(&state.members).map_err(|message| {
+            lease_error(
+                ErrorKind::Invalid,
+                format!("lease state {}: {message}", path.display()),
+            )
+        })?;
+    }
     let inner = Inner {
         records: state.records,
+        members: state.members,
         raft: RaftMeta {
             term: state.term,
             voted_for: state.voted_for,
@@ -1905,6 +2199,7 @@ fn apply_command(
 ) -> std::result::Result<Value, RpcError> {
     match command {
         Command::Noop => Ok(json!({"ok": true})),
+        Command::Membership { members } => Ok(json!({"ok": true, "members": members})),
         Command::Acquire {
             session,
             owner,
@@ -1984,6 +2279,10 @@ fn apply_committed_inner(inner: &mut Inner) {
             break;
         };
         let result = match entry.command.as_ref() {
+            Some(Command::Membership { members }) => {
+                inner.members = members.clone();
+                Ok(json!({"ok": true, "members": members}))
+            }
             Some(command) => apply_command(&mut inner.records, command),
             None => Ok(json!({"ok": true})),
         };
@@ -2269,6 +2568,30 @@ fn dispatch(path: &str, body: &[u8], coordinator: &LeaseCoordinator) -> (u16, Va
         "/raft/vote" => return coordinator.handle_vote_request(&value),
         "/raft/append" => return coordinator.handle_append_request(&value),
         "/raft/snapshot" => return coordinator.handle_snapshot_request(&value),
+        "/raft/membership" => {
+            if let Some(cluster) = coordinator.cluster.as_ref() {
+                let role = coordinator
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .raft
+                    .role;
+                if role != Role::Leader {
+                    return match forward_to_leader(path, &value, coordinator) {
+                        Ok(response) => response,
+                        Err(message) => (
+                            409,
+                            json!({
+                                "ok": false,
+                                "message": format!("membership request failed: {message}"),
+                                "leaderId": cluster.id
+                            }),
+                        ),
+                    };
+                }
+            }
+            return coordinator.handle_membership_request(&value);
+        }
         "/raft/status" => return coordinator.raft_status(),
         "/lease/acquire" | "/lease/renew" | "/lease/verify" | "/lease/release" => {
             if let Some(cluster) = coordinator.cluster.as_ref() {
@@ -2380,557 +2703,4 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn coordinator_acquires_fences_renews_and_releases() {
-        let coordinator = LeaseCoordinator::new();
-        let epoch = coordinator
-            .acquire("s1", "owner-a", 10_000)
-            .expect("acquire");
-        assert_eq!(epoch, 1);
-        assert!(coordinator.acquire("s1", "owner-b", 10_000).is_err());
-        assert!(coordinator.verify("s1", "owner-b", 1).is_err());
-        assert!(coordinator.verify("s1", "owner-a", 2).is_err());
-        assert_eq!(coordinator.verify("s1", "owner-a", 1).expect("verify"), 1);
-        assert_eq!(
-            coordinator
-                .renew("s1", "owner-a", 1, 10_000)
-                .expect("renew"),
-            1
-        );
-        coordinator.release("s1", "owner-a", 1).expect("release");
-        assert!(coordinator.verify("s1", "owner-a", 1).is_err());
-        let next = coordinator
-            .acquire("s1", "owner-b", 10_000)
-            .expect("takeover");
-        assert_eq!(next, 2);
-        assert!(coordinator.verify("s1", "owner-a", 1).is_err());
-        assert!(coordinator.acquire("bad/id", "owner-a", 10_000).is_err());
-        assert!(coordinator.acquire("s2", "owner-a", 0).is_err());
-    }
-
-    #[test]
-    fn coordinator_takeover_after_expiry_increments_epoch() {
-        let coordinator = LeaseCoordinator::new();
-        coordinator.acquire("s1", "owner-a", 30).expect("acquire");
-        std::thread::sleep(Duration::from_millis(60));
-        assert!(coordinator.verify("s1", "owner-a", 1).is_err());
-        assert!(coordinator.renew("s1", "owner-a", 1, 1000).is_err());
-        let next = coordinator
-            .acquire("s1", "owner-b", 10_000)
-            .expect("takeover");
-        assert_eq!(next, 2);
-        assert!(coordinator.acquire("s1", "owner-c", 10_000).is_err());
-    }
-
-    #[test]
-    fn coordinator_state_file_survives_restart_and_keeps_epochs_monotonic() {
-        let dir = std::env::temp_dir().join(format!(
-            "h-agent-lease-state-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let path = dir.join("leases.json");
-        let first = LeaseCoordinator::with_state_file(&path).expect("first coordinator");
-        assert_eq!(first.acquire("s1", "owner-a", 10_000).expect("acquire"), 1);
-        assert!(path.is_file(), "acquire must persist the state file");
-
-        let restarted = LeaseCoordinator::with_state_file(&path).expect("restart coordinator");
-        assert_eq!(
-            restarted
-                .verify("s1", "owner-a", 1)
-                .expect("verify after restart"),
-            1
-        );
-        assert!(restarted.acquire("s1", "owner-b", 10_000).is_err());
-        restarted
-            .renew("s1", "owner-a", 1, 10_000)
-            .expect("renew after restart");
-        restarted
-            .release("s1", "owner-a", 1)
-            .expect("release after restart");
-        assert!(restarted.verify("s1", "owner-a", 1).is_err());
-
-        let third = LeaseCoordinator::with_state_file(&path).expect("third coordinator");
-        assert!(third.verify("s1", "owner-a", 1).is_err());
-        assert_eq!(
-            third
-                .acquire("s1", "owner-b", 10_000)
-                .expect("takeover after restart"),
-            2
-        );
-
-        let bad_version = dir.join("bad-version.json");
-        std::fs::write(&bad_version, r#"{"version":99,"records":{}}"#).expect("write bad version");
-        assert!(LeaseCoordinator::with_state_file(&bad_version).is_err());
-        let bad_json = dir.join("bad-json.json");
-        std::fs::write(&bad_json, "{not json").expect("write bad json");
-        assert!(LeaseCoordinator::with_state_file(&bad_json).is_err());
-        let unsafe_session = dir.join("unsafe-session.json");
-        std::fs::write(
-            &unsafe_session,
-            r#"{"version":1,"records":{"../x":{"epoch":1,"owner":"owner-a","expiresAtMs":1,"active":true}}}"#,
-        )
-        .expect("write unsafe session");
-        assert!(LeaseCoordinator::with_state_file(&unsafe_session).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn http_server_round_trips_with_bearer_token_and_shutdown() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let address = listener.local_addr().expect("addr");
-        let coordinator = Arc::new(LeaseCoordinator::new());
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let server = {
-            let coordinator = Arc::clone(&coordinator);
-            let shutdown = Arc::clone(&shutdown);
-            std::thread::spawn(move || {
-                serve_lease_http(
-                    listener,
-                    coordinator,
-                    Some("secret-token".to_string()),
-                    Some(shutdown),
-                )
-            })
-        };
-        let endpoint = RpcEndpoint::new(
-            &format!("http://{address}"),
-            Some("secret-token".to_string()),
-            None,
-        )
-        .expect("endpoint");
-        let acquired = endpoint
-            .call(
-                "acquire",
-                &json!({"session":"s1","owner":"owner-a","ttlMs":10_000}),
-            )
-            .expect("acquire");
-        assert_eq!(acquired["epoch"], json!(1));
-        let verified = endpoint
-            .call(
-                "verify",
-                &json!({"session":"s1","owner":"owner-a","epoch":1}),
-            )
-            .expect("verify");
-        assert_eq!(verified["ok"], json!(true));
-        let released = endpoint
-            .call(
-                "release",
-                &json!({"session":"s1","owner":"owner-a","epoch":1}),
-            )
-            .expect("release");
-        assert_eq!(released["ok"], json!(true));
-
-        let unauthorized = RpcEndpoint::new(
-            &format!("http://{address}"),
-            Some("wrong".to_string()),
-            None,
-        )
-        .expect("endpoint");
-        assert!(unauthorized
-            .call(
-                "verify",
-                &json!({"session":"s1","owner":"owner-a","epoch":1})
-            )
-            .is_err());
-        shutdown.store(true, Ordering::Relaxed);
-        server
-            .join()
-            .expect("server thread")
-            .expect("server result");
-    }
-
-    struct ClusterNode {
-        coordinator: Arc<LeaseCoordinator>,
-        shutdown: Arc<AtomicBool>,
-        server: Option<std::thread::JoinHandle<std::io::Result<()>>>,
-    }
-
-    fn wait_until(timeout_ms: u64, label: &str, mut check: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        while Instant::now() < deadline {
-            if check() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("timed out waiting for {label}");
-    }
-
-    fn active_leader(nodes: &[ClusterNode]) -> Option<usize> {
-        let leaders: Vec<usize> = nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.server.is_some())
-            .filter_map(|(index, node)| {
-                let (_, status) = node.coordinator.raft_status();
-                (status["role"] == json!("leader")).then_some(index)
-            })
-            .collect();
-        (leaders.len() == 1).then(|| leaders[0])
-    }
-
-    fn stop_cluster_node(node: &mut ClusterNode) {
-        node.shutdown.store(true, Ordering::Relaxed);
-        if let Some(server) = node.server.take() {
-            server
-                .join()
-                .expect("node server thread")
-                .expect("node server");
-        }
-    }
-
-    #[test]
-    fn cluster_replicates_leases_and_fails_over_with_quorum() {
-        let dir = std::env::temp_dir().join(format!(
-            "h-agent-lease-cluster-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let listeners: Vec<TcpListener> = (0..3)
-            .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind"))
-            .collect();
-        let urls: Vec<String> = listeners
-            .iter()
-            .map(|listener| format!("http://{}", listener.local_addr().expect("addr")))
-            .collect();
-        let token = "cluster-secret".to_string();
-        let mut nodes = Vec::new();
-        for (index, listener) in listeners.into_iter().enumerate() {
-            let peers: Vec<String> = urls
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .map(|(_, url)| url.clone())
-                .collect();
-            let state_file = dir.join(format!("node-{index}.json"));
-            let coordinator = Arc::new(
-                LeaseCoordinator::with_cluster(
-                    Some(state_file.clone()),
-                    urls[index].clone(),
-                    peers,
-                    Some(token.clone()),
-                )
-                .expect("cluster coordinator"),
-            );
-            let shutdown = Arc::new(AtomicBool::new(false));
-            let server = {
-                let coordinator = Arc::clone(&coordinator);
-                let shutdown = Arc::clone(&shutdown);
-                let token = Some(token.clone());
-                std::thread::spawn(move || {
-                    serve_lease_http(listener, coordinator, token, Some(shutdown))
-                })
-            };
-            nodes.push(ClusterNode {
-                coordinator,
-                shutdown,
-                server: Some(server),
-            });
-        }
-
-        wait_until(8_000, "initial leader", || active_leader(&nodes).is_some());
-        let first_leader = active_leader(&nodes).expect("leader");
-        wait_until(3_000, "followers learn first leader", || {
-            nodes.iter().enumerate().all(|(index, node)| {
-                index == first_leader
-                    || node.coordinator.leader_id().as_deref() == Some(urls[first_leader].as_str())
-            })
-        });
-
-        let follower = (first_leader + 1) % 3;
-        let other_follower = (first_leader + 2) % 3;
-        let endpoint = RpcEndpoint::new(&urls[follower], Some(token.clone()), None)
-            .expect("follower endpoint");
-        let acquired = endpoint
-            .call(
-                "acquire",
-                &json!({"session":"s1","owner":"owner-a","ttlMs":30_000}),
-            )
-            .expect("acquire through follower");
-        assert_eq!(acquired["epoch"], json!(1));
-
-        let other_endpoint = RpcEndpoint::new(&urls[other_follower], Some(token.clone()), None)
-            .expect("other follower endpoint");
-        assert_eq!(
-            other_endpoint
-                .call(
-                    "verify",
-                    &json!({"session":"s1","owner":"owner-a","epoch":1})
-                )
-                .expect("verify through second follower")["ok"],
-            json!(true)
-        );
-        assert!(other_endpoint
-            .call(
-                "acquire",
-                &json!({"session":"s1","owner":"owner-b","ttlMs":30_000})
-            )
-            .is_err());
-
-        stop_cluster_node(&mut nodes[first_leader]);
-        let second_leader = {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            let mut elected = None;
-            while Instant::now() < deadline {
-                if let Some(index) = active_leader(&nodes) {
-                    elected = Some(index);
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            if elected.is_none() {
-                for (index, node) in nodes.iter().enumerate() {
-                    let (_, status) = node.coordinator.raft_status();
-                    eprintln!(
-                        "node {index} alive={} status={status}",
-                        node.server.is_some()
-                    );
-                }
-            }
-            elected.expect("new leader after failover")
-        };
-        assert_ne!(second_leader, first_leader);
-        wait_until(3_000, "followers learn second leader", || {
-            nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, node)| node.server.is_some())
-                .all(|(_, node)| {
-                    node.coordinator.leader_id().as_deref() == Some(urls[second_leader].as_str())
-                })
-        });
-
-        let remaining_follower = (0..3)
-            .find(|index| *index != first_leader && *index != second_leader)
-            .expect("remaining follower");
-        let surviving_endpoint =
-            RpcEndpoint::new(&urls[remaining_follower], Some(token.clone()), None)
-                .expect("surviving follower endpoint");
-        assert_eq!(
-            surviving_endpoint
-                .call(
-                    "verify",
-                    &json!({"session":"s1","owner":"owner-a","epoch":1})
-                )
-                .expect("verify after failover")["ok"],
-            json!(true)
-        );
-        surviving_endpoint
-            .call(
-                "renew",
-                &json!({"session":"s1","owner":"owner-a","epoch":1,"ttlMs":30_000}),
-            )
-            .expect("renew after failover");
-        surviving_endpoint
-            .call(
-                "release",
-                &json!({"session":"s1","owner":"owner-a","epoch":1}),
-            )
-            .expect("release after failover");
-        let takeover = surviving_endpoint
-            .call(
-                "acquire",
-                &json!({"session":"s1","owner":"owner-b","ttlMs":30_000}),
-            )
-            .expect("takeover after failover");
-        assert_eq!(takeover["epoch"], json!(2));
-        assert_eq!(
-            surviving_endpoint
-                .call(
-                    "verify",
-                    &json!({"session":"s1","owner":"owner-b","epoch":2})
-                )
-                .expect("verify epoch 2")["ok"],
-            json!(true)
-        );
-
-        // With two of three nodes down the surviving leader has no quorum and
-        // must refuse reads and writes instead of serving a stale lease.
-        stop_cluster_node(&mut nodes[remaining_follower]);
-        let lone_endpoint = RpcEndpoint::new(&urls[second_leader], Some(token.clone()), None)
-            .expect("lone leader endpoint");
-        assert!(lone_endpoint
-            .call(
-                "verify",
-                &json!({"session":"s1","owner":"owner-b","epoch":2})
-            )
-            .is_err());
-        assert!(lone_endpoint
-            .call(
-                "acquire",
-                &json!({"session":"s2","owner":"owner-c","ttlMs":30_000})
-            )
-            .is_err());
-        for index in 0..3 {
-            let bytes =
-                std::fs::read(dir.join(format!("node-{index}.json"))).expect("cluster state file");
-            let state: Value = serde_json::from_slice(&bytes).expect("state JSON");
-            assert_eq!(state["version"], json!(1));
-            assert!(
-                state["log"]
-                    .as_array()
-                    .is_some_and(|entries| !entries.is_empty()),
-                "node {index} should persist its replicated log"
-            );
-            assert!(state["commitIndex"].as_u64().unwrap_or(0) >= 1);
-        }
-
-        for node in &mut nodes {
-            stop_cluster_node(node);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn cluster_compacts_log_and_installs_snapshot_on_a_stale_follower() {
-        let dir = std::env::temp_dir().join(format!(
-            "h-agent-lease-snapshot-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0)
-        ));
-        let listeners: Vec<TcpListener> = (0..3)
-            .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind"))
-            .collect();
-        let urls: Vec<String> = listeners
-            .iter()
-            .map(|listener| format!("http://{}", listener.local_addr().expect("addr")))
-            .collect();
-        let token = "snapshot-secret".to_string();
-        let mut nodes = Vec::new();
-        for (index, listener) in listeners.into_iter().enumerate() {
-            let peers: Vec<String> = urls
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .map(|(_, url)| url.clone())
-                .collect();
-            let state_file = dir.join(format!("node-{index}.json"));
-            let coordinator = Arc::new(
-                LeaseCoordinator::with_cluster(
-                    Some(state_file),
-                    urls[index].clone(),
-                    peers,
-                    Some(token.clone()),
-                )
-                .expect("cluster coordinator"),
-            );
-            let shutdown = Arc::new(AtomicBool::new(false));
-            let server = {
-                let coordinator = Arc::clone(&coordinator);
-                let shutdown = Arc::clone(&shutdown);
-                let token = Some(token.clone());
-                std::thread::spawn(move || {
-                    serve_lease_http(listener, coordinator, token, Some(shutdown))
-                })
-            };
-            nodes.push(ClusterNode {
-                coordinator,
-                shutdown,
-                server: Some(server),
-            });
-        }
-
-        wait_until(8_000, "snapshot test leader", || {
-            active_leader(&nodes).is_some()
-        });
-        let leader = active_leader(&nodes).expect("leader");
-        wait_until(3_000, "snapshot test followers learn leader", || {
-            nodes.iter().enumerate().all(|(index, node)| {
-                index == leader
-                    || node.coordinator.leader_id().as_deref() == Some(urls[leader].as_str())
-            })
-        });
-        let stale = (leader + 1) % 3;
-        stop_cluster_node(&mut nodes[stale]);
-        std::thread::sleep(Duration::from_millis(80));
-
-        let endpoint =
-            RpcEndpoint::new(&urls[leader], Some(token.clone()), None).expect("leader endpoint");
-        for index in 0..40u64 {
-            endpoint
-                .call(
-                    "acquire",
-                    &json!({
-                        "session": format!("snapshot-s{index}"),
-                        "owner": "owner-snapshot",
-                        "ttlMs": 120_000
-                    }),
-                )
-                .expect("acquire while one follower is down");
-        }
-        let (_, status) = nodes[leader].coordinator.raft_status();
-        let leader_snapshot = status["snapshotIndex"].as_u64().unwrap_or(0);
-        let leader_commit = status["commitIndex"].as_u64().unwrap_or(0);
-        assert!(
-            leader_snapshot >= LOG_COMPACT_THRESHOLD as u64,
-            "leader should compact after {LOG_COMPACT_THRESHOLD} entries, status={status}"
-        );
-        assert!(
-            status["logLength"].as_u64().unwrap_or(99) < LOG_COMPACT_THRESHOLD as u64,
-            "leader log should be truncated after compaction, status={status}"
-        );
-        assert!(leader_commit >= 40, "all acquires should commit: {status}");
-
-        let address = urls[stale]
-            .strip_prefix("http://")
-            .expect("http url")
-            .to_string();
-        let listener = TcpListener::bind(&address).expect("rebind stale follower");
-        {
-            let cluster = nodes[stale].coordinator.cluster.as_ref().expect("cluster");
-            let mut runtime = cluster
-                .runtime
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            runtime.election_deadline = Instant::now() + Duration::from_secs(5);
-        }
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let server = {
-            let coordinator = Arc::clone(&nodes[stale].coordinator);
-            let shutdown = Arc::clone(&shutdown);
-            let token = Some(token.clone());
-            std::thread::spawn(move || {
-                serve_lease_http(listener, coordinator, token, Some(shutdown))
-            })
-        };
-        nodes[stale].shutdown = shutdown;
-        nodes[stale].server = Some(server);
-
-        let state_path = dir.join(format!("node-{stale}.json"));
-        wait_until(8_000, "stale follower snapshot catch-up", || {
-            let Ok(bytes) = std::fs::read(&state_path) else {
-                return false;
-            };
-            let Ok(state) = serde_json::from_slice::<Value>(&bytes) else {
-                return false;
-            };
-            state["snapshotIndex"].as_u64().unwrap_or(0) > 0
-                && state["commitIndex"].as_u64().unwrap_or(0) >= leader_commit
-                && state["records"].get("snapshot-s39").is_some()
-        });
-        let bytes = std::fs::read(&state_path).expect("stale state file");
-        let state: Value = serde_json::from_slice(&bytes).expect("stale state JSON");
-        assert_eq!(
-            state["records"]["snapshot-s39"]["owner"],
-            json!("owner-snapshot")
-        );
-
-        for node in &mut nodes {
-            stop_cluster_node(node);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

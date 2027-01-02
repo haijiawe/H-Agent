@@ -1066,22 +1066,28 @@ token 文件坏了，命令在打印 URL 之前就失败。关掉浏览器标签
 `H_AGENT_SESSION_LEASE_URL=http(s)://<coordinator>`（可选
 `H_AGENT_SESSION_LEASE_TOKEN` bearer token 与 `H_AGENT_SESSION_LEASE_CA_FILE`
 私有 PEM 根证书；TTL 仍用 `H_AGENT_SESSION_LEASE_TTL_MS`）。运行随附的
-`h-agent-lease-coordinator [--bind <host:port>] [--advertise <url>] [--peers <url,url,...>] [--state-file <path>]` 二进制（默认
+`h-agent-lease-coordinator [--bind <host:port>] [--advertise <url>] [--peers <url,url,...>] [--state-file <path>] [--join]` 二进制（默认
 `127.0.0.1:8790`；设置 `H_AGENT_SESSION_LEASE_TOKEN` 时要求客户端携带同一 token，
 未传 `--state-file` 时可读 `H_AGENT_SESSION_LEASE_STATE_FILE`）作为 HTTP 协调器。
 它串行处理 `POST /lease/acquire|renew|verify|release`，发放单调递增 epoch、每 TTL/3
 心跳续租，并栅栏挡住已释放、过期或被取代的 epoch。传 `--state-file` 时每次
 acquire/renew/release 在返回前原子写入
-`{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex}`，
+`{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex,members}`，
 启动时重新载入并校验
-（不安全 session、epoch 0、未知版本、非法快照索引或损坏 JSON 直接启动失败），因此重启后活动租约、
-复制日志与单调 epoch（含释放/过期墓碑）保持。传 `--peers <url,url,...>` 并给出其他
+（不安全 session、epoch 0、未知版本、非法快照索引、非法或重复成员或损坏 JSON 直接启动失败），因此重启后活动租约、
+复制日志、成员配置与单调 epoch（含释放/过期墓碑）保持。传 `--peers <url,url,...>` 并给出其他
 协调器的对外基址（`--bind` 为通配地址时需同时传 `--advertise <url>`）会运行 Raft 风格
 复制共识集群：节点选举领导者、把租约命令复制到日志，写操作与线性化校验在多数派提交后
 才确认，客户端请求由跟随者转发给领导者，少数派分区拒绝服务。留存日志达到 32 条后节点
 把已应用的提交前缀压缩进快照索引/状态（持久化为 `snapshotIndex`/`snapshotTerm`），
-领导者对 `nextIndex` 落后到压缩边界的跟随者发送带快照记录的 `POST /raft/snapshot`；
-`/raft/status` 在 `logLength` 之外同时报告两个快照字段。每个节点需使用各自的
+领导者对 `nextIndex` 落后到压缩边界的跟随者发送带快照记录和成员列表的 `POST /raft/snapshot`；
+`/raft/status` 在 `logLength` 之外同时报告两个快照字段、`members` 与 `peers`。成员变更通过
+`POST /raft/membership` 每次增删一个节点（`{"add":"<url>"}` 或 `{"remove":"<url>"}`，跟随者
+自动转发给领导者）：领导者提交 `Membership` 日志命令更新排序后的成员列表（上限 64，领导者
+不能移除自己），同步写入状态文件并随快照复制；被移除的可达节点会收到最终提交通知并停止
+竞选，非成员的投票请求被拒绝且不提升任期。全新节点用 `--join` 启动（需配合 `--peers`），
+在领导者通过 `/raft/membership` 加入并复制已提交状态前保持非投票 joiner 不参与选举。
+成员变更是一次一个节点的单配置变更，不是联合共识。每个节点需使用各自的
 `--state-file`。不传 `--peers` 时为单点内存/状态文件协调器。两种模式都只说明文 HTTP，
 请绑定回环或可信内网，跨不可信网络时前面需加 TLS 或 SSH 隧道；配置 bearer token 时
 集群各节点须使用同一 token。

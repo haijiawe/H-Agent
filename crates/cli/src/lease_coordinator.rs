@@ -1,7 +1,7 @@
 //! Standalone HTTP coordinator for `H_AGENT_SESSION_LEASE_MODE=rpc`.
 //!
 //! Usage: `h-agent-lease-coordinator [--bind <host:port>] [--advertise <url>]
-//!   [--peers <url,url,...>] [--state-file <path>] [--help]`
+//!   [--peers <url,url,...>] [--state-file <path>] [--join] [--help]`
 //! The bearer token is read from `H_AGENT_SESSION_LEASE_TOKEN` when set; bind
 //! loopback by default and use TLS or an SSH tunnel on untrusted networks.
 //! `--state-file` (or `H_AGENT_SESSION_LEASE_STATE_FILE`) persists leases and
@@ -20,7 +20,7 @@ use h_agent_session::log::lease_rpc::{
 const DEFAULT_BIND: &str = "127.0.0.1:8790";
 const STATE_FILE_ENV: &str = "H_AGENT_SESSION_LEASE_STATE_FILE";
 const USAGE: &str = "usage: h-agent-lease-coordinator [--bind <host:port>] [--advertise <url>]
-  [--peers <url,url,...>] [--state-file <path>] [--help]
+  [--peers <url,url,...>] [--state-file <path>] [--join] [--help]
 
 Environment:
   H_AGENT_SESSION_LEASE_TOKEN       optional bearer token required from clients
@@ -29,6 +29,8 @@ Environment:
 Peers:
   --peers turns on replicated mode; each peer is another coordinator's base URL
   (for example http://10.0.0.11:8790). Use --advertise when --bind is wildcard.
+  --join starts a new node as a non-voting joiner until a leader adds it with
+  POST /raft/membership and replicates committed state to it.
 
 ";
 
@@ -37,6 +39,7 @@ fn main() {
     let mut bind = DEFAULT_BIND.to_string();
     let mut advertise: Option<String> = None;
     let mut peers: Option<Vec<String>> = None;
+    let mut join = false;
     let mut state_file = std::env::var(STATE_FILE_ENV)
         .ok()
         .map(|value| value.trim().to_string())
@@ -87,6 +90,9 @@ fn main() {
                 }
                 peers = Some(list);
             }
+            "--join" => {
+                join = true;
+            }
             "--state-file" => {
                 index += 1;
                 let Some(value) = args.get(index) else {
@@ -108,6 +114,10 @@ fn main() {
     }
     if advertise.is_some() && peers.is_none() {
         eprintln!("h-agent-lease-coordinator: --advertise requires --peers");
+        std::process::exit(2);
+    }
+    if join && peers.is_none() {
+        eprintln!("h-agent-lease-coordinator: --join requires --peers");
         std::process::exit(2);
     }
     let token = std::env::var(SESSION_LEASE_TOKEN_ENV)
@@ -141,12 +151,22 @@ fn main() {
                 }
                 None => format!("http://{address}"),
             };
-            match LeaseCoordinator::with_cluster(
-                state_file.map(std::path::PathBuf::from),
-                id,
-                peers,
-                token.clone(),
-            ) {
+            let coordinator = if join {
+                LeaseCoordinator::with_cluster_joining(
+                    state_file.map(std::path::PathBuf::from),
+                    id,
+                    peers,
+                    token.clone(),
+                )
+            } else {
+                LeaseCoordinator::with_cluster(
+                    state_file.map(std::path::PathBuf::from),
+                    id,
+                    peers,
+                    token.clone(),
+                )
+            };
+            match coordinator {
                 Ok(coordinator) => coordinator,
                 Err(error) => {
                     eprintln!("h-agent-lease-coordinator: {}", error.message());
