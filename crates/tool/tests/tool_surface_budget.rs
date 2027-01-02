@@ -85,6 +85,10 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 ///   surface, bringing the CLI's DOCX merge/split to the model as native OOXML
 ///   capabilities (36 tools, 11728 estimated). The ceiling moves to 11800 and
 ///   is not a reserve for future tools.
+/// - 2027-01-02: `web_fetch` gains optional `actions` (bounded wait/click/type/
+///   press browser steps before extraction), a new interactive-rendering
+///   capability rather than prose (36 tools, 11996 estimated). The ceiling
+///   moves to 12100 and is not a reserve for future tools.
 ///
 /// The estimator ran within 0.5% of the provider's own count on the same
 /// surface, which is why it can stand in for a live endpoint.
@@ -92,7 +96,7 @@ use h_agent_tool::{AskRequest, Asker, Tool};
 /// Next target, not yet enforced: deferred exposure (a core set by default, the
 /// rest behind a search tool) would remove roughly half of what remains. That is
 /// a product change, so it gets its own commit and its own ceiling.
-const SURFACE_TOKEN_CEILING: usize = 11_800;
+const SURFACE_TOKEN_CEILING: usize = 12_100;
 
 /// Ceiling for one tool's name + description + schema.
 ///

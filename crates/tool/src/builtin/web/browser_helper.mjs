@@ -550,15 +550,20 @@ async function waitVisible(cdp, selector, timeoutMs) {
   const started = Date.now();
   let last = null;
   while (Date.now() - started < timeoutMs) {
-    last = await cdp.evaluate(
-      `(() => {
-        const element = document.querySelector(${JSON.stringify(selector)});
-        if (!element) return null;
-        const style = getComputedStyle(element);
-        const rect = element.getBoundingClientRect();
-        return { display: style.display, visibility: style.visibility, width: rect.width, height: rect.height };
-      })()`,
-    );
+    try {
+      last = await cdp.evaluate(
+        `(() => {
+          const element = document.querySelector(${JSON.stringify(selector)});
+          if (!element) return null;
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return { display: style.display, visibility: style.visibility, width: rect.width, height: rect.height };
+        })()`,
+      );
+    } catch {
+      // The execution context may swap during a navigation triggered by an action.
+      last = null;
+    }
     if (last && last.display !== 'none' && last.visibility !== 'hidden' && last.width >= 1) {
       return last;
     }
@@ -574,7 +579,11 @@ async function waitText(cdp, needle, timeoutMs) {
   const started = Date.now();
   let last = '';
   while (Date.now() - started < timeoutMs) {
-    last = (await cdp.evaluate('(document.body?.innerText || "")')) || '';
+    try {
+      last = (await cdp.evaluate('(document.body?.innerText || "")')) || '';
+    } catch {
+      last = '';
+    }
     if (String(last).includes(needle)) return;
     await sleep(100);
   }
@@ -1419,6 +1428,231 @@ const CLOSED_SHADOW_HOOK_SOURCE = `(() => {
   };
 })();`;
 
+const MAX_RENDER_ACTIONS = 16;
+const RENDER_ACTION_BUDGET_MS = 8000;
+const RENDER_ACTION_DEFAULT_TIMEOUT_MS = 2500;
+const ACTION_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+function validateRenderActions(actions) {
+  if (!Array.isArray(actions)) fail('browser_bad_args', 'render actions must be an array');
+  if (actions.length > MAX_RENDER_ACTIONS) {
+    fail('browser_bad_args', `render actions must contain at most ${MAX_RENDER_ACTIONS} steps`);
+  }
+  actions.forEach((action, index) => {
+    const prefix = `render actions[${index}]`;
+    if (!action || typeof action !== 'object' || Array.isArray(action)) {
+      fail('browser_bad_args', `${prefix} must be an object`);
+    }
+    if (action.timeoutMs !== undefined) {
+      if (
+        !Number.isInteger(action.timeoutMs) ||
+        action.timeoutMs < 100 ||
+        action.timeoutMs > 5000
+      ) {
+        fail('browser_bad_args', `${prefix}: timeoutMs must be an integer between 100 and 5000`);
+      }
+    }
+    const checkSelector = () => {
+      if (
+        typeof action.selector !== 'string' ||
+        !action.selector.trim() ||
+        action.selector.length > 512 ||
+        ACTION_CONTROL_RE.test(action.selector)
+      ) {
+        fail('browser_bad_args', `${prefix}: selector must be 1..=512 non-control characters`);
+      }
+    };
+    if (action.action === 'wait') {
+      checkSelector();
+      if (
+        action.text !== undefined &&
+        (typeof action.text !== 'string' || !action.text || [...action.text].length > 512)
+      ) {
+        fail('browser_bad_args', `${prefix}: wait text must be 1..=512 characters`);
+      }
+      return;
+    }
+    if (action.action === 'click') {
+      checkSelector();
+      return;
+    }
+    if (action.action === 'type') {
+      checkSelector();
+      if (typeof action.text !== 'string' || [...action.text].length > 4000) {
+        fail('browser_bad_args', `${prefix}: type text must be a string of at most 4000 characters`);
+      }
+      return;
+    }
+    if (action.action === 'press') {
+      if (
+        typeof action.key !== 'string' ||
+        !action.key ||
+        action.key.length > 32 ||
+        ACTION_CONTROL_RE.test(action.key)
+      ) {
+        fail('browser_bad_args', `${prefix}: press key must be 1..=32 printable characters`);
+      }
+      return;
+    }
+    fail('browser_bad_args', `${prefix}: unknown action ${JSON.stringify(action.action)}`);
+  });
+}
+
+function keyDescriptor(key) {
+  const named = {
+    Enter: { code: 'Enter', vk: 13, text: '\r' },
+    Tab: { code: 'Tab', vk: 9 },
+    Escape: { code: 'Escape', vk: 27 },
+    Backspace: { code: 'Backspace', vk: 8 },
+    Delete: { code: 'Delete', vk: 46 },
+    ArrowUp: { code: 'ArrowUp', vk: 38 },
+    ArrowDown: { code: 'ArrowDown', vk: 40 },
+    ArrowLeft: { code: 'ArrowLeft', vk: 37 },
+    ArrowRight: { code: 'ArrowRight', vk: 39 },
+    Home: { code: 'Home', vk: 36 },
+    End: { code: 'End', vk: 35 },
+    PageUp: { code: 'PageUp', vk: 33 },
+    PageDown: { code: 'PageDown', vk: 34 },
+    Space: { code: 'Space', vk: 32, text: ' ' },
+  };
+  if (named[key]) return named[key];
+  if ([...key].length === 1) {
+    const upper = key.toUpperCase();
+    const codePoint = upper.codePointAt(0);
+    const letter = /[A-Z]/.test(upper);
+    const digit = /[0-9]/.test(upper);
+    return {
+      code: letter ? `Key${upper}` : digit ? `Digit${upper}` : '',
+      vk: letter || digit ? codePoint : 0,
+      text: key,
+    };
+  }
+  return { code: key, vk: 0 };
+}
+
+async function checkAllowedAfterRenderAction(cdp, allowRemote) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      return await ensureAllowedNavigation(cdp, allowRemote);
+    } catch (error) {
+      lastError = error;
+      if (
+        error?.code === 'browser_check_failed' &&
+        String(error.message || '').includes('navigated outside the allowed surface')
+      ) {
+        throw error;
+      }
+      await sleep(100);
+    }
+  }
+  throw lastError;
+}
+
+async function runRenderAction(cdp, action, deadline, allowRemote) {
+  const budgetedTimeout = () => {
+    const remaining = deadline - Date.now();
+    if (remaining < 50) {
+      fail(
+        'browser_check_failed',
+        `render action ${JSON.stringify(action.action)} could not run: ${RENDER_ACTION_BUDGET_MS}ms action budget exhausted`,
+      );
+    }
+    const requested = Number.isInteger(action.timeoutMs)
+      ? action.timeoutMs
+      : RENDER_ACTION_DEFAULT_TIMEOUT_MS;
+    return Math.max(50, Math.min(requested, remaining));
+  };
+  if (action.action === 'wait') {
+    const timeoutMs = budgetedTimeout();
+    await waitVisible(cdp, action.selector, timeoutMs);
+    if (typeof action.text === 'string' && action.text) {
+      const remaining = deadline - Date.now();
+      if (remaining < 50) {
+        fail(
+          'browser_check_failed',
+          `wait for text ${JSON.stringify(action.text)} could not run: ${RENDER_ACTION_BUDGET_MS}ms action budget exhausted`,
+        );
+      }
+      await waitText(cdp, action.text, Math.min(timeoutMs, remaining));
+    }
+    return;
+  }
+  if (action.action === 'click') {
+    budgetedTimeout();
+    await waitVisible(cdp, action.selector, budgetedTimeout());
+    const status = await cdp.evaluate(
+      `(() => {
+        const element = document.querySelector(${JSON.stringify(action.selector)});
+        if (!element) return 'missing';
+        if (element.disabled) return 'disabled';
+        element.scrollIntoView({ block: 'center', inline: 'center' });
+        element.click();
+        return 'ok';
+      })()`,
+    );
+    if (status !== 'ok') {
+      fail(
+        'browser_check_failed',
+        `click target ${JSON.stringify(action.selector)} was ${String(status)}`,
+      );
+    }
+    await sleep(50);
+    await checkAllowedAfterRenderAction(cdp, allowRemote);
+    return;
+  }
+  if (action.action === 'type') {
+    budgetedTimeout();
+    await waitVisible(cdp, action.selector, budgetedTimeout());
+    const status = await cdp.evaluate(
+      `(() => {
+        const element = document.querySelector(${JSON.stringify(action.selector)});
+        if (!element) return 'missing';
+        if (element.disabled || element.readOnly) return 'not-editable';
+        element.scrollIntoView({ block: 'center', inline: 'center' });
+        element.focus();
+        const value = ${JSON.stringify(action.text)};
+        if (element.isContentEditable) {
+          element.textContent = value;
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+          element.dispatchEvent(new Event('change', { bubbles: true }));
+          return 'ok';
+        }
+        const prototype = Object.getPrototypeOf(element);
+        const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+        if (!setter) return 'not-a-text-field';
+        setter.call(element, value);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+        return 'ok';
+      })()`,
+    );
+    if (status !== 'ok') {
+      fail(
+        'browser_check_failed',
+        `type target ${JSON.stringify(action.selector)} was ${String(status)}`,
+      );
+    }
+    return;
+  }
+  if (action.action === 'press') {
+    budgetedTimeout();
+    const def = keyDescriptor(action.key);
+    const event = {
+      key: action.key,
+      code: def.code,
+      windowsVirtualKeyCode: def.vk,
+      nativeVirtualKeyCode: def.vk,
+    };
+    if (def.text !== undefined) event.text = def.text;
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...event });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+    await sleep(50);
+    await checkAllowedAfterRenderAction(cdp, allowRemote);
+    return;
+  }
+  fail('browser_bad_args', `unknown render action ${JSON.stringify(action.action)}`);
+}
 async function renderMode() {
   const writeLine = (object) =>
     new Promise((resolve) => {
@@ -1468,6 +1702,8 @@ async function renderMode() {
     const settleMs = Number.isInteger(spec.settleMs)
       ? Math.min(5000, Math.max(0, spec.settleMs))
       : 400;
+    const renderActions = spec.actions === undefined ? [] : spec.actions;
+    validateRenderActions(renderActions);
     temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-page-render-'));
     const browser = findBrowser(spec.browser);
     started = await startBrowser(browser, temp, timeoutMs);
@@ -1627,6 +1863,23 @@ async function renderMode() {
       fail('browser_check_failed', `navigation failed: ${navigation.errorText}`);
     }
     await waitReady(cdp, timeoutMs);
+    // Optional caller-supplied DOM-local actions (wait/click/type/press) run
+    // after load and before scrolling, settling and snapshotting. Their total
+    // budget is bounded so a stuck selector cannot hold the render forever.
+    let actionsExecuted = 0;
+    if (renderActions.length > 0) {
+      const actionsDeadline = Date.now() + RENDER_ACTION_BUDGET_MS;
+      for (const action of renderActions) {
+        await runRenderAction(cdp, action, actionsDeadline, spec.allowRemote === true);
+        actionsExecuted += 1;
+      }
+      const readyBudget = Math.max(100, Math.min(2000, actionsDeadline - Date.now()));
+      try {
+        await waitReady(cdp, readyBudget);
+      } catch {
+        // Some clicks update the DOM without navigating; settle below still runs.
+      }
+    }
     // Long pages often mount sections or iframes only when they approach the
     // viewport. Walk down a bounded number of viewport steps, then return to
     // the top; the settle loop below waits for resulting fetches and DOM
@@ -1949,6 +2202,7 @@ async function renderMode() {
       nodes,
       shadowRoots,
       frames,
+      actionsExecuted,
     });
     await cleanup();
     return 0;

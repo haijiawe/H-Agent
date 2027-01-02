@@ -87,7 +87,7 @@ gate: cargo run -q -p archcheck --offline
 | `src/builtin/data/` | `data_inspect` 与 `data_query`：CSV/TSV/JSON/JSONL/Markdown 表与 SQLite 表/视图的结构描述、查询与聚合 |
 | `src/builtin/charts/` | `chart`：纯 Rust SVG/PNG 柱状/折线/面积/饼图与流程图（`raster.rs` 负责 PNG） |
 | `src/builtin/office/` | `office_read`/`office_write`/`office_edit`/`office_merge`/`office_split` 与原生 OOXML 读写层（`fmt.rs`，`h-agent office` 命令共用） |
-| `src/builtin/web/` | `web_fetch`/`web_search`、`research`（研究编排，复用前两者的抓取与检索，PDF 复用 `read_pdf` 的文本层抽取；`research_planner.rs` 提供第二轮 LLM 自主提问与回退、`research_judge.rs` 提供候选排序与页面质量语义评判与回退；`render_page.rs` 为薄壳 HTML 提供本地无头浏览器渲染回退，`browser_helper.mjs --render` 输出拼平开放/封闭 shadow root（封闭根由加载前 `attachShadow` 钩子记录，声明式 `<template shadowrootmode="closed">` 由 CDP DOM 穿透读取，顶层与暂停的跨源 iframe 目标都覆盖）、同源 iframe 与最多 8 个嵌套跨源 iframe 的合成 HTML，并把调用方请求头限制在顶层源文档）、浏览器检查与会话，以及内嵌的 `browser_helper.mjs` |
+| `src/builtin/web/` | `web_fetch`/`web_search`、`research`（研究编排，复用前两者的抓取与检索，PDF 复用 `read_pdf` 的文本层抽取；`research_planner.rs` 提供第二轮 LLM 自主提问与回退、`research_judge.rs` 提供候选排序与页面质量语义评判与回退；`render_page.rs` 为薄壳 HTML 提供本地无头浏览器渲染回退，`browser_helper.mjs --render` 输出拼平开放/封闭 shadow root（封闭根由加载前 `attachShadow` 钩子记录，声明式 `<template shadowrootmode="closed">` 由 CDP DOM 穿透读取，顶层与暂停的跨源 iframe 目标都覆盖）、同源 iframe 与最多 8 个嵌套跨源 iframe 的合成 HTML，并把调用方请求头限制在顶层源文档；`web_fetch` 可传 1–16 步 `actions`（wait/click/type/press，每步可选 timeoutMs 100–5000，总预算 8s）在提取前做受控 DOM 交互，显式动作失败返回 `web_render_failed` 而不静默回退静态 HTML）、浏览器检查与会话，以及内嵌的 `browser_helper.mjs` |
 | `src/builtin/comms/` | `email`：本地 IMAP/SMTP 邮件读取、附件、草稿与邮箱写操作 |
 | `src/builtin/workspace/` | checkpoint、worktree、present、verify、environment 和远端文件面 |
 | `src/builtin/session/` | ask、danger、final_answer、goal、progress、session_trace、todo |

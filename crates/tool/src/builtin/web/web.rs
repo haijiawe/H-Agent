@@ -16,11 +16,15 @@ use crate::contract::{decode_args, Call, Result, CODE_IO_ERROR, CODE_TIMEOUT, ER
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
-use super::render_page::{render_page, should_render_static};
+use super::render_page::{
+    render_page_with_actions, should_render_static, validate_render_actions, RenderAction,
+};
 use super::web_auth::{headers_with_auth, load_profile, WebAuthProfile, CODE_AUTH_UNAVAILABLE};
 
 /// The search endpoint answered with something that is not a result list.
 pub const WEB_CODE_BAD_CONTENT: &str = "bad_content";
+/// The headless renderer failed while executing explicit `web_fetch` actions.
+pub const CODE_RENDER_FAILED: &str = "web_render_failed";
 
 /// How `web_search` talks to its provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +203,8 @@ struct FetchArgs {
     headers: Option<BTreeMap<String, String>>,
     #[serde(default)]
     auth: Option<String>,
+    #[serde(default)]
+    actions: Option<Vec<RenderAction>>,
 }
 
 /// Load a named browser-login profile for a tool that supports `auth`.
@@ -275,8 +281,10 @@ impl Tool for WebFetchTool {
             name: "web_fetch".to_string(),
             description:
                 "Fetch an http(s) URL as text (`raw=true` keeps source; thin script/shadow/iframe \
-HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status data; body 2 MiB. \
-`headers` or saved `auth` profile; cross-origin redirects drop credentials."
+HTML renders locally if Node 22+Chromium exists). Optional `actions` run 1-16 browser steps \
+(wait/click/type/press; timeoutMs 100-5000, total 8s) before extraction (HTML, no raw). \
+5 redirects; non-2xx is status data; body 2 MiB. `headers` or saved `auth` profile; \
+cross-origin redirects drop credentials."
                     .to_string(),
             schema: json!({
                 "type":"object",
@@ -284,7 +292,23 @@ HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status
                     "url":{"type":"string","description":"Absolute http:// or https:// URL."},
                     "raw":{"type":"boolean","description":"Return body unmodified instead of extracting text from HTML. Defaults to false."},
                     "headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Optional headers (Cookie, Authorization, X-API-Key); Host/body headers refused."},
-                    "auth":{"type":"string","description":"Saved browser-login profile name; cannot combine with Cookie header."}
+                    "auth":{"type":"string","description":"Saved browser-login profile name; cannot combine with Cookie header."},
+                    "actions":{
+                        "type":"array","minItems":1,"maxItems":16,
+                        "description":"Optional browser interaction before text extraction: [{action:'wait',selector:'#id',text?:'needle'},{action:'click',selector},{action:'type',selector,text},{action:'press',key}], each with optional timeoutMs (100-5000); total action budget 8s. Requires a 2xx HTML response and raw=false.",
+                        "items":{
+                            "type":"object",
+                            "properties":{
+                                "action":{"type":"string","enum":["wait","click","type","press"]},
+                                "selector":{"type":"string"},
+                                "text":{"type":"string"},
+                                "key":{"type":"string"},
+                                "timeoutMs":{"type":"integer","minimum":100,"maximum":5000}
+                            },
+                            "required":["action"],
+                            "additionalProperties":false
+                        }
+                    }
                 },
                 "required":["url"],
                 "additionalProperties":false
@@ -293,7 +317,7 @@ HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status
     }
 
     fn call(&self, call: Call) -> Result {
-        let args: FetchArgs = match decode_args(&call) {
+        let mut args: FetchArgs = match decode_args(&call) {
             Ok(args) => args,
             Err(result) => return result,
         };
@@ -303,6 +327,27 @@ HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status
                 "web_fetch: url must start with http:// or https://",
             );
         }
+        let actions = match args.actions.take() {
+            Some(actions) => {
+                if args.raw {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "web_fetch: `actions` cannot be combined with `raw=true`",
+                    );
+                }
+                if actions.is_empty() {
+                    return Result::error(
+                        ERR_BAD_ARGS,
+                        "web_fetch: actions must contain between 1 and 16 steps",
+                    );
+                }
+                if let Err(reason) = validate_render_actions(&actions) {
+                    return Result::error(ERR_BAD_ARGS, format!("web_fetch: {reason}"));
+                }
+                Some(actions)
+            }
+            None => None,
+        };
 
         let headers = match request_headers(args.headers.as_ref()) {
             Ok(headers) => headers,
@@ -325,33 +370,76 @@ HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status
             Ok(page) => page,
             Err(message) => return Result::error(transport_code(&message), message),
         };
+        let explicit_actions = actions.as_deref();
+        if explicit_actions.is_some() && !(200..300).contains(&page.status) {
+            return Result::error(
+                ERR_BAD_ARGS,
+                format!(
+                    "web_fetch: actions require a 2xx HTML response (got {})",
+                    page.status
+                ),
+            );
+        }
         let mut rendered = false;
         let mut shadow_roots = 0usize;
         let mut frames = 0usize;
+        let mut actions_executed = 0usize;
         let mut rendered_truncated = false;
         if !args.raw && (200..300).contains(&page.status) {
             let raw = String::from_utf8_lossy(&page.bytes);
             let is_html = !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
                 && looks_like_html(page.content_type.as_deref(), &raw);
-            if is_html && should_render_static(&raw, &page.body) {
-                if let Ok(rendered_page) = render_page(&page.url, &headers) {
-                    if !rendered_page.html.trim().is_empty() {
-                        let rendered_text = h_agent_net::article_text(&rendered_page.html);
-                        let static_weight =
-                            page.body.chars().filter(|c| !c.is_whitespace()).count();
-                        let rendered_weight =
-                            rendered_text.chars().filter(|c| !c.is_whitespace()).count();
-                        if rendered_weight > static_weight {
-                            page.body = rendered_text;
-                            if !rendered_page.final_url.trim().is_empty() {
-                                page.url = rendered_page.final_url;
+            if explicit_actions.is_some() && !is_html {
+                return Result::error(ERR_BAD_ARGS, "web_fetch: actions require an HTML response");
+            }
+            if is_html && (explicit_actions.is_some() || should_render_static(&raw, &page.body)) {
+                match render_page_with_actions(&page.url, &headers, explicit_actions.unwrap_or(&[]))
+                {
+                    Ok(rendered_page) => {
+                        if rendered_page.html.trim().is_empty() {
+                            if explicit_actions.is_some() {
+                                return Result::error(
+                                    CODE_RENDER_FAILED,
+                                    "web_fetch: rendered page produced no readable text after actions",
+                                );
                             }
-                            rendered = true;
-                            shadow_roots = rendered_page.shadow_roots;
-                            frames = rendered_page.frames;
-                            rendered_truncated = rendered_page.truncated;
+                        } else {
+                            let rendered_text = h_agent_net::article_text(&rendered_page.html);
+                            let static_weight =
+                                page.body.chars().filter(|c| !c.is_whitespace()).count();
+                            let rendered_weight =
+                                rendered_text.chars().filter(|c| !c.is_whitespace()).count();
+                            let adopt =
+                                explicit_actions.is_some() || rendered_weight > static_weight;
+                            if adopt
+                                && explicit_actions.is_some()
+                                && rendered_text.trim().is_empty()
+                            {
+                                return Result::error(
+                                    CODE_RENDER_FAILED,
+                                    "web_fetch: rendered page produced no readable text after actions",
+                                );
+                            }
+                            if adopt {
+                                page.body = rendered_text;
+                                if !rendered_page.final_url.trim().is_empty() {
+                                    page.url = rendered_page.final_url;
+                                }
+                                rendered = true;
+                                shadow_roots = rendered_page.shadow_roots;
+                                frames = rendered_page.frames;
+                                actions_executed = rendered_page.actions_executed;
+                                rendered_truncated = rendered_page.truncated;
+                            }
                         }
                     }
+                    Err(error) if explicit_actions.is_some() => {
+                        return Result::error(
+                            CODE_RENDER_FAILED,
+                            format!("web_fetch: render actions failed: {error}"),
+                        );
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -374,6 +462,9 @@ HTML renders locally if Node 22+Chromium exists). 5 redirects; non-2xx is status
             result = result.with_meta("rendered", json!(true));
             result = result.with_meta("shadowRoots", json!(shadow_roots));
             result = result.with_meta("frames", json!(frames));
+            if explicit_actions.is_some() {
+                result = result.with_meta("actions", json!(actions_executed));
+            }
         }
         if page.truncated || truncated || rendered_truncated {
             result = result.with_meta("truncated", json!(true));

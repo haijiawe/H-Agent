@@ -16,7 +16,7 @@ use h_agent_tool::builtin::web_auth::{
 use h_agent_tool::{
     Call, CandidateRankContext, PageQualityContext, ResearchJudge, ResearchPlanContext,
     ResearchPlanner, ResearchTool, SearchConfig, Tool, WebFetchTool, WebSearchTool,
-    WEB_CODE_BAD_CONTENT,
+    CODE_RENDER_FAILED, WEB_CODE_BAD_CONTENT,
 };
 use serde_json::json;
 
@@ -1792,4 +1792,216 @@ shadow.innerHTML = '<div><p>Fetch open shadow paragraph with commas, clauses and
         "script source leaked into fetched text: {}",
         result.output
     );
+}
+#[test]
+fn fetch_actions_validate_before_network_and_reject_conflicts() {
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let cases = [
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "raw": true,
+            "actions": [{"action": "click", "selector": "#go"}]
+        }),
+        json!({"url": "http://127.0.0.1:9/never", "actions": []}),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "click", "selector": "#go", "timeoutMs": 50}]
+        }),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "wait", "selector": "#out", "text": ""}]
+        }),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "wait", "selector": "   "}]
+        }),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "type", "selector": "#q"}]
+        }),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "click", "selector": "#go", "extra": true}]
+        }),
+        json!({
+            "url": "http://127.0.0.1:9/never",
+            "actions": [{"action": "evaluate", "selector": "#go"}]
+        }),
+    ];
+    for args in cases {
+        let result = tool.call(call("web_fetch", args.clone()));
+        assert!(result.is_error, "expected rejection for {args}");
+        assert_eq!(
+            result.code, "bad_args",
+            "wrong code for {args}: {}",
+            result.output
+        );
+    }
+    let too_many: Vec<_> = (0..17)
+        .map(|_| json!({"action": "press", "key": "Enter"}))
+        .collect();
+    let result = tool.call(call(
+        "web_fetch",
+        json!({"url": "http://127.0.0.1:9/never", "actions": too_many}),
+    ));
+    assert!(result.is_error);
+    assert_eq!(result.code, "bad_args");
+    assert!(result.output.contains("at most 16"), "{}", result.output);
+}
+
+#[test]
+fn fetch_runs_controlled_actions_before_extracting_text() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available()
+        || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+    {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    thread::spawn(move || {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let _head = read_head(&mut stream);
+                        let static_prose = "Static introductory prose is already long enough that the automatic thin-shell renderer would not run without explicit actions. ".repeat(5);
+                        let body = format!(
+                            "<!doctype html><html><head><title>Action Page</title></head><body>\
+<main class=\"entry-content\"><p>{static_prose}</p>\
+<input id=\"q\" type=\"text\"><button id=\"go\" type=\"button\">Load</button>\
+<div id=\"out\"></div><button id=\"more\" type=\"button\">More</button><div id=\"revealed\"></div></main>\
+<script>\
+const q = document.getElementById('q');\
+const out = document.getElementById('out');\
+const revealed = document.getElementById('revealed');\
+function load() {{ out.innerHTML = '<p>Fetched interactive result for ' + q.value + ' with commas, clauses and enough detail for extraction after the controlled actions run.</p>'; }}\
+document.getElementById('go').addEventListener('click', load);\
+document.getElementById('more').addEventListener('click', () => {{ revealed.innerHTML = '<p>Second fetched reveal from click with enough prose to remain in the extracted text.</p>'; }});\
+q.addEventListener('keydown', (event) => {{ if (event.key === 'Enter') load(); }});\
+</script></body></html>"
+                        );
+                        let bytes = response(
+                            "200 OK",
+                            &[
+                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Connection", "close"),
+                            ],
+                            &body,
+                        );
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = tool.call(call(
+        "web_fetch",
+        json!({
+            "url": format!("{base}/actions"),
+            "actions": [
+                {"action": "wait", "selector": "#q"},
+                {"action": "type", "selector": "#q", "text": "alpha-42"},
+                {"action": "press", "key": "Enter"},
+                {"action": "wait", "selector": "#out", "text": "Fetched interactive result for alpha-42"},
+                {"action": "click", "selector": "#more"},
+                {"action": "wait", "selector": "#revealed", "text": "Second fetched reveal"}
+            ]
+        }),
+    ));
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result
+            .output
+            .contains("Fetched interactive result for alpha-42"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("Second fetched reveal from click"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("rendered"), Some(&json!(true)));
+    assert_eq!(result.meta.get("actions"), Some(&json!(6)));
+    assert!(
+        !result.output.contains("document.getElementById"),
+        "script source leaked into fetched text: {}",
+        result.output
+    );
+}
+
+#[test]
+fn fetch_actions_fail_loudly_when_a_selector_never_appears() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available()
+        || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+    {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    thread::spawn(move || {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let _head = read_head(&mut stream);
+                        let bytes = response(
+                            "200 OK",
+                            &[
+                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Connection", "close"),
+                            ],
+                            "<!doctype html><html><body><main><p>Action failure fixture page.</p></main></body></html>",
+                        );
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = tool.call(call(
+        "web_fetch",
+        json!({
+            "url": format!("{base}/missing"),
+            "actions": [{"action": "wait", "selector": "#never", "timeoutMs": 100}]
+        }),
+    ));
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("server thread");
+    assert!(result.is_error, "{}", result.output);
+    assert_eq!(result.code, CODE_RENDER_FAILED);
+    assert!(
+        result.output.contains("render actions failed"),
+        "{}",
+        result.output
+    );
+    assert!(result.output.contains("#never"), "{}", result.output);
 }

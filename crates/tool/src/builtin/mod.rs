@@ -207,7 +207,8 @@ pub use todo::TodoWriteTool;
 pub use verify::{VerifyTool, VERIFY_FAILED, VERIFY_INCOMPLETE, VERIFY_UNAVAILABLE};
 pub use video::VideoUnderstandTool;
 pub use web::{
-    SearchConfig, SearchKind, SearchSource, WebFetchTool, WebSearchTool, WEB_CODE_BAD_CONTENT,
+    SearchConfig, SearchKind, SearchSource, WebFetchTool, WebSearchTool, CODE_RENDER_FAILED,
+    WEB_CODE_BAD_CONTENT,
 };
 pub use worktree::{RemoteWorktreeTool, WorktreeTool};
 

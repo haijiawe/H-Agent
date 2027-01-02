@@ -44,6 +44,7 @@ pub(crate) struct RenderedPage {
     pub truncated: bool,
     pub shadow_roots: usize,
     pub frames: usize,
+    pub actions_executed: usize,
 }
 
 /// Decide whether a static HTML extraction looks like a thin dynamic shell.
@@ -67,13 +68,149 @@ fn non_whitespace_chars(text: &str) -> usize {
     text.chars().filter(|ch| !ch.is_whitespace()).count()
 }
 
+/// Maximum number of controlled interaction steps accepted by `web_fetch`.
+pub(crate) const MAX_RENDER_ACTIONS: usize = 16;
+/// Per-action cap for selectors and key names.
+const MAX_SELECTOR_BYTES: usize = 512;
+const MAX_ACTION_TEXT_CHARS: usize = 4000;
+const MAX_WAIT_TEXT_CHARS: usize = 512;
+const MAX_KEY_BYTES: usize = 32;
+const MIN_ACTION_TIMEOUT_MS: u32 = 100;
+const MAX_ACTION_TIMEOUT_MS: u32 = 5000;
+
+/// One bounded interaction executed by `browser_helper.mjs --render` after the
+/// page reaches `document.readyState=complete` and before DOM serialization.
+/// Only DOM-local steps are available: no navigation, no script evaluation and
+/// no credential handling beyond the page's own form fields.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum RenderAction {
+    Wait {
+        selector: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u32>,
+    },
+    Click {
+        selector: String,
+        #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u32>,
+    },
+    Type {
+        selector: String,
+        text: String,
+        #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u32>,
+    },
+    Press {
+        key: String,
+        #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u32>,
+    },
+}
+
+fn validate_selector(index: usize, selector: &str) -> Result<(), String> {
+    if selector.trim().is_empty() {
+        return Err(format!(
+            "render actions[{index}]: selector must not be empty"
+        ));
+    }
+    if selector.len() > MAX_SELECTOR_BYTES || selector.chars().any(char::is_control) {
+        return Err(format!(
+            "render actions[{index}]: selector is too long or contains control characters"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_action_timeout(index: usize, timeout_ms: Option<u32>) -> Result<(), String> {
+    if let Some(timeout) = timeout_ms {
+        if !(MIN_ACTION_TIMEOUT_MS..=MAX_ACTION_TIMEOUT_MS).contains(&timeout) {
+            return Err(format!(
+                "render actions[{index}]: timeoutMs must be between {MIN_ACTION_TIMEOUT_MS} and {MAX_ACTION_TIMEOUT_MS}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validate the public action list before any browser process is started.
+pub(crate) fn validate_render_actions(actions: &[RenderAction]) -> Result<(), String> {
+    if actions.len() > MAX_RENDER_ACTIONS {
+        return Err(format!(
+            "render actions must contain at most {MAX_RENDER_ACTIONS} steps"
+        ));
+    }
+    for (index, action) in actions.iter().enumerate() {
+        match action {
+            RenderAction::Wait {
+                selector,
+                text,
+                timeout_ms,
+            } => {
+                validate_action_timeout(index, *timeout_ms)?;
+                validate_selector(index, selector)?;
+                if let Some(text) = text {
+                    if text.is_empty() || text.chars().count() > MAX_WAIT_TEXT_CHARS {
+                        return Err(format!(
+                            "render actions[{index}]: wait text must be 1..={MAX_WAIT_TEXT_CHARS} characters"
+                        ));
+                    }
+                }
+            }
+            RenderAction::Click {
+                selector,
+                timeout_ms,
+            } => {
+                validate_action_timeout(index, *timeout_ms)?;
+                validate_selector(index, selector)?;
+            }
+            RenderAction::Type {
+                selector,
+                text,
+                timeout_ms,
+            } => {
+                validate_action_timeout(index, *timeout_ms)?;
+                validate_selector(index, selector)?;
+                if text.chars().count() > MAX_ACTION_TEXT_CHARS {
+                    return Err(format!(
+                        "render actions[{index}]: type text must be at most {MAX_ACTION_TEXT_CHARS} characters"
+                    ));
+                }
+            }
+            RenderAction::Press { key, timeout_ms } => {
+                validate_action_timeout(index, *timeout_ms)?;
+                if key.is_empty() || key.len() > MAX_KEY_BYTES || key.chars().any(char::is_control)
+                {
+                    return Err(format!(
+                        "render actions[{index}]: press key must be 1..={MAX_KEY_BYTES} printable characters"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Load `url` in headless Chromium with optional request headers (for example
 /// cookies from a saved browser-login profile), wait for scripts to settle, and
 /// return the serialized rendered document.
 pub(crate) fn render_page(url: &str, headers: &[(String, String)]) -> Result<RenderedPage, String> {
+    render_page_with_actions(url, headers, &[])
+}
+
+/// Like [`render_page`], but executes a bounded list of DOM-local actions
+/// (`wait`, `click`, `type`, `press`) after load and before settling/snapshotting.
+pub(crate) fn render_page_with_actions(
+    url: &str,
+    headers: &[(String, String)],
+    actions: &[RenderAction],
+) -> Result<RenderedPage, String> {
     if !BrowserCheck::available() {
         return Err("headless Chromium or Node 22 is not available on this machine".to_string());
     }
+    validate_render_actions(actions)?;
     let helper = write_helper("agent-page-render")
         .map_err(|error| format!("cannot write render helper: {error}"))?;
     let mut header_map = Map::new();
@@ -86,6 +223,7 @@ pub(crate) fn render_page(url: &str, headers: &[(String, String)]) -> Result<Ren
         "timeoutMs": RENDER_TIMEOUT_MS,
         "settleMs": 400,
         "headers": header_map,
+        "actions": actions,
         "browser": find_browser().map(|path| path.to_string_lossy().to_string()),
     });
     let payload = match serde_json::to_vec(&spec) {
@@ -152,6 +290,10 @@ pub(crate) fn render_page(url: &str, headers: &[(String, String)]) -> Result<Ren
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize,
         frames: report.get("frames").and_then(Value::as_u64).unwrap_or(0) as usize,
+        actions_executed: report
+            .get("actionsExecuted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
     })
 }
 
@@ -180,6 +322,61 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn render_actions_validate_bounded_shapes_and_round_trip_camel_case_timeout() {
+        let actions: Vec<RenderAction> = serde_json::from_value(json!([
+            {"action":"wait","selector":"#content","text":"ready","timeoutMs":500},
+            {"action":"click","selector":"#load"},
+            {"action":"type","selector":"input[name=q]","text":"rust"},
+            {"action":"press","key":"Enter","timeoutMs":1000}
+        ]))
+        .expect("valid actions decode");
+        validate_render_actions(&actions).expect("valid actions pass");
+        let encoded = serde_json::to_value(&actions[0]).expect("encode action");
+        assert_eq!(encoded["action"], "wait");
+        assert_eq!(encoded["timeoutMs"], 500);
+        assert!(serde_json::from_value::<RenderAction>(
+            json!({"action":"navigate","url":"https://example.com"})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<RenderAction>(
+            json!({"action":"click","selector":"#x","extra":true})
+        )
+        .is_err());
+        assert!(
+            serde_json::from_value::<RenderAction>(json!({"action":"type","selector":"#x"}))
+                .is_err()
+        );
+        assert!(validate_render_actions(&[RenderAction::Click {
+            selector: "   ".to_string(),
+            timeout_ms: None,
+        }])
+        .unwrap_err()
+        .contains("selector"));
+        assert!(validate_render_actions(&[RenderAction::Click {
+            selector: "#x".to_string(),
+            timeout_ms: Some(99),
+        }])
+        .unwrap_err()
+        .contains("timeoutMs"));
+        assert!(validate_render_actions(&[RenderAction::Type {
+            selector: "#x".to_string(),
+            text: "a".repeat(MAX_ACTION_TEXT_CHARS + 1),
+            timeout_ms: None,
+        }])
+        .unwrap_err()
+        .contains("type text"));
+        let too_many = vec![
+            RenderAction::Press {
+                key: "Enter".to_string(),
+                timeout_ms: None,
+            };
+            MAX_RENDER_ACTIONS + 1
+        ];
+        assert!(validate_render_actions(&too_many)
+            .unwrap_err()
+            .contains("at most"));
+    }
     #[test]
     fn render_page_mounts_scripts_open_shadow_roots_and_same_origin_frames() {
         if !BrowserCheck::available()
