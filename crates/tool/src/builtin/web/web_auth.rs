@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::browser::{find_browser, node_program, write_helper};
+use super::browser::{find_browser, find_firefox, node_program, write_helper};
 
 /// Directory under the data directory that holds saved profiles.
 pub const AUTH_DIR: &str = "web-auth";
@@ -619,14 +619,17 @@ impl Drop for BrowserLogin {
     }
 }
 
-/// Open a visible Chromium window with a persistent profile on `url`.
+/// Open a visible browser window (Chromium or Firefox) with a persistent
+/// profile on `url`.
 ///
-/// Returns after the helper has navigated; the caller prompts the operator and
-/// then calls [`BrowserLogin::finish`] to export cookies and close the browser.
+/// `engine` is `chromium` (default) or `firefox`. Returns after the helper has
+/// navigated; the caller prompts the operator and then calls
+/// [`BrowserLogin::finish`] to export cookies and close the browser.
 pub fn begin_browser_login(
     url: &str,
     browser_profile: &Path,
     timeout_ms: u64,
+    engine: &str,
 ) -> std::result::Result<BrowserLogin, String> {
     let parsed = h_agent_net::Url::parse(url)
         .map_err(|error| format!("invalid URL: {}", error.message()))?;
@@ -639,11 +642,23 @@ pub fn begin_browser_login(
             MIN_LOGIN_TIMEOUT_MS, MAX_LOGIN_TIMEOUT_MS
         ));
     }
-    let Some(browser) = find_browser() else {
-        return Err(
+    let engine = match engine {
+        "chromium" => "chromium",
+        "firefox" => "firefox",
+        other => {
+            return Err(format!(
+                "unsupported browser engine {other:?}; use chromium or firefox"
+            ))
+        }
+    };
+    let browser = match engine {
+        "firefox" => find_firefox().ok_or_else(|| {
+            "no Firefox browser found; install Firefox or set H_AGENT_FIREFOX".to_string()
+        })?,
+        _ => find_browser().ok_or_else(|| {
             "no Chromium browser found; install Edge/Chrome/Chromium or set H_AGENT_BROWSER"
-                .to_string(),
-        );
+                .to_string()
+        })?,
     };
     fs::create_dir_all(browser_profile)
         .map_err(|error| format!("create {}: {error}", browser_profile.display()))?;
@@ -722,6 +737,7 @@ pub fn begin_browser_login(
         "url": url,
         "profileDir": canonical_profile.to_string_lossy(),
         "browser": browser.to_string_lossy(),
+        "engine": engine,
         "timeoutMs": timeout_ms,
     });
     if let Err(error) = writeln!(stdin, "{}", request).and_then(|_| stdin.flush()) {
@@ -911,6 +927,85 @@ mod tests {
         assert!(load_profile(&dir, "missing")
             .unwrap_err()
             .contains("not saved"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn firefox_cookie_fixture_exports_rows_and_rejects_missing_database() {
+        let dir = temp_dir("firefox-fixture");
+        let create = r#"
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync(process.env.FIXTURE_DIR + '/cookies.sqlite');
+db.exec('CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, path TEXT, isSecure INTEGER, isHttpOnly INTEGER, expiry INTEGER)');
+const insert = db.prepare('INSERT INTO moz_cookies VALUES (?, ?, ?, ?, ?, ?, ?)');
+insert.run('sid', 'secret', '.example.com', '/', 1, 1, 1900000000);
+insert.run('session', 'v2', 'app.example.com', '/docs', 0, 0, 0);
+db.close();
+"#;
+        let status = std::process::Command::new(super::node_program())
+            .arg("-e")
+            .arg(create)
+            .env("FIXTURE_DIR", &dir)
+            .status()
+            .expect("create cookies.sqlite fixture");
+        assert!(status.success());
+        let helper = super::write_helper("agent-firefox-cookies-test").expect("write helper");
+        let output = std::process::Command::new(super::node_program())
+            .arg(&helper)
+            .arg("--firefox-cookies")
+            .arg(&dir)
+            .output()
+            .expect("run helper");
+        let _ = fs::remove_file(&helper);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).expect("helper json");
+        assert_eq!(report["ok"], true);
+        let cookies = report["cookies"].as_array().expect("cookie rows");
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0]["name"], "sid");
+        assert_eq!(cookies[0]["value"], "secret");
+        assert_eq!(cookies[0]["domain"], ".example.com");
+        assert_eq!(cookies[0]["path"], "/");
+        assert_eq!(cookies[0]["secure"], true);
+        assert_eq!(cookies[0]["httpOnly"], true);
+        assert_eq!(cookies[0]["expires"], 1900000000.0);
+        assert_eq!(cookies[1]["secure"], false);
+        assert!(cookies[1]["expires"].is_null());
+        let missing = temp_dir("firefox-empty");
+        let helper = super::write_helper("agent-firefox-cookies-test").expect("write helper");
+        let output = std::process::Command::new(super::node_program())
+            .arg(&helper)
+            .arg("--firefox-cookies")
+            .arg(&missing)
+            .output()
+            .expect("run helper");
+        let _ = fs::remove_file(&helper);
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).expect("error json");
+        assert_eq!(report["ok"], false);
+        assert!(report["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("cookies.sqlite"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&missing);
+    }
+
+    #[test]
+    fn begin_browser_login_rejects_unknown_engine_before_spawning() {
+        let dir = temp_dir("engine");
+        let error = begin_browser_login("https://example.com", &dir, 5_000, "safari")
+            .err()
+            .expect("unknown engine must fail");
+        assert!(error.contains("unsupported browser engine"), "{error}");
+        let error = begin_browser_login("ftp://example.com", &dir, 5_000, "firefox")
+            .err()
+            .expect("bad scheme must fail");
+        assert!(error.contains("invalid URL"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -23,11 +23,11 @@ const MIN_TIMEOUT_SECS: u64 = 5;
 const MAX_TIMEOUT_SECS: u64 = 300;
 
 fn usage() -> &'static str {
-    "usage: h-agent auth browser login <url> [--profile <name>] [--timeout <sec>] [--json]\n\
+    "usage: h-agent auth browser login <url> [--profile <name>] [--browser <chromium|firefox>] [--timeout <sec>] [--json]\n\
      \x20      h-agent auth browser list [--json]\n\
      \x20      h-agent auth browser logout <name> [--json]\n\
-     Open a visible Chromium window, sign in by hand, press Enter and save the\n\
-     cookies as a named profile for `web_fetch`/`research` `auth` arguments.\n\
+     Open a visible Chromium or Firefox window, sign in by hand, press Enter and\n\
+     save the cookies as a named profile for `web_fetch`/`research` `auth` args.\n\
      Profiles are stored under <dataDir>/web-auth/ and never print cookie values.\n"
 }
 
@@ -90,10 +90,13 @@ struct Parsed<T> {
     help: bool,
 }
 
-fn parse_login(args: &[String]) -> std::result::Result<Parsed<(String, String, u64)>, String> {
+fn parse_login(
+    args: &[String],
+) -> std::result::Result<Parsed<(String, String, u64, String)>, String> {
     let mut url: Option<String> = None;
     let mut profile = DEFAULT_PROFILE.to_string();
     let mut timeout = DEFAULT_TIMEOUT_SECS;
+    let mut browser = "chromium".to_string();
     let mut json = false;
     let mut help = false;
     let mut index = 0;
@@ -101,6 +104,18 @@ fn parse_login(args: &[String]) -> std::result::Result<Parsed<(String, String, u
         match args[index].as_str() {
             "--json" => json = true,
             "-h" | "--help" => help = true,
+            "--browser" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "--browser needs chromium or firefox".to_string())?;
+                if value != "chromium" && value != "firefox" {
+                    return Err(format!(
+                        "--browser must be chromium or firefox, got {value:?}"
+                    ));
+                }
+                browser = value.clone();
+            }
             "--profile" => {
                 index += 1;
                 let value = args
@@ -136,7 +151,7 @@ fn parse_login(args: &[String]) -> std::result::Result<Parsed<(String, String, u
     }
     if help {
         return Ok(Parsed {
-            value: (String::new(), profile, timeout),
+            value: (String::new(), profile, timeout, browser),
             json,
             help: true,
         });
@@ -148,7 +163,7 @@ fn parse_login(args: &[String]) -> std::result::Result<Parsed<(String, String, u
     h_agent_net::Url::parse(&url).map_err(|error| format!("invalid URL: {}", error.message()))?;
     validate_profile_name(&profile).map_err(|reason| format!("--profile: {reason}"))?;
     Ok(Parsed {
-        value: (url, profile, timeout),
+        value: (url, profile, timeout, browser),
         json,
         help: false,
     })
@@ -172,7 +187,7 @@ fn login(
         let _ = stdout.write_all(usage().as_bytes());
         return EXIT_OK;
     }
-    let (url, name, timeout_secs) = parsed.value;
+    let (url, name, timeout_secs, engine) = parsed.value;
     let browser_dir = match browser_profile_dir(data_dir, &name) {
         Ok(dir) => dir,
         Err(reason) => {
@@ -180,7 +195,7 @@ fn login(
             return EXIT_USAGE;
         }
     };
-    let login = match begin_browser_login(&url, &browser_dir, timeout_secs * 1000) {
+    let login = match begin_browser_login(&url, &browser_dir, timeout_secs * 1000, &engine) {
         Ok(login) => login,
         Err(reason) => {
             let _ = writeln!(stderr, "h-agent auth browser login: {reason}");
@@ -515,6 +530,21 @@ mod tests {
         let (code, _, err) = run_cli(&dir, &["login", "https://example.com", "--timeout", "2"]);
         assert_eq!(code, EXIT_USAGE);
         assert!(err.contains("--timeout"));
+        let (code, _, err) = run_cli(
+            &dir,
+            &["login", "https://example.com", "--browser", "safari"],
+        );
+        assert_eq!(code, EXIT_USAGE);
+        assert!(err.contains("--browser"));
+        let parsed = parse_login(&[
+            "https://example.com".to_string(),
+            "--browser".to_string(),
+            "firefox".to_string(),
+        ])
+        .expect("parse firefox login");
+        assert_eq!(parsed.value.3, "firefox");
+        let default_parsed = parse_login(&["https://example.com".to_string()]).expect("parse");
+        assert_eq!(default_parsed.value.3, "chromium");
         let (code, _, err) = run_cli(&dir, &["login", "https://example.com", "--bogus"]);
         assert_eq!(code, EXIT_USAGE);
         assert!(err.contains("unknown flag"));

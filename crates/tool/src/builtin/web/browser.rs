@@ -193,6 +193,46 @@ pub(crate) fn find_browser() -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
+/// The Firefox executable this machine will use for interactive login.
+/// `H_AGENT_FIREFOX` wins; the fallback mirrors the Node helper.
+pub(crate) fn find_firefox() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(explicit) = std::env::var_os("H_AGENT_FIREFOX") {
+        candidates.push(PathBuf::from(explicit));
+    }
+    #[cfg(windows)]
+    {
+        let roots = [
+            std::env::var_os("ProgramFiles(x86)"),
+            std::env::var_os("ProgramFiles"),
+            std::env::var_os("LOCALAPPDATA"),
+        ];
+        for root in roots.into_iter().flatten() {
+            candidates.push(PathBuf::from(root).join("Mozilla Firefox/firefox.exe"));
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            candidates.push(PathBuf::from(home).join("AppData/Local/Mozilla Firefox/firefox.exe"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/Applications/Firefox.app/Contents/MacOS/firefox",
+        ));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for path in [
+            "/usr/bin/firefox",
+            "/usr/bin/firefox-esr",
+            "/snap/bin/firefox",
+        ] {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
 impl Default for BrowserCheck {
     fn default() -> Self {
         Self::new()

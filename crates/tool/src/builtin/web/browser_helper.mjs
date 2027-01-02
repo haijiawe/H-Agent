@@ -115,6 +115,98 @@ function findBrowser(explicit) {
   return found;
 }
 
+function firefoxCandidates(explicit) {
+  const candidates = [];
+  if (explicit) candidates.push(explicit);
+  if (process.env.H_AGENT_FIREFOX) candidates.push(process.env.H_AGENT_FIREFOX);
+  if (IS_WINDOWS) {
+    for (const root of [
+      'C:\\Program Files (x86)',
+      'C:\\Program Files',
+      process.env['ProgramFiles(x86)'],
+      process.env.ProgramFiles,
+      process.env.LOCALAPPDATA,
+      path.join(os.homedir(), 'AppData', 'Local'),
+    ]) {
+      if (!root) continue;
+      candidates.push(path.join(root, 'Mozilla Firefox', 'firefox.exe'));
+    }
+  } else if (process.platform === 'darwin') {
+    candidates.push('/Applications/Firefox.app/Contents/MacOS/firefox');
+  } else {
+    candidates.push('/usr/bin/firefox', '/usr/bin/firefox-esr', '/snap/bin/firefox');
+  }
+  const seen = new Set();
+  return candidates.filter((candidate) => {
+    if (!candidate || seen.has(candidate)) return false;
+    seen.add(candidate);
+    return fs.existsSync(candidate);
+  });
+}
+
+function findFirefox(explicit) {
+  const found = firefoxCandidates(explicit)[0];
+  if (!found) {
+    fail(
+      'browser_not_found',
+      'no Firefox browser found; install Firefox or set H_AGENT_FIREFOX',
+    );
+  }
+  return found;
+}
+
+// Firefox keeps session cookies in `<profile>/cookies.sqlite` (`moz_cookies`).
+// Read it only after the browser has exited so the database is not locked and
+// pending WAL frames are visible; the Rust side validates and seals the rows.
+async function readFirefoxCookies(profileDir) {
+  const dbPath = path.join(profileDir, 'cookies.sqlite');
+  if (!fs.existsSync(dbPath)) {
+    fail(
+      'browser_login_failed',
+      'Firefox profile has no cookies.sqlite yet; sign in in the browser window first',
+    );
+  }
+  let sqlite;
+  try {
+    sqlite = await import('node:sqlite');
+  } catch (error) {
+    fail(
+      'browser_runtime_missing',
+      `Firefox cookie export needs a Node build with node:sqlite (Node 22.5+): ${error.message}`,
+    );
+  }
+  let db;
+  try {
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare('SELECT name, value, host, path, isSecure, isHttpOnly, expiry FROM moz_cookies')
+      .all();
+    return rows.map((row) => ({
+      name: String(row.name || ''),
+      value: String(row.value || ''),
+      domain: String(row.host || ''),
+      path: String(row.path || '/'),
+      secure: Number(row.isSecure) === 1 || row.isSecure === true,
+      httpOnly: Number(row.isHttpOnly) === 1 || row.isHttpOnly === true,
+      expires:
+        typeof row.expiry === 'number' && Number.isFinite(row.expiry) && row.expiry > 0
+          ? row.expiry
+          : null,
+      sameSite: null,
+    }));
+  } catch (error) {
+    fail('browser_login_failed', `read Firefox cookies: ${error.message || String(error)}`);
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Best effort.
+      }
+    }
+  }
+}
+
 function killTree(child) {
   if (!child || child.exitCode !== null) return;
   try {
@@ -835,7 +927,8 @@ async function loginMode() {
     if (!request || request.action !== 'login') {
       fail('browser_login_failed', 'login mode expects a login action first');
     }
-    if (NODE_MAJOR < 22) {
+    const engine = request.engine === 'firefox' ? 'firefox' : 'chromium';
+    if (engine === 'chromium' && NODE_MAJOR < 22) {
       fail(
         'browser_runtime_missing',
         `Node 22 or newer is required for global WebSocket; this is Node ${process.versions.node}`,
@@ -846,61 +939,79 @@ async function loginMode() {
     const url = typeof request.url === 'string' ? request.url : '';
     if (!url) fail('browser_login_failed', 'login needs url');
     const timeoutMs = Number.isInteger(request.timeoutMs) ? request.timeoutMs : 60_000;
-    const browser = findBrowser(request.browser);
+    const browser = engine === 'firefox' ? findFirefox(request.browser) : findBrowser(request.browser);
     fs.mkdirSync(profileDir, { recursive: true });
-    portFile = path.join(profileDir, 'DevToolsActivePort');
-    // A browser left over from a previous login may still hold the old port.
-    try {
-      fs.rmSync(portFile, { force: true });
-    } catch {
-      // Best effort.
+    if (engine === 'firefox') {
+      child = spawn(browser, ['--profile', profileDir, '--no-remote', '--new-instance', url], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: false,
+      });
+    } else {
+      portFile = path.join(profileDir, 'DevToolsActivePort');
+      // A browser left over from a previous login may still hold the old port.
+      try {
+        fs.rmSync(portFile, { force: true });
+      } catch {
+        // Best effort.
+      }
+      child = spawn(
+        browser,
+        [
+          '--remote-debugging-port=0',
+          `--user-data-dir=${profileDir}`,
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-features=Translate,MediaRouter',
+          '--window-size=1280,860',
+          url,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
+      );
     }
-    child = spawn(
-      browser,
-      [
-        '--remote-debugging-port=0',
-        `--user-data-dir=${profileDir}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-features=Translate,MediaRouter',
-        '--window-size=1280,860',
-        url,
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
-    );
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
       if (stderr.length > 16_000) stderr = stderr.slice(-16_000);
     });
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      if (fs.existsSync(portFile)) break;
+    if (engine === 'firefox') {
+      await sleep(800);
       if (child.exitCode !== null) {
         fail(
           'browser_login_failed',
           `browser exited ${child.exitCode}: ${stderr.trim().slice(-2000)}`,
         );
       }
-      await sleep(100);
+      await writeLine({ ok: true, status: 'ready', browser, pid: child.pid, engine });
+    } else {
+      const started = Date.now();
+      while (Date.now() - started < timeoutMs) {
+        if (fs.existsSync(portFile)) break;
+        if (child.exitCode !== null) {
+          fail(
+            'browser_login_failed',
+            `browser exited ${child.exitCode}: ${stderr.trim().slice(-2000)}`,
+          );
+        }
+        await sleep(100);
+      }
+      if (!fs.existsSync(portFile)) {
+        fail(
+          'browser_login_failed',
+          `browser did not open a DevTools port: ${stderr.trim().slice(-2000)}`,
+        );
+      }
+      const [portLine] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+      const port = Number(portLine);
+      if (!Number.isInteger(port) || port <= 0) {
+        fail('browser_login_failed', `bad DevToolsActivePort: ${JSON.stringify(portLine)}`);
+      }
+      const target = await pageTarget(port, timeoutMs);
+      cdp = await connect(target.webSocketDebuggerUrl, timeoutMs);
+      await cdp.send('Page.enable');
+      await cdp.send('Runtime.enable');
+      await cdp.send('Page.navigate', { url });
+      await sleep(500);
+      await writeLine({ ok: true, status: 'ready', browser, pid: child.pid, engine });
     }
-    if (!fs.existsSync(portFile)) {
-      fail(
-        'browser_login_failed',
-        `browser did not open a DevTools port: ${stderr.trim().slice(-2000)}`,
-      );
-    }
-    const [portLine] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
-    const port = Number(portLine);
-    if (!Number.isInteger(port) || port <= 0) {
-      fail('browser_login_failed', `bad DevToolsActivePort: ${JSON.stringify(portLine)}`);
-    }
-    const target = await pageTarget(port, timeoutMs);
-    cdp = await connect(target.webSocketDebuggerUrl, timeoutMs);
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Page.navigate', { url });
-    await sleep(500);
-    await writeLine({ ok: true, status: 'ready', browser, pid: child.pid });
 
     const command = JSON.parse(await nextLine());
     if (!command || command.action === 'close') {
@@ -913,6 +1024,15 @@ async function loginMode() {
     }
     let pageUrl = url;
     let title = '';
+    let exported = [];
+    if (engine === 'firefox') {
+      // Closing Firefox flushes cookies.sqlite; read it after the process exits.
+      await cleanup();
+      await sleep(200);
+      exported = await readFirefoxCookies(profileDir);
+      await writeLine({ ok: true, status: 'done', url: pageUrl, title, cookies: exported });
+      return 0;
+    }
     try {
       pageUrl = String(await cdp.evaluate('location.href'));
       title = String(await cdp.evaluate('document.title || ""'));
@@ -928,7 +1048,7 @@ async function loginMode() {
       const result = await cdp.send('Storage.getCookies');
       cookies = Array.isArray(result.cookies) ? result.cookies : [];
     }
-    const exported = cookies.map((cookie) => ({
+    exported = cookies.map((cookie) => ({
       name: String(cookie.name || ''),
       value: String(cookie.value || ''),
       domain: String(cookie.domain || ''),
@@ -952,6 +1072,28 @@ async function loginMode() {
       message: error.message || String(error),
     });
     return 1;
+  }
+}
+
+// Internal helper mode: export `cookies.sqlite` rows as JSON. Used by the
+// Firefox login path and by the fixture test for that path.
+if (process.argv.includes('--firefox-cookies')) {
+  const index = process.argv.indexOf('--firefox-cookies');
+  const dir = process.argv[index + 1] || '';
+  try {
+    if (!dir) fail('browser_login_failed', '--firefox-cookies needs a profile directory');
+    const cookies = await readFirefoxCookies(dir);
+    process.stdout.write(`${JSON.stringify({ ok: true, cookies })}\n`);
+    process.exit(0);
+  } catch (error) {
+    process.stdout.write(
+      `${JSON.stringify({
+        ok: false,
+        code: error.code || 'browser_login_failed',
+        message: error.message || String(error),
+      })}\n`,
+    );
+    process.exit(1);
   }
 }
 
