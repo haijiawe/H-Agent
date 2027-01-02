@@ -27,6 +27,7 @@ use crate::contract::{decode_args, Call, Result, ERR_BAD_ARGS};
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
+use super::render_page::{render_page, should_render_static};
 use super::research_judge::{
     CandidateInfo, CandidateRankContext, PageQualityContext, PageQualityItem, ResearchJudge,
     MAX_CANDIDATES_PER_QUERY, MAX_PAGES,
@@ -167,6 +168,13 @@ enum Outcome {
         links: Vec<SiteLink>,
         /// Page-level quality heuristic from 0 to 10.
         quality: u8,
+        /// True when the excerpt came from a headless-browser rendered DOM
+        /// instead of the static HTML response.
+        rendered: bool,
+        /// Open shadow roots flattened into the rendered HTML.
+        shadow_roots: usize,
+        /// Same-origin/accessible iframes flattened into the rendered HTML.
+        frames: usize,
     },
     Failed(String),
 }
@@ -201,6 +209,9 @@ and return a Markdown report with URL, title, fetch time, excerpt and 0-10 quali
 collapse; a model semantic judge ranks hits and scores page quality when wired, else domain/class \
 and structural heuristics; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
+Thin script/iframe/shadow-DOM HTML shells are re-rendered in the local headless browser when \
+available (open shadow roots and same-origin frames are included; closed shadow roots and \
+cross-origin frames stay opaque); without a browser it keeps static extraction. \
 Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
 `rounds:1` skips it. `headers` \
 (Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \
@@ -436,6 +447,10 @@ impl ResearchTool {
                 Err(_) => judge_fallback = true,
             }
         }
+        let rendered_count = sources
+            .iter()
+            .filter(|source| matches!(source.outcome, Outcome::Ok { rendered: true, .. }))
+            .count();
         let mut result = render(
             query,
             plan,
@@ -451,6 +466,9 @@ impl ResearchTool {
                 judge_fallback,
             },
         );
+        if rendered_count > 0 {
+            result = result.with_meta("renderedSources", json!(rendered_count));
+        }
         if let Some(profile) = auth {
             result = result.with_meta("auth", json!(profile.name));
         }
@@ -490,7 +508,7 @@ impl ResearchTool {
             let request_headers = headers_with_auth(headers, auth, &candidate.url, now_secs);
             match fetch_page_with_headers(&self.client, &candidate.url, false, &request_headers) {
                 Ok(page) if (200..300).contains(&page.status) => {
-                    let final_url = if page.url.trim().is_empty() {
+                    let mut final_url = if page.url.trim().is_empty() {
                         candidate.url.clone()
                     } else {
                         page.url.trim().to_string()
@@ -503,13 +521,48 @@ impl ResearchTool {
                                 continue;
                             }
                         };
-                    let (text, clipped, pdf_title, pdf_pages) = content;
+                    let (mut text, mut clipped, pdf_title, pdf_pages) = content;
                     // Same-site links come from the raw HTML bytes, because
                     // `page.body` has already been reduced to text; PDFs and
                     // plain-text bodies have no anchors to offer.
-                    let raw = String::from_utf8_lossy(&page.bytes);
+                    let mut raw = String::from_utf8_lossy(&page.bytes).into_owned();
                     let is_html = !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
                         && looks_like_html(page.content_type.as_deref(), &raw);
+                    let mut title_hint = pdf_title;
+                    let mut rendered = false;
+                    let mut shadow_roots = 0usize;
+                    let mut frames = 0usize;
+                    if is_html && should_render_static(&raw, &text) {
+                        if let Ok(rendered_page) = render_page(&final_url, &request_headers) {
+                            if !rendered_page.html.trim().is_empty() {
+                                let rendered_text = h_agent_net::article_text(&rendered_page.html);
+                                let static_weight =
+                                    text.chars().filter(|c| !c.is_whitespace()).count();
+                                let rendered_weight =
+                                    rendered_text.chars().filter(|c| !c.is_whitespace()).count();
+                                if rendered_weight > static_weight {
+                                    let (next_text, next_clipped) =
+                                        excerpt(&rendered_text, EXCERPT_CHARS);
+                                    text = next_text;
+                                    clipped = next_clipped || rendered_page.truncated;
+                                    raw = rendered_page.html;
+                                    rendered = true;
+                                    shadow_roots = rendered_page.shadow_roots;
+                                    frames = rendered_page.frames;
+                                    if title_hint
+                                        .as_deref()
+                                        .is_none_or(|title| title.trim().is_empty())
+                                        && !rendered_page.title.trim().is_empty()
+                                    {
+                                        title_hint = Some(rendered_page.title);
+                                    }
+                                    if !rendered_page.final_url.trim().is_empty() {
+                                        final_url = rendered_page.final_url;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let quality =
                         h_agent_net::page_quality(if is_html { Some(&raw) } else { None }, &text);
                     let links = if is_html {
@@ -541,7 +594,7 @@ impl ResearchTool {
                         }
                     }
                     let title = if candidate.title.trim().is_empty() {
-                        display_title(pdf_title.as_deref().unwrap_or(""), &final_url)
+                        display_title(title_hint.as_deref().unwrap_or(""), &final_url)
                     } else {
                         display_title(&candidate.title, &final_url)
                     };
@@ -559,6 +612,9 @@ impl ResearchTool {
                             pdf_pages,
                             links,
                             quality,
+                            rendered,
+                            shadow_roots,
+                            frames,
                         },
                     });
                 }
@@ -1441,6 +1497,9 @@ fn render(
             pdf_pages,
             links,
             quality,
+            rendered,
+            shadow_roots,
+            frames,
         } = &source.outcome
         else {
             continue;
@@ -1457,6 +1516,11 @@ fn render(
             source.fetched_at
         ));
         output.push_str(&format!("- Status: ok (HTTP {status})\n"));
+        if *rendered {
+            output.push_str(&format!(
+                "- Rendered: local headless browser (open shadow roots: {shadow_roots}, same-origin frames: {frames})\n"
+            ));
+        }
         output.push_str(&format!(
             "- Quality: {quality}/10 ({}; {})\n",
             h_agent_net::quality_label(*quality),
@@ -1627,6 +1691,17 @@ heuristic breaks ties).\n",
         output.push_str(
             "- Model semantic judging failed; affected ranking or quality fell back to the \
 built-in heuristic.\n",
+        );
+    }
+    let rendered_count = sources
+        .iter()
+        .filter(|source| matches!(source.outcome, Outcome::Ok { rendered: true, .. }))
+        .count();
+    if rendered_count > 0 {
+        output.push_str(
+            "- Thin script/iframe/shadow-DOM HTML shells were rendered in the local headless \
+browser before extraction; open shadow roots and same-origin frames are included, while closed \
+shadow roots and cross-origin frames remain opaque.\n",
         );
     }
 
@@ -1829,6 +1904,9 @@ mod tests {
                 pdf_pages: None,
                 links: Vec::new(),
                 quality: 5,
+                rendered: false,
+                shadow_roots: 0,
+                frames: 0,
             },
         }
     }

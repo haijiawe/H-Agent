@@ -96,6 +96,8 @@ pub mod office;
 pub mod browser;
 #[path = "web/browser_session.rs"]
 pub mod browser_session;
+#[path = "web/render_page.rs"]
+mod render_page;
 #[path = "web/research.rs"]
 pub mod research;
 #[path = "web/research_judge.rs"]

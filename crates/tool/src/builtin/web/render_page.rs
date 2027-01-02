@@ -1,0 +1,244 @@
+//! Headless-browser rendering fallback for `research`.
+//!
+//! Static `h_agent_net::article_text` deliberately does not execute scripts. A
+//! growing share of pages ship an almost empty HTML shell plus JavaScript that
+//! mounts the prose into the light DOM, an open shadow root, or a same-origin
+//! frame. This module runs the existing Node 22 + Chromium helper in its
+//! `--render` mode, asks it for a synthetic HTML serialization of the rendered
+//! document (open shadow roots and accessible frames flattened in place), and
+//! hands that HTML back to the same Rust Readability extractor. Closed shadow
+//! roots and cross-origin frames stay opaque, and when no browser/Node runtime
+//! is installed `research` simply keeps the static extraction.
+
+use std::fs;
+use std::time::Duration;
+
+use h_agent_exec::{Command, Pipe};
+use serde_json::{json, Map, Value};
+
+use super::browser::{find_browser, node_program, write_helper, BrowserCheck};
+
+/// Maximum helper stdout accepted from a rendered page (4 MiB); the helper
+/// itself caps the serialized HTML at 2M characters.
+const MAX_RENDER_OUTPUT_BYTES: usize = 4 << 20;
+/// Browser wait budget for navigation, script mounting and DOM serialization.
+pub(crate) const RENDER_TIMEOUT_MS: u32 = 12_000;
+/// A page whose static prose is below this many non-whitespace characters is
+/// eligible for rendering when it also shows dynamic-DOM markers.
+pub(crate) const STATIC_TEXT_TRIGGER_CHARS: usize = 400;
+
+/// Result of loading a page in the headless browser and serializing its DOM.
+#[derive(Debug, Clone)]
+pub(crate) struct RenderedPage {
+    pub final_url: String,
+    pub title: String,
+    pub html: String,
+    pub truncated: bool,
+    pub shadow_roots: usize,
+    pub frames: usize,
+}
+
+/// Decide whether a static HTML extraction looks like a thin dynamic shell.
+///
+/// Only pages with a small amount of static prose *and* evidence of client-side
+/// DOM construction (a script, an iframe, or a declarative shadow root) are
+/// sent to the browser. Fully static pages and already-extractable articles
+/// never pay the browser startup cost.
+pub(crate) fn should_render_static(html: &str, text: &str) -> bool {
+    if non_whitespace_chars(text) >= STATIC_TEXT_TRIGGER_CHARS {
+        return false;
+    }
+    let lower = html.to_ascii_lowercase();
+    lower.contains("<script")
+        || lower.contains("<iframe")
+        || lower.contains("shadowroot")
+        || lower.contains("shadowrootmode")
+}
+
+fn non_whitespace_chars(text: &str) -> usize {
+    text.chars().filter(|ch| !ch.is_whitespace()).count()
+}
+
+/// Load `url` in headless Chromium with optional request headers (for example
+/// cookies from a saved browser-login profile), wait for scripts to settle, and
+/// return the serialized rendered document.
+pub(crate) fn render_page(url: &str, headers: &[(String, String)]) -> Result<RenderedPage, String> {
+    if !BrowserCheck::available() {
+        return Err("headless Chromium or Node 22 is not available on this machine".to_string());
+    }
+    let helper = write_helper("agent-page-render")
+        .map_err(|error| format!("cannot write render helper: {error}"))?;
+    let mut header_map = Map::new();
+    for (name, value) in headers {
+        header_map.insert(name.clone(), Value::String(value.clone()));
+    }
+    let spec = json!({
+        "url": url,
+        "allowRemote": true,
+        "timeoutMs": RENDER_TIMEOUT_MS,
+        "settleMs": 400,
+        "headers": header_map,
+        "browser": find_browser().map(|path| path.to_string_lossy().to_string()),
+    });
+    let payload = match serde_json::to_vec(&spec) {
+        Ok(payload) => payload,
+        Err(error) => {
+            let _ = fs::remove_file(&helper);
+            return Err(format!("cannot encode render request: {error}"));
+        }
+    };
+    let command = Command::new(node_program())
+        .arg(helper.to_string_lossy().to_string())
+        .arg("--render")
+        .dir(std::env::temp_dir().to_string_lossy().to_string())
+        .stdin(payload)
+        .timeout(Duration::from_millis(u64::from(RENDER_TIMEOUT_MS) + 15_000))
+        .max_output_bytes(MAX_RENDER_OUTPUT_BYTES);
+    let execution = Pipe.run(command);
+    let _ = fs::remove_file(&helper);
+    let execution = execution.map_err(|error| format!("cannot run render helper: {error}"))?;
+    let stdout = String::from_utf8_lossy(&execution.stdout);
+    let stderr = String::from_utf8_lossy(&execution.stderr);
+    let report: Value = serde_json::from_str(stdout.trim()).map_err(|_| {
+        let tail = stderr.trim();
+        let tail = if tail.len() > 600 {
+            &tail[tail.len() - 600..]
+        } else {
+            tail
+        };
+        format!(
+            "render helper did not return JSON (exit {}): {}{}",
+            execution.exit_code,
+            tail,
+            if execution.truncated {
+                " [truncated]"
+            } else {
+                ""
+            }
+        )
+    })?;
+    if report.get("ok").and_then(Value::as_bool) != Some(true) {
+        let message = report
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("browser rendering failed");
+        return Err(message.to_string());
+    }
+    let field = |name: &str| {
+        report
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    Ok(RenderedPage {
+        final_url: field("finalUrl"),
+        title: field("title"),
+        html: field("html"),
+        truncated: report
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        shadow_roots: report
+            .get("shadowRoots")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
+        frames: report.get("frames").and_then(Value::as_u64).unwrap_or(0) as usize,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_shells_are_selected_but_articles_and_static_pages_are_not() {
+        let shell =
+            "<html><body><div id=\"root\"></div><script src=\"app.js\"></script></body></html>";
+        assert!(should_render_static(shell, "Loading..."));
+        assert!(should_render_static(
+            "<body><iframe src=\"/embed\"></iframe></body>",
+            ""
+        ));
+        let article = format!(
+            "<article><p>{}</p></article>",
+            "Substantive static prose about a topic, with clauses and details. ".repeat(10)
+        );
+        let text = h_agent_net::article_text(&article);
+        assert!(!should_render_static(&article, &text));
+        assert!(!should_render_static(
+            "<html><body><p>Plain page without dynamic content.</p></body></html>",
+            "Plain page without dynamic content."
+        ));
+    }
+
+    #[test]
+    fn render_page_mounts_scripts_open_shadow_roots_and_same_origin_frames() {
+        if !BrowserCheck::available() {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let head = String::from_utf8_lossy(&request[..read]);
+                            let path = head.split_whitespace().nth(1).unwrap_or("/");
+                            let body: &str = if path.starts_with("/frame") {
+                                "<html><body><article><p>Frame paragraph rendered inside a same-origin \
+iframe, with enough clauses, commas and prose for the Readability extractor to keep it as \
+evidence.</p></article></body></html>"
+                            } else {
+                                "<!doctype html><html><head><title>Rendered Shell</title></head><body>\
+<div id=\"root\">Loading...</div>\
+<script>\
+const root = document.getElementById('root');\
+root.innerHTML = '<section class=\"entry-content\"><p>Script-mounted prose was absent from the static HTML and only exists after JavaScript executes.</p><div id=\"host\"></div><iframe src=\"/frame\"></iframe></section>';\
+const host = document.getElementById('host');\
+const shadow = host.attachShadow({mode: 'open'});\
+shadow.innerHTML = '<article><p>Open shadow root paragraph with commas, clauses and enough detail to survive extraction as rendered evidence.</p></article>';\
+</script></body></html>"
+                            };
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let url = format!("http://{address}/shell");
+        let rendered = render_page(&url, &[]).expect("render page");
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("server");
+        assert_eq!(rendered.title, "Rendered Shell");
+        assert!(rendered.shadow_roots >= 1, "{rendered:?}");
+        assert!(rendered.frames >= 1, "{rendered:?}");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Script-mounted prose"), "{text}");
+        assert!(text.contains("Open shadow root paragraph"), "{text}");
+        assert!(text.contains("Frame paragraph"), "{text}");
+    }
+}

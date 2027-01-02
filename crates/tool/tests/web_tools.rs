@@ -1608,3 +1608,114 @@ fn research_judge_partial_quality_reply_falls_back_instead_of_mixing_labels() {
         result.output
     );
 }
+
+#[test]
+fn research_renders_thin_script_shadow_and_iframe_shells_in_a_browser() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available() {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let origin = base.clone();
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let origin = origin.clone();
+                    thread::spawn(move || {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let head = read_head(&mut stream);
+                        let path = head.split_whitespace().nth(1).unwrap_or("/");
+                        let bytes = if path.starts_with("/search") {
+                            let results = format!(
+                                r#"{{"results":[{{"title":"Dynamic Shell","url":"{origin}/shell"}}]}}"#
+                            );
+                            response(
+                                "200 OK",
+                                &[
+                                    ("Content-Type", "application/json"),
+                                    ("Connection", "close"),
+                                ],
+                                &results,
+                            )
+                        } else if path.starts_with("/frame") {
+                            response(
+                                "200 OK",
+                                &[
+                                    ("Content-Type", "text/html; charset=utf-8"),
+                                    ("Connection", "close"),
+                                ],
+                                "<html><body><article><p>Same-origin frame paragraph with commas, \
+clauses and enough prose to survive Readability as rendered evidence inside the iframe.</p>\
+</article></body></html>",
+                            )
+                        } else {
+                            response(
+                                "200 OK",
+                                &[
+                                    ("Content-Type", "text/html; charset=utf-8"),
+                                    ("Connection", "close"),
+                                ],
+                                "<!doctype html><html><head><title>Dynamic Shell</title></head><body>\
+<div id=\"root\">Loading...</div>\
+<script>\
+const root = document.getElementById('root');\
+root.innerHTML = '<section class=\"entry-content\"><p>Script-mounted dynamic paragraph was absent from the static HTML and appears only after JavaScript runs in the page.</p><div id=\"host\"></div><iframe src=\"/frame\"></iframe></section>';\
+const host = document.getElementById('host');\
+const shadow = host.attachShadow({mode: 'open'});\
+shadow.innerHTML = '<article><p>Shadow root paragraph with commas, clauses and enough detail to survive extraction as rendered evidence.</p></article>';\
+</script></body></html>",
+                            )
+                        };
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let tool = research(&base, "");
+    let result = tool.call(call(
+        "research",
+        json!({"query": "dynamic shadow dom", "rounds": 1, "maxSources": 1}),
+    ));
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result.output.contains("Script-mounted dynamic paragraph"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("Shadow root paragraph"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("Same-origin frame paragraph"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("Rendered: local headless browser"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("renderedSources"), Some(&json!(1)));
+    assert!(
+        !result.output.contains("document.getElementById"),
+        "script source leaked into the excerpt: {}",
+        result.output
+    );
+}

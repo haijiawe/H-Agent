@@ -1214,6 +1214,238 @@ async function loginMode() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Rendered HTML mode (`--render`)
+// ---------------------------------------------------------------------------
+//
+// `research` falls back to this mode when a fetched HTML page is a thin shell
+// whose prose only appears after scripts run. The page is loaded in the same
+// headless Chromium used by `browser_check`; the serializer below walks the
+// live DOM (including open shadow roots and same-origin/srcdoc frames) into a
+// synthetic HTML string so the Rust Readability extractor can keep owning the
+// prose selection. Closed shadow roots and cross-origin frames stay opaque.
+
+function snapshotDomForExtraction() {
+  const MAX_HTML_CHARS = 2_000_000;
+  const MAX_ATTRIBUTE_CHARS = 240;
+  const MAX_NODES = 80_000;
+  const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+  const escapeHtml = (value) => String(value).replace(/[&<>"]/g, (ch) => ESCAPES[ch]);
+  const keepAttributes = ['id', 'class', 'href', 'title', 'datetime', 'role', 'aria-label'];
+  const dropped = new Set([
+    'script',
+    'style',
+    'noscript',
+    'template',
+    'svg',
+    'head',
+    'meta',
+    'link',
+    'base',
+  ]);
+  let nodes = 0;
+  let shadowRoots = 0;
+  let frames = 0;
+  let truncated = false;
+  let length = 0;
+  const output = [];
+  const push = (text) => {
+    if (!text) return;
+    if (length >= MAX_HTML_CHARS) {
+      truncated = true;
+      return;
+    }
+    const piece =
+      text.length > MAX_HTML_CHARS - length ? text.slice(0, MAX_HTML_CHARS - length) : text;
+    output.push(piece);
+    length += piece.length;
+    if (piece.length < text.length) truncated = true;
+  };
+  const walk = (node, inBoundary = false) => {
+    if (!node) return;
+    if (nodes >= MAX_NODES || length >= MAX_HTML_CHARS) {
+      truncated = true;
+      return;
+    }
+    if (node.nodeType === 3) {
+      push(escapeHtml(node.nodeValue || ''));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    nodes += 1;
+    let tag = String(node.tagName || '').toLowerCase();
+    if (!tag || dropped.has(tag)) return;
+    // Content flattened out of a shadow root or frame keeps its classes, but
+    // loses article/main priority so it cannot hide the host page's prose.
+    if (inBoundary && (tag === 'article' || tag === 'main')) tag = 'div';
+    const isFrame = tag === 'iframe' || tag === 'frame';
+    if (isFrame) tag = 'div';
+    let attributes = '';
+    for (const name of keepAttributes) {
+      let value = null;
+      try {
+        value = node.getAttribute(name);
+      } catch {
+        value = null;
+      }
+      if (value === null || value === undefined || value === '') continue;
+      if (name === 'href' && /^\s*javascript:/i.test(String(value))) continue;
+      attributes += ` ${name}="${escapeHtml(String(value).slice(0, MAX_ATTRIBUTE_CHARS))}"`;
+    }
+    push(`<${tag}${attributes}>`);
+    if (isFrame) {
+      try {
+        const frameDocument = node.contentDocument;
+        if (frameDocument && frameDocument.documentElement) {
+          frames += 1;
+          walk(frameDocument.documentElement, true);
+        }
+      } catch {
+        // Cross-origin or sandboxed frame: opaque by design.
+      }
+      push(`</${tag}>`);
+      return;
+    }
+    let shadow = null;
+    try {
+      shadow = node.shadowRoot;
+    } catch {
+      shadow = null;
+    }
+    if (shadow) {
+      shadowRoots += 1;
+      for (const child of shadow.childNodes) walk(child, true);
+    }
+    // Light children are unreachable when a shadow root replaces them, except
+    // that slotted nodes still render through <slot>; keep them in that case.
+    let hasSlot = false;
+    if (shadow) {
+      try {
+        hasSlot = Boolean(shadow.querySelector('slot'));
+      } catch {
+        hasSlot = false;
+      }
+    }
+    if (!shadow || hasSlot) {
+      for (const child of node.childNodes) walk(child, inBoundary);
+    }
+    push(`</${tag}>`);
+  };
+  const root = document.body || document.documentElement;
+  if (root) walk(root);
+  return {
+    html: output.join(''),
+    truncated,
+    nodes,
+    shadowRoots,
+    frames,
+  };
+}
+
+async function renderMode() {
+  const writeLine = (object) =>
+    new Promise((resolve) => {
+      process.stdout.write(`${JSON.stringify(object)}\n`, resolve);
+    });
+  let temp = '';
+  let started = null;
+  let cdp = null;
+  const cleanup = async () => {
+    if (cdp) {
+      try {
+        await cdp.send('Browser.close');
+      } catch {
+        // Best effort; killed below if it did not close.
+      }
+      cdp.close();
+      cdp = null;
+    }
+    if (started && started.child) {
+      if (started.child.exitCode === null) killTree(started.child);
+      started = null;
+    }
+    if (temp) {
+      try {
+        fs.rmSync(temp, { recursive: true, force: true });
+      } catch {
+        // Best effort.
+      }
+      temp = '';
+    }
+  };
+  try {
+    if (NODE_MAJOR < 22) {
+      fail(
+        'browser_runtime_missing',
+        `Node 22 or newer is required for global WebSocket; this is Node ${process.versions.node}`,
+      );
+    }
+    const spec = parseRequest();
+    if (typeof spec.url !== 'string' || !spec.url) {
+      fail('browser_bad_args', 'url is required');
+    }
+    const timeoutMs = Number.isInteger(spec.timeoutMs) ? spec.timeoutMs : DEFAULT_TIMEOUT_MS;
+    if (timeoutMs < 1000 || timeoutMs > 60_000) {
+      fail('browser_bad_args', 'timeoutMs must be between 1000 and 60000');
+    }
+    const settleMs = Number.isInteger(spec.settleMs)
+      ? Math.min(5000, Math.max(0, spec.settleMs))
+      : 400;
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-page-render-'));
+    const browser = findBrowser(spec.browser);
+    started = await startBrowser(browser, temp, timeoutMs);
+    const target = await pageTarget(started.port, timeoutMs);
+    cdp = await connect(target.webSocketDebuggerUrl, timeoutMs);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    if (spec.headers && typeof spec.headers === 'object' && !Array.isArray(spec.headers)) {
+      const headers = {};
+      for (const [name, value] of Object.entries(spec.headers)) {
+        if (name && typeof value === 'string') headers[name] = value;
+      }
+      if (Object.keys(headers).length > 0) {
+        await cdp.send('Network.setExtraHTTPHeaders', { headers });
+      }
+    }
+    const navigation = await cdp.send('Page.navigate', { url: spec.url });
+    if (navigation.errorText) {
+      fail('browser_check_failed', `navigation failed: ${navigation.errorText}`);
+    }
+    await waitReady(cdp, timeoutMs);
+    if (settleMs > 0) await sleep(settleMs);
+    const finalUrl = await ensureAllowedNavigation(cdp, spec.allowRemote === true);
+    const title = String(await cdp.evaluate('document.title || ""'));
+    const snapshot = await cdp.evaluate(`(${snapshotDomForExtraction.toString()})()`);
+    await writeLine({
+      ok: true,
+      finalUrl,
+      title,
+      html: String(snapshot?.html || ''),
+      truncated: snapshot?.truncated === true,
+      nodes: Number(snapshot?.nodes || 0),
+      shadowRoots: Number(snapshot?.shadowRoots || 0),
+      frames: Number(snapshot?.frames || 0),
+    });
+    await cleanup();
+    return 0;
+  } catch (error) {
+    await cleanup();
+    await writeLine({
+      ok: false,
+      code: error.code || 'browser_check_failed',
+      message: error.message || String(error),
+    });
+    return 1;
+  }
+}
+
 // Internal helper mode: export `cookies.sqlite` rows as JSON. Used by the
 // Firefox login path and by the fixture test for that path.
 if (process.argv.includes('--firefox-cookies')) {
@@ -1256,6 +1488,10 @@ if (process.argv.includes('--safari-cookies')) {
     );
     process.exit(1);
   }
+}
+
+if (process.argv.includes('--render')) {
+  process.exit(await renderMode());
 }
 
 if (process.argv.includes('--login')) {
