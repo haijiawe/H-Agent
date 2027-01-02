@@ -23,11 +23,12 @@ const MIN_TIMEOUT_SECS: u64 = 5;
 const MAX_TIMEOUT_SECS: u64 = 300;
 
 fn usage() -> &'static str {
-    "usage: h-agent auth browser login <url> [--profile <name>] [--browser <chromium|firefox>] [--timeout <sec>] [--json]\n\
+    "usage: h-agent auth browser login <url> [--profile <name>] [--browser <chromium|firefox|safari>] [--timeout <sec>] [--json]\n\
      \x20      h-agent auth browser list [--json]\n\
      \x20      h-agent auth browser logout <name> [--json]\n\
-     Open a visible Chromium or Firefox window, sign in by hand, press Enter and\n\
-     save the cookies as a named profile for `web_fetch`/`research` `auth` args.\n\
+     Open a visible Chromium, Firefox or Safari window, sign in by hand, press Enter\n\
+     and save the cookies as a named profile for `web_fetch`/`research` `auth` args.\n\
+     Safari uses the shared macOS cookie jar and is only available on macOS.\n\
      Profiles are stored under <dataDir>/web-auth/ and never print cookie values.\n"
 }
 
@@ -108,10 +109,10 @@ fn parse_login(
                 index += 1;
                 let value = args
                     .get(index)
-                    .ok_or_else(|| "--browser needs chromium or firefox".to_string())?;
-                if value != "chromium" && value != "firefox" {
+                    .ok_or_else(|| "--browser needs chromium, firefox or safari".to_string())?;
+                if value != "chromium" && value != "firefox" && value != "safari" {
                     return Err(format!(
-                        "--browser must be chromium or firefox, got {value:?}"
+                        "--browser must be chromium, firefox or safari, got {value:?}"
                     ));
                 }
                 browser = value.clone();
@@ -532,7 +533,7 @@ mod tests {
         assert!(err.contains("--timeout"));
         let (code, _, err) = run_cli(
             &dir,
-            &["login", "https://example.com", "--browser", "safari"],
+            &["login", "https://example.com", "--browser", "opera"],
         );
         assert_eq!(code, EXIT_USAGE);
         assert!(err.contains("--browser"));
@@ -543,6 +544,13 @@ mod tests {
         ])
         .expect("parse firefox login");
         assert_eq!(parsed.value.3, "firefox");
+        let parsed = parse_login(&[
+            "https://example.com".to_string(),
+            "--browser".to_string(),
+            "safari".to_string(),
+        ])
+        .expect("parse safari login");
+        assert_eq!(parsed.value.3, "safari");
         let default_parsed = parse_login(&["https://example.com".to_string()]).expect("parse");
         assert_eq!(default_parsed.value.3, "chromium");
         let (code, _, err) = run_cli(&dir, &["login", "https://example.com", "--bogus"]);

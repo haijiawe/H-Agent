@@ -619,12 +619,12 @@ impl Drop for BrowserLogin {
     }
 }
 
-/// Open a visible browser window (Chromium or Firefox) with a persistent
-/// profile on `url`.
+/// Open a visible browser window (Chromium, Firefox or Safari) on `url`.
 ///
-/// `engine` is `chromium` (default) or `firefox`. Returns after the helper has
-/// navigated; the caller prompts the operator and then calls
-/// [`BrowserLogin::finish`] to export cookies and close the browser.
+/// `engine` is `chromium` (default), `firefox` or `safari` (macOS only; uses the
+/// shared Safari cookie jar). Returns after the helper has navigated; the caller
+/// prompts the operator and then calls [`BrowserLogin::finish`] to export cookies
+/// and close the browser.
 pub fn begin_browser_login(
     url: &str,
     browser_profile: &Path,
@@ -645,16 +645,21 @@ pub fn begin_browser_login(
     let engine = match engine {
         "chromium" => "chromium",
         "firefox" => "firefox",
+        "safari" => "safari",
         other => {
             return Err(format!(
-                "unsupported browser engine {other:?}; use chromium or firefox"
+                "unsupported browser engine {other:?}; use chromium, firefox or safari"
             ))
         }
     };
+    if engine == "safari" && !cfg!(target_os = "macos") {
+        return Err("Safari browser login is only available on macOS".into());
+    }
     let browser = match engine {
         "firefox" => find_firefox().ok_or_else(|| {
             "no Firefox browser found; install Firefox or set H_AGENT_FIREFOX".to_string()
         })?,
+        "safari" => PathBuf::from("Safari"),
         _ => find_browser().ok_or_else(|| {
             "no Chromium browser found; install Edge/Chrome/Chromium or set H_AGENT_BROWSER"
                 .to_string()
@@ -996,12 +1001,127 @@ db.close();
     }
 
     #[test]
+    fn safari_cookie_fixture_exports_rows_and_rejects_bad_file() {
+        fn record(
+            domain: &str,
+            name: &str,
+            path: &str,
+            value: &str,
+            flags: u32,
+            expires_mac: f64,
+        ) -> Vec<u8> {
+            let mut strings = Vec::new();
+            let domain_offset = 56u32;
+            strings.extend_from_slice(domain.as_bytes());
+            strings.push(0);
+            let name_offset = 56 + strings.len() as u32;
+            strings.extend_from_slice(name.as_bytes());
+            strings.push(0);
+            let path_offset = 56 + strings.len() as u32;
+            strings.extend_from_slice(path.as_bytes());
+            strings.push(0);
+            let value_offset = 56 + strings.len() as u32;
+            strings.extend_from_slice(value.as_bytes());
+            strings.push(0);
+            let size = 56 + strings.len() as u32;
+            let mut record = vec![0u8; 56];
+            record[0..4].copy_from_slice(&size.to_le_bytes());
+            record[8..12].copy_from_slice(&flags.to_le_bytes());
+            record[16..20].copy_from_slice(&domain_offset.to_le_bytes());
+            record[20..24].copy_from_slice(&name_offset.to_le_bytes());
+            record[24..28].copy_from_slice(&path_offset.to_le_bytes());
+            record[28..32].copy_from_slice(&value_offset.to_le_bytes());
+            record[40..48].copy_from_slice(&expires_mac.to_le_bytes());
+            record.extend_from_slice(&strings);
+            record
+        }
+        let dir = temp_dir("safari-fixture");
+        let first = record(
+            ".example.com",
+            "sid",
+            "/",
+            "secret",
+            0x1 | 0x4,
+            1900000000.0 - 978307200.0,
+        );
+        let second = record("app.example.com", "session", "/docs", "v2", 0, 0.0);
+        let header_len = 20u32;
+        let second_offset = header_len + first.len() as u32;
+        let mut page = vec![0x00, 0x00, 0x01, 0x00];
+        page.extend_from_slice(&2u32.to_le_bytes());
+        page.extend_from_slice(&header_len.to_le_bytes());
+        page.extend_from_slice(&second_offset.to_le_bytes());
+        page.extend_from_slice(&0u32.to_le_bytes());
+        page.extend_from_slice(&first);
+        page.extend_from_slice(&second);
+        let mut jar = b"cook".to_vec();
+        jar.extend_from_slice(&1u32.to_be_bytes());
+        jar.extend_from_slice(&(page.len() as u32).to_be_bytes());
+        jar.extend_from_slice(&page);
+        let path = dir.join("Cookies.binarycookies");
+        fs::write(&path, jar).unwrap();
+        let helper = super::write_helper("agent-safari-cookies-test").expect("write helper");
+        let output = std::process::Command::new(super::node_program())
+            .arg(&helper)
+            .arg("--safari-cookies")
+            .arg(&path)
+            .output()
+            .expect("run helper");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).expect("helper json");
+        assert_eq!(report["ok"], true);
+        let cookies = report["cookies"].as_array().expect("cookie rows");
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0]["name"], "sid");
+        assert_eq!(cookies[0]["value"], "secret");
+        assert_eq!(cookies[0]["domain"], ".example.com");
+        assert_eq!(cookies[0]["path"], "/");
+        assert_eq!(cookies[0]["secure"], true);
+        assert_eq!(cookies[0]["httpOnly"], true);
+        assert_eq!(cookies[0]["expires"], 1900000000.0);
+        assert_eq!(cookies[1]["name"], "session");
+        assert_eq!(cookies[1]["domain"], "app.example.com");
+        assert_eq!(cookies[1]["path"], "/docs");
+        assert_eq!(cookies[1]["secure"], false);
+        assert_eq!(cookies[1]["httpOnly"], false);
+        assert!(cookies[1]["expires"].is_null());
+        let bad = dir.join("bad.binarycookies");
+        fs::write(&bad, b"not cookies").unwrap();
+        let output = std::process::Command::new(super::node_program())
+            .arg(&helper)
+            .arg("--safari-cookies")
+            .arg(&bad)
+            .output()
+            .expect("run helper");
+        let _ = fs::remove_file(&helper);
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).expect("error json");
+        assert_eq!(report["ok"], false);
+        assert!(report["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("binarycookies"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn begin_browser_login_rejects_unknown_engine_before_spawning() {
         let dir = temp_dir("engine");
-        let error = begin_browser_login("https://example.com", &dir, 5_000, "safari")
+        let error = begin_browser_login("https://example.com", &dir, 5_000, "opera")
             .err()
             .expect("unknown engine must fail");
         assert!(error.contains("unsupported browser engine"), "{error}");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let error = begin_browser_login("https://example.com", &dir, 5_000, "safari")
+                .err()
+                .expect("safari on non-macOS must fail");
+            assert!(error.contains("only available on macOS"), "{error}");
+        }
         let error = begin_browser_login("ftp://example.com", &dir, 5_000, "firefox")
             .err()
             .expect("bad scheme must fail");

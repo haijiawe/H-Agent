@@ -207,6 +207,113 @@ async function readFirefoxCookies(profileDir) {
   }
 }
 
+function safariCookieCandidates() {
+  const candidates = [];
+  if (process.env.H_AGENT_SAFARI_COOKIES) candidates.push(process.env.H_AGENT_SAFARI_COOKIES);
+  candidates.push(
+    path.join(os.homedir(), 'Library', 'Cookies', 'Cookies.binarycookies'),
+    path.join(
+      os.homedir(),
+      'Library',
+      'Containers',
+      'com.apple.Safari',
+      'Data',
+      'Library',
+      'Cookies',
+      'Cookies.binarycookies',
+    ),
+  );
+  return candidates;
+}
+
+// Safari stores cookies in Apple's `binarycookies` format: a big-endian page
+// table, little-endian page/cookie records and Mac-epoch (2001-01-01) expiry
+// doubles. The parser bounds every offset to its page/record so a malformed
+// jar fails closed instead of reading unrelated memory.
+function readSafariCookies(filePath) {
+  const candidates = filePath ? [filePath] : safariCookieCandidates();
+  const chosen = candidates.find((candidate) => candidate && fs.existsSync(candidate));
+  if (!chosen) {
+    fail(
+      'browser_login_failed',
+      'Safari Cookies.binarycookies was not found; sign in in Safari first or set H_AGENT_SAFARI_COOKIES',
+    );
+  }
+  const buffer = fs.readFileSync(chosen);
+  if (buffer.length < 8 || buffer.toString('ascii', 0, 4) !== 'cook') {
+    fail('browser_login_failed', 'not a Safari binarycookies file');
+  }
+  const pages = buffer.readUInt32BE(4);
+  if (pages > 10_000) fail('browser_login_failed', 'Safari cookie jar has too many pages');
+  let cursor = 8;
+  const pageSizes = [];
+  for (let index = 0; index < pages; index += 1) {
+    if (cursor + 4 > buffer.length) fail('browser_login_failed', 'truncated Safari page table');
+    pageSizes.push(buffer.readUInt32BE(cursor));
+    cursor += 4;
+  }
+  const cookies = [];
+  const readString = (recordStart, recordEnd, relativeOffset) => {
+    if (relativeOffset === 0) return '';
+    const start = recordStart + relativeOffset;
+    if (start < recordStart || start >= recordEnd) {
+      fail('browser_login_failed', 'Safari cookie string offset is out of bounds');
+    }
+    const end = buffer.indexOf(0, start);
+    if (end < 0 || end > recordEnd) {
+      fail('browser_login_failed', 'Safari cookie string is unterminated');
+    }
+    return buffer.toString('utf8', start, end);
+  };
+  for (const pageSize of pageSizes) {
+    const pageStart = cursor;
+    const pageEnd = pageStart + pageSize;
+    if (pageSize < 12 || pageEnd > buffer.length) {
+      fail('browser_login_failed', 'truncated Safari cookie page');
+    }
+    const header = buffer.subarray(pageStart, pageStart + 4);
+    if (!header.equals(Buffer.from([0x00, 0x00, 0x01, 0x00]))) {
+      fail('browser_login_failed', 'bad Safari page magic');
+    }
+    const count = buffer.readUInt32LE(pageStart + 4);
+    if (count > 100_000 || pageStart + 8 + count * 4 + 4 > pageEnd) {
+      fail('browser_login_failed', 'invalid Safari cookie count');
+    }
+    for (let index = 0; index < count; index += 1) {
+      const cookieOffset = buffer.readUInt32LE(pageStart + 8 + index * 4);
+      const recordStart = pageStart + cookieOffset;
+      if (recordStart < pageStart || recordStart + 56 > pageEnd) {
+        fail('browser_login_failed', 'Safari cookie record is out of bounds');
+      }
+      const recordSize = buffer.readUInt32LE(recordStart);
+      if (recordSize < 56 || recordStart + recordSize > pageEnd) {
+        fail('browser_login_failed', 'invalid Safari cookie record size');
+      }
+      const recordEnd = recordStart + recordSize;
+      const flags = buffer.readUInt32LE(recordStart + 8);
+      const domainOffset = buffer.readUInt32LE(recordStart + 16);
+      const nameOffset = buffer.readUInt32LE(recordStart + 20);
+      const pathOffset = buffer.readUInt32LE(recordStart + 24);
+      const valueOffset = buffer.readUInt32LE(recordStart + 28);
+      const expiresMac = buffer.readDoubleLE(recordStart + 40);
+      const expiresUnix =
+        Number.isFinite(expiresMac) && expiresMac > 0 ? expiresMac + 978307200 : null;
+      cookies.push({
+        name: readString(recordStart, recordEnd, nameOffset),
+        value: readString(recordStart, recordEnd, valueOffset),
+        domain: readString(recordStart, recordEnd, domainOffset),
+        path: readString(recordStart, recordEnd, pathOffset) || '/',
+        secure: (flags & 0x1) !== 0,
+        httpOnly: (flags & 0x4) !== 0,
+        expires: expiresUnix,
+        sameSite: null,
+      });
+    }
+    cursor = pageEnd;
+  }
+  return cookies;
+}
+
 function killTree(child) {
   if (!child || child.exitCode !== null) return;
   try {
@@ -927,7 +1034,8 @@ async function loginMode() {
     if (!request || request.action !== 'login') {
       fail('browser_login_failed', 'login mode expects a login action first');
     }
-    const engine = request.engine === 'firefox' ? 'firefox' : 'chromium';
+    const engine =
+      request.engine === 'safari' ? 'safari' : request.engine === 'firefox' ? 'firefox' : 'chromium';
     if (engine === 'chromium' && NODE_MAJOR < 22) {
       fail(
         'browser_runtime_missing',
@@ -939,14 +1047,35 @@ async function loginMode() {
     const url = typeof request.url === 'string' ? request.url : '';
     if (!url) fail('browser_login_failed', 'login needs url');
     const timeoutMs = Number.isInteger(request.timeoutMs) ? request.timeoutMs : 60_000;
-    const browser = engine === 'firefox' ? findFirefox(request.browser) : findBrowser(request.browser);
-    fs.mkdirSync(profileDir, { recursive: true });
-    if (engine === 'firefox') {
-      child = spawn(browser, ['--profile', profileDir, '--no-remote', '--new-instance', url], {
-        stdio: ['ignore', 'ignore', 'pipe'],
-        windowsHide: false,
-      });
+    if (engine === 'safari' && process.platform !== 'darwin') {
+      fail('browser_login_failed', 'Safari login is only available on macOS');
+    }
+    const browser =
+      engine === 'safari'
+        ? 'Safari'
+        : engine === 'firefox'
+          ? findFirefox(request.browser)
+          : findBrowser(request.browser);
+    if (engine === 'safari') {
+      // Safari has no per-login profile switch: sign in in the user's real
+      // Safari window, then export the shared Cookies.binarycookies jar.
+      const opened = spawnSync('open', ['-a', 'Safari', url], { stdio: 'ignore' });
+      if (opened.error || opened.status !== 0) {
+        fail(
+          'browser_login_failed',
+          `could not open Safari: ${opened.error ? opened.error.message : `exit ${opened.status}`}`,
+        );
+      }
+      await sleep(500);
+      await writeLine({ ok: true, status: 'ready', browser, pid: 0, engine });
     } else {
+      fs.mkdirSync(profileDir, { recursive: true });
+      if (engine === 'firefox') {
+        child = spawn(browser, ['--profile', profileDir, '--no-remote', '--new-instance', url], {
+          stdio: ['ignore', 'ignore', 'pipe'],
+          windowsHide: false,
+        });
+      } else {
       portFile = path.join(profileDir, 'DevToolsActivePort');
       // A browser left over from a previous login may still hold the old port.
       try {
@@ -967,7 +1096,9 @@ async function loginMode() {
         ],
         { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
       );
+      }
     }
+    if (engine !== 'safari') {
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
       if (stderr.length > 16_000) stderr = stderr.slice(-16_000);
@@ -1012,6 +1143,7 @@ async function loginMode() {
       await sleep(500);
       await writeLine({ ok: true, status: 'ready', browser, pid: child.pid, engine });
     }
+    }
 
     const command = JSON.parse(await nextLine());
     if (!command || command.action === 'close') {
@@ -1025,6 +1157,13 @@ async function loginMode() {
     let pageUrl = url;
     let title = '';
     let exported = [];
+    if (engine === 'safari') {
+      // Safari writes its shared jar while running; export it without closing
+      // the user's browser window.
+      exported = readSafariCookies();
+      await writeLine({ ok: true, status: 'done', url: pageUrl, title, cookies: exported });
+      return 0;
+    }
     if (engine === 'firefox') {
       // Closing Firefox flushes cookies.sqlite; read it after the process exits.
       await cleanup();
@@ -1083,6 +1222,28 @@ if (process.argv.includes('--firefox-cookies')) {
   try {
     if (!dir) fail('browser_login_failed', '--firefox-cookies needs a profile directory');
     const cookies = await readFirefoxCookies(dir);
+    process.stdout.write(`${JSON.stringify({ ok: true, cookies })}\n`);
+    process.exit(0);
+  } catch (error) {
+    process.stdout.write(
+      `${JSON.stringify({
+        ok: false,
+        code: error.code || 'browser_login_failed',
+        message: error.message || String(error),
+      })}\n`,
+    );
+    process.exit(1);
+  }
+}
+
+// Internal helper mode: export a Safari `Cookies.binarycookies` file as JSON.
+// Used by the Safari login path and by the fixture test for that parser.
+if (process.argv.includes('--safari-cookies')) {
+  const index = process.argv.indexOf('--safari-cookies');
+  const file = process.argv[index + 1] || '';
+  try {
+    if (!file) fail('browser_login_failed', '--safari-cookies needs a cookie file');
+    const cookies = readSafariCookies(file);
     process.stdout.write(`${JSON.stringify({ ok: true, cookies })}\n`);
     process.exit(0);
   } catch (error) {
