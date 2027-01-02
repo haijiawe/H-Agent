@@ -26,7 +26,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值；
   支持按工作簿顺序拆分工作表（`split` / `office_split`）与合并工作簿（`merge` / `office_merge`，
-  追加工作表重名加后缀并重映射共享字符串；带非默认样式、图片/表格/批注/超链接等富部件的追加表返回 `office_unsupported`）。
+  追加工作表重名加后缀并重映射共享字符串，导入单元格/行/列样式与数字格式；图片/表格/批注/超链接等富部件的追加表返回 `office_unsupported`）。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
   PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
   空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）与合并（`merge` /
@@ -224,7 +224,9 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
 
 - `merge` 至少需要两个输入，格式与输出扩展名一致。输出 `.xlsx` 时，第一个工作簿是基础包，
   后续工作簿按工作簿顺序追加工作表：重名工作表加 ` (2)` 等后缀，sheetId/关系 id 去重，共享字符串
-  追加到基础 `xl/sharedStrings.xml` 并重映射索引（基础没有该部件时补建）；追加表含非默认样式、
+  追加到基础 `xl/sharedStrings.xml` 并重映射索引（基础没有该部件时补建）；单元格/行/列样式导入基础
+  `xl/styles.xml`（追加字体/填充/边框/数字格式/cellStyleXfs/cellXfs 并重映射 s/style/xfId 引用，
+  主题或自定义索引色不一致时返回 `office_unsupported`；基础无 `xl/styles.xml` 时补建）；追加表含
   图片/表格/批注/超链接/数据校验/条件格式/外部链接或跨表公式时返回 `office_unsupported` 且不写输出。
   输出 `.pptx` 时，第一个演示文稿是基础包，后续演示文稿按演示顺序追加幻灯片：版式与基础同名时复用，
   否则复制该版式及其母版/主题并去重母版与版式 id，图片与备注以新部件名复制并重绑关系（基础没有备注母版时从来源复制）；

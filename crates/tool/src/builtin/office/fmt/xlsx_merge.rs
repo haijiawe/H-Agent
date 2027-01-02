@@ -5,9 +5,13 @@
 //! contribute their worksheet parts in workbook order. Their cells are copied
 //! as-is except that shared-string indices are appended to the base shared
 //! string table and remapped, and sheet names/IDs/relationship IDs are made
-//! unique. Worksheets that depend on parts not copied into the base (drawings,
-//! tables, comments, hyperlinks, validations, external links) or on non-default
-//! styles are refused with `office_unsupported` before any output is written.
+//! unique. Cell, row and column styles from later workbooks are imported into
+//! the base `xl/styles.xml`: referenced fonts, fills, borders, number formats
+//! and cell style XFs are appended and remapped, and conflicting themes or
+//! custom indexed palettes are refused. Worksheets that depend on parts not
+//! copied into the base (drawings, tables, comments, hyperlinks, validations,
+//! external links) are refused with `office_unsupported` before any output is
+//! written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,10 +29,14 @@ const REL_WORKSHEET: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 const REL_SHARED_STRINGS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
+const REL_STYLES: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const CT_WORKSHEET: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 const CT_SHARED_STRINGS: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
+const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+const DEFAULT_STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#;
 
 fn malformed(message: impl Into<String>) -> OfficeError {
     OfficeError::new(CODE_OFFICE_MALFORMED, message)
@@ -315,6 +323,446 @@ impl SharedStrings {
     }
 }
 
+fn tag_open_range(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
+    let open = format!("<{tag}");
+    let mut cursor = from;
+    while let Some(rel) = xml[cursor..].find(&open) {
+        let start = cursor + rel;
+        let after = xml.as_bytes().get(start + open.len()).copied();
+        if matches!(
+            after,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') | Some(b'/')
+        ) {
+            let gt = xml[start..].find('>')?;
+            return Some((start, start + gt + 1));
+        }
+        cursor = start + open.len();
+    }
+    None
+}
+
+fn container_bounds(
+    xml: &str,
+    tag: &str,
+    label: &str,
+) -> OfficeResult<Option<(usize, usize, usize)>> {
+    let Some((start, open_end)) = tag_open_range(xml, tag, 0) else {
+        return Ok(None);
+    };
+    if xml.as_bytes().get(open_end.saturating_sub(2)) == Some(&b'/') {
+        return Err(malformed(format!("{label}: <{tag}> is self-closing")));
+    }
+    let close = format!("</{tag}>");
+    let Some(rel) = xml[open_end..].find(&close) else {
+        return Err(malformed(format!("{label}: <{tag}> is unterminated")));
+    };
+    Ok(Some((start, open_end, open_end + rel)))
+}
+
+fn container_children(
+    xml: &str,
+    container: &str,
+    child: &str,
+    label: &str,
+) -> OfficeResult<Vec<String>> {
+    let Some((_, open_end, close_start)) = container_bounds(xml, container, label)? else {
+        return Ok(Vec::new());
+    };
+    Ok(scan_elements(&xml[open_end..close_start], child)
+        .into_iter()
+        .map(str::to_string)
+        .collect())
+}
+
+fn set_attribute(open_tag: &str, name: &str, value: &str) -> String {
+    let needle = format!("{name}=");
+    if open_tag.contains(&needle) {
+        return replace_attribute(open_tag, name, value);
+    }
+    let close = if open_tag.ends_with("/>") { "/>" } else { ">" };
+    let prefix = &open_tag[..open_tag.len() - close.len()];
+    format!("{prefix} {name}=\"{value}\"{close}")
+}
+
+fn append_children(
+    xml: &str,
+    container: &str,
+    child: &str,
+    fragments: &[String],
+    label: &str,
+) -> OfficeResult<String> {
+    if fragments.is_empty() {
+        return Ok(xml.to_string());
+    }
+    let Some((start, open_end, close_start)) = container_bounds(xml, container, label)? else {
+        return Err(malformed(format!("{label} is missing <{container}>")));
+    };
+    let existing = scan_elements(&xml[open_end..close_start], child).len();
+    let open_tag = set_attribute(
+        &xml[start..open_end],
+        "count",
+        &(existing + fragments.len()).to_string(),
+    );
+    let mut out =
+        String::with_capacity(xml.len() + fragments.iter().map(String::len).sum::<usize>() + 32);
+    out.push_str(&xml[..start]);
+    out.push_str(&open_tag);
+    out.push_str(&xml[open_end..close_start]);
+    for fragment in fragments {
+        out.push_str(fragment);
+    }
+    out.push_str(&xml[close_start..]);
+    Ok(out)
+}
+
+fn colors_element(xml: &str) -> Option<&str> {
+    let start = xml.find("<colors")?;
+    let open_end = start + xml[start..].find('>')? + 1;
+    let end = open_end + xml[open_end..].find("</colors>")? + "</colors>".len();
+    Some(&xml[start..end])
+}
+
+fn index_attr(
+    attrs: &BTreeMap<String, String>,
+    name: &str,
+    max: usize,
+    label: &str,
+) -> OfficeResult<usize> {
+    let raw = attrs.get(name).map(|value| value.trim()).unwrap_or("");
+    let index = if raw.is_empty() {
+        0
+    } else {
+        raw.parse::<usize>()
+            .map_err(|_| malformed(format!("{label}: {name} {raw:?} is not a number")))?
+    };
+    if index >= max {
+        return Err(malformed(format!(
+            "{label}: {name} {index} is outside {max} entries"
+        )));
+    }
+    Ok(index)
+}
+
+#[derive(Clone, Copy)]
+struct XfMaps<'a> {
+    num_fmt: &'a BTreeMap<String, String>,
+    font_offset: usize,
+    fill_offset: usize,
+    border_offset: usize,
+    src_fonts: usize,
+    src_fills: usize,
+    src_borders: usize,
+    cell_style: Option<(usize, usize)>,
+}
+
+fn rewrite_xf(element: &str, maps: &XfMaps<'_>, label: &str) -> OfficeResult<String> {
+    let gt = element
+        .find('>')
+        .ok_or_else(|| malformed(format!("{label}: unterminated xf")))?;
+    let open_tag = &element[..=gt];
+    let attrs = tag_attrs(open_tag, "<xf");
+    let font = maps.font_offset + index_attr(&attrs, "fontId", maps.src_fonts, label)?;
+    let fill = maps.fill_offset + index_attr(&attrs, "fillId", maps.src_fills, label)?;
+    let border = maps.border_offset + index_attr(&attrs, "borderId", maps.src_borders, label)?;
+    let num_fmt = match attrs.get("numFmtId").map(|value| value.trim()) {
+        Some(raw) if !raw.is_empty() => {
+            let parsed = raw
+                .parse::<u32>()
+                .map_err(|_| malformed(format!("{label}: numFmtId {raw:?} is not a number")))?;
+            maps.num_fmt
+                .get(&parsed.to_string())
+                .cloned()
+                .unwrap_or_else(|| parsed.to_string())
+        }
+        _ => "0".to_string(),
+    };
+    let mut open = open_tag.to_string();
+    open = set_attribute(&open, "numFmtId", &num_fmt);
+    open = set_attribute(&open, "fontId", &font.to_string());
+    open = set_attribute(&open, "fillId", &fill.to_string());
+    open = set_attribute(&open, "borderId", &border.to_string());
+    if let Some((offset, count)) = maps.cell_style {
+        if let Some(raw) = attrs.get("xfId") {
+            let index = raw
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| malformed(format!("{label}: xfId {raw:?} is not a number")))?;
+            if index >= count {
+                return Err(malformed(format!(
+                    "{label}: xfId {index} is outside {count} cellStyleXfs"
+                )));
+            }
+            open = replace_attribute(&open, "xfId", &(offset + index).to_string());
+        }
+    }
+    Ok(format!("{open}{}", &element[gt + 1..]))
+}
+
+fn worksheet_has_nonzero_style(xml: &str, label: &str) -> OfficeResult<bool> {
+    for (tag, attr) in [("row", "s"), ("col", "style"), ("c", "s")] {
+        let open = format!("<{tag}");
+        for element in scan_elements(xml, tag) {
+            let attrs = tag_attrs(element, &open);
+            if let Some(raw) = attrs.get(attr) {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let index = trimmed.parse::<u32>().map_err(|_| {
+                    malformed(format!("{label}: invalid {attr} style index {raw:?}"))
+                })?;
+                if index > 0 {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn rewrite_tag_attribute(
+    xml: &str,
+    tag: &str,
+    attr: &str,
+    style_map: Option<&[usize]>,
+    label: &str,
+) -> OfficeResult<String> {
+    let open = format!("<{tag}");
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    let mut search = 0usize;
+    while let Some((start, end)) = tag_open_range(xml, tag, search) {
+        let open_tag = &xml[start..end];
+        let attrs = tag_attrs(open_tag, &open);
+        out.push_str(&xml[cursor..start]);
+        let mut rewritten = open_tag.to_string();
+        if let Some(raw) = attrs.get(attr) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let index = trimmed.parse::<usize>().map_err(|_| {
+                    malformed(format!("{label}: invalid {attr} style index {raw:?}"))
+                })?;
+                match style_map {
+                    Some(map) => {
+                        let mapped = *map.get(index).ok_or_else(|| {
+                            malformed(format!(
+                                "{label}: style index {index} is outside {} entries",
+                                map.len()
+                            ))
+                        })?;
+                        rewritten = replace_attribute(open_tag, attr, &mapped.to_string());
+                    }
+                    None if index != 0 => {
+                        return Err(unsupported(format!(
+                            "{label}: styled cells are not supported without xl/styles.xml"
+                        )))
+                    }
+                    None => {}
+                }
+            }
+        }
+        out.push_str(&rewritten);
+        cursor = end;
+        search = end;
+    }
+    out.push_str(&xml[cursor..]);
+    Ok(out)
+}
+
+struct StyleMerger {
+    xml: Option<String>,
+    had_part: bool,
+    base_theme: Option<Vec<u8>>,
+    changed: bool,
+}
+
+impl StyleMerger {
+    fn from_package(parts: &[(String, Vec<u8>)]) -> OfficeResult<Self> {
+        let xml = part(parts, "xl/styles.xml")
+            .map(|bytes| {
+                std::str::from_utf8(bytes)
+                    .map(str::to_string)
+                    .map_err(|err| malformed(format!("xl/styles.xml is not UTF-8: {err}")))
+            })
+            .transpose()?;
+        Ok(Self {
+            had_part: xml.is_some(),
+            xml,
+            base_theme: part(parts, "xl/theme/theme1.xml").map(<[u8]>::to_vec),
+            changed: false,
+        })
+    }
+
+    fn render(&self) -> Option<String> {
+        if self.changed {
+            self.xml.clone()
+        } else {
+            None
+        }
+    }
+
+    fn import_source(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        label: &str,
+    ) -> OfficeResult<Vec<usize>> {
+        let source_bytes = part(source, "xl/styles.xml")
+            .ok_or_else(|| malformed(format!("{label}: styled cells require xl/styles.xml")))?;
+        let source_xml = std::str::from_utf8(source_bytes)
+            .map_err(|err| malformed(format!("{label}: xl/styles.xml is not UTF-8: {err}")))?;
+        if source_xml.contains("theme=\"") || source_xml.contains("theme='") {
+            let source_theme = part(source, "xl/theme/theme1.xml");
+            if source_theme.is_none() || self.base_theme.as_deref() != source_theme {
+                return Err(unsupported(format!(
+                    "{label}: styles use a theme that differs from the base workbook"
+                )));
+            }
+        }
+        let base_xml = self
+            .xml
+            .clone()
+            .unwrap_or_else(|| DEFAULT_STYLES.to_string());
+        let base_colors = colors_element(&base_xml).map(str::to_string);
+        let source_colors = colors_element(source_xml).map(str::to_string);
+        if source_colors.is_some() && source_colors != base_colors {
+            return Err(unsupported(format!(
+                "{label}: custom indexed colors are not merged when merging XLSX"
+            )));
+        }
+        let base_fonts = container_children(&base_xml, "fonts", "font", "xl/styles.xml")?;
+        let base_fills = container_children(&base_xml, "fills", "fill", "xl/styles.xml")?;
+        let base_borders = container_children(&base_xml, "borders", "border", "xl/styles.xml")?;
+        let base_style_xfs = container_children(&base_xml, "cellStyleXfs", "xf", "xl/styles.xml")?;
+        let base_cell_xfs = container_children(&base_xml, "cellXfs", "xf", "xl/styles.xml")?;
+        let base_num_fmts = container_children(&base_xml, "numFmts", "numFmt", "xl/styles.xml")?;
+        let mut num_fmt_by_code: BTreeMap<String, String> = BTreeMap::new();
+        let mut used_num_fmt_ids: BTreeSet<u32> = BTreeSet::new();
+        let mut max_num_fmt_id = 163u32;
+        for tag in &base_num_fmts {
+            let attrs = tag_attrs(tag, "<numFmt");
+            if let Some(id) = attrs.get("numFmtId") {
+                if let Ok(parsed) = id.trim().parse::<u32>() {
+                    used_num_fmt_ids.insert(parsed);
+                    max_num_fmt_id = max_num_fmt_id.max(parsed);
+                }
+                if let Some(code) = attrs.get("formatCode") {
+                    num_fmt_by_code.insert(unescape_xml(code), id.clone());
+                }
+            }
+        }
+        let mut num_fmt_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut added_num_fmts: Vec<String> = Vec::new();
+        for tag in container_children(source_xml, "numFmts", "numFmt", label)? {
+            let attrs = tag_attrs(&tag, "<numFmt");
+            let id = attrs
+                .get("numFmtId")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| malformed(format!("{label}: numFmt has no numFmtId")))?;
+            let code_raw = attrs
+                .get("formatCode")
+                .cloned()
+                .ok_or_else(|| malformed(format!("{label}: numFmt {id} has no formatCode")))?;
+            let code = unescape_xml(&code_raw);
+            if let Some(existing) = num_fmt_by_code.get(&code) {
+                num_fmt_map.insert(id, existing.clone());
+                continue;
+            }
+            max_num_fmt_id = max_num_fmt_id.saturating_add(1);
+            while used_num_fmt_ids.contains(&max_num_fmt_id) {
+                max_num_fmt_id = max_num_fmt_id.saturating_add(1);
+            }
+            used_num_fmt_ids.insert(max_num_fmt_id);
+            num_fmt_by_code.insert(code, max_num_fmt_id.to_string());
+            num_fmt_map.insert(id, max_num_fmt_id.to_string());
+            added_num_fmts.push(format!(
+                r#"<numFmt numFmtId="{}" formatCode="{}"/>"#,
+                max_num_fmt_id, code_raw
+            ));
+        }
+        let source_fonts = container_children(source_xml, "fonts", "font", label)?;
+        let source_fills = container_children(source_xml, "fills", "fill", label)?;
+        let source_borders = container_children(source_xml, "borders", "border", label)?;
+        let source_style_xfs = container_children(source_xml, "cellStyleXfs", "xf", label)?;
+        let source_cell_xfs = container_children(source_xml, "cellXfs", "xf", label)?;
+        let base_maps = XfMaps {
+            num_fmt: &num_fmt_map,
+            font_offset: base_fonts.len(),
+            fill_offset: base_fills.len(),
+            border_offset: base_borders.len(),
+            src_fonts: source_fonts.len(),
+            src_fills: source_fills.len(),
+            src_borders: source_borders.len(),
+            cell_style: None,
+        };
+        let mut rewritten_style_xfs = Vec::with_capacity(source_style_xfs.len());
+        for xf in &source_style_xfs {
+            rewritten_style_xfs.push(rewrite_xf(xf, &base_maps, label)?);
+        }
+        let cell_maps = XfMaps {
+            cell_style: Some((base_style_xfs.len(), source_style_xfs.len())),
+            ..base_maps
+        };
+        let mut rewritten_cell_xfs = Vec::with_capacity(source_cell_xfs.len());
+        for xf in &source_cell_xfs {
+            rewritten_cell_xfs.push(rewrite_xf(xf, &cell_maps, label)?);
+        }
+        let mut current = base_xml;
+        current = append_children(&current, "fonts", "font", &source_fonts, "xl/styles.xml")?;
+        current = append_children(&current, "fills", "fill", &source_fills, "xl/styles.xml")?;
+        current = append_children(
+            &current,
+            "borders",
+            "border",
+            &source_borders,
+            "xl/styles.xml",
+        )?;
+        current = append_children(
+            &current,
+            "cellStyleXfs",
+            "xf",
+            &rewritten_style_xfs,
+            "xl/styles.xml",
+        )?;
+        current = append_children(
+            &current,
+            "cellXfs",
+            "xf",
+            &rewritten_cell_xfs,
+            "xl/styles.xml",
+        )?;
+        if !added_num_fmts.is_empty() {
+            if container_bounds(&current, "numFmts", "xl/styles.xml")?.is_some() {
+                current = append_children(
+                    &current,
+                    "numFmts",
+                    "numFmt",
+                    &added_num_fmts,
+                    "xl/styles.xml",
+                )?;
+            } else {
+                let (open_start, _) = tag_open_range(&current, "fonts", 0)
+                    .ok_or_else(|| malformed("xl/styles.xml is missing <fonts>"))?;
+                let fragment = format!(
+                    r#"<numFmts count="{}">{}</numFmts>"#,
+                    added_num_fmts.len(),
+                    added_num_fmts.join("")
+                );
+                current = format!(
+                    "{}{}{}",
+                    &current[..open_start],
+                    fragment,
+                    &current[open_start..]
+                );
+            }
+        }
+        self.xml = Some(current);
+        self.changed = true;
+        let offset = base_cell_xfs.len();
+        Ok((offset..offset + source_cell_xfs.len()).collect())
+    }
+}
+
 fn check_cell_features(cell: &str, open_end: usize, label: &str) -> OfficeResult<()> {
     let content = &cell[open_end..];
     let mut cursor = 0usize;
@@ -350,6 +798,7 @@ fn transform_worksheet(
     xml: &str,
     offset: usize,
     source_strings: &[String],
+    style_map: Option<&[usize]>,
     label: &str,
 ) -> OfficeResult<(String, u64)> {
     for forbidden in [
@@ -375,22 +824,9 @@ fn transform_worksheet(
             "{label}: worksheets with package relationships (pictures, comments, tables, printer settings) are not supported when merging XLSX"
         )));
     }
-    for tag in self_closing_tags(xml, "<row") {
-        let attrs = tag_attrs(tag, "<row");
-        if attrs.get("s").is_some_and(|value| value.trim() != "0") {
-            return Err(unsupported(format!(
-                "{label}: styled rows are not supported when merging XLSX"
-            )));
-        }
-    }
-    for tag in self_closing_tags(xml, "<col") {
-        let attrs = tag_attrs(tag, "<col");
-        if attrs.get("style").is_some_and(|value| value.trim() != "0") {
-            return Err(unsupported(format!(
-                "{label}: styled columns are not supported when merging XLSX"
-            )));
-        }
-    }
+    let styled_rows = rewrite_tag_attribute(xml, "row", "s", style_map, label)?;
+    let styled_cols = rewrite_tag_attribute(&styled_rows, "col", "style", style_map, label)?;
+    let xml = styled_cols.as_str();
 
     let mut out = String::with_capacity(xml.len());
     let mut cursor = 0usize;
@@ -411,14 +847,35 @@ fn transform_worksheet(
         let open_end = start + gt + 1;
         let open_tag = &xml[start..open_end];
         let attrs = tag_attrs(open_tag, "<c");
-        if attrs.get("s").is_some_and(|value| value.trim() != "0") {
-            return Err(unsupported(format!(
-                "{label}: styled cells are not supported when merging XLSX"
-            )));
+        let mut rewritten_open = open_tag.to_string();
+        if let Some(raw) = attrs.get("s") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let index = trimmed
+                    .parse::<usize>()
+                    .map_err(|_| malformed(format!("{label}: invalid s style index {raw:?}")))?;
+                match style_map {
+                    Some(map) => {
+                        let mapped = *map.get(index).ok_or_else(|| {
+                            malformed(format!(
+                                "{label}: style index {index} is outside {} entries",
+                                map.len()
+                            ))
+                        })?;
+                        rewritten_open = replace_attribute(open_tag, "s", &mapped.to_string());
+                    }
+                    None if index != 0 => {
+                        return Err(unsupported(format!(
+                            "{label}: styled cells are not supported without xl/styles.xml"
+                        )))
+                    }
+                    None => {}
+                }
+            }
         }
         out.push_str(&xml[cursor..start]);
         if xml.as_bytes().get(open_end - 2) == Some(&b'/') {
-            out.push_str(open_tag);
+            out.push_str(&rewritten_open);
             cursor = open_end;
             continue;
         }
@@ -430,7 +887,8 @@ fn transform_worksheet(
         let cell = &xml[start..cell_end];
         check_cell_features(cell, open_end - start, label)?;
         if attrs.get("t").map(String::as_str) != Some("s") {
-            out.push_str(cell);
+            out.push_str(&rewritten_open);
+            out.push_str(&xml[open_end..cell_end]);
             cursor = cell_end;
             continue;
         }
@@ -464,7 +922,7 @@ fn transform_worksheet(
             )));
         }
         let mapped = offset + index;
-        out.push_str(&xml[start..open_end]);
+        out.push_str(&rewritten_open);
         out.push_str(&body[..v_gt]);
         out.push_str(&mapped.to_string());
         out.push_str(&body[v_end..]);
@@ -601,6 +1059,7 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         "",
     ) + 1;
     let mut shared = SharedStrings::from_package(&base)?;
+    let mut styles = StyleMerger::from_package(&base)?;
     let mut new_sheet_tags = String::new();
     let mut new_rels = String::new();
     let mut new_overrides: Vec<String> = Vec::new();
@@ -641,6 +1100,7 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         };
         let offset = shared.entries.len();
         let mut workbook_occurrences = 0u64;
+        let mut style_map: Option<Vec<usize>> = None;
         for sheet in sheets {
             let worksheet_bytes = part(&source, &sheet.target).ok_or_else(|| {
                 malformed(format!("{label}: missing worksheet part {}", sheet.target))
@@ -663,8 +1123,16 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 }
             }
             let sheet_label = format!("{label} sheet {:?}", sheet.name);
-            let (updated, occurrences) =
-                transform_worksheet(worksheet, offset, &source_strings, &sheet_label)?;
+            if style_map.is_none() && worksheet_has_nonzero_style(worksheet, &sheet_label)? {
+                style_map = Some(styles.import_source(&source, &label)?);
+            }
+            let (updated, occurrences) = transform_worksheet(
+                worksheet,
+                offset,
+                &source_strings,
+                style_map.as_deref(),
+                &sheet_label,
+            )?;
             workbook_occurrences += occurrences;
             let name = unique_sheet_name(&sheet.name, &mut taken_names);
             let r_id = next_relationship_id(&mut taken_rel_ids, &mut next_rel);
@@ -697,6 +1165,24 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         "xl/_rels/workbook.xml.rels",
     )?;
     let mut render_overrides = new_overrides.clone();
+    if let Some(styles_xml) = styles.render() {
+        if !styles.had_part {
+            let styles_rel = next_relationship_id(&mut taken_rel_ids, &mut next_rel);
+            let fragment = format!(
+                r#"<Relationship Id="{styles_rel}" Type="{REL_STYLES}" Target="styles.xml"/>"#
+            );
+            rels = insert_before(
+                &rels,
+                "</Relationships>",
+                &fragment,
+                "xl/_rels/workbook.xml.rels",
+            )?;
+            render_overrides.push(format!(
+                r#"<Override PartName="/xl/styles.xml" ContentType="{CT_STYLES}"/>"#
+            ));
+        }
+        set_part(&mut base, "xl/styles.xml", styles_xml.into_bytes());
+    }
     if let Some(sst) = shared.render() {
         if !shared.had_part {
             let sst_rel = next_relationship_id(&mut taken_rel_ids, &mut next_rel);

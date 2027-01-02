@@ -67,6 +67,36 @@ fn shared_workbook(tag: &str, sheet_name: &str, strings: &[&str], cells: &str) -
     path
 }
 
+fn styled_workbook(tag: &str, sheet_body: &str, styles: &str) -> PathBuf {
+    let path = temp_path(tag, "xlsx");
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let workbook = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Styled" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let sheet = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{sheet_body}</worksheet>"#
+    );
+    write_zip_bytes(
+        &path,
+        vec![
+            (
+                "[Content_Types].xml".to_string(),
+                content_types.as_bytes().to_vec(),
+            ),
+            ("_rels/.rels".to_string(), root_rels.as_bytes().to_vec()),
+            ("xl/workbook.xml".to_string(), workbook.as_bytes().to_vec()),
+            (
+                "xl/_rels/workbook.xml.rels".to_string(),
+                rels.as_bytes().to_vec(),
+            ),
+            ("xl/worksheets/sheet1.xml".to_string(), sheet.into_bytes()),
+            ("xl/styles.xml".to_string(), styles.as_bytes().to_vec()),
+        ],
+    )
+    .expect("write styled workbook");
+    path
+}
+
 #[test]
 fn merge_xlsx_appends_sheets_renames_collisions_and_keeps_values() {
     let base = workbook(
@@ -190,7 +220,89 @@ fn merge_xlsx_creates_a_shared_string_table_when_the_base_has_none() {
 }
 
 #[test]
-fn merge_xlsx_refuses_styled_rich_or_cross_sheet_inputs_without_writing() {
+fn merge_xlsx_imports_styles_and_remaps_cell_references() {
+    let base = workbook(
+        "styles-base",
+        json!({
+            "format": "xlsx",
+            "sheets": [{"name": "Base", "header": true, "rows": [["Head"], ["v"]]}]
+        }),
+    );
+    let styled = workbook(
+        "styles-appendix",
+        json!({
+            "format": "xlsx",
+            "sheets": [{
+                "name": "Styled",
+                "header": true,
+                "widths": [12.0],
+                "numberFormats": ["", "0.00"],
+                "rows": [["h", "v"], ["x", 1.5]]
+            }]
+        }),
+    );
+    let output = temp_path("styles-out", "xlsx");
+    let summary = merge_xlsx(&output, &[base.clone(), styled.clone()]).expect("merge styled");
+    assert_eq!(summary.sheets, Some(2));
+    let merged = read(&output).expect("read merged");
+    assert_eq!(merged.sheets.len(), 2);
+    assert_eq!(
+        merged.sheets[1].rows,
+        vec![vec!["h", "v"], vec!["x", "1.5"]]
+    );
+    let parts = super::ops::read_package(&output).expect("package");
+    let styles = parts
+        .iter()
+        .find(|(name, _)| name == "xl/styles.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("styles part");
+    assert!(styles.contains(r#"<fonts count="4">"#), "{styles}");
+    assert!(styles.contains(r#"formatCode="0.00""#), "{styles}");
+    assert!(styles.contains(r#"fontId="3""#), "{styles}");
+    let sheet2 = parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended sheet");
+    assert!(sheet2.contains(r#"s="3""#), "{sheet2}");
+    assert!(sheet2.contains(r#"s="4""#), "{sheet2}");
+    let styles_source = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#;
+    let row_col = styled_workbook(
+        "rowcol-styled",
+        r#"<cols><col min="1" max="1" width="12" style="1"/></cols><sheetData><row r="1" s="1"><c r="A1" s="1"><v>7</v></c></row></sheetData>"#,
+        styles_source,
+    );
+    let row_col_out = temp_path("rowcol-out", "xlsx");
+    merge_xlsx(&row_col_out, &[base.clone(), row_col.clone()]).expect("merge row/col styles");
+    let row_col_parts = super::ops::read_package(&row_col_out).expect("rowcol package");
+    let row_col_sheet = row_col_parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("rowcol sheet");
+    assert!(row_col_sheet.contains(r#"style="3""#), "{row_col_sheet}");
+    assert!(row_col_sheet.contains(r#"s="3""#), "{row_col_sheet}");
+    let themed_styles = styles_source.replace(
+        r#"<font><sz val="11"/><name val="Calibri"/></font>"#,
+        r#"<font><sz val="11"/><color theme="1"/><name val="Calibri"/></font>"#,
+    );
+    let themed = styled_workbook(
+        "themed-styled",
+        r#"<sheetData><row r="1"><c r="A1" s="1"><v>1</v></c></row></sheetData>"#,
+        &themed_styles,
+    );
+    let themed_out = temp_path("themed-out", "xlsx");
+    let error = merge_xlsx(&themed_out, &[base.clone(), themed.clone()]).expect_err("theme");
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED, "{error}");
+    assert!(error.to_string().contains("theme"), "{error}");
+    assert!(!themed_out.exists());
+    for path in [&base, &styled, &output, &row_col, &row_col_out, &themed] {
+        let _ = fs::remove_file(path);
+    }
+}
+
+#[test]
+fn merge_xlsx_refuses_rich_or_cross_sheet_inputs_without_writing() {
     let base = workbook(
         "guard-base",
         json!({"format": "xlsx", "sheets": [{"name": "Base", "rows": [["a"]]}]}),
@@ -203,10 +315,6 @@ fn merge_xlsx_refuses_styled_rich_or_cross_sheet_inputs_without_writing() {
         }),
     );
     let output = temp_path("guard-out", "xlsx");
-    let error = merge_xlsx(&output, &[base.clone(), styled.clone()]).expect_err("styled sheet");
-    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED, "{error}");
-    assert!(error.to_string().contains("styled cells"), "{error}");
-    assert!(!output.exists(), "a refused merge must not create output");
 
     let rich = shared_workbook(
         "guard-rich",
