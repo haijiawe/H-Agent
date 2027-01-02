@@ -210,7 +210,7 @@ collapse; a model semantic judge ranks hits and scores page quality when wired, 
 and structural heuristics; fallbacks merge by URL with engines. \
 PDFs use their text layer; HTML keeps article/main prose and lists 5 same-site links for web_fetch. \
 Thin script/iframe/shadow shells render locally if Node 22+Chromium exists (closed shadow \
-opaque; at most 8 cross-origin frames); else static. \
+hooked; at most 8 cross-origin frames); else static. \
 Default 2 rounds (round 2 model-plans up to 2 follow-ups when wired, else term heuristic); \
 `rounds:1` skips it. `headers` \
 (Cookie/Authorization/API-key) or `auth` (saved browser-login profile, page fetches only, never \
@@ -1517,7 +1517,7 @@ fn render(
         output.push_str(&format!("- Status: ok (HTTP {status})\n"));
         if *rendered {
             output.push_str(&format!(
-                "- Rendered: local headless browser (open shadow roots: {shadow_roots}, frames: {frames})\n"
+                "- Rendered: local headless browser (shadow roots: {shadow_roots}, frames: {frames})\n"
             ));
         }
         output.push_str(&format!(
@@ -1699,8 +1699,9 @@ built-in heuristic.\n",
     if rendered_count > 0 {
         output.push_str(
             "- Thin script/iframe/shadow-DOM HTML shells were rendered in the local headless \
-browser before extraction; open shadow roots and up to 8 cross-origin frames are included, while \
-closed shadow roots remain opaque.\n",
+browser before extraction; open shadow roots, closed shadow roots recorded via the pre-load hook in \
+top/same-origin frames, and up to 8 cross-origin frames are included; closed roots in cross-origin \
+isolated contexts remain opaque.\n",
         );
     }
 

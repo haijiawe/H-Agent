@@ -1241,9 +1241,11 @@ async function loginMode() {
 // headless Chromium used by `browser_check`; the serializer below walks the
 // live DOM (including open shadow roots and same-origin/srcdoc frames) into a
 // synthetic HTML string so the Rust Readability extractor can keep owning the
-// prose selection. Closed shadow roots stay opaque; cross-origin frames are
-// replaced in place by the render helper from isolated worlds or their CDP
-// target when the page snapshot leaves a `data-h-agent-frame` placeholder.
+// prose selection. Closed shadow roots are recorded by a pre-load attachShadow
+// hook and flattened in the top document or same-origin frames; cross-origin
+// closed roots stay opaque. Cross-origin frames are replaced in place by the
+// render helper from isolated worlds or their CDP target when the page snapshot
+// leaves a `data-h-agent-frame` placeholder.
 
 function snapshotDomForExtraction() {
   const MAX_HTML_CHARS = 2_000_000;
@@ -1342,6 +1344,15 @@ function snapshotDomForExtraction() {
     } catch {
       shadow = null;
     }
+    if (!shadow) {
+      try {
+        const view = node.ownerDocument && node.ownerDocument.defaultView;
+        const roots = view && view[Symbol.for('h-agent.closed-shadow-roots')];
+        if (roots) shadow = roots.get(node) || null;
+      } catch {
+        shadow = null;
+      }
+    }
     if (shadow) {
       shadowRoots += 1;
       for (const child of shadow.childNodes) walk(child, true);
@@ -1429,6 +1440,23 @@ async function renderMode() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+  const host = globalThis;
+  const key = Symbol.for('h-agent.closed-shadow-roots');
+  if (host[key] || typeof Element === 'undefined' || !Element.prototype || typeof Element.prototype.attachShadow !== 'function') return;
+  const original = Element.prototype.attachShadow;
+  const roots = new WeakMap();
+  Object.defineProperty(host, key, { value: roots, enumerable: false, configurable: false, writable: false });
+  Element.prototype.attachShadow = function attachShadow(init) {
+    const root = original.call(this, init);
+    try {
+      if (root && root.mode === 'closed') roots.set(this, root);
+    } catch {}
+    return root;
+  };
+})();`,
+    });
     const pendingRequests = new Set();
     cdp.on('Network.requestWillBeSent', (params) => {
       if (params.requestId) pendingRequests.add(params.requestId);

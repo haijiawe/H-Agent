@@ -9,9 +9,11 @@
 //! to eight cross-origin frames inserted in place from isolated worlds or their
 //! own CDP targets), and hands
 //! that HTML back to the same Rust Readability extractor. Closed shadow roots
-//! stay opaque, caller-supplied request headers are scoped to the top-level
-//! origin, and when no browser/Node runtime is installed `research` simply
-//! keeps the static extraction.
+//! are recorded by a pre-load `attachShadow` hook and flattened when in the top
+//! document or a same-origin frame; closed roots inside cross-origin isolated
+//! contexts stay opaque. Caller-supplied request headers are scoped to the
+//! top-level origin, and when no browser/Node runtime is installed `research`
+//! simply keeps the static extraction.
 
 use std::fs;
 use std::time::Duration;
@@ -462,5 +464,67 @@ observer.observe(marker);\
         let text = h_agent_net::article_text(&rendered.html);
         assert!(text.contains("Above the fold paragraph"), "{text}");
         assert!(text.contains("Lazy-loaded article section"), "{text}");
+    }
+
+    #[test]
+    fn render_page_flattens_closed_shadow_roots_without_reopening_them() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let _ = String::from_utf8_lossy(&request[..read]);
+                            let body = "<!doctype html><html><head><title>Closed Shell</title></head><body>\
+<div id=\"root\"><article><p>Host paragraph with commas, clauses and enough prose to anchor the document.</p><div id=\"closed\"></div></article></div>\
+<script>\
+const host = document.getElementById('closed');\
+const shadow = host.attachShadow({mode: 'closed'});\
+shadow.innerHTML = '<article><p>Closed shadow root paragraph that should be extracted without making the host shadowRoot visible again.</p></article>';\
+document.title = host.shadowRoot === null ? 'Closed Shell' : 'Leaked Open';\
+</script></body></html>";
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let url = format!("http://{address}/closed");
+        let rendered = render_page(&url, &[]).expect("render page");
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("server");
+        assert_eq!(rendered.title, "Closed Shell");
+        assert!(rendered.shadow_roots >= 1, "{rendered:?}");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Host paragraph"), "{text}");
+        assert!(text.contains("Closed shadow root paragraph"), "{text}");
     }
 }
