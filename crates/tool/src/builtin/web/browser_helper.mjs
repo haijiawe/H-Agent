@@ -1503,6 +1503,36 @@ async function renderMode() {
       fail('browser_check_failed', `navigation failed: ${navigation.errorText}`);
     }
     await waitReady(cdp, timeoutMs);
+    // Long pages often mount sections or iframes only when they approach the
+    // viewport. Walk down a bounded number of viewport steps, then return to
+    // the top; the settle loop below waits for resulting fetches and DOM
+    // updates to finish before snapshotting.
+    try {
+      const viewport = Number(await cdp.evaluate('window.innerHeight || 0'));
+      let height = Number(await cdp.evaluate('document.documentElement.scrollHeight || 0'));
+      if (
+        Number.isFinite(viewport) &&
+        viewport > 0 &&
+        Number.isFinite(height) &&
+        height > viewport + 150
+      ) {
+        for (let step = 1; step <= 6; step += 1) {
+          const target = Math.min(height, Math.round(viewport * 0.85 * step));
+          await cdp.evaluate(`window.scrollTo(0, ${target})`);
+          await sleep(120);
+          try {
+            const next = Number(await cdp.evaluate('document.documentElement.scrollHeight || 0'));
+            if (Number.isFinite(next) && next > height + 200) height = next;
+          } catch {
+            // Page navigated or detached while scrolling; stop quietly.
+          }
+          if (target >= height) break;
+        }
+        await cdp.evaluate('window.scrollTo(0, 0)');
+      }
+    } catch {
+      // Scrolling is a best-effort enhancement; never fail the render for it.
+    }
     // Wait for in-flight subresources and client-side DOM updates instead of a
     // fixed post-load sleep. Pages that fetch content on a short timer need a
     // minimum observation window; persistent connections fall back to DOM

@@ -397,4 +397,70 @@ setTimeout(() => { fetch('/data').then((r) => r.text()).then((text) => { documen
         let text = h_agent_net::article_text(&rendered.html);
         assert!(text.contains("Async fetched article paragraph"), "{text}");
     }
+
+    #[test]
+    fn render_page_scrolls_to_mount_lazy_sections() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let _ = String::from_utf8_lossy(&request[..read]);
+                            let body = "<!doctype html><html><head><title>Lazy Shell</title></head><body>\
+<div id=\"root\"><article><p>Above the fold paragraph with enough commas, clauses and prose to anchor the document.</p></article>\
+<div style=\"height:3000px\"></div><div id=\"lazy\"></div></div>\
+<script>\
+const marker = document.getElementById('lazy');\
+const observer = new IntersectionObserver((entries) => {\
+if (entries.some((entry) => entry.isIntersecting)) {\
+marker.innerHTML = '<article><p>Lazy-loaded article section that mounts only after the viewport approaches its placeholder.</p></article>';\
+observer.disconnect();\
+}\
+});\
+observer.observe(marker);\
+</script></body></html>";
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let url = format!("http://{address}/lazy");
+        let rendered = render_page(&url, &[]).expect("render page");
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("server");
+        assert_eq!(rendered.title, "Lazy Shell");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Above the fold paragraph"), "{text}");
+        assert!(text.contains("Lazy-loaded article section"), "{text}");
+    }
 }
