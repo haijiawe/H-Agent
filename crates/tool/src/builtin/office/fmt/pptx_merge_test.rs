@@ -196,18 +196,147 @@ fn merge_pptx_refuses_unsupported_slide_relationships_without_writing() {
         "source-rel",
         json!({
             "format": "pptx",
-            "slides": [{"title": "Chart slide"}]
+            "slides": [{"title": "OLE slide"}]
         }),
     );
-    let chart = rewrite_part(&source, "ppt/slides/_rels/slide1.xml.rels", |xml| {
+    let ole = rewrite_part(&source, "ppt/slides/_rels/slide1.xml.rels", |xml| {
         xml.replace(
             "</Relationships>",
-            r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
+            r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="../embeddings/oleObject1.bin"/></Relationships>"#,
         )
     });
     let output = temp_path("rel-refused", "pptx");
-    let error = merge_pptx(&output, &[base, chart]).expect_err("charts must be refused");
+    let error = merge_pptx(&output, &[base, ole]).expect_err("OLE must be refused");
     assert_eq!(error.code, CODE_OFFICE_UNSUPPORTED);
-    assert!(error.message.contains("chart"));
+    assert!(error.message.contains("oleObject"));
     assert!(!output.exists(), "refused merge must not write output");
+}
+
+fn rewrite_package(input: &Path, edit: impl FnOnce(&mut Vec<(String, Vec<u8>)>)) -> PathBuf {
+    let output = temp_path("rewritten", "pptx");
+    let mut parts = read_package(input).expect("read presentation package");
+    edit(&mut parts);
+    write_zip_bytes(&output, parts).expect("write edited package");
+    output
+}
+
+fn part_text<'a>(parts: &'a [(String, Vec<u8>)], name: &str) -> &'a str {
+    let bytes = parts
+        .iter()
+        .find(|(entry, _)| entry == name)
+        .map(|(_, bytes)| bytes.as_slice())
+        .unwrap_or_else(|| panic!("part {name} exists"));
+    std::str::from_utf8(bytes).expect("part is UTF-8")
+}
+
+#[test]
+fn merge_pptx_imports_charts_with_embedded_workbooks_and_style_parts() {
+    let base = presentation(
+        "base-chart",
+        json!({
+            "format": "pptx",
+            "slides": [{"title": "Base"}]
+        }),
+    );
+    let source = presentation(
+        "source-chart",
+        json!({
+            "format": "pptx",
+            "slides": [{"title": "Chart slide"}]
+        }),
+    );
+    let workbook = b"PK\x03\x04embedded-chart-workbook".to_vec();
+    let expected_workbook = workbook.clone();
+    let chart = rewrite_package(&source, move |parts| {
+        let slide = parts
+            .iter_mut()
+            .find(|(name, _)| name == "ppt/slides/slide1.xml")
+            .expect("slide part");
+        let xml = String::from_utf8(slide.1.clone()).expect("slide UTF-8");
+        slide.1 = xml
+            .replace(
+                "</p:spTree>",
+                r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Chart 4"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="3000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#,
+            )
+            .into_bytes();
+        let rels = parts
+            .iter_mut()
+            .find(|(name, _)| name == "ppt/slides/_rels/slide1.xml.rels")
+            .expect("slide rels");
+        let xml = String::from_utf8(rels.1.clone()).expect("rels UTF-8");
+        rels.1 = xml
+            .replace(
+                "</Relationships>",
+                r#"<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
+            )
+            .into_bytes();
+        parts.push((
+            "ppt/charts/chart1.xml".to_string(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:layout/></c:plotArea></c:chart><c:externalData r:id="rId1"/></c:chartSpace>"#
+                .as_bytes()
+                .to_vec(),
+        ));
+        parts.push((
+            "ppt/charts/_rels/chart1.xml.rels".to_string(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Sheet1.xlsx"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style1.xml"/><Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/chartColorStyle" Target="colors1.xml"/></Relationships>"#
+                .as_bytes()
+                .to_vec(),
+        ));
+        parts.push((
+            "ppt/charts/style1.xml".to_string(),
+            b"<chartStyle/>".to_vec(),
+        ));
+        parts.push((
+            "ppt/charts/colors1.xml".to_string(),
+            b"<chartColorStyle/>".to_vec(),
+        ));
+        parts.push((
+            "ppt/embeddings/Microsoft_Excel_Sheet1.xlsx".to_string(),
+            workbook,
+        ));
+        let content_types = parts
+            .iter_mut()
+            .find(|(name, _)| name == "[Content_Types].xml")
+            .expect("content types");
+        let xml = String::from_utf8(content_types.1.clone()).expect("content types UTF-8");
+        content_types.1 = xml
+            .replace(
+                "</Types>",
+                r#"<Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/><Override PartName="/ppt/charts/style1.xml" ContentType="application/vnd.ms-office.chartstyle+xml"/><Override PartName="/ppt/charts/colors1.xml" ContentType="application/vnd.ms-office.chartcolorstyle+xml"/></Types>"#,
+            )
+            .into_bytes();
+    });
+    let output = temp_path("chart-imported", "pptx");
+    let summary = merge_pptx(&output, &[base, chart]).expect("merge chart slide");
+    assert_eq!(summary.slides, Some(2));
+    let readback = read(&output).expect("read merged presentation");
+    assert_eq!(readback.slides[1].text[0], "Chart slide");
+    let parts = read_package(&output).expect("read package");
+    let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(names.contains(&"ppt/charts/chart1.xml"));
+    assert!(names.contains(&"ppt/charts/_rels/chart1.xml.rels"));
+    assert!(names.contains(&"ppt/charts/style1.xml"));
+    assert!(names.contains(&"ppt/charts/colors1.xml"));
+    assert!(names.contains(&"ppt/embeddings/merged-1.xlsx"));
+    let copied_workbook = parts
+        .iter()
+        .find(|(name, _)| name == "ppt/embeddings/merged-1.xlsx")
+        .map(|(_, bytes)| bytes.as_slice())
+        .expect("embedded workbook");
+    assert_eq!(copied_workbook, expected_workbook.as_slice());
+    let slide_rels = part_text(&parts, "ppt/slides/_rels/slide2.xml.rels");
+    assert!(slide_rels.contains(r#"Id="rId9""#));
+    assert!(slide_rels.contains(r#"Target="../charts/chart1.xml""#));
+    let chart_rels = part_text(&parts, "ppt/charts/_rels/chart1.xml.rels");
+    assert!(chart_rels.contains(r#"Target="../embeddings/merged-1.xlsx""#));
+    assert!(chart_rels.contains(r#"Target="style1.xml""#));
+    assert!(chart_rels.contains(r#"Target="colors1.xml""#));
+    let content_types = part_text(&parts, "[Content_Types].xml");
+    assert!(
+        content_types.contains(r#"PartName="/ppt/charts/chart1.xml""#),
+        "chart content type override missing: {content_types}"
+    );
+    assert!(content_types.contains(r#"PartName="/ppt/charts/style1.xml""#));
+    assert!(content_types.contains(r#"PartName="/ppt/charts/colors1.xml""#));
+    assert!(content_types.contains(r#"Extension="xlsx""#));
 }

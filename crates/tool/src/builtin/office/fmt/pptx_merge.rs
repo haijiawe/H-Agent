@@ -4,11 +4,12 @@
 //! existing slides and media are kept byte for byte. Later presentations
 //! contribute slides in presentation order; an appended slide reuses a base
 //! layout with the same name when one exists, otherwise its source layout is
-//! copied together with a deduplicated slide master and theme. Slide images
-//! and speaker notes are copied under fresh part names with relationships
-//! re-bound. Media that would require parts not copied into the base (charts,
-//! SmartArt, audio/video, OLE, custom XML) is refused with `office_unsupported`
-//! before any output is written.
+//! copied together with a deduplicated slide master and theme. Slide images,
+//! speaker notes and charts are copied under fresh part names with
+//! relationships re-bound; a chart brings its embedded workbook package and
+//! optional chart style/color parts. Media that would require parts not copied
+//! into the base (SmartArt, audio/video, OLE, custom XML) is refused with
+//! `office_unsupported` before any output is written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -33,6 +34,9 @@ const REL_NOTES_MASTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster";
 const REL_THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const CT_CHART: &str = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+const CT_CHART_STYLE: &str = "application/vnd.ms-office.chartstyle+xml";
+const CT_CHART_COLOR_STYLE: &str = "application/vnd.ms-office.chartcolorstyle+xml";
 const CT_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const CT_NOTES_SLIDE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
@@ -272,6 +276,21 @@ fn media_content_type(ext: &str, source_defaults: &BTreeMap<String, String>) -> 
     }
 }
 
+fn embedding_content_type(ext: &str, source_defaults: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(ct) = source_defaults.get(ext) {
+        return Some(ct.clone());
+    }
+    match ext {
+        "xlsx" => {
+            Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string())
+        }
+        "xlsm" => Some("application/vnd.ms-excel.sheet.macroEnabled.12".to_string()),
+        "xls" => Some("application/vnd.ms-excel".to_string()),
+        "xlsb" => Some("application/vnd.ms-excel.sheet.binary.macroEnabled.12".to_string()),
+        _ => None,
+    }
+}
+
 fn layout_name(xml: &str) -> Option<String> {
     let tag = self_closing_tags(xml, "<p:cSld").into_iter().next()?;
     let attrs = tag_attrs(tag, "<p:cSld");
@@ -503,6 +522,7 @@ struct MergeState {
     next_slide_part: u64,
     next_notes_part: u64,
     next_media: u64,
+    next_embedding: u64,
     next_layout_part: u64,
     next_master_part: u64,
     next_theme_part: u64,
@@ -552,6 +572,195 @@ impl MergeState {
         let new_part = format!("ppt/media/merged-{number}.{ext}");
         self.parts.push((new_part.clone(), bytes));
         Ok(new_part)
+    }
+
+    fn add_embedding(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_target: &str,
+        source_defaults: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = part(source, source_target)
+            .ok_or_else(|| {
+                malformed(format!(
+                    "{label}: embedded part {source_target:?} is missing from the package"
+                ))
+            })?
+            .to_vec();
+        let ext = source_target
+            .rsplit('.')
+            .next()
+            .map(str::to_ascii_lowercase)
+            .filter(|ext| !ext.is_empty() && !ext.contains('/'))
+            .ok_or_else(|| {
+                unsupported(format!(
+                    "{label}: embedded part {source_target:?} has no file extension"
+                ))
+            })?;
+        let ct = embedding_content_type(&ext, source_defaults).ok_or_else(|| {
+            unsupported(format!(
+                "{label}: embedded part {source_target:?} uses extension .{ext} with no content type"
+            ))
+        })?;
+        ensure_content_default(&mut self.content_types, &ext, &ct)?;
+        loop {
+            let number = self.next_embedding;
+            self.next_embedding += 1;
+            let new_part = format!("ppt/embeddings/merged-{number}.{ext}");
+            if part(&self.parts, &new_part).is_none() {
+                self.parts.push((new_part.clone(), bytes));
+                return Ok(new_part);
+            }
+        }
+    }
+
+    fn copy_chart_aux_part(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_target: &str,
+        prefix: &str,
+        content_type: &str,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = part(source, source_target)
+            .ok_or_else(|| {
+                malformed(format!(
+                    "{label}: chart part {source_target:?} is missing from the package"
+                ))
+            })?
+            .to_vec();
+        let mut start = 1u64;
+        let number = next_part_number(&self.parts, prefix, &mut start);
+        let new_part = format!("{prefix}{number}.xml");
+        ensure_content_override(&mut self.content_types, &new_part, content_type)?;
+        self.parts.push((new_part.clone(), bytes));
+        Ok(new_part)
+    }
+
+    fn import_chart(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_chart: &str,
+        source_defaults: &BTreeMap<String, String>,
+        label: &str,
+    ) -> OfficeResult<String> {
+        if self.parts.len() + 4 >= 512 {
+            return Err(unsupported(format!(
+                "{label}: merged presentation would exceed 512 package parts"
+            )));
+        }
+        let chart_bytes = part(source, source_chart)
+            .ok_or_else(|| {
+                malformed(format!(
+                    "{label}: chart target {source_chart:?} is missing from the package"
+                ))
+            })?
+            .to_vec();
+        let chart_dir = source_chart
+            .rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .unwrap_or("ppt/charts");
+        let source_rels = match rels_path_for(source_chart) {
+            Some(path) => match part(source, &path) {
+                Some(bytes) => {
+                    let xml = std::str::from_utf8(bytes)
+                        .map_err(|err| malformed(format!("{label}: {path} is not UTF-8: {err}")))?;
+                    Some((
+                        xml.to_string(),
+                        parse_rels(xml, chart_dir, &format!("{label}: chart"))?,
+                    ))
+                }
+                None => None,
+            },
+            None => None,
+        };
+        let mut start = 1u64;
+        let number = next_part_number(&self.parts, "ppt/charts/chart", &mut start);
+        let new_chart = format!("ppt/charts/chart{number}.xml");
+        let new_rels = match source_rels {
+            Some((mut rels_xml, rels)) => {
+                for rel in &rels {
+                    match kind(&rel.typ) {
+                        "package" => {
+                            if rel.external {
+                                return Err(unsupported(format!(
+                                    "{label}: external chart workbooks are not supported when merging PPTX"
+                                )));
+                            }
+                            let embedded =
+                                self.add_embedding(source, &rel.target, source_defaults, label)?;
+                            let target = relative_target("ppt/charts", &embedded);
+                            rels_xml = rewrite_rel_target(&rels_xml, &rel.id, &target);
+                        }
+                        "chartStyle" => {
+                            if rel.external {
+                                return Err(unsupported(format!(
+                                    "{label}: external chart styles are not supported when merging PPTX"
+                                )));
+                            }
+                            let style = self.copy_chart_aux_part(
+                                source,
+                                &rel.target,
+                                "ppt/charts/style",
+                                CT_CHART_STYLE,
+                                label,
+                            )?;
+                            let target = relative_target("ppt/charts", &style);
+                            rels_xml = rewrite_rel_target(&rels_xml, &rel.id, &target);
+                        }
+                        "chartColorStyle" => {
+                            if rel.external {
+                                return Err(unsupported(format!(
+                                    "{label}: external chart color styles are not supported when merging PPTX"
+                                )));
+                            }
+                            let colors = self.copy_chart_aux_part(
+                                source,
+                                &rel.target,
+                                "ppt/charts/colors",
+                                CT_CHART_COLOR_STYLE,
+                                label,
+                            )?;
+                            let target = relative_target("ppt/charts", &colors);
+                            rels_xml = rewrite_rel_target(&rels_xml, &rel.id, &target);
+                        }
+                        "image" => {
+                            if rel.external {
+                                return Err(unsupported(format!(
+                                    "{label}: external chart images are not supported when merging PPTX"
+                                )));
+                            }
+                            let media =
+                                self.add_media(source, &rel.target, source_defaults, label)?;
+                            let target = relative_target("ppt/charts", &media);
+                            rels_xml = rewrite_rel_target(&rels_xml, &rel.id, &target);
+                        }
+                        "hyperlink" if rel.external => {}
+                        "chartUserShapes" => {
+                            return Err(unsupported(format!(
+                                "{label}: chart user shapes are not copied when merging PPTX"
+                            )));
+                        }
+                        other => {
+                            return Err(unsupported(format!(
+                                "{label}: chart relationship type {other} is not copied when merging PPTX"
+                            )));
+                        }
+                    }
+                }
+                Some(rels_xml)
+            }
+            None => None,
+        };
+        ensure_content_override(&mut self.content_types, &new_chart, CT_CHART)?;
+        self.parts.push((new_chart.clone(), chart_bytes));
+        if let Some(rels_xml) = new_rels {
+            let new_rels_path = rels_path_for(&new_chart)
+                .ok_or_else(|| malformed("chart part has no relationships path"))?;
+            self.parts.push((new_rels_path, rels_xml.into_bytes()));
+        }
+        Ok(new_chart)
     }
 
     fn import_layout(
@@ -987,10 +1196,21 @@ impl MergeState {
                         let target = relative_target("ppt/slides", &new_notes);
                         new_rels_xml = rewrite_rel_target(&new_rels_xml, &rel.id, &target);
                     }
+                    "chart" => {
+                        if rel.external {
+                            return Err(unsupported(format!(
+                                "{label}: external charts are not supported when merging PPTX"
+                            )));
+                        }
+                        let chart =
+                            self.import_chart(source, &rel.target, source_defaults, label)?;
+                        let target = relative_target("ppt/slides", &chart);
+                        new_rels_xml = rewrite_rel_target(&new_rels_xml, &rel.id, &target);
+                    }
                     "hyperlink" if rel.external => {}
                     other => {
                         return Err(unsupported(format!(
-                            "{label}: slide relationship type {other} (charts, media, OLE, custom XML) is not copied when merging PPTX"
+                            "{label}: slide relationship type {other} (SmartArt, media, OLE, custom XML) is not copied when merging PPTX"
                         )));
                     }
                 }
@@ -1053,8 +1273,9 @@ fn update_app_props(xml: &str, slides: usize, notes: usize) -> String {
 /// The first input is the base package. Each later presentation contributes
 /// its slides in presentation order. Appended slides reuse a base layout with
 /// the same name when possible; a foreign layout is copied with its slide
-/// master and theme under fresh part names. Images and speaker notes are
-/// copied and re-bound, while richer relationship types are refused.
+/// master and theme under fresh part names. Images, speaker notes and charts
+/// are copied and re-bound (a chart brings its embedded workbook and optional
+/// style/color parts), while richer relationship types are refused.
 pub fn merge_pptx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummary> {
     if inputs.len() < 2 {
         return Err(OfficeError::new(
@@ -1164,6 +1385,7 @@ pub fn merge_pptx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         next_slide_part: 1,
         next_notes_part: 1,
         next_media: 1,
+        next_embedding: 1,
         next_layout_part: 1,
         next_master_part: 1,
         next_theme_part: 1,

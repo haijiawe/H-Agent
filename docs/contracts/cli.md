@@ -2715,10 +2715,12 @@ first presentation is the base package: later presentations append their slides
 in presentation order; an appended slide reuses a base layout with the same name,
 otherwise its source layout is copied with its slide master and theme under
 fresh part names and deduplicated master/layout IDs in the presentation. Slide
-images/speaker notes are copied under fresh part names with relationships
-re-bound (a notes master is copied from the source when the base has none).
+images, speaker notes and charts are copied under fresh part names with
+relationships re-bound (a notes master is copied from the source when the base
+has none; a chart brings its embedded workbook package under
+`ppt/embeddings/merged-N.<ext>` and optional chart style/color parts).
 Relationship types other than slide layout, slide master, theme, image, notes
-slide and external hyperlink (charts, SmartArt, audio/video, OLE, custom XML)
+slide, chart and external hyperlink (SmartArt, audio/video, OLE, custom XML)
 are `office_unsupported` without writing output; merged presentations are
 capped at 512 slides and import at most 64 foreign layouts. For `out.xlsx`, the
 first workbook is the base package: later workbooks append their worksheets in
@@ -2726,10 +2728,14 @@ workbook order, colliding sheet names get a numeric suffix (for example
 `Data (2)`), sheet IDs and relationship IDs are made unique, and shared-string
 cells are remapped by appending later workbooks' string tables to the base
 `xl/sharedStrings.xml` (creating the part, relationship and Content Type when
-the base has none). Appended worksheets must not use non-default cell/row/column
-styles, styled/rich worksheet features (drawings, tables, comments, hyperlinks,
-validations, conditional formatting, external links) or formulas that reference
-another sheet/workbook; those fail with `office_unsupported` without writing
+the base has none). Appended worksheets import cell/row/column styles and
+number formats into the base `xl/styles.xml` and remap `s`, row and column
+style references (creating a minimal stylesheet when the base has none); a
+source theme or custom indexed colors that conflict with the base fail with
+`office_unsupported`. Appended worksheets must not contain rich worksheet
+features (drawings, tables, comments, hyperlinks, validations, conditional
+formatting, external links) or formulas that reference another sheet/workbook;
+those fail with `office_unsupported` without writing
 output. For `.docx`, the command needs at least two `.docx` inputs and appends every top-level paragraph/table block of
 the later documents before the base document's final `w:sectPr`; the base
 package is preserved. Appended documents may carry images, external hyperlinks,
