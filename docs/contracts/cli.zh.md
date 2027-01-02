@@ -2187,8 +2187,10 @@ Content Type，并在目标段落两侧写 `commentRangeStart`/`commentRangeEnd`
 工作表 id 与关系 id 去重，共享字符串单元格通过把后续字符串表追加到基础 `xl/sharedStrings.xml` 并重映射索引
 （基础没有该部件时补建部件、关系与 Content Type）。追加工作表的单元格/行/列样式与数字格式会导入基础
 `xl/styles.xml` 并重映射 `s`、行和列样式引用（基础没有该部件时补建最小样式表）；来源主题或自定义索引色与基础冲突时返回 `office_unsupported`。
-追加工作表的外部超链接随工作表关系部件复制为 `xl/worksheets/_rels/sheetN.xml.rels`，同表 `location` 链接原样保留，
-`location` 指向其它工作表或工作簿时拒绝。追加工作表不能含其它富部件（图片、表格、批注、数据校验、条件格式、外部链接）或引用其它工作表/工作簿的公式；
+追加工作表的外部超链接与表格随工作表关系部件复制为 `xl/worksheets/_rels/sheetN.xml.rels`，同表 `location` 链接原样保留，
+`location` 指向其它工作表或工作簿时拒绝；表格复制到 `xl/tables/tableN.xml` 并重新分配 table id，重名的
+`name`/`displayName` 加 `_2` 等后缀并重绑关系，表格自带关系（查询表、自定义 XML）时拒绝。追加工作表不能含其它富部件
+（图片、批注、数据校验、条件格式、外部链接）或引用其它工作表/工作簿的公式；
 这些情况在写任何输出前返回 `office_unsupported`。输出 `.docx` 时至少需要两个 `.docx` 输入，
 把后续文档的每个顶层段落/表格块按顺序追加到基础文档最终 `w:sectPr` 之前；基础文档的完整包
 原样保留。追加文档可以带图片、外部超链接、批注、页眉页脚和不同的 `word/styles.xml`：

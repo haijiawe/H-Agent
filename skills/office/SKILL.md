@@ -26,7 +26,7 @@ H-Agent 内置 `h-agent office`，直接生成、解析并原地编辑 OOXML 包
 - **XLSX**：写多工作表，值可以是字符串、数字、布尔、null、公式，可带列宽 `widths`（字符数）、
   表头首行加粗 `header`、冻结首行 `freezeHeader`、按列数字格式 `numberFormats`；读回这些值；
   支持按工作簿顺序拆分工作表（`split` / `office_split`）与合并工作簿（`merge` / `office_merge`，
-  追加工作表重名加后缀并重映射共享字符串，导入单元格/行/列样式与数字格式，复制外部超链接及其工作表关系并保留同表位置链接；图片/表格/批注等富部件或跨表链接的追加表返回 `office_unsupported`）。
+  追加工作表重名加后缀并重映射共享字符串，导入单元格/行/列样式与数字格式，复制外部超链接及其工作表关系并保留同表位置链接，导入表格部件（分配新 table id、重名表名加后缀并重绑关系）；图片/批注等富部件或跨表链接的追加表返回 `office_unsupported`）。
 - **PPTX**：读每页文本与演讲者备注；写每页的标题、可选的一种正文（要点 `bullets`、一张
   PNG/JPEG `image` 或一张首行加粗的 `table`）和可选的演讲者备注 `notes`，固定为 16:9、
   空白版式，不写主题字体；支持按演示顺序拆分（`split` / `office_split`）与合并（`merge` /
@@ -228,8 +228,10 @@ spec 顶层是 `format` 与 `blocks` 或 `template`+`values`（见下一节）�
   `xl/styles.xml`（追加字体/填充/边框/数字格式/cellStyleXfs/cellXfs 并重映射 s/style/xfId 引用，
   主题或自定义索引色不一致时返回 `office_unsupported`；基础无 `xl/styles.xml` 时补建）；追加表的外部超链接
   （`TargetMode="External"`）随工作表关系部件一起复制为 `xl/worksheets/_rels/sheetN.xml.rels`，同表内
-  `location` 链接原样保留，引用其它工作表/工作簿的 `location` 拒绝；追加表含图片/表格/批注/数据校验/
-  条件格式/外部链接或跨表公式时返回 `office_unsupported` 且不写输出。
+  `location` 链接原样保留，引用其它工作表/工作簿的 `location` 拒绝；追加表的表格（`tableParts` 与
+  `.../table` 关系）复制到 `xl/tables/tableN.xml` 并登记 Content Type，`table` 的 `id` 重新分配、
+  `name`/`displayName` 重名时加 `_2` 等后缀，工作表关系重绑到新表部件；带查询表/自定义 XML 关系的表格
+  拒绝；追加表含图片/批注/数据校验/条件格式/外部链接或跨表公式时返回 `office_unsupported` 且不写输出。
   输出 `.pptx` 时，第一个演示文稿是基础包，后续演示文稿按演示顺序追加幻灯片：版式与基础同名时复用，
   否则复制该版式及其母版/主题并去重母版与版式 id，图片、备注与图表以新部件名复制并重绑关系（基础没有备注母版时从来源复制；图表复制到 `ppt/charts/chartN.xml`，同时复制嵌入工作簿到 `ppt/embeddings/merged-N.<ext>` 与可选图表样式/配色部件）；
   SmartArt、音视频、OLE、自定义 XML 等关系返回 `office_unsupported` 且不写输出，合并上限 512 张、最多导入 64 个外部版式。

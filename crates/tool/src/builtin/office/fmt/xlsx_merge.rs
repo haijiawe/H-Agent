@@ -8,12 +8,13 @@
 //! unique. Cell, row and column styles from later workbooks are imported into
 //! the base `xl/styles.xml`: referenced fonts, fills, borders, number formats
 //! and cell style XFs are appended and remapped, and conflicting themes or
-//! custom indexed palettes are refused. External hyperlinks on appended
-//! worksheets are copied together with their sheet relationship part;
-//! worksheets that depend on parts not copied into the base (drawings, tables,
-//! comments, other validations, external links) and cross-sheet hyperlink
-//! locations are refused with `office_unsupported` before any output is
-//! written.
+//! custom indexed palettes are refused. External hyperlinks and tables on
+//! appended worksheets are copied together with their sheet relationship
+//! part (tables get fresh ids and de-duplicated names and a new
+//! `xl/tables/tableN.xml` part); worksheets that depend on parts not copied
+//! into the base (drawings, comments, other validations, external links) and
+//! cross-sheet hyperlink locations are refused with `office_unsupported`
+//! before any output is written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -38,6 +39,7 @@ const CT_WORKSHEET: &str =
 const CT_SHARED_STRINGS: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
 const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+const CT_TABLE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml";
 const DEFAULT_STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#;
 
 fn malformed(message: impl Into<String>) -> OfficeError {
@@ -796,6 +798,228 @@ fn check_cell_features(cell: &str, open_end: usize, label: &str) -> OfficeResult
     Ok(())
 }
 
+#[derive(Clone)]
+enum SheetRel {
+    Hyperlink,
+    Table { target: String },
+}
+
+fn parse_worksheet_rels(rels_text: &str, label: &str) -> OfficeResult<BTreeMap<String, SheetRel>> {
+    if !rels_text.contains("<Relationships") {
+        return Err(malformed(format!(
+            "{label}: worksheet relationships have no root element"
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for tag in self_closing_tags(rels_text, "<Relationship") {
+        let attrs = tag_attrs(tag, "<Relationship");
+        let id = attrs
+            .get("Id")
+            .cloned()
+            .ok_or_else(|| malformed(format!("{label}: worksheet relationship has no Id")))?;
+        let typ = attrs.get("Type").map(String::as_str).ok_or_else(|| {
+            malformed(format!("{label}: worksheet relationship {id} has no Type"))
+        })?;
+        let external = attrs.get("TargetMode").map(String::as_str) == Some("External");
+        if typ.ends_with("/hyperlink") && external {
+            out.insert(id, SheetRel::Hyperlink);
+        } else if typ.ends_with("/table") && !external {
+            let target = attrs
+                .get("Target")
+                .map(|value| package_path(&unescape_xml(value), "xl/worksheets"))
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{label}: worksheet relationship {id} has no Target"
+                    ))
+                })?;
+            out.insert(id, SheetRel::Table { target });
+        } else {
+            return Err(unsupported(format!(
+                "{label}: worksheet relationships other than external hyperlinks and tables (pictures, comments, printer settings) are not supported when merging XLSX"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+fn rewrite_relationship_target(rels_xml: &str, rel_id: &str, new_target: &str) -> String {
+    let needle_id = format!(r#"Id="{rel_id}""#);
+    let Some(id_pos) = rels_xml.find(&needle_id) else {
+        return rels_xml.to_string();
+    };
+    let tag_start = rels_xml[..id_pos].rfind("<Relationship").unwrap_or(0);
+    let Some(tag_end_rel) = rels_xml[id_pos..].find("/>") else {
+        return rels_xml.to_string();
+    };
+    let tag_end = id_pos + tag_end_rel + 2;
+    let tag = &rels_xml[tag_start..tag_end];
+    let replaced = replace_attribute(tag, "Target", new_target);
+    format!(
+        "{}{}{}",
+        &rels_xml[..tag_start],
+        replaced,
+        &rels_xml[tag_end..]
+    )
+}
+
+fn table_rels_path(table_part: &str) -> Option<String> {
+    let (dir, file) = table_part.rsplit_once('/')?;
+    Some(format!("{dir}/_rels/{file}.rels"))
+}
+
+struct TableMerger {
+    taken_names: BTreeSet<String>,
+    next_id: u64,
+    next_part: u64,
+    parts: Vec<(String, Vec<u8>)>,
+    overrides: Vec<String>,
+}
+
+impl TableMerger {
+    fn from_package(parts: &[(String, Vec<u8>)]) -> OfficeResult<Self> {
+        let mut taken_names = BTreeSet::new();
+        let mut max_id = 0u64;
+        let mut max_part = 0u64;
+        for (name, bytes) in parts {
+            let Some(number) = name
+                .strip_prefix("xl/tables/table")
+                .and_then(|rest| rest.strip_suffix(".xml"))
+                .and_then(|digits| digits.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            max_part = max_part.max(number);
+            let xml = std::str::from_utf8(bytes)
+                .map_err(|err| malformed(format!("{name} is not UTF-8: {err}")))?;
+            let attrs = table_tag_attrs(xml, name)?;
+            if let Some(id) = attrs.get("id").and_then(|value| value.parse::<u64>().ok()) {
+                max_id = max_id.max(id);
+            }
+            for key in ["name", "displayName"] {
+                if let Some(value) = attrs.get(key) {
+                    taken_names.insert(unescape_xml(value).to_ascii_lowercase());
+                }
+            }
+        }
+        Ok(Self {
+            taken_names,
+            next_id: max_id + 1,
+            next_part: max_part + 1,
+            parts: Vec::new(),
+            overrides: Vec::new(),
+        })
+    }
+
+    fn unique_name(&mut self, raw: &str) -> String {
+        if self.taken_names.insert(raw.to_ascii_lowercase()) {
+            return raw.to_string();
+        }
+        let mut n = 2u64;
+        loop {
+            let suffix = format!("_{n}");
+            let stem: String = raw.chars().take(255 - suffix.len()).collect();
+            let candidate = format!("{stem}{suffix}");
+            if self.taken_names.insert(candidate.to_ascii_lowercase()) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    fn import_source(
+        &mut self,
+        source: &[(String, Vec<u8>)],
+        source_table: &str,
+        label: &str,
+    ) -> OfficeResult<String> {
+        let bytes = part(source, source_table).ok_or_else(|| {
+            malformed(format!(
+                "{label}: table part {source_table:?} is missing from the package"
+            ))
+        })?;
+        let table_xml = std::str::from_utf8(bytes)
+            .map_err(|err| malformed(format!("{label}: {source_table} is not UTF-8: {err}")))?;
+        if let Some(rels_path) = table_rels_path(source_table) {
+            if let Some(rels_bytes) = part(source, &rels_path) {
+                let rels_text = std::str::from_utf8(rels_bytes).map_err(|err| {
+                    malformed(format!("{label}: {rels_path} is not UTF-8: {err}"))
+                })?;
+                if rels_text.contains("<Relationship") {
+                    return Err(unsupported(format!(
+                        "{label}: table relationships (query tables or custom XML) are not copied when merging XLSX"
+                    )));
+                }
+            }
+        }
+        let attrs = table_tag_attrs(table_xml, source_table)?;
+        let raw_name = attrs
+            .get("name")
+            .map(|value| unescape_xml(value))
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| malformed(format!("{label}: table {source_table} has no name")))?;
+        let raw_display = attrs
+            .get("displayName")
+            .map(|value| unescape_xml(value))
+            .unwrap_or_else(|| raw_name.clone());
+        let new_id = self.next_id;
+        self.next_id += 1;
+        let new_name = self.unique_name(&raw_name);
+        let new_display = if raw_display.eq_ignore_ascii_case(&raw_name) {
+            new_name.clone()
+        } else {
+            self.unique_name(&raw_display)
+        };
+        let start = table_open_start(table_xml, source_table)?;
+        let tag_end = table_xml[start..]
+            .find('>')
+            .map(|offset| start + offset + 1)
+            .ok_or_else(|| malformed(format!("{label}: unterminated <table> tag")))?;
+        let open_tag = &table_xml[start..tag_end];
+        let mut rewritten = replace_attribute(open_tag, "id", &new_id.to_string());
+        rewritten = replace_attribute(&rewritten, "name", &escape_xml(&new_name));
+        rewritten = replace_attribute(&rewritten, "displayName", &escape_xml(&new_display));
+        let updated = format!(
+            "{}{}{}",
+            &table_xml[..start],
+            rewritten,
+            &table_xml[tag_end..]
+        );
+        let number = self.next_part;
+        self.next_part += 1;
+        let new_part = format!("xl/tables/table{number}.xml");
+        self.parts.push((new_part.clone(), updated.into_bytes()));
+        self.overrides.push(format!(
+            r#"<Override PartName="/{new_part}" ContentType="{CT_TABLE}"/>"#
+        ));
+        Ok(new_part)
+    }
+}
+
+fn table_open_start(xml: &str, label: &str) -> OfficeResult<usize> {
+    let start = xml
+        .find("<table")
+        .ok_or_else(|| malformed(format!("{label}: table part has no <table> root")))?;
+    let after = xml.as_bytes().get(start + "<table".len()).copied();
+    if !matches!(
+        after,
+        Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+    ) {
+        return Err(malformed(format!(
+            "{label}: table part has no <table> root"
+        )));
+    }
+    Ok(start)
+}
+
+fn table_tag_attrs(xml: &str, label: &str) -> OfficeResult<BTreeMap<String, String>> {
+    let start = table_open_start(xml, label)?;
+    let end_rel = xml[start..]
+        .find('>')
+        .ok_or_else(|| malformed(format!("{label}: unterminated <table> tag")))?;
+    let open_tag = &xml[start..start + end_rel + 1];
+    Ok(tag_attrs(open_tag, "<table"))
+}
+
 fn hyperlink_elements<'a>(xml: &'a str, label: &str) -> OfficeResult<Vec<&'a str>> {
     let Some(start) = xml.find("<hyperlinks") else {
         return Ok(Vec::new());
@@ -819,9 +1043,54 @@ fn hyperlink_elements<'a>(xml: &'a str, label: &str) -> OfficeResult<Vec<&'a str
     Ok(out)
 }
 
+fn table_part_elements<'a>(xml: &'a str, label: &str) -> OfficeResult<Vec<&'a str>> {
+    let Some(start) = xml.find("<tableParts") else {
+        return Ok(Vec::new());
+    };
+    let Some(open_end_rel) = xml[start..].find('>') else {
+        return Err(malformed(format!("{label}: unterminated <tableParts>")));
+    };
+    let open_end = start + open_end_rel + 1;
+    if xml.as_bytes()[open_end - 2] == b'/' {
+        return Ok(Vec::new());
+    }
+    let Some(close_rel) = xml[open_end..].find("</tableParts>") else {
+        return Err(malformed(format!("{label}: unterminated <tableParts>")));
+    };
+    let block = &xml[open_end..open_end + close_rel];
+    Ok(self_closing_tags(block, "<tablePart"))
+}
+
+fn validate_table_parts(
+    xml: &str,
+    sheet_rels: &BTreeMap<String, SheetRel>,
+    label: &str,
+) -> OfficeResult<()> {
+    for tag in table_part_elements(xml, label)? {
+        let attrs = tag_attrs(tag, "<tablePart");
+        let id = attrs
+            .get("r:id")
+            .ok_or_else(|| malformed(format!("{label}: tablePart has no r:id")))?;
+        match sheet_rels.get(id) {
+            Some(SheetRel::Table { .. }) => {}
+            Some(SheetRel::Hyperlink) => {
+                return Err(malformed(format!(
+                    "{label}: tablePart refers to relationship {id:?} which is not a table"
+                )));
+            }
+            None => {
+                return Err(malformed(format!(
+                    "{label}: tablePart refers to missing relationship {id:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_hyperlinks(
     xml: &str,
-    hyperlink_rel_ids: &BTreeSet<String>,
+    sheet_rels: &BTreeMap<String, SheetRel>,
     label: &str,
 ) -> OfficeResult<()> {
     for tag in hyperlink_elements(xml, label)? {
@@ -841,13 +1110,19 @@ fn validate_hyperlinks(
             }
         }
         match r_id {
-            Some(id) => {
-                if !hyperlink_rel_ids.contains(id) {
+            Some(id) => match sheet_rels.get(id) {
+                Some(SheetRel::Hyperlink) => {}
+                Some(SheetRel::Table { .. }) => {
+                    return Err(malformed(format!(
+                        "{label}: hyperlink refers to relationship {id:?} which is not an external hyperlink"
+                    )));
+                }
+                None => {
                     return Err(malformed(format!(
                         "{label}: hyperlink refers to missing relationship {id:?}"
                     )));
                 }
-            }
+            },
             None if location.is_none() => {
                 return Err(malformed(format!(
                     "{label}: hyperlink has neither a relationship nor a location"
@@ -859,22 +1134,33 @@ fn validate_hyperlinks(
     Ok(())
 }
 
-fn strip_hyperlinks(xml: &str, label: &str) -> OfficeResult<String> {
-    let Some(start) = xml.find("<hyperlinks") else {
-        return Ok(xml.to_string());
-    };
-    let Some(open_end_rel) = xml[start..].find('>') else {
-        return Err(malformed(format!("{label}: unterminated <hyperlinks>")));
-    };
-    let open_end = start + open_end_rel + 1;
-    if xml.as_bytes()[open_end - 2] == b'/' {
-        return Ok(format!("{}{}", &xml[..start], &xml[open_end..]));
+fn strip_element(xml: &str, element: &str, label: &str) -> OfficeResult<String> {
+    let open = format!("<{element}");
+    let close = format!("</{element}>");
+    let mut out = xml.to_string();
+    while let Some(start) = out.find(&open) {
+        let after = out.as_bytes().get(start + open.len()).copied();
+        if !matches!(
+            after,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r') | Some(b'/')
+        ) {
+            break;
+        }
+        let Some(open_end_rel) = out[start..].find('>') else {
+            return Err(malformed(format!("{label}: unterminated {open}")));
+        };
+        let open_end = start + open_end_rel + 1;
+        if out.as_bytes()[open_end - 2] == b'/' {
+            out.replace_range(start..open_end, "");
+            continue;
+        }
+        let Some(close_rel) = out[open_end..].find(&close) else {
+            return Err(malformed(format!("{label}: unterminated {open}")));
+        };
+        let close_end = open_end + close_rel + close.len();
+        out.replace_range(start..close_end, "");
     }
-    let Some(close_rel) = xml[open_end..].find("</hyperlinks>") else {
-        return Err(malformed(format!("{label}: unterminated <hyperlinks>")));
-    };
-    let close_end = open_end + close_rel + "</hyperlinks>".len();
-    Ok(format!("{}{}", &xml[..start], &xml[close_end..]))
+    Ok(out)
 }
 
 fn transform_worksheet(
@@ -882,13 +1168,12 @@ fn transform_worksheet(
     offset: usize,
     source_strings: &[String],
     style_map: Option<&[usize]>,
-    hyperlink_rel_ids: &BTreeSet<String>,
+    sheet_rels: &BTreeMap<String, SheetRel>,
     label: &str,
 ) -> OfficeResult<(String, u64)> {
     for forbidden in [
         "<drawing",
         "<legacyDrawing",
-        "<tableParts",
         "<oleObjects",
         "<controls",
         "<webPublishItems",
@@ -902,9 +1187,14 @@ fn transform_worksheet(
             )));
         }
     }
-    validate_hyperlinks(xml, hyperlink_rel_ids, label)?;
-    let without_hyperlinks = strip_hyperlinks(xml, label)?;
-    if without_hyperlinks.contains(" r:id=") {
+    validate_hyperlinks(xml, sheet_rels, label)?;
+    validate_table_parts(xml, sheet_rels, label)?;
+    let without_refs = strip_element(
+        &strip_element(xml, "hyperlinks", label)?,
+        "tableParts",
+        label,
+    )?;
+    if without_refs.contains(" r:id=") {
         return Err(unsupported(format!(
             "{label}: worksheets with package relationships (pictures, comments, tables, printer settings) are not supported when merging XLSX"
         )));
@@ -1061,35 +1351,6 @@ fn reject_rich_workbook(parts: &[(String, Vec<u8>)], label: &str) -> OfficeResul
     Ok(())
 }
 
-fn worksheet_hyperlink_rel_ids(rels_text: &str, label: &str) -> OfficeResult<BTreeSet<String>> {
-    if !rels_text.contains("<Relationships") {
-        return Err(malformed(format!(
-            "{label}: worksheet relationships have no root element"
-        )));
-    }
-    let mut ids = BTreeSet::new();
-    for tag in self_closing_tags(rels_text, "<Relationship") {
-        let attrs = tag_attrs(tag, "<Relationship");
-        let id = attrs
-            .get("Id")
-            .cloned()
-            .ok_or_else(|| malformed(format!("{label}: worksheet relationship has no Id")))?;
-        let typ = attrs.get("Type").map(String::as_str).ok_or_else(|| {
-            malformed(format!("{label}: worksheet relationship {id} has no Type"))
-        })?;
-        if typ.ends_with("/hyperlink")
-            && attrs.get("TargetMode").map(String::as_str) == Some("External")
-        {
-            ids.insert(id);
-        } else {
-            return Err(unsupported(format!(
-                "{label}: worksheet relationships other than external hyperlinks (pictures, comments, tables, printer settings) are not supported when merging XLSX"
-            )));
-        }
-    }
-    Ok(ids)
-}
-
 fn insert_before(xml: &str, close: &str, fragment: &str, label: &str) -> OfficeResult<String> {
     let Some(end) = xml.rfind(close) else {
         return Err(malformed(format!("{label} is missing {close}")));
@@ -1174,6 +1435,7 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
     ) + 1;
     let mut shared = SharedStrings::from_package(&base)?;
     let mut styles = StyleMerger::from_package(&base)?;
+    let mut tables = TableMerger::from_package(&base)?;
     let mut new_sheet_tags = String::new();
     let mut new_rels = String::new();
     let mut new_overrides: Vec<String> = Vec::new();
@@ -1227,13 +1489,13 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 .replace("xl/worksheets/", "xl/worksheets/_rels/")
                 + ".rels";
             let sheet_label = format!("{label} sheet {:?}", sheet.name);
+            let mut sheet_rels_map = BTreeMap::new();
             let mut copied_sheet_rels: Option<String> = None;
-            let mut hyperlink_rel_ids = BTreeSet::new();
             if let Some(rels_bytes) = part(&source, &sheet_rel) {
                 let rels_text = std::str::from_utf8(rels_bytes).map_err(|err| {
                     malformed(format!("{label}: {sheet_rel} is not UTF-8: {err}"))
                 })?;
-                hyperlink_rel_ids = worksheet_hyperlink_rel_ids(rels_text, &sheet_label)?;
+                sheet_rels_map = parse_worksheet_rels(rels_text, &sheet_label)?;
                 if rels_text.contains("<Relationship") {
                     copied_sheet_rels = Some(rels_text.to_string());
                 }
@@ -1246,9 +1508,22 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
                 offset,
                 &source_strings,
                 style_map.as_deref(),
-                &hyperlink_rel_ids,
+                &sheet_rels_map,
                 &sheet_label,
             )?;
+            if let Some(rels_xml) = copied_sheet_rels.as_mut() {
+                for (rel_id, rel) in &sheet_rels_map {
+                    if let SheetRel::Table { target } = rel {
+                        let new_table = tables.import_source(&source, target, &sheet_label)?;
+                        let relative = new_table.strip_prefix("xl/").unwrap_or(&new_table);
+                        *rels_xml = rewrite_relationship_target(
+                            rels_xml,
+                            rel_id,
+                            &format!("../{relative}"),
+                        );
+                    }
+                }
+            }
             workbook_occurrences += occurrences;
             let name = unique_sheet_name(&sheet.name, &mut taken_names);
             let r_id = next_relationship_id(&mut taken_rel_ids, &mut next_rel);
@@ -1279,6 +1554,8 @@ pub fn merge_xlsx(output: &Path, inputs: &[PathBuf]) -> OfficeResult<MergeSummar
         }
         shared.append_source(source_strings, workbook_occurrences);
     }
+    base.extend(tables.parts);
+    new_overrides.extend(tables.overrides);
     let workbook = text_part(&base, "xl/workbook.xml")?.to_string();
     let workbook = insert_sheet_tags(&workbook, &new_sheet_tags)?;
     let mut rels = insert_before(

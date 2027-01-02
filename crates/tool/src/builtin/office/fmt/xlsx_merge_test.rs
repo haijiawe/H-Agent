@@ -425,6 +425,128 @@ fn merge_xlsx_copies_external_hyperlinks_and_rejects_cross_sheet_links() {
     }
 }
 
+fn table_workbook(
+    tag: &str,
+    sheet_name: &str,
+    table_name: &str,
+    table_rels: Option<&str>,
+) -> PathBuf {
+    let path = temp_path(tag, "xlsx");
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let workbook = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Value</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c><c r="B2"><v>1</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>"#;
+    let sheet_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#;
+    let table = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="{table_name}" displayName="{table_name}" ref="A1:B2" totalsRowShown="0"><autoFilter ref="A1:B2"/><tableColumns count="2"><tableColumn id="1" name="Item"/><tableColumn id="2" name="Value"/></tableColumns><tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>"#
+    );
+    let mut parts = vec![
+        (
+            "[Content_Types].xml".to_string(),
+            content_types.as_bytes().to_vec(),
+        ),
+        ("_rels/.rels".to_string(), root_rels.as_bytes().to_vec()),
+        ("xl/workbook.xml".to_string(), workbook.into_bytes()),
+        (
+            "xl/_rels/workbook.xml.rels".to_string(),
+            rels.as_bytes().to_vec(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml".to_string(),
+            sheet.as_bytes().to_vec(),
+        ),
+        (
+            "xl/worksheets/_rels/sheet1.xml.rels".to_string(),
+            sheet_rels.as_bytes().to_vec(),
+        ),
+        ("xl/tables/table1.xml".to_string(), table.into_bytes()),
+    ];
+    if let Some(rels) = table_rels {
+        parts.push((
+            "xl/tables/_rels/table1.xml.rels".to_string(),
+            rels.as_bytes().to_vec(),
+        ));
+    }
+    write_zip_bytes(&path, parts).expect("write table workbook");
+    path
+}
+
+#[test]
+fn merge_xlsx_imports_tables_with_fresh_ids_and_names() {
+    let base = table_workbook("table-base", "Base", "Sales", None);
+    let appendix = table_workbook("table-appendix", "Data", "Sales", None);
+    let output = temp_path("table-out", "xlsx");
+    merge_xlsx(&output, &[base.clone(), appendix.clone()]).expect("merge tables");
+    let merged = read(&output).expect("read merged");
+    assert_eq!(merged.sheets.len(), 2);
+    assert_eq!(merged.sheets[0].name, "Base");
+    assert_eq!(merged.sheets[1].name, "Data");
+    assert_eq!(
+        merged.sheets[1].rows,
+        vec![vec!["Item", "Value"], vec!["x", "1"]]
+    );
+    let parts = super::ops::read_package(&output).expect("package");
+    let table1 = parts
+        .iter()
+        .find(|(name, _)| name == "xl/tables/table1.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("base table");
+    assert!(table1.contains(r#"name="Sales""#), "{table1}");
+    let table2 = parts
+        .iter()
+        .find(|(name, _)| name == "xl/tables/table2.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended table");
+    assert!(table2.contains(r#"id="2""#), "{table2}");
+    assert!(table2.contains(r#"name="Sales_2""#), "{table2}");
+    assert!(table2.contains(r#"displayName="Sales_2""#), "{table2}");
+    let sheet = parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended sheet");
+    assert!(
+        sheet.contains(r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#),
+        "{sheet}"
+    );
+    let rels = parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/_rels/sheet2.xml.rels")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended sheet rels");
+    assert!(rels.contains(r#"Target="../tables/table2.xml""#), "{rels}");
+    let content_types = parts
+        .iter()
+        .find(|(name, _)| name == "[Content_Types].xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("content types");
+    assert!(
+        content_types.contains(r#"PartName="/xl/tables/table2.xml""#),
+        "{content_types}"
+    );
+
+    let query_source = table_workbook(
+        "table-query",
+        "Query",
+        "QueryTable",
+        Some(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable" Target="queryTable1.xml"/></Relationships>"#,
+        ),
+    );
+    let query_out = temp_path("table-query-out", "xlsx");
+    let error =
+        merge_xlsx(&query_out, &[base.clone(), query_source.clone()]).expect_err("query table");
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED, "{error}");
+    assert!(error.to_string().contains("table relationships"), "{error}");
+    assert!(!query_out.exists());
+    for path in [&base, &appendix, &output, &query_source] {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[test]
 fn merge_xlsx_refuses_rich_or_cross_sheet_inputs_without_writing() {
     let base = workbook(
