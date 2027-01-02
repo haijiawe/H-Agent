@@ -546,6 +546,88 @@ async function waitReady(cdp, timeoutMs) {
   fail('browser_check_failed', 'page did not reach document.readyState=complete');
 }
 
+// Find a selector in the top document, open shadow roots and same-origin/srcdoc
+// iframe documents, breadth-first. Closed shadow roots and cross-origin frames
+// remain outside this traversal.
+function deepQueryForAction(root, selector) {
+  const queue = [root];
+  const seen = new Set();
+  while (queue.length > 0) {
+    const node = queue.shift();
+    if (!node || seen.has(node)) continue;
+    seen.add(node);
+    let found = null;
+    try {
+      found = node.querySelector(selector);
+    } catch {
+      return null;
+    }
+    if (found) return found;
+    let elements = [];
+    try {
+      elements = node.querySelectorAll('*');
+    } catch {
+      elements = [];
+    }
+    for (const element of elements) {
+      if (element.shadowRoot) queue.push(element.shadowRoot);
+      if (element.tagName === 'IFRAME' || element.tagName === 'FRAME') {
+        try {
+          if (element.contentDocument) queue.push(element.contentDocument);
+        } catch {
+          // Cross-origin frame documents are not readable here.
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Collect innerText from the top document plus open shadow roots and
+// same-origin/srcdoc iframe documents for action text waits.
+function deepTextForAction(doc) {
+  const parts = [];
+  const visitRoot = (root) => {
+    let elements = [];
+    try {
+      elements = root.querySelectorAll('*');
+    } catch {
+      elements = [];
+    }
+    for (const element of elements) {
+      if (element.shadowRoot) {
+        try {
+          parts.push(element.shadowRoot.textContent || '');
+        } catch {
+          // Ignore inaccessible shadow roots.
+        }
+        visitRoot(element.shadowRoot);
+      }
+      if (element.tagName === 'IFRAME' || element.tagName === 'FRAME') {
+        try {
+          if (element.contentDocument) visitDoc(element.contentDocument);
+        } catch {
+          // Cross-origin frame documents are not readable here.
+        }
+      }
+    }
+  };
+  const visitDoc = (current) => {
+    try {
+      parts.push(
+        (current.body && current.body.innerText) ||
+          (current.documentElement && current.documentElement.innerText) ||
+          '',
+      );
+    } catch {
+      // Ignore documents without a rendered body.
+    }
+    visitRoot(current);
+  };
+  visitDoc(doc);
+  return parts.join('\n');
+}
+
 async function waitVisible(cdp, selector, timeoutMs) {
   const started = Date.now();
   let last = null;
@@ -553,9 +635,11 @@ async function waitVisible(cdp, selector, timeoutMs) {
     try {
       last = await cdp.evaluate(
         `(() => {
-          const element = document.querySelector(${JSON.stringify(selector)});
+          const deepQuery = ${deepQueryForAction.toString()};
+          const element = deepQuery(document, ${JSON.stringify(selector)});
           if (!element) return null;
-          const style = getComputedStyle(element);
+          const view = element.ownerDocument && element.ownerDocument.defaultView;
+          const style = (view || window).getComputedStyle(element);
           const rect = element.getBoundingClientRect();
           return { display: style.display, visibility: style.visibility, width: rect.width, height: rect.height };
         })()`,
@@ -580,7 +664,10 @@ async function waitText(cdp, needle, timeoutMs) {
   let last = '';
   while (Date.now() - started < timeoutMs) {
     try {
-      last = (await cdp.evaluate('(document.body?.innerText || "")')) || '';
+      last =
+        (await cdp.evaluate(
+          `(() => { const deepText = ${deepTextForAction.toString()}; return deepText(document); })()`,
+        )) || '';
     } catch {
       last = '';
     }
@@ -1583,7 +1670,8 @@ async function runRenderAction(cdp, action, deadline, allowRemote) {
     await waitVisible(cdp, action.selector, budgetedTimeout());
     const status = await cdp.evaluate(
       `(() => {
-        const element = document.querySelector(${JSON.stringify(action.selector)});
+        const deepQuery = ${deepQueryForAction.toString()};
+        const element = deepQuery(document, ${JSON.stringify(action.selector)});
         if (!element) return 'missing';
         if (element.disabled) return 'disabled';
         element.scrollIntoView({ block: 'center', inline: 'center' });
@@ -1606,24 +1694,26 @@ async function runRenderAction(cdp, action, deadline, allowRemote) {
     await waitVisible(cdp, action.selector, budgetedTimeout());
     const status = await cdp.evaluate(
       `(() => {
-        const element = document.querySelector(${JSON.stringify(action.selector)});
+        const deepQuery = ${deepQueryForAction.toString()};
+        const element = deepQuery(document, ${JSON.stringify(action.selector)});
         if (!element) return 'missing';
         if (element.disabled || element.readOnly) return 'not-editable';
         element.scrollIntoView({ block: 'center', inline: 'center' });
         element.focus();
+        const EventCtor = element.ownerDocument?.defaultView?.Event || window.Event;
         const value = ${JSON.stringify(action.text)};
         if (element.isContentEditable) {
           element.textContent = value;
-          element.dispatchEvent(new Event('input', { bubbles: true }));
-          element.dispatchEvent(new Event('change', { bubbles: true }));
+          element.dispatchEvent(new EventCtor('input', { bubbles: true }));
+          element.dispatchEvent(new EventCtor('change', { bubbles: true }));
           return 'ok';
         }
         const prototype = Object.getPrototypeOf(element);
         const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
         if (!setter) return 'not-a-text-field';
         setter.call(element, value);
-        element.dispatchEvent(new Event('input', { bubbles: true }));
-        element.dispatchEvent(new Event('change', { bubbles: true }));
+        element.dispatchEvent(new EventCtor('input', { bubbles: true }));
+        element.dispatchEvent(new EventCtor('change', { bubbles: true }));
         return 'ok';
       })()`,
     );

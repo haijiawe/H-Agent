@@ -2005,3 +2005,103 @@ fn fetch_actions_fail_loudly_when_a_selector_never_appears() {
     );
     assert!(result.output.contains("#never"), "{}", result.output);
 }
+#[test]
+fn fetch_actions_pierce_open_shadow_roots_and_same_origin_frames() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available()
+        || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+    {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    thread::spawn(move || {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let _head = read_head(&mut stream);
+                        let body = r#"<!doctype html><html><head><title>Deep Action Page</title></head><body>
+<main class="entry-content"><p>Static introductory prose is already long enough that the automatic thin-shell renderer would not run without explicit actions. Static introductory prose is already long enough that the automatic thin-shell renderer would not run without explicit actions. Static introductory prose is already long enough that the automatic thin-shell renderer would not run without explicit actions.</p>
+<div id="shadow-host"></div><iframe id="child-frame"></iframe></main>
+<script>
+const host = document.getElementById('shadow-host');
+const shadow = host.attachShadow({mode: 'open'});
+shadow.innerHTML = '<button id="shadow-button" type="button">Show shadow</button><div id="shadow-reveal"></div>';
+shadow.getElementById('shadow-button').addEventListener('click', () => {
+  shadow.getElementById('shadow-reveal').innerHTML = '<p>Deep shadow action reveal with commas, clauses and enough detail for extraction after the controlled action runs.</p>';
+});
+const frame = document.getElementById('child-frame');
+frame.addEventListener('load', () => {
+  const doc = frame.contentDocument;
+  const q = doc.getElementById('frame-q');
+  doc.getElementById('frame-go').addEventListener('click', () => {
+    doc.getElementById('frame-reveal').innerHTML = '<p>Deep frame action reveal for ' + q.value + ' with commas, clauses and enough detail for extraction after the controlled action runs.</p>';
+  });
+});
+frame.srcdoc = '<!doctype html><html><body><input id="frame-q" type="text"><button id="frame-go" type="button">Go</button><div id="frame-reveal"></div></body></html>';
+</script></body></html>"#;
+                        let bytes = response(
+                            "200 OK",
+                            &[
+                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Connection", "close"),
+                            ],
+                            body,
+                        );
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = tool.call(call(
+        "web_fetch",
+        json!({
+            "url": format!("{base}/deep-actions"),
+            "actions": [
+                {"action": "wait", "selector": "#shadow-button"},
+                {"action": "click", "selector": "#shadow-button"},
+                {"action": "wait", "selector": "#shadow-reveal", "text": "Deep shadow action reveal"},
+                {"action": "wait", "selector": "#frame-q"},
+                {"action": "type", "selector": "#frame-q", "text": "beta-7"},
+                {"action": "click", "selector": "#frame-go"},
+                {"action": "wait", "selector": "#frame-reveal", "text": "Deep frame action reveal for beta-7"}
+            ]
+        }),
+    ));
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result.output.contains("Deep shadow action reveal"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result
+            .output
+            .contains("Deep frame action reveal for beta-7"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("rendered"), Some(&json!(true)));
+    assert_eq!(result.meta.get("actions"), Some(&json!(7)));
+    assert!(
+        !result.output.contains("attachShadow"),
+        "script source leaked into fetched text: {}",
+        result.output
+    );
+}

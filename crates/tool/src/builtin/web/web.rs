@@ -295,7 +295,7 @@ cross-origin redirects drop credentials."
                     "auth":{"type":"string","description":"Saved browser-login profile name; cannot combine with Cookie header."},
                     "actions":{
                         "type":"array","minItems":1,"maxItems":16,
-                        "description":"Optional browser interaction before text extraction: [{action:'wait',selector:'#id',text?:'needle'},{action:'click',selector},{action:'type',selector,text},{action:'press',key}], each with optional timeoutMs (100-5000); total action budget 8s. Requires a 2xx HTML response and raw=false.",
+                        "description":"Optional browser interaction before text extraction: [{action:'wait',selector:'#id',text?:'needle'},{action:'click',selector},{action:'type',selector,text},{action:'press',key}], each with optional timeoutMs (100-5000); total action budget 8s. Selectors search the top document, open shadow roots and same-origin/srcdoc frames. Requires a 2xx HTML response and raw=false.",
                         "items":{
                             "type":"object",
                             "properties":{
