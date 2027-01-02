@@ -301,6 +301,130 @@ fn merge_xlsx_imports_styles_and_remaps_cell_references() {
     }
 }
 
+fn hyperlink_workbook(
+    tag: &str,
+    sheet_name: &str,
+    sheet_body: &str,
+    sheet_rels: Option<&str>,
+) -> PathBuf {
+    let path = temp_path(tag, "xlsx");
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let workbook = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet_name}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let sheet = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{sheet_body}</worksheet>"#
+    );
+    let mut parts = vec![
+        (
+            "[Content_Types].xml".to_string(),
+            content_types.as_bytes().to_vec(),
+        ),
+        ("_rels/.rels".to_string(), root_rels.as_bytes().to_vec()),
+        ("xl/workbook.xml".to_string(), workbook.into_bytes()),
+        (
+            "xl/_rels/workbook.xml.rels".to_string(),
+            rels.as_bytes().to_vec(),
+        ),
+        ("xl/worksheets/sheet1.xml".to_string(), sheet.into_bytes()),
+    ];
+    if let Some(rels) = sheet_rels {
+        parts.push((
+            "xl/worksheets/_rels/sheet1.xml.rels".to_string(),
+            rels.as_bytes().to_vec(),
+        ));
+    }
+    write_zip_bytes(&path, parts).expect("write hyperlink workbook");
+    path
+}
+
+#[test]
+fn merge_xlsx_copies_external_hyperlinks_and_rejects_cross_sheet_links() {
+    let base = workbook(
+        "link-base",
+        json!({"format": "xlsx", "sheets": [{"name": "Base", "rows": [["a"]]}]}),
+    );
+    let appendix = hyperlink_workbook(
+        "link-appendix",
+        "Links",
+        r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Site</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Mail</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Jump</t></is></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1" tooltip="Open"/><hyperlink ref="A2" r:id="rId2"/><hyperlink ref="A3" location="A1" display="Back"/></hyperlinks>"#,
+        Some(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a?x=1&amp;y=2" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="mailto:someone@example.com" TargetMode="External"/></Relationships>"#,
+        ),
+    );
+    let output = temp_path("link-out", "xlsx");
+    merge_xlsx(&output, &[base.clone(), appendix.clone()]).expect("merge hyperlinks");
+    let merged = read(&output).expect("read merged");
+    assert_eq!(merged.sheets.len(), 2);
+    assert_eq!(
+        merged.sheets[1].rows,
+        vec![vec!["Site"], vec!["Mail"], vec!["Jump"]]
+    );
+    let parts = super::ops::read_package(&output).expect("package");
+    let sheet = parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/sheet2.xml")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended sheet");
+    assert!(
+        sheet.contains(r#"<hyperlink ref="A1" r:id="rId1" tooltip="Open"/>"#),
+        "{sheet}"
+    );
+    assert!(
+        sheet.contains(r#"<hyperlink ref="A3" location="A1" display="Back"/>"#),
+        "{sheet}"
+    );
+    let rels = parts
+        .iter()
+        .find(|(name, _)| name == "xl/worksheets/_rels/sheet2.xml.rels")
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .expect("appended sheet rels");
+    assert!(
+        rels.contains(r#"Target="https://example.com/a?x=1&amp;y=2""#),
+        "{rels}"
+    );
+    assert!(
+        rels.contains(r#"Target="mailto:someone@example.com""#),
+        "{rels}"
+    );
+    assert_eq!(
+        rels.matches(r#"TargetMode="External""#).count(),
+        2,
+        "{rels}"
+    );
+
+    let cross = hyperlink_workbook(
+        "link-cross",
+        "Cross",
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" location="Other!A1"/></hyperlinks>"#,
+        None,
+    );
+    let cross_out = temp_path("link-cross-out", "xlsx");
+    let error = merge_xlsx(&cross_out, &[base.clone(), cross.clone()]).expect_err("cross link");
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED, "{error}");
+    assert!(error.to_string().contains("another sheet"), "{error}");
+    assert!(!cross_out.exists());
+
+    let rich = hyperlink_workbook(
+        "link-rich",
+        "Rich",
+        r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/>"#,
+        Some(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+        ),
+    );
+    let rich_out = temp_path("link-rich-out", "xlsx");
+    let error = merge_xlsx(&rich_out, &[base.clone(), rich.clone()]).expect_err("drawing rel");
+    assert_eq!(error.code(), CODE_OFFICE_UNSUPPORTED, "{error}");
+    assert!(error.to_string().contains("external hyperlinks"), "{error}");
+    assert!(!rich_out.exists());
+    for path in [&base, &appendix, &output, &cross, &rich] {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[test]
 fn merge_xlsx_refuses_rich_or_cross_sheet_inputs_without_writing() {
     let base = workbook(

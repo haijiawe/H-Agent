@@ -2732,8 +2732,11 @@ the base has none). Appended worksheets import cell/row/column styles and
 number formats into the base `xl/styles.xml` and remap `s`, row and column
 style references (creating a minimal stylesheet when the base has none); a
 source theme or custom indexed colors that conflict with the base fail with
-`office_unsupported`. Appended worksheets must not contain rich worksheet
-features (drawings, tables, comments, hyperlinks, validations, conditional
+`office_unsupported`. External hyperlinks on appended worksheets are copied
+with their sheet relationship part (`xl/worksheets/_rels/sheetN.xml.rels`);
+same-sheet `location` links are kept and links whose `location` names another
+sheet or workbook are refused. Appended worksheets must not contain other rich
+worksheet features (drawings, tables, comments, validations, conditional
 formatting, external links) or formulas that reference another sheet/workbook;
 those fail with `office_unsupported` without writing
 output. For `.docx`, the command needs at least two `.docx` inputs and appends every top-level paragraph/table block of
