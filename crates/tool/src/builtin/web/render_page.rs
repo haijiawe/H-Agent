@@ -325,4 +325,76 @@ shadow.innerHTML = '<article><p>Open shadow root paragraph with commas, clauses 
             "caller header leaked to a cross-origin asset or frame: {remote_heads:?}"
         );
     }
+
+    #[test]
+    fn render_page_waits_for_async_fetch_and_dom_settling() {
+        if !BrowserCheck::available()
+            || (!cfg!(windows) && std::env::var_os("H_AGENT_TEST_BROWSER").is_none())
+        {
+            return;
+        }
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let head = String::from_utf8_lossy(&request[..read]);
+                            let path = head.split_whitespace().nth(1).unwrap_or("/");
+                            let (content_type, body) = if path.starts_with("/data") {
+                                thread::sleep(Duration::from_millis(700));
+                                (
+                                    "text/plain; charset=utf-8",
+                                    "Async fetched article paragraph that only arrives after the page \
+load event, with commas, clauses and enough prose to survive extraction."
+                                        .to_string(),
+                                )
+                            } else {
+                                (
+                                    "text/html; charset=utf-8",
+                                    "<!doctype html><html><head><title>Async Shell</title></head><body>\
+<div id=\"root\">Loading...</div>\
+<script>\
+setTimeout(() => { fetch('/data').then((r) => r.text()).then((text) => { document.getElementById('root').innerHTML = '<article><p>' + text + '</p></article>'; }); }, 300);\
+</script></body></html>"
+                                        .to_string(),
+                                )
+                            };
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let url = format!("http://{address}/async");
+        let rendered = render_page(&url, &[]).expect("render page");
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("server");
+        assert_eq!(rendered.title, "Async Shell");
+        let text = h_agent_net::article_text(&rendered.html);
+        assert!(text.contains("Async fetched article paragraph"), "{text}");
+    }
 }

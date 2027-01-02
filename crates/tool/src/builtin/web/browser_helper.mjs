@@ -1429,6 +1429,16 @@ async function renderMode() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
+    const pendingRequests = new Set();
+    cdp.on('Network.requestWillBeSent', (params) => {
+      if (params.requestId) pendingRequests.add(params.requestId);
+    });
+    cdp.on('Network.loadingFinished', (params) => {
+      if (params.requestId) pendingRequests.delete(params.requestId);
+    });
+    cdp.on('Network.loadingFailed', (params) => {
+      if (params.requestId) pendingRequests.delete(params.requestId);
+    });
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1440,
       height: 900,
@@ -1493,7 +1503,38 @@ async function renderMode() {
       fail('browser_check_failed', `navigation failed: ${navigation.errorText}`);
     }
     await waitReady(cdp, timeoutMs);
-    if (settleMs > 0) await sleep(settleMs);
+    // Wait for in-flight subresources and client-side DOM updates instead of a
+    // fixed post-load sleep. Pages that fetch content on a short timer need a
+    // minimum observation window; persistent connections fall back to DOM
+    // stability so analytics beacons or SSE streams cannot stall the render.
+    const settleStarted = Date.now();
+    const settleBudget = Math.min(5000, Math.max(1200, timeoutMs));
+    let lastSignature = '';
+    let stablePolls = 0;
+    let idlePolls = 0;
+    while (Date.now() - settleStarted < settleBudget) {
+      await sleep(120);
+      let signature = '';
+      try {
+        signature = String(
+          await cdp.evaluate(
+            '(() => { const b = document.body; return String(b ? (b.innerText || "").length : 0) + ":" + String(document.getElementsByTagName("*").length); })()',
+          ),
+        );
+      } catch {
+        signature = '';
+      }
+      if (signature && signature === lastSignature) stablePolls += 1;
+      else {
+        stablePolls = 0;
+        lastSignature = signature;
+      }
+      if (pendingRequests.size === 0) idlePolls += 1;
+      else idlePolls = 0;
+      const elapsed = Date.now() - settleStarted;
+      if (elapsed >= Math.max(settleMs, 800) && stablePolls >= 2 && idlePolls >= 2) break;
+      if (elapsed >= Math.max(settleMs, 1200) && stablePolls >= 4) break;
+    }
     const finalUrl = await ensureAllowedNavigation(cdp, spec.allowRemote === true);
     const title = String(await cdp.evaluate('document.title || ""'));
     const snapshot = await cdp.evaluate(`(${snapshotDomForExtraction.toString()})()`);
