@@ -1336,35 +1336,44 @@ Alternatively set `H_AGENT_SESSION_LEASE_MODE=rpc` with
 coordinator. It serializes `POST /lease/acquire|renew|verify|release`, issues
 monotonic epochs, renews every third of the TTL and fences released, expired or
 superseded epochs. With `--state-file` every acquire/renew/release atomically
-writes `{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex,members}` before
+writes `{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex,members,pendingMembers?}` before
 acknowledging, and startup reloads and validates that file (unsafe session ids,
 epoch 0, unsupported versions, invalid snapshot indexes, invalid or duplicate
-members or corrupt JSON fail startup), so a restart keeps live leases, the
+members, an invalid joint-transition pending member list, or corrupt JSON fail
+startup), so a restart keeps live leases, the
 replicated log, membership and monotonic epochs including release/expiry
 tombstones. Pass `--peers <url,url,...>` with the other coordinators' advertised
 base URLs (and `--advertise <url>` when `--bind` is a wildcard address) to run a
-replicated Raft-style cluster: nodes elect a leader, replicate lease commands in
-a log, acknowledge writes and linearizable verifies only after a majority commit
-and forward client calls to the leader; a minority partition fails closed. Once
-the retained log reaches 32 entries a node compacts the applied committed prefix
-into its snapshot index/state (persisted as `snapshotIndex`/`snapshotTerm`), and
-a leader sends `POST /raft/snapshot` with the snapshot records and member list
-to a follower whose `nextIndex` falls behind that boundary; `/raft/status`
-reports both snapshot fields, `logLength`, `members` and `peers`. Membership is
+replicated Raft-style cluster: nodes first run `POST /raft/prevote` (no term
+bump; a healthy leader or follower that recently heard from its leader refuses,
+so a partitioned node cannot disrupt the term) and then request real votes;
+they elect a leader, replicate lease commands in a log, acknowledge writes and
+linearizable verifies only after a majority commit and forward client calls to
+the leader; a minority partition fails closed. Once the retained log reaches 32
+entries a node compacts the applied committed prefix into its snapshot
+index/state (persisted as `snapshotIndex`/`snapshotTerm`), and a leader sends
+`POST /raft/snapshot` with the snapshot records, member list and any in-progress
+joint configuration to a follower whose `nextIndex` falls behind that boundary;
+`/raft/status` reports both snapshot fields, `logLength`, `members`, `peers`,
+and `jointMembers` while a joint transition is in progress. Membership is
 changed one node at a time through `POST /raft/membership` with either
-`{"add":"<url>"}` or `{"remove":"<url>"}` (followers forward to the leader): the
-leader commits a `Membership` log command that updates the sorted member list
-(limit 64, the leader cannot remove itself), persists it in the state file and
-replicates it in snapshots; removed reachable nodes receive a final commit
-notice and stop campaigning, non-member vote requests are rejected without
-bumping terms. Start a brand-new node with `--join` (requires `--peers`): it is
-a non-voting joiner that skips elections until a leader adds it and starts
-replicating committed state to it. Membership changes are single-server
-configuration changes, not joint consensus. Each node needs its own
-`--state-file`. Leave `--peers` unset for the single in-memory/state-file
-coordinator. Both modes speak plain HTTP, so bind loopback or a trusted private
-network and put TLS or an SSH tunnel in front for untrusted networks; the
-cluster assumes all nodes share the bearer token when configured.
+`{"add":"<url>"}` or `{"remove":"<url>"}` (followers forward to the leader)
+using joint consensus: the leader first commits `Membership{joint:true}` (every
+following commit and election must then satisfy a majority of both the old and
+new configurations), then commits the final `Membership{joint:false}` to leave
+the joint configuration; a new leader that takes over mid-transition appends
+and replicates the final entry automatically. The sorted member list is
+persisted in the state file and snapshots (limit 64, the leader cannot remove
+itself); removed reachable nodes receive a final commit notice and stop
+campaigning, non-member vote requests are rejected without bumping terms. Start
+a brand-new node with `--join` (requires `--peers`): it is a non-voting joiner
+that skips elections until a leader adds it and starts replicating committed
+state to it. Membership changes remain serial single-node changes without
+automatic retry or batch API. Each node needs its own `--state-file`. Leave
+`--peers` unset for the single in-memory/state-file coordinator. Both modes
+speak plain HTTP, so bind loopback or a trusted private network and put TLS or
+an SSH tunnel in front for untrusted networks; the cluster assumes all nodes
+share the bearer token when configured.
 
 **Recovering after a crash.** A crash leaves its session `running`. Before it
 creates the session the browser opens, `h-agent web` folds every log and closes

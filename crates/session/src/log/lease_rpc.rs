@@ -1,21 +1,18 @@
-//! RPC-backed session leases: a small JSON/HTTP coordinator and client helper.
+//! HTTP coordinator/cluster for session leases: a small JSON/HTTP coordinator
+//! and client helper.
 //!
-//! This is a single-coordinator protocol for hosts that cannot share a trusted
-//! filesystem or OS lock. It is deliberately not a consensus protocol: by
-//! default the coordinator keeps lease state in memory and restarting it
-//! fences every current holder until they acquire again. Starting the
-//! coordinator with `--state-file <path>` persists every epoch/owner/tombstone
-//! atomically, so a restart resumes active leases and monotonic epochs instead
-//! of fencing them. The coordinator speaks plain HTTP
-//! over a loopback or trusted private network; put TLS (or an SSH tunnel)
-//! in front of it for untrusted networks and set a bearer token with
-//! `H_AGENT_SESSION_LEASE_TOKEN`.
+//! A standalone coordinator keeps lease state in memory or persists it to a
+//! state file; `--peers` enables a Raft-style replicated cluster with
+//! PreVote, log compaction/snapshots and joint-consensus membership changes.
+//! The coordinator speaks plain HTTP over a loopback or trusted private
+//! network; put TLS (or an SSH tunnel) in front of it for untrusted networks
+//! and set a bearer token with `H_AGENT_SESSION_LEASE_TOKEN`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,6 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::lease::is_safe_session_id;
+
+mod state;
+use state::{apply_committed_inner, load_state_file};
 
 pub const SESSION_LEASE_URL_ENV: &str = "H_AGENT_SESSION_LEASE_URL";
 pub const SESSION_LEASE_TOKEN_ENV: &str = "H_AGENT_SESSION_LEASE_TOKEN";
@@ -39,6 +39,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const STATE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: u64 = 8 << 20;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(120);
+const ELECTION_TIMEOUT_MIN_MS: u64 = 500;
+const ELECTION_TIMEOUT_JITTER_MS: u64 = 400;
 const RAFT_RPC_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_APPEND_ENTRIES: usize = 64;
 const MAX_STORED_RESPONSES: usize = 256;
@@ -218,6 +220,8 @@ enum Command {
     },
     Membership {
         members: Vec<String>,
+        #[serde(default)]
+        joint: bool,
     },
 }
 
@@ -232,6 +236,7 @@ enum Role {
 struct SnapshotPayload {
     records: HashMap<String, RpcRecord>,
     members: Vec<String>,
+    pending_members: Option<Vec<String>>,
     leader_commit: u64,
 }
 
@@ -304,6 +309,7 @@ impl RaftMeta {
         snapshot_term: u64,
         records: &mut HashMap<String, RpcRecord>,
         members: &mut Vec<String>,
+        pending_members: &mut Option<Vec<String>>,
         payload: SnapshotPayload,
     ) {
         let suffix_matches = snapshot_index >= self.snapshot_index
@@ -319,6 +325,7 @@ impl RaftMeta {
         if !payload.members.is_empty() {
             *members = payload.members;
         }
+        *pending_members = payload.pending_members;
         self.snapshot_index = snapshot_index;
         self.snapshot_term = snapshot_term;
         self.last_applied = snapshot_index;
@@ -359,6 +366,10 @@ struct Inner {
     /// Sorted cluster member base URLs including this node when it is a
     /// member. Empty on non-cluster coordinators.
     members: Vec<String>,
+    /// New configuration while a joint-consensus membership change is in
+    /// progress; both `members` and this list must form majorities until the
+    /// final configuration entry commits.
+    pending_members: Option<Vec<String>>,
     raft: RaftMeta,
     responses: BTreeMap<u64, (u16, Value)>,
 }
@@ -382,11 +393,17 @@ struct CoordinatorState {
     commit_index: u64,
     #[serde(default)]
     members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_members: Option<Vec<String>>,
 }
 
 struct RuntimeState {
     election_deadline: Instant,
     last_heartbeat: Instant,
+    /// Last time a valid leader AppendEntries/InstallSnapshot arrived. Kept
+    /// separate from the randomized election deadline so failed PreVotes
+    /// cannot keep a stale "recent leader" window alive forever.
+    last_leader_contact: Option<Instant>,
     rng_state: u64,
 }
 
@@ -535,7 +552,7 @@ impl LeaseCoordinator {
             )
         })?;
         let seed = election_seed(&id);
-        let timeout_ms = 500 + (seed % 400);
+        let timeout_ms = ELECTION_TIMEOUT_MIN_MS + (seed % ELECTION_TIMEOUT_JITTER_MS);
         let now = Instant::now();
         Ok(Self {
             inner: Mutex::new(inner),
@@ -550,6 +567,7 @@ impl LeaseCoordinator {
                 runtime: Mutex::new(RuntimeState {
                     election_deadline: now + Duration::from_millis(timeout_ms),
                     last_heartbeat: now,
+                    last_leader_contact: None,
                     rng_state: seed | 1,
                 }),
             }),
@@ -582,6 +600,7 @@ impl LeaseCoordinator {
             snapshot_term: inner.raft.snapshot_term,
             commit_index: inner.raft.commit_index,
             members: inner.members.clone(),
+            pending_members: inner.pending_members.clone(),
         };
         let bytes = serde_json::to_vec(&state)
             .map_err(|error| RpcError::Internal(format!("lease state encode: {error}")))?;
@@ -856,21 +875,30 @@ impl LeaseCoordinator {
         Ok(())
     }
 
-    fn majority(&self, member_count: usize) -> usize {
-        member_count / 2 + 1
-    }
-
     fn reset_election_deadline(&self, cluster: &ClusterConfig) {
         let mut runtime = cluster
             .runtime
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        runtime.election_deadline = Self::next_election_deadline(&mut runtime);
+    }
+
+    fn note_leader_contact(&self, cluster: &ClusterConfig) {
+        let mut runtime = cluster
+            .runtime
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        runtime.last_leader_contact = Some(Instant::now());
+        runtime.election_deadline = Self::next_election_deadline(&mut runtime);
+    }
+
+    fn next_election_deadline(runtime: &mut RuntimeState) -> Instant {
         runtime.rng_state = runtime
             .rng_state
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let timeout_ms = 500 + ((runtime.rng_state >> 33) % 400);
-        runtime.election_deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let jitter_ms = (runtime.rng_state >> 33) % ELECTION_TIMEOUT_JITTER_MS;
+        Instant::now() + Duration::from_millis(ELECTION_TIMEOUT_MIN_MS + jitter_ms)
     }
 
     fn step_down(&self, new_term: u64) {
@@ -914,10 +942,7 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (
-                inner.raft.role,
-                inner.members.iter().any(|member| member == &cluster.id),
-            )
+            (inner.raft.role, is_member_any(&inner, &cluster.id))
         };
         if !is_member {
             return;
@@ -938,6 +963,7 @@ impl LeaseCoordinator {
             };
             if due {
                 self.replicate_all();
+                self.maybe_finalize_joint_membership();
             }
             return;
         }
@@ -953,6 +979,58 @@ impl LeaseCoordinator {
         }
     }
 
+    fn maybe_finalize_joint_membership(&self) {
+        let Some(cluster) = self.cluster.as_ref() else {
+            return;
+        };
+        if cluster.joining.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(_guard) = cluster.op_lock.try_lock() else {
+            return;
+        };
+        let appended = {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if inner.raft.role != Role::Leader {
+                return;
+            }
+            let Some(pending) = inner.pending_members.clone() else {
+                return;
+            };
+            let start = inner.raft.commit_index + 1;
+            let end = inner.raft.last_index();
+            let already_pending = (start..=end).any(|index| {
+                inner.raft.entry_at(index).is_some_and(|entry| {
+                    matches!(
+                        entry.command.as_ref(),
+                        Some(Command::Membership { members, joint: false }) if members == &pending
+                    )
+                })
+            });
+            if already_pending {
+                return;
+            }
+            let term = inner.raft.term;
+            inner.raft.log.push(LogEntry {
+                term,
+                command: Some(Command::Membership {
+                    members: pending,
+                    joint: false,
+                }),
+            });
+            if let Err(error) = self.persist_inner(&inner) {
+                eprintln!("lease coordinator: {}", error.message());
+            }
+            true
+        };
+        if appended {
+            self.replicate_all();
+        }
+    }
+
     fn start_election(&self) {
         let Some(cluster) = self.cluster.as_ref() else {
             return;
@@ -960,20 +1038,94 @@ impl LeaseCoordinator {
         if cluster.joining.load(Ordering::Relaxed) {
             return;
         }
-        let (term, last_log_index, last_log_term, peers, member_count) = {
-            let mut inner = self
+        // Phase 1: PreVote asks peers whether an election could succeed
+        // without bumping any term, so a partitioned node cannot disrupt a
+        // healthy leader.
+        let (observed_term, last_log_index, last_log_term, peers, members, pending) = {
+            let inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if inner.raft.role == Role::Leader {
                 return;
             }
-            if !inner.members.iter().any(|member| member == &cluster.id) {
+            if !is_member_any(&inner, &cluster.id) {
                 return;
             }
-            // A vote request or heartbeat may have arrived after the ticker
-            // observed an expired deadline but before we acquired the state
-            // lock; never start an election against the refreshed deadline.
+            {
+                let runtime = cluster
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if Instant::now() < runtime.election_deadline {
+                    return;
+                }
+            }
+            let peers = replication_peers(&inner, &cluster.id);
+            (
+                inner.raft.term,
+                inner.raft.last_index(),
+                inner.raft.last_term(),
+                peers,
+                inner.members.clone(),
+                inner.pending_members.clone(),
+            )
+        };
+        let pre_term = observed_term.saturating_add(1);
+        let pre_request = VoteRequest {
+            term: pre_term,
+            candidate_id: cluster.id.clone(),
+            last_log_index,
+            last_log_term,
+        };
+        let pre_body = request_json(&pre_request);
+        let pre_responses: Vec<(String, Value)> = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for peer in &peers {
+                let client = Arc::clone(&cluster.client);
+                let peer = peer.clone();
+                let body = pre_body.clone();
+                let token = cluster.token.clone();
+                handles.push(scope.spawn(move || {
+                    peer_post(&client, &peer, "/raft/prevote", &body, token.as_deref())
+                        .map(|(_, value)| (peer, value))
+                }));
+            }
+            handles
+                .into_iter()
+                .filter_map(|handle| handle.join().ok().flatten())
+                .collect()
+        });
+        let mut pre_voters = vec![cluster.id.clone()];
+        for (peer, response) in &pre_responses {
+            let response_term = response.get("term").and_then(Value::as_u64).unwrap_or(0);
+            if response_term > observed_term {
+                self.step_down(response_term);
+                return;
+            }
+            if response.get("voteGranted").and_then(Value::as_bool) == Some(true) {
+                pre_voters.push(peer.clone());
+            }
+        }
+        if !has_quorum(&members, pending.as_deref(), |member| {
+            pre_voters.iter().any(|voter| voter == member)
+        }) {
+            self.reset_election_deadline(cluster);
+            return;
+        }
+        // A leader heartbeat may have arrived while PreVote responses were in
+        // flight; only start the real election if the deadline is still due.
+        let (term, last_log_index, last_log_term, peers, members, pending) = {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if inner.raft.role == Role::Leader || inner.raft.term != observed_term {
+                return;
+            }
+            if !is_member_any(&inner, &cluster.id) {
+                return;
+            }
             {
                 let runtime = cluster
                     .runtime
@@ -993,21 +1145,14 @@ impl LeaseCoordinator {
                 eprintln!("lease coordinator: {}", error.message());
             }
             self.reset_election_deadline(cluster);
-            let last_log_index = inner.raft.last_index();
-            let last_log_term = inner.raft.last_term();
-            let peers: Vec<String> = inner
-                .members
-                .iter()
-                .filter(|member| *member != &cluster.id)
-                .cloned()
-                .collect();
-            let member_count = inner.members.len();
+            let peers = replication_peers(&inner, &cluster.id);
             (
                 inner.raft.term,
-                last_log_index,
-                last_log_term,
+                inner.raft.last_index(),
+                inner.raft.last_term(),
                 peers,
-                member_count,
+                inner.members.clone(),
+                inner.pending_members.clone(),
             )
         };
         let request = VoteRequest {
@@ -1017,7 +1162,7 @@ impl LeaseCoordinator {
             last_log_term,
         };
         let body = request_json(&request);
-        let responses: Vec<Value> = std::thread::scope(|scope| {
+        let responses: Vec<(String, Value)> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for peer in &peers {
                 let client = Arc::clone(&cluster.client);
@@ -1026,7 +1171,7 @@ impl LeaseCoordinator {
                 let token = cluster.token.clone();
                 handles.push(scope.spawn(move || {
                     peer_post(&client, &peer, "/raft/vote", &body, token.as_deref())
-                        .map(|(_, value)| value)
+                        .map(|(_, value)| (peer, value))
                 }));
             }
             handles
@@ -1034,18 +1179,20 @@ impl LeaseCoordinator {
                 .filter_map(|handle| handle.join().ok().flatten())
                 .collect()
         });
-        let mut votes = 1usize;
-        for response in &responses {
+        let mut voters = vec![cluster.id.clone()];
+        for (peer, response) in &responses {
             let response_term = response.get("term").and_then(Value::as_u64).unwrap_or(0);
             if response_term > term {
                 self.step_down(response_term);
                 return;
             }
             if response.get("voteGranted").and_then(Value::as_bool) == Some(true) {
-                votes += 1;
+                voters.push(peer.clone());
             }
         }
-        if votes < self.majority(member_count) {
+        if !has_quorum(&members, pending.as_deref(), |member| {
+            voters.iter().any(|voter| voter == member)
+        }) {
             return;
         }
         let mut inner = self
@@ -1058,10 +1205,9 @@ impl LeaseCoordinator {
         inner.raft.role = Role::Leader;
         inner.raft.leader_id = Some(cluster.id.clone());
         let next = inner.raft.last_index() + 1;
-        let members = inner.members.clone();
-        for peer in members.iter().filter(|member| *member != &cluster.id) {
+        for peer in replication_peers(&inner, &cluster.id) {
             inner.raft.next_index.insert(peer.clone(), next);
-            inner.raft.match_index.insert(peer.clone(), 0);
+            inner.raft.match_index.insert(peer, 0);
         }
         // A no-op entry in the new term lets the leader commit entries left
         // uncommitted by a previous term once it establishes its majority.
@@ -1091,7 +1237,7 @@ impl LeaseCoordinator {
             return Ok(false);
         }
         let contacted = self.replicate_all();
-        let (role, after_term, member_count, is_member) = {
+        let (role, after_term, members, pending_members, is_member) = {
             let inner = self
                 .inner
                 .lock()
@@ -1099,36 +1245,34 @@ impl LeaseCoordinator {
             (
                 inner.raft.role,
                 inner.raft.term,
-                inner.members.len(),
-                inner.members.iter().any(|member| member == &cluster.id),
+                inner.members.clone(),
+                inner.pending_members.clone(),
+                is_member_any(&inner, &cluster.id),
             )
         };
         Ok(role == Role::Leader
             && after_term == term
             && is_member
-            && contacted + 1 >= self.majority(member_count))
+            && has_quorum(&members, pending_members.as_deref(), |member| {
+                member == cluster.id || contacted.iter().any(|peer| peer == member)
+            }))
     }
 
-    fn replicate_all(&self) -> usize {
+    fn replicate_all(&self) -> Vec<String> {
         let Some(cluster) = self.cluster.as_ref() else {
-            return 0;
+            return Vec::new();
         };
         let peers = {
             let inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            inner
-                .members
-                .iter()
-                .filter(|member| *member != &cluster.id)
-                .cloned()
-                .collect::<Vec<_>>()
+            replication_peers(&inner, &cluster.id)
         };
-        let mut contacted = 0usize;
+        let mut contacted = Vec::new();
         for peer in &peers {
             if self.replicate_peer(cluster, peer) {
-                contacted += 1;
+                contacted.push(peer.clone());
             }
         }
         contacted
@@ -1161,6 +1305,7 @@ impl LeaseCoordinator {
                     snapshot_term: inner.raft.snapshot_term,
                     records: inner.records.clone(),
                     members: inner.members.clone(),
+                    pending_members: inner.pending_members.clone(),
                     leader_commit: inner.raft.commit_index,
                 };
                 (
@@ -1252,38 +1397,32 @@ impl LeaseCoordinator {
     }
 
     fn advance_commit_locked(&self, inner: &mut Inner) -> bool {
-        let quorum = self.majority(inner.members.len());
         let self_id = self
             .cluster
             .as_ref()
-            .map(|cluster| cluster.id.as_str())
-            .unwrap_or("");
-        let mut new_commit = inner.raft.commit_index;
-        for index in (inner.raft.commit_index + 1)..=inner.raft.last_index() {
-            if inner.raft.term_at(index) != Some(inner.raft.term) {
+            .map(|cluster| cluster.id.clone())
+            .unwrap_or_default();
+        let last_index = inner.raft.last_index();
+        let term = inner.raft.term;
+        let mut changed = false;
+        for index in (inner.raft.commit_index + 1)..=last_index {
+            if inner.raft.term_at(index) != Some(term) {
                 continue;
             }
-            let mut count = 1usize;
-            for peer in inner
-                .members
-                .iter()
-                .filter(|member| member.as_str() != self_id)
-            {
-                if inner.raft.match_index.get(peer).copied().unwrap_or(0) >= index {
-                    count += 1;
-                }
-            }
-            if count >= quorum {
-                new_commit = index;
+            // Evaluate each entry against the configuration in effect at that
+            // index: applying a committed joint entry switches subsequent
+            // entries to the joint old+new quorum.
+            let quorum = has_quorum(&inner.members, inner.pending_members.as_deref(), |member| {
+                member == self_id
+                    || inner.raft.match_index.get(member).copied().unwrap_or(0) >= index
+            });
+            if quorum {
+                inner.raft.commit_index = index;
+                apply_committed_inner(inner);
+                changed = true;
             }
         }
-        if new_commit > inner.raft.commit_index {
-            inner.raft.commit_index = new_commit;
-            apply_committed_inner(inner);
-            true
-        } else {
-            false
-        }
+        changed
     }
 
     fn cluster_propose(&self, command: Command) -> std::result::Result<Value, RpcError> {
@@ -1394,6 +1533,70 @@ impl LeaseCoordinator {
         Ok(epoch)
     }
 
+    fn handle_prevote_request(&self, value: &Value) -> (u16, Value) {
+        let Some(cluster) = self.cluster.as_ref() else {
+            return (
+                404,
+                json!({"ok": false, "message": "lease coordinator is not in cluster mode"}),
+            );
+        };
+        let request: VoteRequest = match serde_json::from_value(value.clone()) {
+            Ok(request) => request,
+            Err(error) => {
+                return (
+                    400,
+                    json!({"ok": false, "message": format!("invalid prevote request: {error}")}),
+                )
+            }
+        };
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if request.term <= inner.raft.term
+            || !is_member_any(&inner, &request.candidate_id)
+            || inner.raft.role == Role::Leader
+        {
+            return (
+                200,
+                json!({"ok": true, "term": inner.raft.term, "voteGranted": false}),
+            );
+        }
+        let (within_election_timeout, recently_heard_leader) = {
+            let runtime = cluster
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = Instant::now();
+            let recent = runtime.last_leader_contact.is_some_and(|contact| {
+                now.saturating_duration_since(contact)
+                    < Duration::from_millis(ELECTION_TIMEOUT_MIN_MS)
+            });
+            (now < runtime.election_deadline, recent)
+        };
+        // A follower that received a real leader heartbeat within the
+        // minimum election timeout, or a candidate still inside its own
+        // election window, rejects disruptive pre-votes. Failed pre-votes
+        // only reset the randomized deadline, never `last_leader_contact`,
+        // so a stopped leader's followers eventually grant pre-votes again.
+        let active_candidate = inner.raft.role == Role::Candidate && within_election_timeout;
+        if recently_heard_leader || active_candidate {
+            return (
+                200,
+                json!({"ok": true, "term": inner.raft.term, "voteGranted": false}),
+            );
+        }
+        let local_last_index = inner.raft.last_index();
+        let local_last_term = inner.raft.last_term();
+        let up_to_date = request.last_log_term > local_last_term
+            || (request.last_log_term == local_last_term
+                && request.last_log_index >= local_last_index);
+        (
+            200,
+            json!({"ok": true, "term": inner.raft.term, "voteGranted": up_to_date}),
+        )
+    }
+
     fn handle_vote_request(&self, value: &Value) -> (u16, Value) {
         let Some(cluster) = self.cluster.as_ref() else {
             return (
@@ -1416,11 +1619,7 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !inner
-                .members
-                .iter()
-                .any(|member| member == &request.candidate_id)
-            {
+            if !is_member_any(&inner, &request.candidate_id) {
                 return (
                     200,
                     json!({"ok": true, "term": inner.raft.term, "voteGranted": false}),
@@ -1493,11 +1692,7 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !inner
-                .members
-                .iter()
-                .any(|member| member == &request.leader_id)
-            {
+            if !is_member_any(&inner, &request.leader_id) {
                 return (
                     200,
                     json!({
@@ -1530,7 +1725,7 @@ impl LeaseCoordinator {
                 changed = true;
             }
             inner.raft.leader_id = Some(request.leader_id.clone());
-            self.reset_election_deadline(cluster);
+            self.note_leader_contact(cluster);
             let last_index = inner.raft.last_index();
             if request.prev_log_index > last_index {
                 if changed {
@@ -1659,6 +1854,23 @@ impl LeaseCoordinator {
                 return (400, json!({"ok": false, "message": message}));
             }
         }
+        if let Some(pending) = &request.pending_members {
+            if request.members.is_empty() {
+                return (
+                    400,
+                    json!({"ok": false, "message": "pending members require a current membership"}),
+                );
+            }
+            if let Err(message) = validate_members(pending) {
+                return (400, json!({"ok": false, "message": message}));
+            }
+            if pending == &request.members {
+                return (
+                    400,
+                    json!({"ok": false, "message": "pending members must differ from current members"}),
+                );
+            }
+        }
         for (session, record) in &request.records {
             if !is_safe_session_id(session) {
                 return (
@@ -1684,11 +1896,7 @@ impl LeaseCoordinator {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !inner
-                .members
-                .iter()
-                .any(|member| member == &request.leader_id)
-            {
+            if !is_member_any(&inner, &request.leader_id) {
                 return (
                     200,
                     json!({
@@ -1722,23 +1930,32 @@ impl LeaseCoordinator {
                 changed = true;
             }
             inner.raft.leader_id = Some(request.leader_id.clone());
-            self.reset_election_deadline(cluster);
+            self.note_leader_contact(cluster);
             if request.snapshot_index > inner.raft.snapshot_index {
                 let snapshot_index = request.snapshot_index;
                 let snapshot_term = request.snapshot_term;
                 let payload = SnapshotPayload {
                     records: request.records,
                     members: request.members,
+                    pending_members: request.pending_members,
                     leader_commit: request.leader_commit,
                 };
                 {
                     let Inner {
                         records,
                         members,
+                        pending_members,
                         raft,
                         responses,
                     } = &mut *inner;
-                    raft.install_snapshot(snapshot_index, snapshot_term, records, members, payload);
+                    raft.install_snapshot(
+                        snapshot_index,
+                        snapshot_term,
+                        records,
+                        members,
+                        pending_members,
+                        payload,
+                    );
                     responses.clear();
                 }
                 apply_committed_inner(&mut inner);
@@ -1834,6 +2051,12 @@ impl LeaseCoordinator {
                     json!({"ok": false, "message": "lease coordinator is not the leader"}),
                 );
             }
+            if inner.pending_members.is_some() {
+                return (
+                    409,
+                    json!({"ok": false, "message": "a joint membership change is already in progress"}),
+                );
+            }
             let mut members = inner.members.clone();
             if is_add {
                 if members.contains(&member) {
@@ -1870,8 +2093,20 @@ impl LeaseCoordinator {
             }
             members
         };
+        // Joint consensus: first commit C_old,new (both configurations must
+        // form majorities), then commit C_new to leave the joint state.
+        if let Err(error) = self.cluster_propose_locked(Command::Membership {
+            members: new_members.clone(),
+            joint: true,
+        }) {
+            return (
+                error.status(),
+                json!({"ok": false, "message": error.message()}),
+            );
+        }
         match self.cluster_propose_locked(Command::Membership {
             members: new_members,
+            joint: false,
         }) {
             Ok(value) => {
                 // New members may need a few rounds to backtrack and catch
@@ -1905,29 +2140,25 @@ impl LeaseCoordinator {
             Role::Candidate => "candidate",
             Role::Leader => "leader",
         };
-        let peers: Vec<String> = inner
-            .members
-            .iter()
-            .filter(|member| *member != &cluster.id)
-            .cloned()
-            .collect();
-        (
-            200,
-            json!({
-                "ok": true,
-                "id": cluster.id,
-                "role": role,
-                "term": inner.raft.term,
-                "leaderId": inner.raft.leader_id,
-                "commitIndex": inner.raft.commit_index,
-                "lastApplied": inner.raft.last_applied,
-                "logLength": inner.raft.log.len(),
-                "snapshotIndex": inner.raft.snapshot_index,
-                "snapshotTerm": inner.raft.snapshot_term,
-                "members": inner.members,
-                "peers": peers
-            }),
-        )
+        let peers = replication_peers(&inner, &cluster.id);
+        let mut status = json!({
+            "ok": true,
+            "id": cluster.id,
+            "role": role,
+            "term": inner.raft.term,
+            "leaderId": inner.raft.leader_id,
+            "commitIndex": inner.raft.commit_index,
+            "lastApplied": inner.raft.last_applied,
+            "logLength": inner.raft.log.len(),
+            "snapshotIndex": inner.raft.snapshot_index,
+            "snapshotTerm": inner.raft.snapshot_term,
+            "members": inner.members.clone(),
+            "peers": peers
+        });
+        if let Some(pending) = &inner.pending_members {
+            status["jointMembers"] = json!(pending);
+        }
+        (200, status)
     }
 }
 
@@ -1961,6 +2192,8 @@ struct InstallSnapshotRequest {
     records: HashMap<String, RpcRecord>,
     #[serde(default)]
     members: Vec<String>,
+    #[serde(default)]
+    pending_members: Option<Vec<String>>,
     leader_commit: u64,
 }
 
@@ -2002,6 +2235,47 @@ fn validate_members(members: &[String]) -> std::result::Result<(), String> {
     Ok(())
 }
 
+fn is_member_in(members: &[String], id: &str) -> bool {
+    members.iter().any(|member| member == id)
+}
+
+fn is_member_any(inner: &Inner, id: &str) -> bool {
+    is_member_in(&inner.members, id)
+        || inner
+            .pending_members
+            .as_ref()
+            .is_some_and(|pending| is_member_in(pending, id))
+}
+
+fn replication_peers(inner: &Inner, self_id: &str) -> Vec<String> {
+    let mut peers: Vec<String> = inner
+        .members
+        .iter()
+        .chain(inner.pending_members.iter().flatten())
+        .filter(|member| member.as_str() != self_id)
+        .cloned()
+        .collect();
+    peers.sort();
+    peers.dedup();
+    peers
+}
+
+fn has_quorum(
+    members: &[String],
+    pending_members: Option<&[String]>,
+    has_support: impl Fn(&str) -> bool,
+) -> bool {
+    let reaches_majority = |config: &[String]| {
+        !config.is_empty()
+            && config
+                .iter()
+                .filter(|member| has_support(member.as_str()))
+                .count()
+                > config.len() / 2
+    };
+    reaches_majority(members) && pending_members.is_none_or(reaches_majority)
+}
+
 fn validate_command_fields(command: &Command) -> std::result::Result<(), String> {
     match command {
         Command::Noop => Ok(()),
@@ -2029,294 +2303,8 @@ fn validate_command_fields(command: &Command) -> std::result::Result<(), String>
             LeaseCoordinator::validate_session(session).map_err(|e| e.message().to_string())?;
             LeaseCoordinator::validate_owner(owner).map_err(|e| e.message().to_string())
         }
-        Command::Membership { members } => validate_members(members),
+        Command::Membership { members, .. } => validate_members(members),
     }
-}
-
-fn load_state_file(path: &Path) -> Result<Inner> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                lease_error(
-                    ErrorKind::Io,
-                    format!("lease state dir {}: {error}", parent.display()),
-                )
-            })?;
-        }
-    }
-    if !path.exists() {
-        return Ok(Inner::default());
-    }
-    let meta = std::fs::metadata(path).map_err(|error| {
-        lease_error(
-            ErrorKind::Io,
-            format!("lease state {}: {error}", path.display()),
-        )
-    })?;
-    if meta.len() > MAX_STATE_BYTES {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} is too large ({} bytes)",
-                path.display(),
-                meta.len()
-            ),
-        ));
-    }
-    let bytes = std::fs::read(path).map_err(|error| {
-        lease_error(
-            ErrorKind::Io,
-            format!("lease state {}: {error}", path.display()),
-        )
-    })?;
-    let state: CoordinatorState = serde_json::from_slice(&bytes).map_err(|error| {
-        lease_error(
-            ErrorKind::Invalid,
-            format!("lease state {} is not valid JSON: {error}", path.display()),
-        )
-    })?;
-    if state.version != STATE_VERSION {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} has unsupported version {}",
-                path.display(),
-                state.version
-            ),
-        ));
-    }
-    for (session, record) in &state.records {
-        if !is_safe_session_id(session) {
-            return Err(lease_error(
-                ErrorKind::Invalid,
-                format!("lease state {} has an unsafe session id", path.display()),
-            ));
-        }
-        if record.epoch == 0 {
-            return Err(lease_error(
-                ErrorKind::Invalid,
-                format!(
-                    "lease state {} has epoch 0 for session {session}",
-                    path.display()
-                ),
-            ));
-        }
-        LeaseCoordinator::validate_owner(&record.owner).map_err(|error| {
-            lease_error(
-                ErrorKind::Invalid,
-                format!("lease state {}: {}", path.display(), error.message()),
-            )
-        })?;
-    }
-    if state.snapshot_index > 0 && state.snapshot_term == 0 {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} has snapshot index {} with term 0",
-                path.display(),
-                state.snapshot_index
-            ),
-        ));
-    }
-    if state.snapshot_index == 0 && state.snapshot_term != 0 {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} has snapshot term {} at index 0",
-                path.display(),
-                state.snapshot_term
-            ),
-        ));
-    }
-    if state.snapshot_index > state.commit_index {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} snapshot index {} exceeds commit index {}",
-                path.display(),
-                state.snapshot_index,
-                state.commit_index
-            ),
-        ));
-    }
-    let last_index = state.snapshot_index + state.log.len() as u64;
-    if state.commit_index > last_index {
-        return Err(lease_error(
-            ErrorKind::Invalid,
-            format!(
-                "lease state {} commit index {} exceeds last index {}",
-                path.display(),
-                state.commit_index,
-                last_index
-            ),
-        ));
-    }
-    for entry in &state.log {
-        if entry.term == 0 {
-            return Err(lease_error(
-                ErrorKind::Invalid,
-                format!("lease state {} has log entry term 0", path.display()),
-            ));
-        }
-        if let Some(command) = &entry.command {
-            validate_command_fields(command).map_err(|message| {
-                lease_error(
-                    ErrorKind::Invalid,
-                    format!("lease state {}: {message}", path.display()),
-                )
-            })?;
-        }
-    }
-    if !state.members.is_empty() {
-        validate_members(&state.members).map_err(|message| {
-            lease_error(
-                ErrorKind::Invalid,
-                format!("lease state {}: {message}", path.display()),
-            )
-        })?;
-    }
-    let inner = Inner {
-        records: state.records,
-        members: state.members,
-        raft: RaftMeta {
-            term: state.term,
-            voted_for: state.voted_for,
-            log: state.log,
-            snapshot_index: state.snapshot_index,
-            snapshot_term: state.snapshot_term,
-            commit_index: state.commit_index,
-            last_applied: state.commit_index,
-            ..RaftMeta::default()
-        },
-        ..Inner::default()
-    };
-    Ok(inner)
-}
-
-fn apply_command(
-    records: &mut HashMap<String, RpcRecord>,
-    command: &Command,
-) -> std::result::Result<Value, RpcError> {
-    match command {
-        Command::Noop => Ok(json!({"ok": true})),
-        Command::Membership { members } => Ok(json!({"ok": true, "members": members})),
-        Command::Acquire {
-            session,
-            owner,
-            ttl_ms,
-            now_ms,
-        } => {
-            LeaseCoordinator::validate_session(session)?;
-            LeaseCoordinator::validate_owner(owner)?;
-            LeaseCoordinator::validate_ttl(*ttl_ms)?;
-            if let Some(current) = records.get(session) {
-                if current.active && current.expires_at_ms > *now_ms {
-                    return Err(RpcError::Conflict(format!(
-                        "session {session} is already owned by another host"
-                    )));
-                }
-            }
-            let epoch = records
-                .get(session)
-                .map(|current| current.epoch.checked_add(1))
-                .unwrap_or(Some(1))
-                .ok_or_else(|| RpcError::Conflict("lease epoch overflow".to_string()))?;
-            records.insert(
-                session.clone(),
-                RpcRecord {
-                    epoch,
-                    owner: owner.clone(),
-                    expires_at_ms: now_ms.saturating_add(*ttl_ms),
-                    active: true,
-                },
-            );
-            Ok(json!({"ok": true, "epoch": epoch}))
-        }
-        Command::Renew {
-            session,
-            owner,
-            epoch,
-            ttl_ms,
-            now_ms,
-        } => {
-            LeaseCoordinator::validate_session(session)?;
-            LeaseCoordinator::validate_owner(owner)?;
-            LeaseCoordinator::validate_ttl(*ttl_ms)?;
-            LeaseCoordinator::check_current(records, session, owner, *epoch, *now_ms)?;
-            if let Some(current) = records.get_mut(session) {
-                current.expires_at_ms = now_ms.saturating_add(*ttl_ms);
-            }
-            Ok(json!({"ok": true, "epoch": epoch}))
-        }
-        Command::Release {
-            session,
-            owner,
-            epoch,
-        } => {
-            LeaseCoordinator::validate_session(session)?;
-            LeaseCoordinator::validate_owner(owner)?;
-            let Some(current) = records.get_mut(session) else {
-                return Err(RpcError::Conflict(format!(
-                    "session {session} has no active lease"
-                )));
-            };
-            if current.epoch != *epoch || current.owner != *owner {
-                return Err(RpcError::Conflict(format!(
-                    "session {session} epoch {epoch} is not owned by this host"
-                )));
-            }
-            current.active = false;
-            current.expires_at_ms = 0;
-            Ok(json!({"ok": true}))
-        }
-    }
-}
-
-fn apply_committed_inner(inner: &mut Inner) {
-    while inner.raft.last_applied < inner.raft.commit_index {
-        let index = inner.raft.last_applied + 1;
-        let Some(entry) = inner.raft.entry_at(index).cloned() else {
-            break;
-        };
-        let result = match entry.command.as_ref() {
-            Some(Command::Membership { members }) => {
-                inner.members = members.clone();
-                Ok(json!({"ok": true, "members": members}))
-            }
-            Some(command) => apply_command(&mut inner.records, command),
-            None => Ok(json!({"ok": true})),
-        };
-        inner.raft.last_applied = index;
-        let stored = match result {
-            Ok(value) => (200, value),
-            Err(error) => (
-                error.status(),
-                json!({"ok": false, "message": error.message()}),
-            ),
-        };
-        inner.responses.insert(index, stored);
-        while inner.responses.len() > MAX_STORED_RESPONSES {
-            let Some(oldest) = inner.responses.keys().next().copied() else {
-                break;
-            };
-            inner.responses.remove(&oldest);
-        }
-    }
-    maybe_compact_inner(inner);
-}
-
-fn maybe_compact_inner(inner: &mut Inner) {
-    if inner.raft.log.len() < LOG_COMPACT_THRESHOLD {
-        return;
-    }
-    let target = inner.raft.commit_index.min(inner.raft.last_applied);
-    if target <= inner.raft.snapshot_index {
-        return;
-    }
-    let Some(term) = inner.raft.term_at(target) else {
-        return;
-    };
-    inner.raft.compact_to(target, term);
 }
 
 fn rpc_error_from_response(status: u16, value: &Value) -> RpcError {
@@ -2565,6 +2553,7 @@ fn dispatch(path: &str, body: &[u8], coordinator: &LeaseCoordinator) -> (u16, Va
         }
     };
     let result: std::result::Result<Value, RpcError> = match path {
+        "/raft/prevote" => return coordinator.handle_prevote_request(&value),
         "/raft/vote" => return coordinator.handle_vote_request(&value),
         "/raft/append" => return coordinator.handle_append_request(&value),
         "/raft/snapshot" => return coordinator.handle_snapshot_request(&value),

@@ -715,6 +715,9 @@ fn cluster_changes_membership_and_admits_a_joining_node() {
             .expect("join state JSON");
     assert!(state["records"].get("membership-s1").is_some());
     assert_eq!(state["members"].as_array().map(Vec::len), Some(3));
+    assert!(state.get("pendingMembers").is_none());
+    let (_, final_leader_status) = nodes[leader].coordinator.raft_status();
+    assert_eq!(final_leader_status["jointMembers"], Value::Null);
     let join_endpoint =
         RpcEndpoint::new(&join_url, Some(token.clone()), None).expect("join endpoint");
     assert_eq!(
@@ -727,6 +730,243 @@ fn cluster_changes_membership_and_admits_a_joining_node() {
         json!(true)
     );
 
+    for node in &mut nodes {
+        stop_cluster_node(node);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn joint_quorum_requires_majorities_of_both_configurations() {
+    let old = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    let new = vec![
+        "a".to_string(),
+        "b".to_string(),
+        "c".to_string(),
+        "d".to_string(),
+    ];
+    let supported =
+        |supporters: &[&str]| has_quorum(&old, Some(&new), |member| supporters.contains(&member));
+    assert!(
+        !supported(&["a", "b"]),
+        "both old and new majorities are required"
+    );
+    assert!(supported(&["a", "b", "c"]));
+    assert!(supported(&["a", "b", "d"]));
+    assert!(!supported(&["a", "d"]));
+    assert!(has_quorum(&old, None, |member| member == "a" || member == "b"));
+    assert!(!has_quorum(&old, None, |member| member == "a"));
+}
+
+#[test]
+fn state_file_round_trips_pending_joint_members_and_rejects_invalid() {
+    let dir = std::env::temp_dir().join(format!(
+        "h-agent-lease-joint-state-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("state dir");
+    let valid_path = dir.join("joint.json");
+    let valid = json!({
+        "version": STATE_VERSION,
+        "records": {},
+        "term": 1,
+        "votedFor": null,
+        "log": [{
+            "term": 1,
+            "command": {"kind": "Membership", "members": ["a", "b", "c"]}
+        }],
+        "snapshotIndex": 0,
+        "snapshotTerm": 0,
+        "commitIndex": 0,
+        "members": ["a", "b"],
+        "pendingMembers": ["a", "b", "c"]
+    });
+    std::fs::write(&valid_path, serde_json::to_vec(&valid).expect("state JSON"))
+        .expect("write state");
+    let coordinator = LeaseCoordinator::with_state_file(&valid_path).expect("load joint state");
+    {
+        let inner = coordinator
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(inner.members, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            inner.pending_members,
+            Some(vec!["a".to_string(), "b".to_string(), "c".to_string()])
+        );
+        match inner.raft.log[0].command.as_ref() {
+            Some(Command::Membership { members, joint }) => {
+                assert_eq!(
+                    members,
+                    &vec!["a".to_string(), "b".to_string(), "c".to_string()]
+                );
+                assert!(
+                    !joint,
+                    "legacy membership log entries default to final config"
+                );
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    let invalid_path = dir.join("invalid.json");
+    let invalid = json!({
+        "version": STATE_VERSION,
+        "records": {},
+        "term": 1,
+        "votedFor": null,
+        "log": [],
+        "snapshotIndex": 0,
+        "snapshotTerm": 0,
+        "commitIndex": 0,
+        "members": ["a", "b"],
+        "pendingMembers": ["a", "b"]
+    });
+    std::fs::write(
+        &invalid_path,
+        serde_json::to_vec(&invalid).expect("state JSON"),
+    )
+    .expect("write invalid state");
+    assert!(LeaseCoordinator::with_state_file(&invalid_path).is_err());
+
+    let without_old_path = dir.join("missing-current.json");
+    let without_old = json!({
+        "version": STATE_VERSION,
+        "records": {},
+        "term": 1,
+        "votedFor": null,
+        "log": [],
+        "snapshotIndex": 0,
+        "snapshotTerm": 0,
+        "commitIndex": 0,
+        "members": [],
+        "pendingMembers": ["a", "b"]
+    });
+    std::fs::write(
+        &without_old_path,
+        serde_json::to_vec(&without_old).expect("state JSON"),
+    )
+    .expect("write invalid state");
+    assert!(LeaseCoordinator::with_state_file(&without_old_path).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cluster_prevote_avoids_term_disruption_and_reelects_after_leader_loss() {
+    let dir = std::env::temp_dir().join(format!(
+        "h-agent-lease-prevote-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
+    let listeners: Vec<TcpListener> = (0..3)
+        .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind"))
+        .collect();
+    let urls: Vec<String> = listeners
+        .iter()
+        .map(|listener| format!("http://{}", listener.local_addr().expect("addr")))
+        .collect();
+    let token = "prevote-secret".to_string();
+    let mut nodes = Vec::new();
+    for (index, listener) in listeners.into_iter().enumerate() {
+        let peers: Vec<String> = urls
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .map(|(_, url)| url.clone())
+            .collect();
+        let coordinator = Arc::new(
+            LeaseCoordinator::with_cluster(
+                Some(dir.join(format!("node-{index}.json"))),
+                urls[index].clone(),
+                peers,
+                Some(token.clone()),
+            )
+            .expect("cluster coordinator"),
+        );
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server = {
+            let coordinator = Arc::clone(&coordinator);
+            let shutdown = Arc::clone(&shutdown);
+            let token = Some(token.clone());
+            std::thread::spawn(move || {
+                serve_lease_http(listener, coordinator, token, Some(shutdown))
+            })
+        };
+        nodes.push(ClusterNode {
+            coordinator,
+            shutdown,
+            server: Some(server),
+        });
+    }
+    wait_until(8_000, "prevote test leader", || {
+        active_leader(&nodes).is_some()
+    });
+    let leader = active_leader(&nodes).expect("leader");
+    let follower = (leader + 1) % 3;
+    wait_until(3_000, "prevote test followers learn leader", || {
+        nodes.iter().enumerate().all(|(index, node)| {
+            index == leader
+                || node.coordinator.leader_id().as_deref() == Some(urls[leader].as_str())
+        })
+    });
+    let (_, before_leader) = nodes[leader].coordinator.raft_status();
+    let (_, before_follower) = nodes[follower].coordinator.raft_status();
+    let term = before_leader["term"].as_u64().expect("leader term");
+    let pre_vote = json!({
+        "term": term + 50,
+        "candidateId": urls[leader],
+        "lastLogIndex": 999,
+        "lastLogTerm": term
+    });
+    let (status, reply) = post_cluster(&urls[follower], "/raft/prevote", &pre_vote, &token);
+    assert_eq!(status, 200, "prevote reply: {reply}");
+    assert_eq!(reply["voteGranted"], json!(false));
+    assert_eq!(reply["term"].as_u64(), Some(term));
+    let (_, after_follower) = nodes[follower].coordinator.raft_status();
+    assert_eq!(after_follower["term"].as_u64(), Some(term));
+    assert_eq!(after_follower["role"], json!("follower"));
+    assert_eq!(before_follower["leaderId"], json!(urls[leader]));
+
+    let (status, leader_reply) = post_cluster(&urls[leader], "/raft/prevote", &pre_vote, &token);
+    assert_eq!(status, 200, "leader prevote reply: {leader_reply}");
+    assert_eq!(leader_reply["voteGranted"], json!(false));
+    let (_, after_leader) = nodes[leader].coordinator.raft_status();
+    assert_eq!(after_leader["term"].as_u64(), Some(term));
+    assert_eq!(after_leader["role"], json!("leader"));
+
+    stop_cluster_node(&mut nodes[leader]);
+    let alive: Vec<usize> = (0..3).filter(|index| *index != leader).collect();
+    wait_until(
+        8_000,
+        "leader after stopping prevote-protected cluster",
+        || {
+            let leaders: Vec<usize> = alive
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let (_, status) = nodes[*index].coordinator.raft_status();
+                    status["role"] == json!("leader")
+                })
+                .collect();
+            leaders.len() == 1
+        },
+    );
+    let new_leader = alive
+        .into_iter()
+        .find(|index| {
+            let (_, status) = nodes[*index].coordinator.raft_status();
+            status["role"] == json!("leader")
+        })
+        .expect("new leader");
+    let (_, new_status) = nodes[new_leader].coordinator.raft_status();
+    assert!(new_status["term"].as_u64().unwrap_or(0) > term);
     for node in &mut nodes {
         stop_cluster_node(node);
     }
