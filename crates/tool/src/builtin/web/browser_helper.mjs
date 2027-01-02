@@ -417,6 +417,7 @@ class Cdp {
     this.nextId = 1;
     this.pending = new Map();
     this.events = [];
+    this.listeners = new Map();
     socket.addEventListener('message', (event) => {
       let message;
       try {
@@ -436,11 +437,24 @@ class Cdp {
         else resolve(message.result ?? {});
       } else if (message.method) {
         this.events.push(message);
+        for (const handler of this.listeners.get(message.method) || []) {
+          try {
+            Promise.resolve(handler(message.params || {}, message.sessionId)).catch(() => {});
+          } catch {
+            // A listener failure must not break the CDP response loop.
+          }
+        }
       }
     });
   }
 
-  send(method, params = {}) {
+  on(method, handler) {
+    const handlers = this.listeners.get(method) || [];
+    handlers.push(handler);
+    this.listeners.set(method, handlers);
+  }
+
+  send(method, params = {}, sessionId = null) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -448,8 +462,10 @@ class Cdp {
         reject(new Error(`CDP ${method} timed out after ${this.timeoutMs}ms`));
       }, this.timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
+      const message = { id, method, params };
+      if (sessionId) message.sessionId = sessionId;
       try {
-        this.socket.send(JSON.stringify({ id, method, params }));
+        this.socket.send(JSON.stringify(message));
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -458,13 +474,15 @@ class Cdp {
     });
   }
 
-  async evaluate(expression, { awaitPromise = false } = {}) {
-    const result = await this.send('Runtime.evaluate', {
+  async evaluate(expression, { awaitPromise = false, sessionId = null, contextId = null } = {}) {
+    const params = {
       expression,
       returnByValue: true,
       awaitPromise,
       userGesture: true,
-    });
+    };
+    if (contextId) params.contextId = contextId;
+    const result = await this.send('Runtime.evaluate', params, sessionId);
     if (result.exceptionDetails) {
       const text =
         result.exceptionDetails.exception?.description ||
@@ -1223,7 +1241,9 @@ async function loginMode() {
 // headless Chromium used by `browser_check`; the serializer below walks the
 // live DOM (including open shadow roots and same-origin/srcdoc frames) into a
 // synthetic HTML string so the Rust Readability extractor can keep owning the
-// prose selection. Closed shadow roots and cross-origin frames stay opaque.
+// prose selection. Closed shadow roots stay opaque; cross-origin frames are
+// replaced in place by the render helper from isolated worlds or their CDP
+// target when the page snapshot leaves a `data-h-agent-frame` placeholder.
 
 function snapshotDomForExtraction() {
   const MAX_HTML_CHARS = 2_000_000;
@@ -1279,7 +1299,30 @@ function snapshotDomForExtraction() {
     // loses article/main priority so it cannot hide the host page's prose.
     if (inBoundary && (tag === 'article' || tag === 'main')) tag = 'div';
     const isFrame = tag === 'iframe' || tag === 'frame';
-    if (isFrame) tag = 'div';
+    if (isFrame) {
+      let frameDocument = null;
+      try {
+        frameDocument = node.contentDocument;
+      } catch {
+        frameDocument = null;
+      }
+      if (frameDocument && frameDocument.documentElement) {
+        frames += 1;
+        push('<div>');
+        walk(frameDocument.documentElement, true);
+        push('</div>');
+      } else {
+        let src = '';
+        try {
+          src = String(node.src || node.getAttribute('src') || '');
+        } catch {
+          src = '';
+        }
+        const escapedSrc = escapeHtml(src.slice(0, 600));
+        push(`<div data-h-agent-frame="1" data-src="${escapedSrc}"></div>`);
+      }
+      return;
+    }
     let attributes = '';
     for (const name of keepAttributes) {
       let value = null;
@@ -1293,19 +1336,6 @@ function snapshotDomForExtraction() {
       attributes += ` ${name}="${escapeHtml(String(value).slice(0, MAX_ATTRIBUTE_CHARS))}"`;
     }
     push(`<${tag}${attributes}>`);
-    if (isFrame) {
-      try {
-        const frameDocument = node.contentDocument;
-        if (frameDocument && frameDocument.documentElement) {
-          frames += 1;
-          walk(frameDocument.documentElement, true);
-        }
-      } catch {
-        // Cross-origin or sandboxed frame: opaque by design.
-      }
-      push(`</${tag}>`);
-      return;
-    }
     let shadow = null;
     try {
       shadow = node.shadowRoot;
@@ -1405,13 +1435,57 @@ async function renderMode() {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    await cdp.send('Target.setDiscoverTargets', { discover: true });
+    let targetOrigin = '';
+    try {
+      targetOrigin = new URL(spec.url).origin;
+    } catch {
+      fail('browser_bad_args', 'url must be absolute');
+    }
     if (spec.headers && typeof spec.headers === 'object' && !Array.isArray(spec.headers)) {
       const headers = {};
       for (const [name, value] of Object.entries(spec.headers)) {
         if (name && typeof value === 'string') headers[name] = value;
       }
       if (Object.keys(headers).length > 0) {
-        await cdp.send('Network.setExtraHTTPHeaders', { headers });
+        // Scope caller credentials to the top-level origin: Network.setExtraHTTPHeaders
+        // would also send them to third-party scripts, images and iframes.
+        await cdp.send('Fetch.enable', {
+          patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
+        });
+        cdp.on('Fetch.requestPaused', async (params, sessionId) => {
+          const requestId = params.requestId;
+          const continueWithout = () =>
+            cdp.send('Fetch.continueRequest', { requestId }, sessionId).catch(() => {});
+          try {
+            const request = params.request || {};
+            let origin = '';
+            try {
+              origin = new URL(request.url).origin;
+            } catch {
+              origin = '';
+            }
+            if (!requestId || origin !== targetOrigin) {
+              await continueWithout();
+              return;
+            }
+            const merged = new Map();
+            for (const [name, value] of Object.entries(request.headers || {})) {
+              const key = String(name).toLowerCase();
+              merged.set(key, { name: String(name), value: String(value) });
+            }
+            for (const [name, value] of Object.entries(headers)) {
+              merged.set(name.toLowerCase(), { name, value });
+            }
+            await cdp.send(
+              'Fetch.continueRequest',
+              { requestId, headers: Array.from(merged.values()) },
+              sessionId,
+            );
+          } catch {
+            await continueWithout();
+          }
+        });
       }
     }
     const navigation = await cdp.send('Page.navigate', { url: spec.url });
@@ -1423,15 +1497,156 @@ async function renderMode() {
     const finalUrl = await ensureAllowedNavigation(cdp, spec.allowRemote === true);
     const title = String(await cdp.evaluate('document.title || ""'));
     const snapshot = await cdp.evaluate(`(${snapshotDomForExtraction.toString()})()`);
+    let html = String(snapshot?.html || '');
+    let truncated = snapshot?.truncated === true;
+    let nodes = Number(snapshot?.nodes || 0);
+    let shadowRoots = Number(snapshot?.shadowRoots || 0);
+    let frames = Number(snapshot?.frames || 0);
+    // Cross-origin iframes are transparent to the main frame serializer. Flatten
+    // up to eight of them from isolated worlds (or their own CDP target) without
+    // changing the main frame snapshot.
+    const escapeFrameAttr = (value) =>
+      String(value).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+    const appendFrameSnapshot = (frameSnapshot, frameUrl = '') => {
+      if (!frameSnapshot?.html || html.length >= 2_000_000) return false;
+      const remaining = 2_000_000 - html.length;
+      const fragment = String(frameSnapshot.html)
+        .replace(/<\/?(?:html|body|head)[^>]*>/gi, '')
+        .replace(/<(\/?)article\b/gi, '<$1div')
+        .replace(/<(\/?)main\b/gi, '<$1div');
+      const piece = fragment.slice(0, Math.max(0, remaining - 64));
+      const wrapper = `<div class="rendered-cross-origin-frame">${piece}</div>`;
+      let inserted = false;
+      if (frameUrl) {
+        const marker = `<div data-h-agent-frame="1" data-src="${escapeFrameAttr(String(frameUrl).slice(0, 600))}"></div>`;
+        const at = html.indexOf(marker);
+        if (at >= 0) {
+          html = html.slice(0, at) + wrapper + html.slice(at + marker.length);
+          inserted = true;
+        }
+      }
+      if (!inserted) {
+        const closing = html.toLowerCase().lastIndexOf('</body>');
+        if (closing >= 0) {
+          html = html.slice(0, closing) + wrapper + html.slice(closing);
+        } else {
+          html += wrapper;
+        }
+      }
+      if (piece.length < fragment.length) truncated = true;
+      truncated = truncated || frameSnapshot.truncated === true;
+      nodes += Number(frameSnapshot.nodes || 0);
+      shadowRoots += Number(frameSnapshot.shadowRoots || 0);
+      frames += 1;
+      return true;
+    };
+    const extractFrame = async (options) => {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        try {
+          const ready = await cdp.evaluate('document.readyState', options);
+          if (ready === 'complete' || ready === 'interactive') {
+            const frameSnapshot = await cdp.evaluate(
+              `(${snapshotDomForExtraction.toString()})()`,
+              options,
+            );
+            if (frameSnapshot?.html) return frameSnapshot;
+          }
+        } catch {
+          // Detached or still loading; retry briefly.
+        }
+        await sleep(100);
+      }
+      return null;
+    };
+    let extractedFrames = 0;
+    const childFrames = [];
+    try {
+      const tree = await cdp.send('Page.getFrameTree');
+      const walk = (node) => {
+        for (const child of node.childFrames || []) {
+          const frame = child.frame || {};
+          try {
+            if (
+              frame.id &&
+              /^https?:/i.test(String(frame.url || '')) &&
+              new URL(frame.url).origin !== targetOrigin
+            ) {
+              childFrames.push(frame);
+            }
+          } catch {
+            // Ignore malformed URLs.
+          }
+          walk(child);
+        }
+      };
+      walk(tree.frameTree || {});
+    } catch {
+      // Fall through to target discovery.
+    }
+    for (const frame of childFrames.slice(0, 8)) {
+      if (extractedFrames >= 8 || html.length >= 2_000_000) {
+        truncated = true;
+        break;
+      }
+      try {
+        const world = await cdp.send('Page.createIsolatedWorld', {
+          frameId: frame.id,
+          worldName: 'h-agent-extract',
+        });
+        const contextId = world.executionContextId;
+        if (!contextId) continue;
+        const frameSnapshot = await extractFrame({ contextId });
+        if (appendFrameSnapshot(frameSnapshot, frame.url)) extractedFrames += 1;
+      } catch {
+        // Frame may be detached or inaccessible; try target discovery next.
+      }
+    }
+    if (extractedFrames === 0) {
+      let frameTargets = [];
+      try {
+        const targets = await cdp.send('Target.getTargets');
+        frameTargets = (targets.targetInfos || []).filter(
+          (info) =>
+            (info.type === 'iframe' || info.type === 'frame') &&
+            info.targetId &&
+            info.targetId !== target.id &&
+            /^https?:/i.test(String(info.url || '')),
+        );
+      } catch {
+        frameTargets = [];
+      }
+      const seenTargets = new Set();
+      for (const info of frameTargets) {
+        if (seenTargets.has(info.targetId)) continue;
+        seenTargets.add(info.targetId);
+        if (seenTargets.size > 8 || html.length >= 2_000_000) {
+          truncated = true;
+          break;
+        }
+        let sessionId = null;
+        try {
+          const attached = await cdp.send('Target.attachToTarget', {
+            targetId: info.targetId,
+            flatten: true,
+          });
+          sessionId = attached.sessionId || null;
+        } catch {
+          sessionId = null;
+        }
+        if (!sessionId) continue;
+        const frameSnapshot = await extractFrame({ sessionId });
+        if (appendFrameSnapshot(frameSnapshot, info.url)) extractedFrames += 1;
+      }
+    }
     await writeLine({
       ok: true,
       finalUrl,
       title,
-      html: String(snapshot?.html || ''),
-      truncated: snapshot?.truncated === true,
-      nodes: Number(snapshot?.nodes || 0),
-      shadowRoots: Number(snapshot?.shadowRoots || 0),
-      frames: Number(snapshot?.frames || 0),
+      html,
+      truncated,
+      nodes,
+      shadowRoots,
+      frames,
     });
     await cleanup();
     return 0;

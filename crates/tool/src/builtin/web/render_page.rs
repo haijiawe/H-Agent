@@ -5,10 +5,13 @@
 //! mounts the prose into the light DOM, an open shadow root, or a same-origin
 //! frame. This module runs the existing Node 22 + Chromium helper in its
 //! `--render` mode, asks it for a synthetic HTML serialization of the rendered
-//! document (open shadow roots and accessible frames flattened in place), and
-//! hands that HTML back to the same Rust Readability extractor. Closed shadow
-//! roots and cross-origin frames stay opaque, and when no browser/Node runtime
-//! is installed `research` simply keeps the static extraction.
+//! document (open shadow roots and accessible frames flattened in place, and up
+//! to eight cross-origin frames inserted in place from isolated worlds or their
+//! own CDP targets), and hands
+//! that HTML back to the same Rust Readability extractor. Closed shadow roots
+//! stay opaque, caller-supplied request headers are scoped to the top-level
+//! origin, and when no browser/Node runtime is installed `research` simply
+//! keeps the static extraction.
 
 use std::fs;
 use std::time::Duration;
@@ -182,38 +185,96 @@ mod tests {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
+        use std::sync::{Arc, Mutex};
         use std::thread;
 
+        let remote_listener = TcpListener::bind("127.0.0.1:0").expect("bind remote");
+        let remote_address = remote_listener.local_addr().expect("remote addr");
+        remote_listener
+            .set_nonblocking(true)
+            .expect("nonblocking remote");
+        let remote_stop = Arc::new(AtomicBool::new(false));
+        let remote_server_stop = Arc::clone(&remote_stop);
+        let remote_heads = Arc::new(Mutex::new(Vec::<String>::new()));
+        let remote_heads_server = Arc::clone(&remote_heads);
+        let remote_server = thread::spawn(move || {
+            while !remote_server_stop.load(Ordering::Relaxed) {
+                match remote_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let remote_heads = Arc::clone(&remote_heads_server);
+                        thread::spawn(move || {
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                            let mut request = [0u8; 4096];
+                            let read = stream.read(&mut request).unwrap_or(0);
+                            let head = String::from_utf8_lossy(&request[..read]).to_string();
+                            remote_heads.lock().expect("heads").push(head.clone());
+                            let path = head.split_whitespace().nth(1).unwrap_or("/");
+                            let (content_type, body) = if path.starts_with("/asset.js") {
+                                (
+                                    "application/javascript; charset=utf-8",
+                                    "window.__remoteAsset = true;",
+                                )
+                            } else {
+                                (
+                                    "text/html; charset=utf-8",
+                                    "<html><body><article><p>Cross-origin frame paragraph loaded \
+from a separate origin and flattened from its own CDP target, with commas, clauses and \
+enough prose to survive the extractor.</p></article></body></html>",
+                                )
+                            };
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.flush();
+                        });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let address = listener.local_addr().expect("addr");
         listener.set_nonblocking(true).expect("nonblocking");
         let stop = Arc::new(AtomicBool::new(false));
         let server_stop = Arc::clone(&stop);
+        let main_heads = Arc::new(Mutex::new(Vec::<String>::new()));
+        let main_heads_server = Arc::clone(&main_heads);
         let server = thread::spawn(move || {
             while !server_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        let main_heads = Arc::clone(&main_heads_server);
                         thread::spawn(move || {
                             let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                             let mut request = [0u8; 4096];
                             let read = stream.read(&mut request).unwrap_or(0);
-                            let head = String::from_utf8_lossy(&request[..read]);
+                            let head = String::from_utf8_lossy(&request[..read]).to_string();
+                            main_heads.lock().expect("heads").push(head.clone());
                             let path = head.split_whitespace().nth(1).unwrap_or("/");
-                            let body: &str = if path.starts_with("/frame") {
+                            let body = if path.starts_with("/frame") {
                                 "<html><body><article><p>Frame paragraph rendered inside a same-origin \
 iframe, with enough clauses, commas and prose for the Readability extractor to keep it as \
 evidence.</p></article></body></html>"
+                                    .to_string()
                             } else {
-                                "<!doctype html><html><head><title>Rendered Shell</title></head><body>\
+                                format!(
+                                    "<!doctype html><html><head><title>Rendered Shell</title></head><body>\
 <div id=\"root\">Loading...</div>\
+<script src=\"http://{remote_address}/asset.js\"></script>\
 <script>\
 const root = document.getElementById('root');\
-root.innerHTML = '<section class=\"entry-content\"><p>Script-mounted prose was absent from the static HTML and only exists after JavaScript executes.</p><div id=\"host\"></div><iframe src=\"/frame\"></iframe></section>';\
+root.innerHTML = '<section class=\"entry-content\"><p>Script-mounted prose was absent from the static HTML and only exists after JavaScript executes.</p><div id=\"host\"></div><iframe src=\"/frame\"></iframe><iframe src=\"http://{remote_address}/remote-frame\"></iframe></section>';\
 const host = document.getElementById('host');\
-const shadow = host.attachShadow({mode: 'open'});\
+const shadow = host.attachShadow({{mode: 'open'}});\
 shadow.innerHTML = '<article><p>Open shadow root paragraph with commas, clauses and enough detail to survive extraction as rendered evidence.</p></article>';\
 </script></body></html>"
+                                )
                             };
                             let response = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -232,15 +293,36 @@ shadow.innerHTML = '<article><p>Open shadow root paragraph with commas, clauses 
             }
         });
         let url = format!("http://{address}/shell");
-        let rendered = render_page(&url, &[]).expect("render page");
+        let rendered = render_page(
+            &url,
+            &[("Authorization".into(), "Bearer top-secret".into())],
+        )
+        .expect("render page");
         stop.store(true, Ordering::Relaxed);
+        remote_stop.store(true, Ordering::Relaxed);
         server.join().expect("server");
+        remote_server.join().expect("remote server");
+        let main_heads = main_heads.lock().expect("heads").clone();
+        let remote_heads = remote_heads.lock().expect("heads").clone();
         assert_eq!(rendered.title, "Rendered Shell");
         assert!(rendered.shadow_roots >= 1, "{rendered:?}");
-        assert!(rendered.frames >= 1, "{rendered:?}");
+        assert!(rendered.frames >= 2, "{rendered:?}");
         let text = h_agent_net::article_text(&rendered.html);
         assert!(text.contains("Script-mounted prose"), "{text}");
         assert!(text.contains("Open shadow root paragraph"), "{text}");
         assert!(text.contains("Frame paragraph"), "{text}");
+        assert!(text.contains("Cross-origin frame paragraph"), "{text}");
+        assert!(
+            main_heads
+                .iter()
+                .any(|head| head.to_ascii_lowercase().contains("bearer top-secret")),
+            "top document did not receive the caller header: {main_heads:?}"
+        );
+        assert!(
+            remote_heads
+                .iter()
+                .all(|head| !head.to_ascii_lowercase().contains("top-secret")),
+            "caller header leaked to a cross-origin asset or frame: {remote_heads:?}"
+        );
     }
 }
