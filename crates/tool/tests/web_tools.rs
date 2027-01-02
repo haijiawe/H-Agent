@@ -1719,3 +1719,73 @@ shadow.innerHTML = '<article><p>Shadow root paragraph with commas, clauses and e
         result.output
     );
 }
+
+#[test]
+fn fetch_renders_thin_script_shadow_shells_in_a_browser() {
+    if !h_agent_tool::builtin::browser::BrowserCheck::available() {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    thread::spawn(move || {
+                        let _ =
+                            stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                        let _head = read_head(&mut stream);
+                        let bytes = response(
+                            "200 OK",
+                            &[
+                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Connection", "close"),
+                            ],
+                            "<!doctype html><html><head><title>Fetch Shell</title></head><body>\
+<div id=\"root\">Loading...</div>\
+<script>\
+const root = document.getElementById('root');\
+root.innerHTML = '<section class=\"entry-content\"><p>Fetch script-mounted paragraph was missing from static text and appears only after JavaScript runs in the page.</p><div id=\"host\"></div></section>';\
+const shadow = document.getElementById('host').attachShadow({mode: 'open'});\
+shadow.innerHTML = '<div><p>Fetch open shadow paragraph with commas, clauses and detail enough for Readability to keep it after rendering.</p></div>';\
+</script></body></html>",
+                        );
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let tool = WebFetchTool::new(h_agent_tool::DefaultLimits, client());
+    let result = tool.call(call("web_fetch", json!({"url": format!("{base}/shell")})));
+    stop.store(true, Ordering::Relaxed);
+    server.join().expect("server thread");
+    assert!(!result.is_error, "{}", result.output);
+    assert!(
+        result.output.contains("Fetch script-mounted paragraph"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("Fetch open shadow paragraph"),
+        "{}",
+        result.output
+    );
+    assert_eq!(result.meta.get("rendered"), Some(&json!(true)));
+    assert_eq!(result.meta.get("shadowRoots"), Some(&json!(1)));
+    assert!(
+        !result.output.contains("document.getElementById"),
+        "script source leaked into fetched text: {}",
+        result.output
+    );
+}

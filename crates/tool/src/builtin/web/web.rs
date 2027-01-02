@@ -16,6 +16,7 @@ use crate::contract::{decode_args, Call, Result, CODE_IO_ERROR, CODE_TIMEOUT, ER
 use crate::truncate::{truncate, Limits};
 use crate::Tool;
 
+use super::render_page::{render_page, should_render_static};
 use super::web_auth::{headers_with_auth, load_profile, WebAuthProfile, CODE_AUTH_UNAVAILABLE};
 
 /// The search endpoint answered with something that is not a result list.
@@ -274,7 +275,9 @@ impl Tool for WebFetchTool {
             name: "web_fetch".to_string(),
             description:
                 "Fetch one http(s) URL as text (HTML tags/script/style dropped, entities decoded; \
-`raw=true` keeps source). Follows 5 redirects; non-2xx returns status line as data, only transport \
+`raw=true` keeps source). Thin HTML shells that need scripts/iframes/open shadow DOM are rendered \
+in the local headless browser when Node 22 + Chromium is available (meta `rendered`; failure \
+keeps static text). Follows 5 redirects; non-2xx returns status line as data, only transport \
 errors fail. Body capped 2 MiB. Optional `headers` (Cookie/Authorization/API-key) or `auth` (saved \
 `h-agent auth browser login` profile, matching cookies); cross-origin redirects drop credentials."
                     .to_string(),
@@ -321,12 +324,45 @@ errors fail. Body capped 2 MiB. Optional `headers` (Cookie/Authorization/API-key
         };
         let now_secs = h_agent_core::now_millis() / 1000;
         let headers = headers_with_auth(&headers, profile.as_ref(), &args.url, now_secs);
-        let page = match fetch_page_with_headers(&self.client, &args.url, args.raw, &headers) {
+        let mut page = match fetch_page_with_headers(&self.client, &args.url, args.raw, &headers) {
             Ok(page) => page,
             Err(message) => return Result::error(transport_code(&message), message),
         };
+        let mut rendered = false;
+        let mut shadow_roots = 0usize;
+        let mut frames = 0usize;
+        let mut rendered_truncated = false;
+        if !args.raw && (200..300).contains(&page.status) {
+            let raw = String::from_utf8_lossy(&page.bytes);
+            let is_html = !looks_like_pdf(page.content_type.as_deref(), &page.bytes)
+                && looks_like_html(page.content_type.as_deref(), &raw);
+            if is_html && should_render_static(&raw, &page.body) {
+                if let Ok(rendered_page) = render_page(&page.url, &headers) {
+                    if !rendered_page.html.trim().is_empty() {
+                        let rendered_text = h_agent_net::article_text(&rendered_page.html);
+                        let static_weight =
+                            page.body.chars().filter(|c| !c.is_whitespace()).count();
+                        let rendered_weight =
+                            rendered_text.chars().filter(|c| !c.is_whitespace()).count();
+                        if rendered_weight > static_weight {
+                            page.body = rendered_text;
+                            if !rendered_page.final_url.trim().is_empty() {
+                                page.url = rendered_page.final_url;
+                            }
+                            rendered = true;
+                            shadow_roots = rendered_page.shadow_roots;
+                            frames = rendered_page.frames;
+                            rendered_truncated = rendered_page.truncated;
+                        }
+                    }
+                }
+            }
+        }
 
         let mut output = format!("{} {}\n\n{}", page.status, page.url, page.body);
+        if rendered_truncated {
+            output.push_str("\n\n[truncated: the rendered DOM exceeded the serialization cap]");
+        }
         if page.truncated {
             output.push_str("\n\n[truncated: the body exceeded the byte budget]");
         }
@@ -337,7 +373,12 @@ errors fail. Body capped 2 MiB. Optional `headers` (Cookie/Authorization/API-key
         if let Some(profile) = &profile {
             result = result.with_meta("auth", json!(profile.name));
         }
-        if page.truncated || truncated {
+        if rendered {
+            result = result.with_meta("rendered", json!(true));
+            result = result.with_meta("shadowRoots", json!(shadow_roots));
+            result = result.with_meta("frames", json!(frames));
+        }
+        if page.truncated || truncated || rendered_truncated {
             result = result.with_meta("truncated", json!(true));
         }
         result
