@@ -1336,19 +1336,24 @@ Alternatively set `H_AGENT_SESSION_LEASE_MODE=rpc` with
 coordinator. It serializes `POST /lease/acquire|renew|verify|release`, issues
 monotonic epochs, renews every third of the TTL and fences released, expired or
 superseded epochs. With `--state-file` every acquire/renew/release atomically
-writes `{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,commitIndex}` before
+writes `{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex}` before
 acknowledging, and startup reloads and validates that file (unsafe session ids,
-epoch 0, unsupported versions or corrupt JSON fail startup), so a restart keeps
+epoch 0, unsupported versions, invalid snapshot indexes or corrupt JSON fail startup), so a restart keeps
 live leases, the replicated log and monotonic epochs including release/expiry
 tombstones. Pass `--peers <url,url,...>` with the other coordinators' advertised
 base URLs (and `--advertise <url>` when `--bind` is a wildcard address) to run a
 replicated Raft-style cluster: nodes elect a leader, replicate lease commands in
 a log, acknowledge writes and linearizable verifies only after a majority commit
-and forward client calls to the leader; a minority partition fails closed. Each
-node needs its own `--state-file`. Leave `--peers` unset for the single
-in-memory/state-file coordinator. Both modes speak plain HTTP, so bind loopback
-or a trusted private network and put TLS or an SSH tunnel in front for untrusted
-networks; the cluster assumes all nodes share the bearer token when configured.
+and forward client calls to the leader; a minority partition fails closed. Once
+the retained log reaches 32 entries a node compacts the applied committed prefix
+into its snapshot index/state (persisted as `snapshotIndex`/`snapshotTerm`), and
+a leader sends `POST /raft/snapshot` with the snapshot records to a follower
+whose `nextIndex` falls behind that boundary; `/raft/status` reports both
+snapshot fields alongside `logLength`. Each node needs its own `--state-file`.
+Leave `--peers` unset for the single in-memory/state-file coordinator. Both
+modes speak plain HTTP, so bind loopback or a trusted private network and put
+TLS or an SSH tunnel in front for untrusted networks; the cluster assumes all
+nodes share the bearer token when configured.
 
 **Recovering after a crash.** A crash leaves its session `running`. Before it
 creates the session the browser opens, `h-agent web` folds every log and closes

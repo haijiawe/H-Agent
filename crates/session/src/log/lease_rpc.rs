@@ -42,6 +42,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(120);
 const RAFT_RPC_TIMEOUT: Duration = Duration::from_millis(200);
 const MAX_APPEND_ENTRIES: usize = 64;
 const MAX_STORED_RESPONSES: usize = 256;
+const LOG_COMPACT_THRESHOLD: usize = 32;
 
 fn lease_error(kind: ErrorKind, message: impl Into<String>) -> Error {
     Error::new(kind, message.into())
@@ -229,6 +230,8 @@ struct RaftMeta {
     term: u64,
     voted_for: Option<String>,
     log: Vec<LogEntry>,
+    snapshot_index: u64,
+    snapshot_term: u64,
     commit_index: u64,
     last_applied: u64,
     role: Role,
@@ -237,12 +240,94 @@ struct RaftMeta {
     match_index: HashMap<String, u64>,
 }
 
+impl RaftMeta {
+    /// Absolute index of the last retained log entry, or the snapshot index
+    /// when the log suffix is empty.
+    fn last_index(&self) -> u64 {
+        self.snapshot_index + self.log.len() as u64
+    }
+
+    fn last_term(&self) -> u64 {
+        self.log
+            .last()
+            .map(|entry| entry.term)
+            .unwrap_or(self.snapshot_term)
+    }
+
+    fn term_at(&self, index: u64) -> Option<u64> {
+        if index == 0 {
+            return None;
+        }
+        if index == self.snapshot_index {
+            return (self.snapshot_index > 0).then_some(self.snapshot_term);
+        }
+        if index > self.snapshot_index {
+            self.log
+                .get((index - self.snapshot_index - 1) as usize)
+                .map(|entry| entry.term)
+        } else {
+            None
+        }
+    }
+
+    fn entry_at(&self, index: u64) -> Option<&LogEntry> {
+        if index <= self.snapshot_index {
+            return None;
+        }
+        self.log.get((index - self.snapshot_index - 1) as usize)
+    }
+
+    fn compact_to(&mut self, index: u64, term: u64) {
+        if index <= self.snapshot_index || index > self.last_index() {
+            return;
+        }
+        let drop_count = (index - self.snapshot_index) as usize;
+        self.log.drain(0..drop_count.min(self.log.len()));
+        self.snapshot_index = index;
+        self.snapshot_term = term;
+    }
+
+    /// Replace local state with a leader snapshot, retaining a matching log
+    /// suffix when the snapshot falls inside the current log.
+    fn install_snapshot(
+        &mut self,
+        snapshot_index: u64,
+        snapshot_term: u64,
+        records: &mut HashMap<String, RpcRecord>,
+        snapshot_records: HashMap<String, RpcRecord>,
+        leader_commit: u64,
+    ) {
+        let suffix_matches = snapshot_index >= self.snapshot_index
+            && self.term_at(snapshot_index) == Some(snapshot_term);
+        if suffix_matches {
+            let drop_count = (snapshot_index - self.snapshot_index) as usize;
+            self.log.drain(0..drop_count.min(self.log.len()));
+        } else {
+            self.log.clear();
+        }
+        let old_commit = self.commit_index;
+        *records = snapshot_records;
+        self.snapshot_index = snapshot_index;
+        self.snapshot_term = snapshot_term;
+        self.last_applied = snapshot_index;
+        self.commit_index = if suffix_matches {
+            old_commit.min(self.last_index()).max(snapshot_index)
+        } else {
+            snapshot_index
+        };
+        let target_commit = leader_commit.min(self.last_index()).max(self.commit_index);
+        self.commit_index = target_commit;
+    }
+}
+
 impl Default for RaftMeta {
     fn default() -> Self {
         Self {
             term: 0,
             voted_for: None,
             log: Vec::new(),
+            snapshot_index: 0,
+            snapshot_term: 0,
             commit_index: 0,
             last_applied: 0,
             role: Role::Follower,
@@ -271,6 +356,10 @@ struct CoordinatorState {
     voted_for: Option<String>,
     #[serde(default)]
     log: Vec<LogEntry>,
+    #[serde(default)]
+    snapshot_index: u64,
+    #[serde(default)]
+    snapshot_term: u64,
     #[serde(default)]
     commit_index: u64,
 }
@@ -443,6 +532,8 @@ impl LeaseCoordinator {
             term: inner.raft.term,
             voted_for: inner.raft.voted_for.clone(),
             log: inner.raft.log.clone(),
+            snapshot_index: inner.raft.snapshot_index,
+            snapshot_term: inner.raft.snapshot_term,
             commit_index: inner.raft.commit_index,
         };
         let bytes = serde_json::to_vec(&state)
@@ -839,8 +930,8 @@ impl LeaseCoordinator {
                 eprintln!("lease coordinator: {}", error.message());
             }
             self.reset_election_deadline(cluster);
-            let last_log_index = inner.raft.log.len() as u64;
-            let last_log_term = inner.raft.log.last().map(|entry| entry.term).unwrap_or(0);
+            let last_log_index = inner.raft.last_index();
+            let last_log_term = inner.raft.last_term();
             (inner.raft.term, last_log_index, last_log_term)
         };
         let request = VoteRequest {
@@ -890,7 +981,7 @@ impl LeaseCoordinator {
         }
         inner.raft.role = Role::Leader;
         inner.raft.leader_id = Some(cluster.id.clone());
-        let next = inner.raft.log.len() as u64 + 1;
+        let next = inner.raft.last_index() + 1;
         for peer in &cluster.peers {
             inner.raft.next_index.insert(peer.clone(), next);
             inner.raft.match_index.insert(peer.clone(), 0);
@@ -948,7 +1039,7 @@ impl LeaseCoordinator {
     }
 
     fn replicate_peer(&self, cluster: &ClusterConfig, peer: &str) -> bool {
-        let (term, prev_index, prev_term, entries, leader_commit) = {
+        let (term, path, body, fallback_match) = {
             let inner = self
                 .inner
                 .lock()
@@ -957,7 +1048,8 @@ impl LeaseCoordinator {
                 return false;
             }
             let term = inner.raft.term;
-            let last_index = inner.raft.log.len() as u64;
+            let last_index = inner.raft.last_index();
+            let snapshot_index = inner.raft.snapshot_index;
             let next = inner
                 .raft
                 .next_index
@@ -965,44 +1057,47 @@ impl LeaseCoordinator {
                 .copied()
                 .unwrap_or(last_index + 1)
                 .clamp(1, last_index + 1);
-            let prev_index = next - 1;
-            let prev_term = if prev_index == 0 {
-                0
+            if next <= snapshot_index {
+                let request = InstallSnapshotRequest {
+                    term,
+                    leader_id: cluster.id.clone(),
+                    snapshot_index: inner.raft.snapshot_index,
+                    snapshot_term: inner.raft.snapshot_term,
+                    records: inner.records.clone(),
+                    leader_commit: inner.raft.commit_index,
+                };
+                (
+                    term,
+                    "/raft/snapshot",
+                    request_json(&request),
+                    request.snapshot_index,
+                )
             } else {
-                inner
-                    .raft
-                    .log
-                    .get((prev_index - 1) as usize)
-                    .map(|entry| entry.term)
-                    .unwrap_or(0)
-            };
-            let start = (next - 1) as usize;
-            let end = (start + MAX_APPEND_ENTRIES).min(inner.raft.log.len());
-            let entries = inner.raft.log[start..end].to_vec();
-            (
-                term,
-                prev_index,
-                prev_term,
-                entries,
-                inner.raft.commit_index,
-            )
+                let prev_index = next - 1;
+                let prev_term = inner.raft.term_at(prev_index).unwrap_or(0);
+                let start = (next - snapshot_index - 1) as usize;
+                let end = (start + MAX_APPEND_ENTRIES).min(inner.raft.log.len());
+                let entries = inner.raft.log[start..end].to_vec();
+                let entry_count = entries.len() as u64;
+                let request = AppendRequest {
+                    term,
+                    leader_id: cluster.id.clone(),
+                    prev_log_index: prev_index,
+                    prev_log_term: prev_term,
+                    entries,
+                    leader_commit: inner.raft.commit_index,
+                };
+                (
+                    term,
+                    "/raft/append",
+                    request_json(&request),
+                    prev_index + entry_count,
+                )
+            }
         };
-        let entry_count = entries.len() as u64;
-        let request = AppendRequest {
-            term,
-            leader_id: cluster.id.clone(),
-            prev_log_index: prev_index,
-            prev_log_term: prev_term,
-            entries,
-            leader_commit,
-        };
-        let Some((_, response)) = peer_post(
-            &cluster.client,
-            peer,
-            "/raft/append",
-            &request_json(&request),
-            cluster.token.as_deref(),
-        ) else {
+        let Some((_, response)) =
+            peer_post(&cluster.client, peer, path, &body, cluster.token.as_deref())
+        else {
             return false;
         };
         let response_term = response.get("term").and_then(Value::as_u64).unwrap_or(0);
@@ -1024,7 +1119,7 @@ impl LeaseCoordinator {
                 let match_index = response
                     .get("matchIndex")
                     .and_then(Value::as_u64)
-                    .unwrap_or(prev_index + entry_count);
+                    .unwrap_or(fallback_match);
                 let matched = inner.raft.match_index.entry(peer.to_string()).or_insert(0);
                 if match_index > *matched {
                     *matched = match_index;
@@ -1033,11 +1128,11 @@ impl LeaseCoordinator {
                 *next = (*next).max(match_index + 1);
                 changed = self.advance_commit_locked(&mut inner, cluster);
             } else {
-                let last_index = inner.raft.log.len() as u64;
+                let last_index = inner.raft.last_index();
                 let conflict = response
                     .get("conflictIndex")
                     .and_then(Value::as_u64)
-                    .unwrap_or_else(|| prev_index.max(1));
+                    .unwrap_or(1);
                 let next = inner.raft.next_index.entry(peer.to_string()).or_insert(1);
                 let proposed = conflict.clamp(1, last_index.max(1));
                 *next = if proposed < *next {
@@ -1062,8 +1157,8 @@ impl LeaseCoordinator {
     fn advance_commit_locked(&self, inner: &mut Inner, cluster: &ClusterConfig) -> bool {
         let quorum = self.majority(cluster);
         let mut new_commit = inner.raft.commit_index;
-        for index in (inner.raft.commit_index + 1)..=inner.raft.log.len() as u64 {
-            if inner.raft.log[(index - 1) as usize].term != inner.raft.term {
+        for index in (inner.raft.commit_index + 1)..=inner.raft.last_index() {
+            if inner.raft.term_at(index) != Some(inner.raft.term) {
                 continue;
             }
             let mut count = 1usize;
@@ -1115,7 +1210,7 @@ impl LeaseCoordinator {
                 term,
                 command: Some(command),
             });
-            let index = inner.raft.log.len() as u64;
+            let index = inner.raft.snapshot_index + inner.raft.log.len() as u64;
             self.persist_inner(&inner)?;
             (term, index)
         };
@@ -1224,8 +1319,8 @@ impl LeaseCoordinator {
                 inner.raft.leader_id = None;
                 changed = true;
             }
-            let local_last_index = inner.raft.log.len() as u64;
-            let local_last_term = inner.raft.log.last().map(|entry| entry.term).unwrap_or(0);
+            let local_last_index = inner.raft.last_index();
+            let local_last_term = inner.raft.last_term();
             let up_to_date = request.last_log_term > local_last_term
                 || (request.last_log_term == local_last_term
                     && request.last_log_index >= local_last_index);
@@ -1285,7 +1380,7 @@ impl LeaseCoordinator {
                         "ok": true,
                         "term": inner.raft.term,
                         "success": false,
-                        "conflictIndex": inner.raft.log.len() as u64 + 1
+                        "conflictIndex": inner.raft.last_index() + 1
                     }),
                 );
             }
@@ -1300,8 +1395,8 @@ impl LeaseCoordinator {
             }
             inner.raft.leader_id = Some(request.leader_id.clone());
             self.reset_election_deadline(cluster);
-            let log_len = inner.raft.log.len() as u64;
-            if request.prev_log_index > log_len {
+            let last_index = inner.raft.last_index();
+            if request.prev_log_index > last_index {
                 if changed {
                     let _ = self.persist_inner(&inner);
                 }
@@ -1311,12 +1406,26 @@ impl LeaseCoordinator {
                         "ok": true,
                         "term": request.term,
                         "success": false,
-                        "conflictIndex": log_len + 1
+                        "conflictIndex": last_index + 1
+                    }),
+                );
+            }
+            if request.prev_log_index < inner.raft.snapshot_index {
+                if changed {
+                    let _ = self.persist_inner(&inner);
+                }
+                return (
+                    200,
+                    json!({
+                        "ok": true,
+                        "term": request.term,
+                        "success": false,
+                        "conflictIndex": inner.raft.snapshot_index + 1
                     }),
                 );
             }
             if request.prev_log_index > 0 {
-                let prev_term = inner.raft.log[(request.prev_log_index - 1) as usize].term;
+                let prev_term = inner.raft.term_at(request.prev_log_index).unwrap_or(0);
                 if prev_term != request.prev_log_term {
                     if changed {
                         let _ = self.persist_inner(&inner);
@@ -1333,20 +1442,24 @@ impl LeaseCoordinator {
                 }
             }
             let entry_count = request.entries.len() as u64;
-            for (insert_at, entry) in (request.prev_log_index as usize..).zip(request.entries) {
-                if insert_at < inner.raft.log.len() {
-                    if inner.raft.log[insert_at].term != entry.term {
-                        inner.raft.log.truncate(insert_at);
+            let snapshot_index = inner.raft.snapshot_index;
+            let start_rel = (request.prev_log_index - snapshot_index) as usize;
+            for (rel, entry) in (start_rel..).zip(request.entries) {
+                if rel < inner.raft.log.len() {
+                    if inner.raft.log[rel].term != entry.term {
+                        inner.raft.log.truncate(rel);
                         inner.raft.log.push(entry);
                         changed = true;
                     }
-                } else {
+                } else if rel == inner.raft.log.len() {
                     inner.raft.log.push(entry);
                     changed = true;
+                } else {
+                    break;
                 }
             }
             if request.leader_commit > inner.raft.commit_index {
-                let new_commit = request.leader_commit.min(inner.raft.log.len() as u64);
+                let new_commit = request.leader_commit.min(inner.raft.last_index());
                 if new_commit > inner.raft.commit_index {
                     inner.raft.commit_index = new_commit;
                     apply_committed_inner(&mut inner);
@@ -1383,6 +1496,148 @@ impl LeaseCoordinator {
         (status, response)
     }
 
+    fn handle_snapshot_request(&self, value: &Value) -> (u16, Value) {
+        let Some(cluster) = self.cluster.as_ref() else {
+            return (
+                404,
+                json!({"ok": false, "message": "lease coordinator is not in cluster mode"}),
+            );
+        };
+        let request: InstallSnapshotRequest = match serde_json::from_value(value.clone()) {
+            Ok(request) => request,
+            Err(error) => {
+                return (
+                    400,
+                    json!({"ok": false, "message": format!("invalid snapshot request: {error}")}),
+                )
+            }
+        };
+        if request.snapshot_index == 0 || request.snapshot_term == 0 {
+            return (
+                400,
+                json!({"ok": false, "message": "snapshot index and term must be non-zero"}),
+            );
+        }
+        for (session, record) in &request.records {
+            if !is_safe_session_id(session) {
+                return (
+                    400,
+                    json!({"ok": false, "message": "snapshot has an unsafe session id"}),
+                );
+            }
+            if record.epoch == 0 {
+                return (
+                    400,
+                    json!({"ok": false, "message": "snapshot has epoch 0 for a lease"}),
+                );
+            }
+            if let Err(error) = LeaseCoordinator::validate_owner(&record.owner) {
+                return (
+                    400,
+                    json!({"ok": false, "message": error.message().to_string()}),
+                );
+            }
+        }
+        let (_, response) = {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if request.term < inner.raft.term {
+                return (
+                    200,
+                    json!({
+                        "ok": true,
+                        "term": inner.raft.term,
+                        "success": false,
+                        "conflictIndex": 1
+                    }),
+                );
+            }
+            let mut changed = false;
+            if request.term > inner.raft.term {
+                inner.raft.term = request.term;
+                inner.raft.voted_for = None;
+                changed = true;
+            }
+            if inner.raft.role != Role::Follower {
+                inner.raft.role = Role::Follower;
+                changed = true;
+            }
+            inner.raft.leader_id = Some(request.leader_id.clone());
+            self.reset_election_deadline(cluster);
+            if request.snapshot_index > inner.raft.snapshot_index {
+                let snapshot_index = request.snapshot_index;
+                let snapshot_term = request.snapshot_term;
+                let leader_commit = request.leader_commit;
+                let snapshot_records = request.records;
+                {
+                    let Inner {
+                        records,
+                        raft,
+                        responses,
+                    } = &mut *inner;
+                    raft.install_snapshot(
+                        snapshot_index,
+                        snapshot_term,
+                        records,
+                        snapshot_records,
+                        leader_commit,
+                    );
+                    responses.clear();
+                }
+                apply_committed_inner(&mut inner);
+                let term = inner.raft.term;
+                let response = match self.persist_inner(&inner) {
+                    Ok(()) => json!({
+                        "ok": true,
+                        "term": term,
+                        "success": true,
+                        "matchIndex": snapshot_index
+                    }),
+                    Err(error) => json!({"ok": false, "message": error.message()}),
+                };
+                (term, response)
+            } else {
+                // A newer snapshot already supersedes this one; still track
+                // any commit advance carried by the leader.
+                let mut applied = false;
+                if request.leader_commit > inner.raft.commit_index {
+                    let new_commit = request
+                        .leader_commit
+                        .min(inner.raft.last_index())
+                        .max(inner.raft.snapshot_index);
+                    if new_commit > inner.raft.commit_index {
+                        inner.raft.commit_index = new_commit;
+                        apply_committed_inner(&mut inner);
+                        applied = true;
+                    }
+                }
+                if changed || applied {
+                    if let Err(error) = self.persist_inner(&inner) {
+                        return (500, json!({"ok": false, "message": error.message()}));
+                    }
+                }
+                let term = inner.raft.term;
+                (
+                    term,
+                    json!({
+                        "ok": true,
+                        "term": term,
+                        "success": true,
+                        "matchIndex": request.snapshot_index
+                    }),
+                )
+            }
+        };
+        let status = if response.get("ok").and_then(Value::as_bool) == Some(false) {
+            500
+        } else {
+            200
+        };
+        (status, response)
+    }
+
     fn raft_status(&self) -> (u16, Value) {
         let Some(cluster) = self.cluster.as_ref() else {
             return (
@@ -1410,6 +1665,8 @@ impl LeaseCoordinator {
                 "commitIndex": inner.raft.commit_index,
                 "lastApplied": inner.raft.last_applied,
                 "logLength": inner.raft.log.len(),
+                "snapshotIndex": inner.raft.snapshot_index,
+                "snapshotTerm": inner.raft.snapshot_term,
                 "peers": cluster.peers
             }),
         )
@@ -1433,6 +1690,17 @@ struct AppendRequest {
     prev_log_index: u64,
     prev_log_term: u64,
     entries: Vec<LogEntry>,
+    leader_commit: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallSnapshotRequest {
+    term: u64,
+    leader_id: String,
+    snapshot_index: u64,
+    snapshot_term: u64,
+    records: HashMap<String, RpcRecord>,
     leader_commit: u64,
 }
 
@@ -1555,14 +1823,46 @@ fn load_state_file(path: &Path) -> Result<Inner> {
             )
         })?;
     }
-    if state.commit_index > state.log.len() as u64 {
+    if state.snapshot_index > 0 && state.snapshot_term == 0 {
         return Err(lease_error(
             ErrorKind::Invalid,
             format!(
-                "lease state {} commit index {} exceeds log length {}",
+                "lease state {} has snapshot index {} with term 0",
+                path.display(),
+                state.snapshot_index
+            ),
+        ));
+    }
+    if state.snapshot_index == 0 && state.snapshot_term != 0 {
+        return Err(lease_error(
+            ErrorKind::Invalid,
+            format!(
+                "lease state {} has snapshot term {} at index 0",
+                path.display(),
+                state.snapshot_term
+            ),
+        ));
+    }
+    if state.snapshot_index > state.commit_index {
+        return Err(lease_error(
+            ErrorKind::Invalid,
+            format!(
+                "lease state {} snapshot index {} exceeds commit index {}",
+                path.display(),
+                state.snapshot_index,
+                state.commit_index
+            ),
+        ));
+    }
+    let last_index = state.snapshot_index + state.log.len() as u64;
+    if state.commit_index > last_index {
+        return Err(lease_error(
+            ErrorKind::Invalid,
+            format!(
+                "lease state {} commit index {} exceeds last index {}",
                 path.display(),
                 state.commit_index,
-                state.log.len()
+                last_index
             ),
         ));
     }
@@ -1588,6 +1888,8 @@ fn load_state_file(path: &Path) -> Result<Inner> {
             term: state.term,
             voted_for: state.voted_for,
             log: state.log,
+            snapshot_index: state.snapshot_index,
+            snapshot_term: state.snapshot_term,
             commit_index: state.commit_index,
             last_applied: state.commit_index,
             ..RaftMeta::default()
@@ -1678,10 +1980,9 @@ fn apply_command(
 fn apply_committed_inner(inner: &mut Inner) {
     while inner.raft.last_applied < inner.raft.commit_index {
         let index = inner.raft.last_applied + 1;
-        if index as usize > inner.raft.log.len() {
+        let Some(entry) = inner.raft.entry_at(index).cloned() else {
             break;
-        }
-        let entry = inner.raft.log[(index - 1) as usize].clone();
+        };
         let result = match entry.command.as_ref() {
             Some(command) => apply_command(&mut inner.records, command),
             None => Ok(json!({"ok": true})),
@@ -1702,6 +2003,21 @@ fn apply_committed_inner(inner: &mut Inner) {
             inner.responses.remove(&oldest);
         }
     }
+    maybe_compact_inner(inner);
+}
+
+fn maybe_compact_inner(inner: &mut Inner) {
+    if inner.raft.log.len() < LOG_COMPACT_THRESHOLD {
+        return;
+    }
+    let target = inner.raft.commit_index.min(inner.raft.last_applied);
+    if target <= inner.raft.snapshot_index {
+        return;
+    }
+    let Some(term) = inner.raft.term_at(target) else {
+        return;
+    };
+    inner.raft.compact_to(target, term);
 }
 
 fn rpc_error_from_response(status: u16, value: &Value) -> RpcError {
@@ -1916,7 +2232,12 @@ fn read_request(stream: &mut TcpStream) -> std::result::Result<ParsedRequest, St
         .find(|(name, _)| name == "content-length")
         .and_then(|(_, value)| value.parse::<usize>().ok())
         .ok_or_else(|| "missing or invalid Content-Length".to_string())?;
-    if length > MAX_HTTP_BODY {
+    let max_body = if path == "/raft/snapshot" {
+        MAX_STATE_BYTES as usize
+    } else {
+        MAX_HTTP_BODY
+    };
+    if length > max_body {
         return Err("request body is too large".to_string());
     }
     let mut body = buffer[head_end..].to_vec();
@@ -1947,6 +2268,7 @@ fn dispatch(path: &str, body: &[u8], coordinator: &LeaseCoordinator) -> (u16, Va
     let result: std::result::Result<Value, RpcError> = match path {
         "/raft/vote" => return coordinator.handle_vote_request(&value),
         "/raft/append" => return coordinator.handle_append_request(&value),
+        "/raft/snapshot" => return coordinator.handle_snapshot_request(&value),
         "/raft/status" => return coordinator.raft_status(),
         "/lease/acquire" | "/lease/renew" | "/lease/verify" | "/lease/release" => {
             if let Some(cluster) = coordinator.cluster.as_ref() {
@@ -2462,6 +2784,149 @@ mod tests {
             );
             assert!(state["commitIndex"].as_u64().unwrap_or(0) >= 1);
         }
+
+        for node in &mut nodes {
+            stop_cluster_node(node);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cluster_compacts_log_and_installs_snapshot_on_a_stale_follower() {
+        let dir = std::env::temp_dir().join(format!(
+            "h-agent-lease-snapshot-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let listeners: Vec<TcpListener> = (0..3)
+            .map(|_| TcpListener::bind("127.0.0.1:0").expect("bind"))
+            .collect();
+        let urls: Vec<String> = listeners
+            .iter()
+            .map(|listener| format!("http://{}", listener.local_addr().expect("addr")))
+            .collect();
+        let token = "snapshot-secret".to_string();
+        let mut nodes = Vec::new();
+        for (index, listener) in listeners.into_iter().enumerate() {
+            let peers: Vec<String> = urls
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, url)| url.clone())
+                .collect();
+            let state_file = dir.join(format!("node-{index}.json"));
+            let coordinator = Arc::new(
+                LeaseCoordinator::with_cluster(
+                    Some(state_file),
+                    urls[index].clone(),
+                    peers,
+                    Some(token.clone()),
+                )
+                .expect("cluster coordinator"),
+            );
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let server = {
+                let coordinator = Arc::clone(&coordinator);
+                let shutdown = Arc::clone(&shutdown);
+                let token = Some(token.clone());
+                std::thread::spawn(move || {
+                    serve_lease_http(listener, coordinator, token, Some(shutdown))
+                })
+            };
+            nodes.push(ClusterNode {
+                coordinator,
+                shutdown,
+                server: Some(server),
+            });
+        }
+
+        wait_until(8_000, "snapshot test leader", || {
+            active_leader(&nodes).is_some()
+        });
+        let leader = active_leader(&nodes).expect("leader");
+        wait_until(3_000, "snapshot test followers learn leader", || {
+            nodes.iter().enumerate().all(|(index, node)| {
+                index == leader
+                    || node.coordinator.leader_id().as_deref() == Some(urls[leader].as_str())
+            })
+        });
+        let stale = (leader + 1) % 3;
+        stop_cluster_node(&mut nodes[stale]);
+        std::thread::sleep(Duration::from_millis(80));
+
+        let endpoint =
+            RpcEndpoint::new(&urls[leader], Some(token.clone()), None).expect("leader endpoint");
+        for index in 0..40u64 {
+            endpoint
+                .call(
+                    "acquire",
+                    &json!({
+                        "session": format!("snapshot-s{index}"),
+                        "owner": "owner-snapshot",
+                        "ttlMs": 120_000
+                    }),
+                )
+                .expect("acquire while one follower is down");
+        }
+        let (_, status) = nodes[leader].coordinator.raft_status();
+        let leader_snapshot = status["snapshotIndex"].as_u64().unwrap_or(0);
+        let leader_commit = status["commitIndex"].as_u64().unwrap_or(0);
+        assert!(
+            leader_snapshot >= LOG_COMPACT_THRESHOLD as u64,
+            "leader should compact after {LOG_COMPACT_THRESHOLD} entries, status={status}"
+        );
+        assert!(
+            status["logLength"].as_u64().unwrap_or(99) < LOG_COMPACT_THRESHOLD as u64,
+            "leader log should be truncated after compaction, status={status}"
+        );
+        assert!(leader_commit >= 40, "all acquires should commit: {status}");
+
+        let address = urls[stale]
+            .strip_prefix("http://")
+            .expect("http url")
+            .to_string();
+        let listener = TcpListener::bind(&address).expect("rebind stale follower");
+        {
+            let cluster = nodes[stale].coordinator.cluster.as_ref().expect("cluster");
+            let mut runtime = cluster
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            runtime.election_deadline = Instant::now() + Duration::from_secs(5);
+        }
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let server = {
+            let coordinator = Arc::clone(&nodes[stale].coordinator);
+            let shutdown = Arc::clone(&shutdown);
+            let token = Some(token.clone());
+            std::thread::spawn(move || {
+                serve_lease_http(listener, coordinator, token, Some(shutdown))
+            })
+        };
+        nodes[stale].shutdown = shutdown;
+        nodes[stale].server = Some(server);
+
+        let state_path = dir.join(format!("node-{stale}.json"));
+        wait_until(8_000, "stale follower snapshot catch-up", || {
+            let Ok(bytes) = std::fs::read(&state_path) else {
+                return false;
+            };
+            let Ok(state) = serde_json::from_slice::<Value>(&bytes) else {
+                return false;
+            };
+            state["snapshotIndex"].as_u64().unwrap_or(0) > 0
+                && state["commitIndex"].as_u64().unwrap_or(0) >= leader_commit
+                && state["records"].get("snapshot-s39").is_some()
+        });
+        let bytes = std::fs::read(&state_path).expect("stale state file");
+        let state: Value = serde_json::from_slice(&bytes).expect("stale state JSON");
+        assert_eq!(
+            state["records"]["snapshot-s39"]["owner"],
+            json!("owner-snapshot")
+        );
 
         for node in &mut nodes {
             stop_cluster_node(node);

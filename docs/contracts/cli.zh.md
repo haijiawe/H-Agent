@@ -1072,13 +1072,16 @@ token 文件坏了，命令在打印 URL 之前就失败。关掉浏览器标签
 它串行处理 `POST /lease/acquire|renew|verify|release`，发放单调递增 epoch、每 TTL/3
 心跳续租，并栅栏挡住已释放、过期或被取代的 epoch。传 `--state-file` 时每次
 acquire/renew/release 在返回前原子写入
-`{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,commitIndex}`，
+`{version:1,records:{session:{epoch,owner,expiresAtMs,active}},term,votedFor,log,snapshotIndex,snapshotTerm,commitIndex}`，
 启动时重新载入并校验
-（不安全 session、epoch 0、未知版本或损坏 JSON 直接启动失败），因此重启后活动租约、
+（不安全 session、epoch 0、未知版本、非法快照索引或损坏 JSON 直接启动失败），因此重启后活动租约、
 复制日志与单调 epoch（含释放/过期墓碑）保持。传 `--peers <url,url,...>` 并给出其他
 协调器的对外基址（`--bind` 为通配地址时需同时传 `--advertise <url>`）会运行 Raft 风格
 复制共识集群：节点选举领导者、把租约命令复制到日志，写操作与线性化校验在多数派提交后
-才确认，客户端请求由跟随者转发给领导者，少数派分区拒绝服务。每个节点需使用各自的
+才确认，客户端请求由跟随者转发给领导者，少数派分区拒绝服务。留存日志达到 32 条后节点
+把已应用的提交前缀压缩进快照索引/状态（持久化为 `snapshotIndex`/`snapshotTerm`），
+领导者对 `nextIndex` 落后到压缩边界的跟随者发送带快照记录的 `POST /raft/snapshot`；
+`/raft/status` 在 `logLength` 之外同时报告两个快照字段。每个节点需使用各自的
 `--state-file`。不传 `--peers` 时为单点内存/状态文件协调器。两种模式都只说明文 HTTP，
 请绑定回环或可信内网，跨不可信网络时前面需加 TLS 或 SSH 隧道；配置 bearer token 时
 集群各节点须使用同一 token。
